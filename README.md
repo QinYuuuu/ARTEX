@@ -87,11 +87,62 @@ cd ARTEX
 git clone https://github.com/QinYuuuu/ARTEX.git
 cd ARTEX
 cp .env.example .env          # 填 POSTGRES_PASSWORD、可选 ANTHROPIC_API_KEY
-docker compose up -d          # 拉取 autumn27/artex 镜像 + postgres
+docker build --target external -t artex:local .
+docker compose up -d          # ARTEX + 独立 postgres，保留现有 Compose 数据布局
 # → http://localhost:8787
 ```
 
 镜像已含常用工具（ripgrep/curl/vim/npm/nmap…）；`./skills` 与 `./data` 以绑定挂载持久化。
+
+#### 单容器、单卷部署（内置 PostgreSQL）
+
+Dockerfile 默认的 `bundled` 目标同时包含 ARTEX 与 PostgreSQL 16，适合独立实例和整体复制。
+镜像只包含程序，数据库在首次启动时初始化；构建不会读取或打包本机业务数据。
+
+```bash
+docker build -t artex:bundled .
+docker volume create artex-app
+docker run -d --name artex-bundled \
+  --cap-drop ALL --security-opt no-new-privileges --stop-timeout 60 \
+  -p 127.0.0.1:8787:8787 -p 127.0.0.1:8788:8788 \
+  --mount type=volume,source=artex-app,target=/app \
+  artex:bundled
+```
+
+一个 `/app` 卷保存以下内容：
+
+| 路径 | 内容 |
+| --- | --- |
+| `postgres/` | PostgreSQL 16 数据目录 |
+| `data/` | ARTEX 工作数据、会话文件、流量及证书等 |
+| `skills/` | 首次启动复制镜像内置 skills，之后保留用户修改 |
+| `config.json` | 本地数据库连接及首次生成的随机密码 |
+| `jwt.key` | 登录签名密钥 |
+
+应用数据直接位于 `/app/data`、`/app/skills`。程序和守护脚本位于卷外的 `/opt/artex/runtime`，
+启动入口位于 `/opt/artex/entrypoint.py`，替换镜像不会被已有卷中的旧程序覆盖。
+数据库只监听容器内 `127.0.0.1`，不发布 5432 端口。启动时等待数据库就绪，再运行原有
+`start.sh` 守护循环；应用内更新的重启不会重启数据库。PostgreSQL 异常退出时会停止应用并退出容器。
+容器收到停止信号后先停止应用及其子进程，再让 PostgreSQL 完成正常关闭。
+
+ReportAgent Runner 部署时选择此镜像，持久化目录填写 `/app`，首次部署选择“新建卷”。
+复制实例时，先停止来源并确认 PostgreSQL 正常关闭，再复制整个卷，使用相同镜像和复制后的卷创建部署。
+环境变量和端口需按新实例重新填写。数据库连接配置随卷复制，不需要切换外部数据库。
+Runner 目前的停止宽限期为 10 秒；若数据库关闭未完成就被强制终止，先恢复启动并正常关闭后再复制。
+命名卷复制不是在线数据库备份，不要在来源仍写入时复制。
+
+默认镜像以固定 UID/GID `10001:10001` 运行，不需要运行时 `SETUID`、`CHOWN` 等权限。
+新卷由 Docker 从镜像目录初始化所有权；复制卷必须保留相同所有权。
+手工创建的空卷若使用 `volume-nocopy`，或迁入 root 所有的数据，需先在离线迁移时调整权限。
+不要使用 root 覆盖镜像的 `USER`。内置模式固定使用 `/app` 下的配置和数据路径，
+不接受 `ARTEX_PG_DSN` 或指向外部数据库的旧配置；`ARTEX_EXTRA_HOSTS` 与 `ARTEX_CA_DIR`
+需要修改系统文件，内置模式不支持，应改为容器的主机映射参数或在构建镜像时安装 CA。
+
+现有 Compose/外部 PostgreSQL 部署继续使用 `--target external`，不会自动迁移。
+迁入内置模式须在停止旧应用写入后，将数据库逻辑备份恢复到新实例的 `artex` 库，
+并配套迁入 `data/`、`skills/` 和 JWT 密钥；保留新生成的本地数据库连接配置。
+不要直接用旧应用文件卷当作完整的 `/app` 卷，也不要覆盖已有集群或跨 PostgreSQL 主版本复制数据目录。
+复制时需使用与数据兼容的 ARTEX 镜像；网页自更新只修改容器内程序，不会更新构建镜像。
 
 远程 MCP 可在系统设置中选择 `http`（Streamable HTTP）或 `sse`（旧版 SSE）。
 旧版 SSE 服务通常使用 `GET /sse` 建立事件流，再通过服务返回的
