@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # 从源码构建前端和 Go 程序，无需预先准备 dist/<架构>/artex。
-# 本地和平台均可直接使用：docker build -t artex:local .
+# 默认内置 PostgreSQL：docker build -t artex:bundled .
+# 原有外部数据库 Compose：docker build --target external -t artex:local .
 FROM node:22-bookworm-slim AS frontend
 WORKDIR /src/web
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -23,7 +24,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
       -ldflags "-s -w -buildid= -X main.version=${ARTEX_BUILD_VERSION#v}" \
       -o /out/artex ./cmd/artex
 
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS external
 # 常用工具：ripgrep / curl / vim，加一批 recon 常备件（按需增删）。
 # Node 从 NodeSource 装 20.x：bookworm 自带的 apt nodejs 是 18，Playwright 要求 >=20。
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -56,4 +57,34 @@ HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=3 \
   CMD curl --noproxy '*' --fail --silent --show-error --max-time 2 \
       http://127.0.0.1:8787/api/auth/status || exit 1
 ENTRYPOINT ["/app/start.sh"]
+CMD ["-addr", ":8787", "-proxy", ":8788"]
+
+# 默认镜像自带 PostgreSQL；原来的外部数据库部署可用 --target external 构建。
+FROM external AS bundled
+RUN install -d /usr/share/postgresql-common/pgdg /etc/postgresql-common \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+         -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main' > /etc/apt/sources.list.d/pgdg.list \
+    && echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-16 tini \
+    && rm -rf /var/lib/apt/lists/*
+# 固定 UID/GID，复制数据卷后仍可直接读写；不依赖 SETUID/CHOWN 等运行时 capability。
+RUN groupadd --gid 10001 artex \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /bin/sh artex \
+    && install -d /opt/artex/runtime \
+    && mv /app/artex /app/start.sh /opt/artex/runtime/ \
+    && mv /app/skills /opt/artex/builtin-skills \
+    && mv /root/.cache/ms-playwright /opt/playwright \
+    && ln -s /app/jwt.key /opt/artex/runtime/jwt.key \
+    && chown -R artex:artex /app /opt/artex/runtime
+COPY docker/entrypoint.py /opt/artex/entrypoint.py
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+WORKDIR /opt/artex/runtime
+USER 10001:10001
+# 不声明 VOLUME，避免匿名卷覆盖平台选中的命名卷。部署时挂载到 /app。
+HEALTHCHECK --interval=5s --timeout=3s --start-period=30s --retries=6 \
+  CMD curl --noproxy '*' --fail --silent --show-error --max-time 2 \
+      http://127.0.0.1:8787/api/auth/status || exit 1
+ENTRYPOINT ["/usr/bin/tini", "--", "python3", "/opt/artex/entrypoint.py"]
 CMD ["-addr", ":8787", "-proxy", ":8788"]
