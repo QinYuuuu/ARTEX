@@ -3,6 +3,11 @@
 web/.next
 web/out
 server/webui/dist
+/dist
+web/*.tsbuildinfo
+.env
+.env.*
+config.json
 /artex
 data
 *.db
