@@ -12,6 +12,9 @@ RUN npm run build:static
 
 FROM golang:1.26.3-bookworm AS builder
 WORKDIR /src
+# 支持通过构建参数覆盖代理；使用 | 让网络超时也能回退到下一来源。
+ARG GOPROXY="https://goproxy.cn|https://proxy.golang.org|direct"
+ENV GOPROXY=${GOPROXY}
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
