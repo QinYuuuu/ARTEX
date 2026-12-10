@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/Autumn-27/artex/config"
-	"github.com/google/uuid"
-
 	"github.com/Autumn-27/artex/api/router"
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component/intercept"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	chatcompat "github.com/Autumn-27/artex/internal/compat/chat"
 	companycompat "github.com/Autumn-27/artex/internal/compat/company"
@@ -22,7 +22,9 @@ import (
 	skillcompat "github.com/Autumn-27/artex/internal/compat/skill"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
+	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/traffic"
+	"github.com/google/uuid"
 )
 
 // Handler preserves the existing entry point while router owns all registration.
@@ -142,28 +144,11 @@ func (s *Server) Handler() http.Handler {
 		PgListPromptVersions:     s.pgListPromptVersions,
 		PgPromptVars:             s.pgPromptVars,
 		PgPreviewPrompt:          s.pgPreviewPrompt,
-		InterceptListRules:       s.interceptListRules,
-		InterceptCreateRule:      s.interceptCreateRule,
-		InterceptUpdateRule:      s.interceptUpdateRule,
-		InterceptDeleteRule:      s.interceptDeleteRule,
-		InterceptToggleRule:      s.interceptToggleRule,
 		AssetInterceptListRules:  s.assetInterceptListRules,
 		AssetInterceptCreateRule: s.assetInterceptCreateRule,
 		AssetInterceptUpdateRule: s.assetInterceptUpdateRule,
 		AssetInterceptDeleteRule: s.assetInterceptDeleteRule,
 		AssetInterceptToggleRule: s.assetInterceptToggleRule,
-		InterceptListPending:     s.interceptListPending,
-		InterceptGetOne:          s.interceptGetOne,
-		InterceptDecide:          s.interceptDecide,
-		InterceptHistory:         s.interceptHistory,
-		InterceptDetail:          s.interceptDetail,
-		InterceptExecution:       s.interceptExecution,
-		InterceptListTaskItems:   s.interceptListTaskItems,
-		InterceptGetToolConfig:   s.interceptGetToolConfig,
-		InterceptSetToolConfig:   s.interceptSetToolConfig,
-		InterceptGetJudgeConfig:  s.interceptGetJudgeConfig,
-		InterceptSetJudgeConfig:  s.interceptSetJudgeConfig,
-		InterceptJudgeUsage:      s.interceptJudgeUsage,
 		GetFindingTraffic:        s.getFindingTraffic,
 		BindFindingTraffic:       s.bindFindingTraffic,
 		EditFindingTraffic:       s.editFindingTraffic,
@@ -230,6 +215,42 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseDB)
+		state := &interceptruntime.State{}
+		if s.m != nil {
+			if s.m.interceptState == nil {
+				s.m.interceptState = state
+			} else {
+				state = s.m.interceptState
+			}
+		}
+		releaseState, err := interceptruntime.Bind(&cfg, state)
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseState)
+		models := &llmclient.ReviewModels{}
+		if s.m != nil {
+			if s.m.interceptModels == nil {
+				s.m.interceptModels = models
+			} else {
+				models = s.m.interceptModels
+			}
+		}
+		releaseModels, err := llmclient.BindReviewModels(&cfg, models)
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseModels)
+		if s.m != nil && s.m.interceptor == nil {
+			policy, err := intercept.New(&cfg)
+			if err != nil {
+				s.apiErr = err
+				return
+			}
+			s.m.interceptor = policy
+		}
 		releaseCompanies, err := companycompat.Register(&cfg, companycompat.Bindings{
 			CommitDeletionFunc: func(id int64, commit func() (int64, error)) (int64, error) {
 				return s.m.commitCompanyDeletion(id, commit)

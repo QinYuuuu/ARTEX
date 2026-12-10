@@ -12,6 +12,7 @@ const (
 	Upstream
 	Unauthorized
 	Forbidden
+	Gone
 )
 
 // Error retains the existing user-facing message while classifying the failure.

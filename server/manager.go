@@ -16,12 +16,13 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/statistics"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -224,17 +225,20 @@ type Manager struct {
 	sideRequestsClosed  bool
 	stopLogPersistence  func()
 
-	dir            string
-	pg             *pgdb.DB
-	assets         pgdb.AssetStore
-	taskCategories pgdb.TaskCategoryStore
-	taskStore      pgdb.TaskStore
-	statistics     component.Statistics
-	taskArchives   pgdb.TaskArchiveStore
-	taskTemplates  pgdb.TaskTemplateStore
-	traffic        *traffic.Traffic       // process-wide recording proxy (may be nil)
-	enrich         *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
-	interceptor    *intercept.Interceptor // user-configured tool-call interception rules
+	dir              string
+	pg               *pgdb.DB
+	assets           pgdb.AssetStore
+	taskCategories   pgdb.TaskCategoryStore
+	taskStore        pgdb.TaskStore
+	statistics       component.Statistics
+	taskArchives     pgdb.TaskArchiveStore
+	taskTemplates    pgdb.TaskTemplateStore
+	traffic          *traffic.Traffic // process-wide recording proxy (may be nil)
+	enrich           *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
+	interceptModels  *llmclient.ReviewModels
+	interceptState   *interceptruntime.State
+	releaseIntercept func()
+	interceptor      component.InterceptPolicy // user-configured tool-call interception rules
 
 	companyMu sync.Mutex // serializes task/company-scope commits with live handle registration
 	// taskStateMu preserves commit order between PostgreSQL lifecycle writes and
@@ -376,7 +380,10 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		taskArchives:   pgdb.NewTaskArchiveStoreWithDB(pg),
 		taskTemplates:  pgdb.NewTaskTemplateStoreWithDB(pg),
 		tasks:          map[string]*Task{},
-		interceptor:    intercept.New(pg),
+	}
+	if err := m.initIntercept(); err != nil {
+		_ = pg.Close()
+		return nil, err
 	}
 	m.statistics = statistics.New(pgdb.NewStatisticsStoreWithDB(pg), m.taskArchives)
 	if proxyAddr != "" {
@@ -398,6 +405,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			})
 			if err != nil {
 				_ = tr.Close()
+				m.releaseIntercept()
 				_ = pg.Close()
 				return nil, fmt.Errorf("recover traffic delete staging: %w", err)
 			}
@@ -701,6 +709,9 @@ func (m *Manager) Close() error {
 	if m.traffic != nil {
 		m.traffic.Close()
 	}
+	if m.releaseIntercept != nil {
+		m.releaseIntercept()
+	}
 	return m.pg.Close()
 }
 
@@ -723,7 +734,7 @@ func unixNanoOrZero(t *time.Time) int64 {
 	return t.UnixNano()
 }
 
-func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor) *Task {
+func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic component.InterceptPolicy) *Task {
 	return &Task{
 		ID: strconv.FormatInt(pt.ID, 10), ExpID: pt.ExplorationID,
 		Name:       pt.Name,

@@ -118,28 +118,11 @@ type Handlers struct {
 	PgListPromptVersions     http.HandlerFunc
 	PgPromptVars             http.HandlerFunc
 	PgPreviewPrompt          http.HandlerFunc
-	InterceptListRules       http.HandlerFunc
-	InterceptCreateRule      http.HandlerFunc
-	InterceptUpdateRule      http.HandlerFunc
-	InterceptDeleteRule      http.HandlerFunc
-	InterceptToggleRule      http.HandlerFunc
 	AssetInterceptListRules  http.HandlerFunc
 	AssetInterceptCreateRule http.HandlerFunc
 	AssetInterceptUpdateRule http.HandlerFunc
 	AssetInterceptDeleteRule http.HandlerFunc
 	AssetInterceptToggleRule http.HandlerFunc
-	InterceptListPending     http.HandlerFunc
-	InterceptGetOne          http.HandlerFunc
-	InterceptDecide          http.HandlerFunc
-	InterceptHistory         http.HandlerFunc
-	InterceptDetail          http.HandlerFunc
-	InterceptExecution       http.HandlerFunc
-	InterceptListTaskItems   http.HandlerFunc
-	InterceptGetToolConfig   http.HandlerFunc
-	InterceptSetToolConfig   http.HandlerFunc
-	InterceptGetJudgeConfig  http.HandlerFunc
-	InterceptSetJudgeConfig  http.HandlerFunc
-	InterceptJudgeUsage      http.HandlerFunc
 	GetFindingTraffic        http.HandlerFunc
 	BindFindingTraffic       http.HandlerFunc
 	EditFindingTraffic       http.HandlerFunc

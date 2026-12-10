@@ -372,3 +372,104 @@ func (d *DB) listInterceptsPage(taskID string, page, size int, filter InterceptA
 	}
 	return out, total, rows.Err()
 }
+
+// InterceptStore borrows the owner's pool and reuses the authoritative queries.
+type InterceptStore interface {
+	ActiveInterceptProfileID() (int64, error)
+	CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error)
+	CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error)
+	ResolveIntercept(id int64, status, action, reason string) (bool, error)
+	CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error
+	AppendConvActivity(convID int64, a Activity) (int64, error)
+	ListInterceptRules() ([]InterceptRule, error)
+	CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error)
+	UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error)
+	DeleteInterceptRule(id int64) error
+	ToggleInterceptRule(id int64, enabled bool) error
+	ListPendingIntercepts() ([]InterceptPending, error)
+	GetInterceptPending(id int64) (*InterceptPending, error)
+	ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error)
+	ListTaskInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error)
+	ListAllIntercepts(limit int) ([]InterceptApprovalRow, error)
+	ListAllInterceptsPage(page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error)
+	GetInterceptDetail(id int64) (*InterceptDetail, error)
+	GetInterceptExecution(id int64) (*InterceptExecution, error)
+	JudgeUsageStats(days int) (JudgeUsage, error)
+	ConversationExists(int64) (bool, error)
+}
+type interceptStore struct{ db *DB }
+
+func NewInterceptStoreWithDB(d *DB) InterceptStore { return &interceptStore{db: d} }
+func (s *interceptStore) ListInterceptRules() ([]InterceptRule, error) {
+	return s.db.ListInterceptRules()
+}
+func (s *interceptStore) CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
+	return s.db.CreateInterceptRule(name, matchTarget, matchType, pattern, action, message, priority, enabled, timeoutEnabled, timeoutSeconds, timeoutAction)
+}
+func (s *interceptStore) UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
+	return s.db.UpdateInterceptRule(id, name, matchTarget, matchType, pattern, action, message, priority, enabled, timeoutEnabled, timeoutSeconds, timeoutAction)
+}
+func (s *interceptStore) DeleteInterceptRule(id int64) error { return s.db.DeleteInterceptRule(id) }
+func (s *interceptStore) ToggleInterceptRule(id int64, enabled bool) error {
+	return s.db.ToggleInterceptRule(id, enabled)
+}
+func (s *interceptStore) ListPendingIntercepts() ([]InterceptPending, error) {
+	return s.db.ListPendingIntercepts()
+}
+func (s *interceptStore) GetInterceptPending(id int64) (*InterceptPending, error) {
+	return s.db.GetInterceptPending(id)
+}
+func (s *interceptStore) ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error) {
+	return s.db.ListTaskIntercepts(taskID)
+}
+func (s *interceptStore) ListTaskInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
+	return s.db.ListTaskInterceptsPage(taskID, page, size, filter)
+}
+func (s *interceptStore) ListAllIntercepts(limit int) ([]InterceptApprovalRow, error) {
+	return s.db.ListAllIntercepts(limit)
+}
+func (s *interceptStore) ListAllInterceptsPage(page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
+	return s.db.ListAllInterceptsPage(page, size, filter)
+}
+func (s *interceptStore) GetInterceptDetail(id int64) (*InterceptDetail, error) {
+	return s.db.GetInterceptDetail(id)
+}
+func (s *interceptStore) GetInterceptExecution(id int64) (*InterceptExecution, error) {
+	return s.db.GetInterceptExecution(id)
+}
+func (s *interceptStore) JudgeUsageStats(days int) (JudgeUsage, error) {
+	return s.db.JudgeUsageStats(days)
+}
+func (s *interceptStore) ConversationExists(id int64) (bool, error) {
+	c, err := s.db.GetConversation(id)
+	return c != nil, err
+}
+
+func (s *interceptStore) CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error) {
+	return s.db.CreateInterceptPending(ruleID, convID, taskID, agentName, toolName, input, reason, audits...)
+}
+
+func (s *interceptStore) CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error) {
+	return s.db.CreateDecidedIntercept(ruleID, convID, taskID, agentName, toolName, input, status, reason, audits...)
+}
+
+func (s *interceptStore) ResolveIntercept(id int64, status, action, reason string) (bool, error) {
+	return s.db.ResolveIntercept(id, status, action, reason)
+}
+
+func (s *interceptStore) CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error {
+	return s.db.CompleteIntercept(id, runID, toolUseID, status, output, truncated)
+}
+
+func (s *interceptStore) AppendConvActivity(convID int64, a Activity) (int64, error) {
+	return s.db.AppendConvActivity(convID, a)
+}
+
+// ActiveInterceptProfileID reads the default model without exposing its credentials.
+func (s *interceptStore) ActiveInterceptProfileID() (int64, error) {
+	p, err := s.db.ActiveProfile()
+	if err != nil || p == nil {
+		return 0, err
+	}
+	return p.ID, nil
+}

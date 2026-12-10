@@ -10,6 +10,7 @@ import (
 	"github.com/Autumn-27/artex/api/handler/chat"
 	"github.com/Autumn-27/artex/api/handler/company"
 	"github.com/Autumn-27/artex/api/handler/conversation"
+	"github.com/Autumn-27/artex/api/handler/intercept"
 	"github.com/Autumn-27/artex/api/handler/llm"
 	"github.com/Autumn-27/artex/api/handler/logs"
 	"github.com/Autumn-27/artex/api/handler/mcp"
@@ -99,7 +100,12 @@ func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Hand
 	if err != nil {
 		return nil, err
 	}
+	intercepts, err := intercept.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
+	registerInterceptRoutes(mux, intercepts)
 	registerTrafficRoutes(mux, trafficHandler)
 	registerLogRoutes(mux, logHandler)
 	registerNotifyRoutes(mux, notifications)
@@ -244,32 +250,12 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 	mux.HandleFunc("GET /api/agents/{key}/prompts", h.PgListPromptVersions)
 	mux.HandleFunc("GET /api/agents/{key}/variables", h.PgPromptVars)
 	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", h.PgPreviewPrompt)
-	// 拦截规则管理
-	mux.HandleFunc("GET /api/intercept/rules", h.InterceptListRules)
-	mux.HandleFunc("POST /api/intercept/rules", h.InterceptCreateRule)
-	mux.HandleFunc("PUT /api/intercept/rules/{id}", h.InterceptUpdateRule)
-	mux.HandleFunc("DELETE /api/intercept/rules/{id}", h.InterceptDeleteRule)
-	mux.HandleFunc("POST /api/intercept/rules/{id}/toggle", h.InterceptToggleRule)
-
 	// 资产拦截规则管理（全局黑名单：域名/IP/URL/CIDR）
 	mux.HandleFunc("GET /api/asset-intercept/rules", h.AssetInterceptListRules)
 	mux.HandleFunc("POST /api/asset-intercept/rules", h.AssetInterceptCreateRule)
 	mux.HandleFunc("PUT /api/asset-intercept/rules/{id}", h.AssetInterceptUpdateRule)
 	mux.HandleFunc("DELETE /api/asset-intercept/rules/{id}", h.AssetInterceptDeleteRule)
 	mux.HandleFunc("POST /api/asset-intercept/rules/{id}/toggle", h.AssetInterceptToggleRule)
-
-	mux.HandleFunc("GET /api/intercept/pending", h.InterceptListPending)
-	mux.HandleFunc("GET /api/intercept/pending/{id}", h.InterceptGetOne)
-	mux.HandleFunc("POST /api/intercept/pending/{id}/decide", h.InterceptDecide)
-	mux.HandleFunc("GET /api/intercept/history", h.InterceptHistory)
-	mux.HandleFunc("GET /api/intercept/history/{id}", h.InterceptDetail)
-	mux.HandleFunc("GET /api/intercept/history/{id}/execution", h.InterceptExecution)
-	mux.HandleFunc("GET /api/intercept/task/{taskID}", h.InterceptListTaskItems)
-	mux.HandleFunc("GET /api/intercept/tool-config", h.InterceptGetToolConfig)
-	mux.HandleFunc("PUT /api/intercept/tool-config", h.InterceptSetToolConfig)
-	mux.HandleFunc("GET /api/intercept/judge", h.InterceptGetJudgeConfig)
-	mux.HandleFunc("PUT /api/intercept/judge", h.InterceptSetJudgeConfig)
-	mux.HandleFunc("GET /api/intercept/judge/usage", h.InterceptJudgeUsage) // 兜底审批累计 token 用量
 
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the

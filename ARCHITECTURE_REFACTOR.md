@@ -130,8 +130,7 @@ common/
   errors/                     跨层可识别的错误类别，按需建立
 _mocks/                       沿用现有 mockery 生成目录
 agent/                        保留现有执行模块，逐步收窄依赖
-intercept/                    保留现有拦截模块边界
-guard/                        保留现有规则模块边界
+guard/                        工具调用钩子适配，通过组件接口执行拦截检查
 web/                          Next.js 前端，本轮保持目录布局
 tests/
   integration/                跨模块集成测试
@@ -284,6 +283,10 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 `GET/PUT /api/settings` 已迁入 `api/handler/settings` 和 `component/settings`。Handler 负责 JSON 与 HTTP 错误映射，组件负责默认值、校验、部分更新、密钥存在标志及配置写入编排。`db.SettingsStore` 的接口、私有实现和旧 DB 方法的兼容转发统一放在 `db/settings.go`，使用共享 Bun 连接池，不修改 schema。保留逐项写入及部分失败、每次持久化后发布对应缓存、轮询配置更新后失效模型缓存、最后重载模型的顺序；任务并发配置写入后仍由运行时异步协调。
 
 旧 Settings HTTP 方法、响应组装、辅助函数和 Manager 中九个配置写入方法已删除。`internal/compat/settings` 仅转发缓存快照、状态发布及运行时副作用，`server/settings_runtime.go` 保留现有状态和锁的所有权，不保存第二份状态。绑定随 HTTP 运行实例注册，并在数据库关闭前释放。Handler 与组件使用 mock/fake 测试；SettingsStore 的读写、并发 upsert、部分提交和重复构造使用隔离 PostgreSQL 容器验证。
+
+`/api/intercept` 的 17 条路由及原根目录 `intercept/` 的规则匹配、模型兜底、审查输入、人工审批与审计策略已统一到 `component/intercept`。HTTP 入口在 `api/handler/intercept`；`guard` 仅通过 `component.InterceptPolicy.Check` 执行检查并适配工具钩子的阻止响应。共享 DTO 位于 `common/dto/intercept.go`；数据库记录、查询和原子审批更新通过 `db/intercept.go` 内的 `InterceptStore` 访问，保持原 schema、状态码、JSON 和配置格式。
+
+`internal/interceptruntime` 唯一持有规则／工具缓存及锁、待审批通道，以及每轮调用的关联追踪状态。组件只获取已发布的运行实例，构造不重置状态或启动后台任务。现有 Manager 暂时负责启动发布和退出释放，HTTP 绑定复用同一份状态；数据库提交后再失效缓存／通知等待者，保留插入与通道注册之间的回读，以及取消、超时竞争与结果关联语义。裁判模型选择、裁决解析和失败策略由 Component 负责；Component 通过 `builder/llm/client.ReviewClient` 发起单次模型请求，Builder 负责请求序列化、流式文本收集及 `judge` 用量标记。Server 只发布按配置 ID 查找已有 Provider 的入口，保留原有缓存、限流和健康状态；Builder 不反向引用 Server 或运行模块。旧 `intercept/` 与 `internal/compat/intercept` 转发层已移除。测试按层隔离：Handler 使用 mock Component，裁判业务使用 mock Store 和 mock ReviewClient，Builder 使用 fake Provider；不启动完整 Server 或串联跨层调用。数据库查询、约束和事务单独使用隔离 PostgreSQL 容器验证。
 
 | 当前职责 | 目标归属 | 拆分要求 |
 | --- | --- | --- |
@@ -527,7 +530,7 @@ func NewTaskCategoryStore() (TaskCategoryStore, error) {
 | 5 存储职责 | 迁移其余 Store，解开 `db` 对业务包的类型依赖，分离文件与 SQLite 持久化 | Builder 无反向依赖；事务及格式兼容性验证通过 |
 | 6 移除兼容层 | 删除旧入口及临时适配器，更新构建和开发说明，收紧依赖检查 | 新代码不再依赖旧 server 或 db 的兼容入口；发布构建和全部测试任务通过 |
 
-既有 `agent`、`intercept`、`guard` 等模块的移动以依赖解耦为前提；不要求为统一目录树一次性重写。运行行为的变更使用单独设计和评审，不夹带在结构迁移中。
+既有 `agent`、`guard` 等模块的移动以依赖解耦为前提；不要求为统一目录树一次性重写。运行行为的变更使用单独设计和评审，不夹带在结构迁移中。
 
 迁移期间，每条路由和写操作只能有一个权威实现。允许保留可回退的旧入口包装，但不能同时双写新旧路径。单个功能切换失败时回退该功能的路由和装配；第一轮保持 schema 和存储格式不变，使旧二进制仍可读取数据。涉及后续格式变化时另行定义兼容窗口与回滚步骤。
 
