@@ -76,7 +76,7 @@ cd ARTEX
 
 脚本会：检测 / 自动安装 Docker → 让你选 **① 全部 Docker** 或 **② 本地编译运行**：
 
-- **① 全部 Docker**：填一个 Postgres 密码（可回车随机）→ 自动写 `.env` → `docker compose up -d`。
+- **① 全部 Docker**：填一个 Postgres 密码（可回车随机）→ 写 `.env` 和 Skill 来源配置 → 构建并启动 Compose。
 - **② 本地运行**：选数据库（连已有 / 用 Docker 起一个）→ 生成 `config.json` → `go` 编译内嵌单二进制 → 启动。
 
 装好后打开 **http://localhost:8787**（首次进入 `/setup` 设置管理员密码）。
@@ -87,12 +87,36 @@ cd ARTEX
 git clone https://github.com/QinYuuuu/ARTEX.git
 cd ARTEX
 cp .env.example .env          # 填 POSTGRES_PASSWORD、可选 ANTHROPIC_API_KEY
-docker build --target external -t artex:local .
-docker compose up -d          # ARTEX + 独立 postgres，保留现有 Compose 数据布局
+mkdir -p data/artex/config
+cp config.example.json data/artex/config/config.json  # 首次部署；已有配置不要覆盖
+chmod 600 data/artex/config/config.json
+docker compose up --build -d  # ARTEX + 独立 postgres
 # → http://localhost:8787
 ```
 
-镜像已含常用工具（ripgrep/curl/vim/npm/nmap…）；`./skills` 与 `./data` 以绑定挂载持久化。
+镜像已含常用工具（ripgrep/curl/vim/npm/nmap…），不包含 Skill 文件。
+`data/artex/config/config.json` 配置独立 Skill 仓库，默认从
+`https://github.com/QinYuuuu/ARTEX-skills.git` 的 `main` 自动同步。
+本地运行与 Compose 共用根目录的 `config.example.json`；Compose 通过环境变量覆盖
+模板中的数据库连接和 Skill 目录，配置文件中的 `skill_git_source` 保持生效。
+Compose 将 `data/artex/config/` 只读挂载到 `/app/config/`，将 `data/artex/skills/` 挂载到
+`/app/skills/` 保存快照和提交草稿；应用数据保存在 `data/artex/data/`，挂载到 `/app/data/`。
+编辑配置后无需重建镜像；整个目录挂载也支持编辑器原子替换配置文件。
+首次同步完成前 Skill 列表为空，同步状态可在“系统配置 → Skill Git 同步”查看。
+
+从旧版 Compose 迁移时，先停止 ARTEX，根据旧挂载关系备份数据，再迁入以下目录：
+
+| 容器路径 | 新宿主机目录 | 迁移内容 |
+| --- | --- | --- |
+| `/app/data/` | `data/artex/data/` | 原挂载到 `/app/data/` 的全部应用数据 |
+| `/app/config/` | `data/artex/config/` | 已有配置文件 `config.json`，保留 `skill_git_source` |
+| `/app/skills/` | `data/artex/skills/` | 原 `skills/` 或 `data/skills/`，包括隐藏的 `.git-sync/` |
+
+迁移目标应为空，容器内 `skill_dir` 仍使用 `/app/skills`。如果旧应用数据就在
+`data/artex/`，先备份到该目录之外，再恢复到 `data/artex/data/`，避免把父目录复制进自身。
+按新目录准备完成后再启动；原备份不会自动删除。
+若使用宿主机平台仓库，地址改为
+`http://host.docker.internal:8080/scanner/ARTEX-skills.git`；Compose 已配置宿主机映射。
 
 #### 单容器、单卷部署（内置 PostgreSQL）
 
@@ -115,12 +139,14 @@ docker run -d --name artex-bundled \
 | --- | --- |
 | `postgres/` | PostgreSQL 16 数据目录 |
 | `data/` | ARTEX 工作数据、会话文件、流量及证书等 |
-| `skills/` | 首次启动复制镜像内置 skills，之后保留用户修改 |
-| `config.json` | 本地数据库连接及首次生成的随机密码 |
+| `skills/` | Git 同步快照、版本记录和 Bot 提交草稿；首次启动为空 |
+| `config.json` | 本地数据库连接、随机密码及 `skill_git_source` |
 | `jwt.key` | 登录签名密钥 |
 
 应用数据直接位于 `/app/data`、`/app/skills`。程序和守护脚本位于卷外的 `/opt/artex/runtime`，
 启动入口位于 `/opt/artex/entrypoint.py`，替换镜像不会被已有卷中的旧程序覆盖。
+新卷的配置默认从 GitHub Skill 仓库同步，推送默认关闭；已有卷的配置和技能文件原样保留。
+旧卷要启用同步，需在 `/app/config.json` 中补充 `skill_git_source`。
 数据库只监听容器内 `127.0.0.1`，不发布 5432 端口。启动时等待数据库就绪，再运行原有
 `start.sh` 守护循环；应用内更新的重启不会重启数据库。PostgreSQL 异常退出时会停止应用并退出容器。
 容器收到停止信号后先停止应用及其子进程，再让 PostgreSQL 完成正常关闭。
@@ -151,10 +177,11 @@ Runner 目前的停止宽限期为 10 秒；若数据库关闭未完成就被强
 
 ### 方式三：下载预编译二进制（Releases）
 
-到 [Releases](https://github.com/QinYuuuu/ARTEX/releases) 下载对应平台的 zip，解压后得到 `artex` + `start.sh`（Windows 为 `start.bat`）+ `skills/` + `config.example.json`：
+新版发布包包含 `artex` + `start.sh`（Windows 为 `start.bat`）+ `config.example.json`，
+不再附带 Skill 文件。到 [Releases](https://github.com/QinYuuuu/ARTEX/releases) 下载对应平台的 zip：
 
 ```bash
-cp config.example.json config.json   # 填好 database 连接
+cp config.example.json config.json   # 填好 database 和 Skill 来源；运行环境需安装 Git
 ./start.sh                           # → http://localhost:8787
 ```
 
@@ -193,7 +220,100 @@ ARTEX_TARGETS=linux/amd64,windows/amd64 ./build.sh --release
 
 ## 更新升级
 
-> 升级只换程序、不动数据：Postgres 数据卷 `pgdata`、`./data`（jwt.key / SQLite 等）、`./skills` 都会保留。**数据库迁移无需手动执行**——`artex` 每次启动会幂等重跑 `schema.sql`（含 `ADD COLUMN` / `CREATE INDEX IF NOT EXISTS`），即“重启即迁移”。升级前仍建议先备份 `./data` 与数据库。
+### Skill Git 同步（独立于程序更新）
+
+ARTEX 使用 **`config.json`**，不是 `config.yaml`。在现有文件中增加
+`skill_git_source`；也可通过 `ARTEX_CONFIG` 指定配置文件路径：
+
+```json
+{
+  "skill_git_source": {
+    "enabled": true,
+    "url": "https://github.com/QinYuuuu/ARTEX-skills.git",
+    "branch": "main",
+    "interval_seconds": 300,
+    "push_enabled": false
+  }
+}
+```
+
+合并此配置段时保留原有的 `database` 和 `skill_dir`。新部署模板开启自动同步，
+旧配置未设置 `skill_git_source` 时不会自动启用。分支默认 `main`，周期默认 300 秒，
+允许 60–86400 秒。运行环境需要 Git。后台每 10 秒重读
+配置，开启或更换来源后会自动检查；手动同步不受自动同步开关限制。
+只支持 HTTP(S) Git 地址及分支，不接受子模块或符号链接。
+
+**容器中的 localhost 指向容器自身**，需改为 ARTEX 容器能访问的平台地址。
+内置数据库镜像的配置位于持久化卷 `/app/config.json`；保持其数据库字段不变。
+平台私有仓库可使用 `http://admin:YOUR_TOKEN@平台地址/scanner/ARTEX-skills.git`；
+GitHub 仓库可使用 `https://QinYuuuu:YOUR_GITHUB_TOKEN@github.com/QinYuuuu/ARTEX-skills.git`。
+将占位符替换为对应服务的 Token，平台 Token 不能用于 GitHub。
+用户名和 Token 中的特殊字符须按 URL 规则编码。
+ARTEX 使用 HTTP Basic 认证进行拉取和推送；配置文件保存凭据，后台、工具状态、
+快照记录及 Git 工作目录中的远端地址均去掉凭据，Git 命令参数也不包含凭据。
+也兼容可选的 `token_env` 字段（例如 `ARTEX_SKILL_GIT_TOKEN`），从后端环境变量
+读取 Bearer Token；URL 已包含凭据时优先使用 URL，无需设置这些环境变量。
+Git 同步不跟随 HTTP 重定向，请直接填写最终仓库地址。
+外部数据库 Compose 使用宿主机的 `data/artex/config/config.json`，容器中路径为
+`/app/config/config.json`；`skill_dir` 固定为持久化路径 `/app/skills`。
+
+仓库结构为每个技能一个子目录，包含 `SKILL.md`、脚本和参考文件。推荐填写标准 YAML
+`name`、`description`；兼容现有加载器支持的历史 Markdown 格式，以目录名作为缺省名称。
+同步校验非空 UTF-8 内容和重复名称，只下载文件，不执行仓库中的脚本或安装依赖。
+单文件上限 32 MiB，检出文件合计上限 256 MiB、10000 个文件，`SKILL.md` 上限 2 MiB。
+
+“系统配置 → Skill Git 同步”显示配置、当前 commit、检查时间和错误，并提供
+“立即同步”。HTTP 接口沿用 ARTEX 登录认证：
+
+- `GET /api/skills/git-source`：配置及本实例同步状态；不返回令牌。
+- `POST /api/skills/git-source/sync`：异步同步，受理返回 202，并发同步返回 409。
+
+技能快照和当前版本记录保存在 `skill_dir/.git-sync/`，该目录必须持久化。
+每次先准备完整快照、校验后再切换；网络失败、内容无效或同步期间配置变化，均保留
+当前版本。启动时恢复上次成功的快照；关闭自动同步不会切回旧的本地技能。
+源码、镜像和发布包不再附带 Skill；全新部署在首次同步完成前没有 Skill。
+已有部署在首次同步成功前仍可读取原来的本地技能，原文件不覆盖、不删除。
+
+每次 Agent 运行装配工具时固定一个快照路径，后续更新不会替换该路径中的文件。
+旧快照保留，避免历史会话引用失效；目前不自动清理，需留意持久化卷容量。
+首次同步成功后，页面和原有直接写文件的工具返回 409；bot 改用下面的 Git 提交工具。
+Agent 可见性仍由 ARTEX 数据库独立管理，新技能不会自动授权给所有 Agent。
+此限制约束管理接口，并非 Shell 的文件系统权限隔离。
+
+多实例应使用各自的 `skill_dir`，从同一来源拉取，不共用可写工作目录。
+配置可一致，各实例当前 commit 和同步时间独立；定时器只拉取，不自动生成修改或推送。
+程序的 GitHub Release 更新源仍由 `selfupdate/github.go` 管理，不使用此配置。
+
+#### Bot 提交到主分支
+
+将 `skill_git_source.push_enabled` 设为 `true`，URL 中的 Token 需具有仓库推送权限。
+推送目标就是 `skill_git_source.branch`，默认 `main`。
+如果 URL 没有凭据，推送使用可选的 `push_token_env` 环境变量；该字段为空时复用
+`token_env`。仓库附带的 Compose 已透传 `ARTEX_SKILL_GIT_TOKEN` 和 `ARTEX_SKILL_GIT_PUSH_TOKEN`，
+可在未提交的 `.env` 中设置并重建容器；只修改 `.env` 不会改变已运行进程的环境。
+平台 Runner 部署则在容器环境变量中注入相应值。没有凭据或权限不足时推送会失败，
+不会通过匿名重试绕过认证。
+
+Auto 默认提供三个工具，其他 Agent 可通过工具绑定获得相同能力：
+
+- `get_skill_git_source`：查询已加载的 commit 和技能目录；首次使用先同步。
+- `sync_skill_git_source`：异步拉取仓库，随后查询状态并读取当前快照中的文件。
+- `push_skill_changes`：一次提供 `base_commit`、提交说明 `message`、文件变更 `files`。
+  文件使用 `<skill>/相对文件路径`，新建/替换提供 `content`，删除提供 `delete: true`；
+  可选 `executable` 控制脚本可执行位。一次最多 100 个文件，单文件修改最多 2 MiB，合计 8 MiB。
+
+bot 按用户指令读取当前版本、准备修改，工具在独立草稿目录校验并创建提交。
+新提交必须直接继承 `base_commit`，推送使用指定基准 commit 的 Git lease 校验，
+只有远端分支仍精确等于该版本时才允许更新，因此两个实例同时更新 main 时只有一个能成功。
+不提供无条件强推，不自动合并或 rebase。冲突返回远端 commit 和草稿路径，不能只换
+`base_commit` 重试：应先读取最新文件，重新处理两份改动。
+
+草稿的请求、提交及结果保留在 `skill_dir/.git-sync/changes/`，网络失败时也不丢弃。
+推送结果不明确时先核对远端，避免重复提交。成功推送后工具会尝试启动本实例同步；
+同步忙或失败会单独报告，不将已经成功的推送报成失败。其他实例按自己的同步周期更新。
+运行中的技能快照不会被改写；现有 Shell 权限仍不受这些工具限制。
+
+> 完成上述目录迁移后，常规升级保留 Compose 挂载的 `./data/artex/` 和 PostgreSQL 数据目录 `/data/pgdata`。**数据库迁移无需手动执行**——`artex` 每次启动会幂等重跑 `schema.sql`（含 `ADD COLUMN` / `CREATE INDEX IF NOT EXISTS`），即“重启即迁移”。升级前应备份应用数据、配置、Skill 缓存及数据库。
 
 ### 本仓库的私有 Release 更新源
 
@@ -232,7 +352,7 @@ cd ARTEX
 
 脚本先可选 `git pull` 拉取最新代码，再让你选 **① Docker 更新** 或 **② 本地编译更新**（与 `install.sh` 对应）：
 
-- **① Docker**：可指定目标镜像 tag（回车沿用 `.env` 的 `ARTEX_TAG`，缺省 `latest`）→ `docker compose pull` → `docker compose up -d`（换新镜像重启即自动迁移）。
+- **① Docker**：从当前源码构建镜像 → `docker compose up -d`（换新镜像重启即自动迁移）。
 - **② 本地**：重建前端静态产物 → 重新编译 `./artex`（完成后重启进程生效）。
 
 ### 方式三：Docker Compose（手动）
@@ -240,18 +360,18 @@ cd ARTEX
 ```bash
 cd ARTEX
 git pull                       # 更新 compose / 脚本（可选）
-# 指定版本：在 .env 设 ARTEX_TAG=v0.2.0；不设则用 latest
-docker compose pull artex
+docker compose build artex     # 从当前源码构建；Skill 来源和缓存保留
 docker compose up -d artex     # 换新镜像重启 → 自动迁移 schema
 docker image prune -f          # 清理旧镜像（可选）
 ```
 
 ### 方式四：预编译二进制（Releases）
 
-到 [Releases](https://github.com/QinYuuuu/ARTEX/releases) 下载新版本 zip，停掉旧进程后覆盖 `artex` 与 `skills/`（保留你的 `config.json` 与 `data/`），重启即可：
+到 [Releases](https://github.com/QinYuuuu/ARTEX/releases) 下载新版本 zip，停掉旧进程后覆盖
+`artex`（保留 `config.json`、`data/` 和运行时 `skills/`），重启即可。Skill 更新由 Git 同步单独完成：
 
 ```bash
-cp -r <解压目录>/skills ./ && cp <解压目录>/artex ./
+cp <解压目录>/artex ./
 ./start.sh
 ```
 

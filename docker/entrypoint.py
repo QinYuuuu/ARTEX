@@ -16,7 +16,6 @@ import time
 PG_BIN = Path("/usr/lib/postgresql/16/bin")
 STATE = Path("/app")
 SOCKET = Path("/tmp/artex-postgres")
-SKILLS = Path("/opt/artex/builtin-skills")
 
 
 def signal_group(process, sig):
@@ -26,8 +25,8 @@ def signal_group(process, sig):
         pass  # The group can exit between poll() and killpg().
 
 
-def prepare_state(state=STATE, skills=SKILLS):
-    """Never replace an existing cluster, config, or user-maintained skills."""
+def prepare_state(state=STATE):
+    """Initialize empty runtime storage; preserve existing config and snapshots."""
     state.mkdir(parents=True, exist_ok=True)
     cluster = state / "postgres"
     config_path = state / "config.json"
@@ -46,21 +45,24 @@ def prepare_state(state=STATE, skills=SKILLS):
         if not isinstance(database["password"], str) or any(c in database["password"] for c in "\r\n\x00"):
             raise RuntimeError("invalid embedded database password")
     else:
-        config = {"database": {"host": "127.0.0.1", "port": 5432, "user": "artex", "password": secrets.token_hex(32), "dbname": "artex", "sslmode": "disable"}, "skill_dir": str(state / "skills")}
+        config = {
+            "database": {"host": "127.0.0.1", "port": 5432, "user": "artex", "password": secrets.token_hex(32), "dbname": "artex", "sslmode": "disable"},
+            "skill_dir": str(state / "skills"),
+            "skill_git_source": {
+                "enabled": True,
+                "url": "https://github.com/QinYuuuu/ARTEX-skills.git",
+                "branch": "main",
+                "interval_seconds": 300,
+                "push_enabled": False,
+            },
+        }
         with tempfile.NamedTemporaryFile(mode="w", dir=state, delete=False) as output:
             json.dump(config, output, indent=2)
             output.write("\n")
             staging = Path(output.name)
         os.replace(staging, config_path)
     (state / "data").mkdir(exist_ok=True)
-    if not (state / "skills").exists():
-        staging = Path(tempfile.mkdtemp(prefix=".skills-", dir=state))
-        try:
-            shutil.copytree(skills, staging, dirs_exist_ok=True)
-            staging.rename(state / "skills")
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging)
+    (state / "skills").mkdir(exist_ok=True)
     return config["database"]["password"]
 
 

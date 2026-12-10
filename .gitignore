@@ -5,6 +5,10 @@
 *.db-shm
 config.json
 scheduler_state.json
+.vscode
+.git-sync/
+# 本地运行时 Skill 目录；内容由独立仓库维护。
+/skills/
 __pycache__/
 *.pyc
 *.pyo
@@ -20,7 +24,9 @@ web/next-env.d.ts
 .playwright-mcp/
 .playwright-cli/
 .idea/
-.vscode/
+.vscode/*
+!.vscode/launch.json
+/__debug_bin*
 *.swp
 *.swo
 

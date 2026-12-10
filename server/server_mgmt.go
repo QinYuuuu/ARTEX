@@ -973,8 +973,9 @@ type skillFileNode struct {
 }
 
 func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
-	_ = os.MkdirAll(s.skillDir, 0o755)
-	allReg, _ := skill.LoadDir(s.skillDir)
+	root := s.skillRoot()
+	_ = os.MkdirAll(root, 0o755)
+	allReg, _ := skill.LoadDir(root)
 	metaByDir := map[string]skill.Skill{}
 	if allReg != nil {
 		for _, sk := range allReg.List() {
@@ -983,7 +984,7 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	entries, err := os.ReadDir(s.skillDir)
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -1002,7 +1003,7 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 	}
 	nodes := []skillFileNode{}
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		dirName := e.Name()
@@ -1016,13 +1017,13 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 			node.Compatibility = meta.Compatibility
 			node.MCPs = meta.MCPs
 		}
-		node.Files, _ = walkSkillFiles(filepath.Join(s.skillDir, dirName))
+		node.Files, _ = walkSkillFiles(filepath.Join(root, dirName))
 		if node.Files == nil {
 			node.Files = []string{}
 		}
 		nodes = append(nodes, node)
 	}
-	writeJSON(w, 200, map[string]any{"skills": nodes})
+	writeJSON(w, 200, map[string]any{"skills": nodes, "read_only": s.managedSkills()})
 }
 
 // fsSkillUsage returns one skill's recent invocations, newest first (detail panel).
@@ -1073,6 +1074,9 @@ func cleanStrs(in []string) []string {
 }
 
 func (s *Server) fsCreateSkill(w http.ResponseWriter, r *http.Request) {
+	if !s.allowSkillWrite(w) {
+		return
+	}
 	var body struct {
 		Name          string   `json:"name"`
 		Description   string   `json:"description"`   // required per agentskills.io spec
@@ -1143,6 +1147,9 @@ func (s *Server) fsCreateSkill(w http.ResponseWriter, r *http.Request) {
 // fields are left as-is (the whole frontmatter is reconstructed from the
 // parsed values, so the write is a clean replace, not a line-patch).
 func (s *Server) fsUpdateSkillMeta(w http.ResponseWriter, r *http.Request) {
+	if !s.allowSkillWrite(w) {
+		return
+	}
 	name := r.PathValue("name")
 	if !validSkillName(name) {
 		writeErr(w, 400, "invalid skill name")
@@ -1290,6 +1297,9 @@ func skillNameFromFrontmatter(md []byte) string {
 // of size/count caps guard against zip bombs. POST ?overwrite=true replaces an
 // existing skill of the same name.
 func (s *Server) fsUploadSkill(w http.ResponseWriter, r *http.Request) {
+	if !s.allowSkillWrite(w) {
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSkillZipBytes)
 	file, hdr, err := r.FormFile("file")
 	if err != nil {
@@ -1453,6 +1463,9 @@ func readZipEntry(f *zip.File) ([]byte, error) {
 }
 
 func (s *Server) fsDeleteSkill(w http.ResponseWriter, r *http.Request) {
+	if !s.allowSkillWrite(w) {
+		return
+	}
 	pg := s.pg(w)
 	if pg == nil {
 		return
@@ -1570,7 +1583,7 @@ func (s *Server) fsListFiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid skill name")
 		return
 	}
-	dirPath := filepath.Join(s.skillDir, name)
+	dirPath := filepath.Join(s.skillRoot(), name)
 	if _, err := os.Stat(dirPath); os.IsNotExist(err) {
 		writeErr(w, 404, "skill not found")
 		return
@@ -1597,7 +1610,7 @@ func (s *Server) fsReadFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errMsg)
 		return
 	}
-	data, err := os.ReadFile(filepath.Join(s.skillDir, name, file))
+	data, err := os.ReadFile(filepath.Join(s.skillRoot(), name, file))
 	if os.IsNotExist(err) {
 		writeErr(w, 404, "file not found")
 		return
@@ -1610,6 +1623,9 @@ func (s *Server) fsReadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fsWriteFile(w http.ResponseWriter, r *http.Request) {
+	if !s.allowSkillWrite(w) {
+		return
+	}
 	name := r.PathValue("name")
 	if !validSkillName(name) {
 		writeErr(w, 400, "invalid skill name")
@@ -1646,6 +1662,9 @@ func (s *Server) fsWriteFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fsCreateDir(w http.ResponseWriter, r *http.Request) {
+	if !s.allowSkillWrite(w) {
+		return
+	}
 	name := r.PathValue("name")
 	if !validSkillName(name) {
 		writeErr(w, 400, "invalid skill name")
@@ -1676,6 +1695,9 @@ func (s *Server) fsCreateDir(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fsDeletePath(w http.ResponseWriter, r *http.Request) {
+	if !s.allowSkillWrite(w) {
+		return
+	}
 	name := r.PathValue("name")
 	if !validSkillName(name) {
 		writeErr(w, 400, "invalid skill name")

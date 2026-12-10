@@ -1,5 +1,6 @@
 // Package config loads runtime configuration from a JSON file, with environment
-// variables taking precedence. Currently it carries the PostgreSQL connection.
+// variables taking precedence for database and storage paths. Skill Git source
+// settings are reloaded from the file at runtime.
 package config
 
 import (
@@ -26,8 +27,39 @@ type Database struct {
 
 // Config is the on-disk config file shape.
 type Config struct {
-	Database Database `json:"database"`
-	SkillDir string   `json:"skill_dir"`
+	Database       Database       `json:"database"`
+	SkillDir       string         `json:"skill_dir"`
+	SkillGitSource SkillGitSource `json:"skill_git_source"`
+}
+
+// SkillGitSource configures skill distribution and optional bot pushes. URL
+// credentials take precedence over token environment variables; skillsync strips
+// them from API responses, Git arguments and persisted remote URLs.
+type SkillGitSource struct {
+	Enabled         bool   `json:"enabled"`
+	URL             string `json:"url"`
+	Branch          string `json:"branch"`
+	IntervalSeconds int    `json:"interval_seconds"`
+	TokenEnv        string `json:"token_env,omitempty"`
+	PushEnabled     bool   `json:"push_enabled"`
+	PushTokenEnv    string `json:"push_token_env,omitempty"`
+}
+
+// ReadSkillGitSource reloads the file on each poll. Invalid JSON must not silently
+// disable synchronization or discard the last successfully installed version.
+func ReadSkillGitSource() (SkillGitSource, error) {
+	c := Config{SkillGitSource: SkillGitSource{Branch: "main", IntervalSeconds: 300}}
+	b, err := os.ReadFile(Path())
+	if os.IsNotExist(err) {
+		return c.SkillGitSource, nil
+	}
+	if err != nil {
+		return c.SkillGitSource, fmt.Errorf("read skill_git_source config: %w", err)
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c.SkillGitSource, fmt.Errorf("parse skill_git_source config: %w", err)
+	}
+	return c.SkillGitSource, nil
 }
 
 // BaseDir is the directory that anchors all runtime artifacts (config.json and

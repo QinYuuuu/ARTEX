@@ -17,26 +17,46 @@ class StateTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.state = self.root / "state"
-        self.skills = self.root / "builtin"
-        self.skills.mkdir()
-        (self.skills / "SKILL.md").write_text("builtin")
 
     def prepare(self):
-        return entrypoint.prepare_state(self.state, self.skills)
+        return entrypoint.prepare_state(self.state)
 
     def test_first_boot_and_restart_preserve_config_and_user_skills(self):
         password = self.prepare()
         self.assertEqual(len(password), 64)
         config = self.state / "config.json"
         self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list((self.state / "skills").iterdir()), [])
+        source = json.loads(config.read_text())["skill_git_source"]
+        self.assertTrue(source["enabled"])
+        self.assertEqual(source["url"], "https://github.com/QinYuuuu/ARTEX-skills.git")
+        self.assertFalse(source["push_enabled"])
+        # User changes and cached snapshots survive subsequent container starts.
+        configured = json.loads(config.read_text())
+        configured["skill_git_source"]["url"] = "https://example.invalid/skills.git"
+        config.write_text(json.dumps(configured))
         before = config.read_bytes()
         (self.state / "skills" / "SKILL.md").write_text("user edit")
+        cache = self.state / "skills" / ".git-sync"
+        cache.mkdir()
+        (cache / "current.json").write_text("snapshot metadata")
         (self.state / "postgres").mkdir()
         (self.state / "postgres" / "PG_VERSION").write_text("16\n")
         self.assertEqual(self.prepare(), password)
         self.assertEqual(config.read_bytes(), before)
         self.assertEqual((self.state / "skills" / "SKILL.md").read_text(), "user edit")
+        self.assertEqual((cache / "current.json").read_text(), "snapshot metadata")
         self.assertTrue((self.state / "data").is_dir())
+
+    def test_existing_config_does_not_silently_enable_git_sync(self):
+        self.prepare()
+        path = self.state / "config.json"
+        config = json.loads(path.read_text())
+        del config["skill_git_source"]
+        path.write_text(json.dumps(config))
+        before = path.read_bytes()
+        self.prepare()
+        self.assertEqual(path.read_bytes(), before)
 
     def test_cluster_is_never_reinitialized_or_given_new_credentials(self):
         self.prepare()

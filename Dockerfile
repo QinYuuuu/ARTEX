@@ -52,7 +52,8 @@ COPY --from=builder /out/artex /app/artex
 # 不转发的话 artex 收不到、做不了优雅关闭，10 秒后被 SIGKILL 硬杀。
 COPY start.sh /app/start.sh
 RUN chmod +x /app/artex /app/start.sh
-COPY skills/ /app/skills/
+# Skill 在运行时从配置的 Git 仓库同步，镜像不打包 Skill 内容。
+RUN mkdir -p /app/skills
 # 持久化由部署时显式挂载，避免 /app/data 匿名卷遮住迁移卷中的数据。
 EXPOSE 8787 8788
 # 认证状态接口读取 PostgreSQL；尚未初始化密码也返回成功。
@@ -77,7 +78,6 @@ RUN groupadd --gid 10001 artex \
     && useradd --uid 10001 --gid 10001 --create-home --shell /bin/sh artex \
     && install -d /opt/artex/runtime \
     && mv /app/artex /app/start.sh /opt/artex/runtime/ \
-    && mv /app/skills /opt/artex/builtin-skills \
     && mv /root/.cache/ms-playwright /opt/playwright \
     && ln -s /app/jwt.key /opt/artex/runtime/jwt.key \
     && chown -R artex:artex /app /opt/artex/runtime
