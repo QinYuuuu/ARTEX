@@ -36,7 +36,10 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 		t.Fatal(err)
 	}
 	tid, _ := strconv.ParseInt(task.ID, 10, 64)
-	t.Cleanup(func() { m.pg.Exec(`DELETE FROM task_archives WHERE task_id=$1`, tid); m.taskStore.DeleteTask(tid) })
+	t.Cleanup(func() {
+		m.pg.Exec(`DELETE FROM task_archives WHERE task_id=$1`, tid)
+		m.taskStore.DeleteTaskCascadePrepared(tid, false, false, false, nil)
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
@@ -266,7 +269,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid, _ := strconv.ParseInt(sharedTask.ID, 10, 64)
-	defer s.m.taskStore.DeleteTask(sid)
+	defer s.m.taskStore.DeleteTaskCascadePrepared(sid, false, false, false, nil)
 	shared, err := s.evidenceStore().Record(ctx, db.RecordFindingInput{TaskID: sid, ExplorationID: sharedTask.ExpID, Summary: "shared", Severity: "low"}, []db.TrafficRef{{TrafficID: "original"}})
 	if err != nil {
 		t.Fatal(err)
@@ -431,7 +434,7 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	cid, _ := strconv.ParseInt(child.ID, 10, 64)
-	defer s.m.taskStore.DeleteTask(cid)
+	defer s.m.taskStore.DeleteTaskCascadePrepared(cid, false, false, false, nil)
 	base := fmt.Sprintf("/api/exploration/findings/%d/traffic", f.FindingID)
 	suffix := "?context_task=" + child.ID
 	if w := req("GET", base+suffix, ""); w.Code != 200 {

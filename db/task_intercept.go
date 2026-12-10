@@ -1,8 +1,10 @@
 package db
 
 import (
-	"database/sql"
+	"context"
 	"fmt"
+
+	"github.com/uptrace/bun"
 )
 
 // TaskInterceptRuleInput is one task-level rule supplied at task creation.
@@ -110,11 +112,12 @@ func (s *AssetStore) ToggleTaskInterceptRule(taskID, ruleID int64, enabled bool)
 
 // insertTaskInterceptRules inserts task-level rules within the task-creation
 // transaction (mirrors insertTaskCompanies).
-func insertTaskInterceptRules(tx *sql.Tx, taskID int64, rules []TaskInterceptRuleInput) error {
+func insertTaskInterceptRules(ctx context.Context, tx bun.IDB, taskID int64, rules []TaskInterceptRuleInput) error {
 	for _, r := range rules {
-		if _, err := tx.Exec(`
-INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note)
-VALUES ($1,$2,$3,$4,$5,$6)`, taskID, r.Enabled, normalizeRuleAction(r.Action), r.Kind, r.Pattern, r.Note); err != nil {
+		if _, err := tx.NewInsert().Model(&map[string]any{
+			"task_id": taskID, "enabled": r.Enabled, "action": normalizeRuleAction(r.Action),
+			"kind": r.Kind, "pattern": r.Pattern, "note": r.Note,
+		}).Table("task_intercept_rules").Exec(ctx); err != nil {
 			return fmt.Errorf("insert task intercept rule %q: %w", r.Pattern, err)
 		}
 	}

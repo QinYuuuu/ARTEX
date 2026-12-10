@@ -1,21 +1,73 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/uptrace/bun"
 )
 
-func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
+func TestTaskStoreUninitialized(t *testing.T) {
+	for name, connection := range map[string]*DB{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			store := NewTaskStoreWithDB(connection)
+			checks := map[string]func() error{
+				"read": func() error {
+					_, err := store.GetTask(1)
+					return err
+				},
+				"list": func() error {
+					_, err := store.ListTasks()
+					return err
+				},
+				"profiles": func() error {
+					_, err := store.TaskLLMProfiles(1)
+					return err
+				},
+				"create transaction": func() error {
+					_, err := store.CreateTaskWithOptions("fixture", "fixture", TaskCreateOptions{})
+					return err
+				},
+				"update": func() error {
+					return store.SetPaused(1, true)
+				},
+				"admission": func() error {
+					_, err := store.ApplyTaskAdmission(1, "running", false, "", false, "pending")
+					return err
+				},
+				"delete transaction": func() error {
+					_, err := store.DeleteTaskCascadePrepared(1, true, true, true, func(TaskDeletePreparation) error {
+						t.Error("delete preparation ran without a database")
+						return nil
+					})
+					return err
+				},
+			}
+			for name, check := range checks {
+				t.Run(name, func(t *testing.T) {
+					if err := check(); !errors.Is(err, ErrDBUninitialized) {
+						t.Fatalf("error = %v, want ErrDBUninitialized", err)
+					}
+				})
+			}
+		})
 	}
-	defer d.Close()
+}
 
-	tk, err := NewTaskStoreWithDB(d).CreateTask("迁移测试", "目标X", nil, 0, 0)
+func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
+	d, _ := initTestDB(t)
+
+	tk, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("迁移测试", "目标X", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,13 +90,13 @@ func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
 	}
 
 	// queued (concurrency-hold) flag round-trips independently of paused
-	if err := NewTaskStoreWithDB(d).SetQueued(tk.ID, true); err != nil {
+	if _, _, err := NewTaskStoreWithDB(d).EnqueueTask(tk.ID, "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := NewTaskStoreWithDB(d).GetTask(tk.ID); g == nil || !g.Queued {
 		t.Fatalf("queued not persisted: %+v", g)
 	}
-	if err := NewTaskStoreWithDB(d).SetQueued(tk.ID, false); err != nil {
+	if err := NewTaskStoreWithDB(d).Dequeue(tk.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := NewTaskStoreWithDB(d).GetTask(tk.ID); g == nil || g.Queued {
@@ -64,7 +116,7 @@ func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
 	}
 
 	// delete cascades exploration subgraph
-	if err := NewTaskStoreWithDB(d).DeleteTask(tk.ID); err != nil {
+	if _, err := NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(tk.ID, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := NewTaskStoreWithDB(d).GetTask(tk.ID); g != nil {
@@ -83,17 +135,13 @@ func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
 }
 
 func TestTaskDeleteCascadeAssets(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
-	first, err := NewTaskStoreWithDB(d).CreateTask("级联删除测试", "目标A", nil, 0, 0)
+	first, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("级联删除测试", "目标A", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := NewTaskStoreWithDB(d).CreateTask("共享资产保留测试", "目标B", nil, 0, 0)
+	second, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("共享资产保留测试", "目标B", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,11 +185,6 @@ func TestTaskDeleteCascadeAssets(t *testing.T) {
 	if err := d.Exploration(second.ExplorationID).Anchor(secondOrigin, protectedID); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = NewTaskStoreWithDB(d).DeleteTask(first.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(second.ID)
-		_, _ = assets.DeleteByIDs([]int64{exclusiveID, sharedID, anchorOnlyID, protectedID})
-	})
 
 	hosts, err := assets.HostsByTask(first.ID)
 	if err != nil {
@@ -174,7 +217,7 @@ func TestTaskDeleteCascadeAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := NewTaskStoreWithDB(d).DeleteTaskCascade(first.ID, true, true)
+	result, err := NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(first.ID, true, true, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,11 +250,7 @@ func TestTaskDeleteCascadeAssets(t *testing.T) {
 }
 
 func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	suffix := time.Now().UnixNano()
 	profileIDs := make([]int64, 0, 3)
@@ -226,11 +265,11 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 		profileIDs = append(profileIDs, id)
 	}
 
-	sourceA, err := NewTaskStoreWithDB(d).CreateTask("source A", "goal A", nil, 0, 0)
+	sourceA, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("source A", "goal A", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceB, err := NewTaskStoreWithDB(d).CreateTask("source B", "goal B", nil, 0, 0)
+	sourceB, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("source B", "goal B", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,14 +280,6 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = NewTaskStoreWithDB(d).DeleteTask(child.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(sourceA.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(sourceB.ID)
-		for _, id := range profileIDs {
-			_ = d.DeleteProfile(id)
-		}
-	})
 
 	got, err := NewTaskStoreWithDB(d).GetTask(child.ID)
 	if err != nil {
@@ -279,8 +310,16 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 		t.Fatalf("replacement revision/cursor not preserved: %+v", got)
 	}
 	replacementRevision := got.LLMChainRevision
+	currentRevision := func() int64 {
+		t.Helper()
+		snapshot, err := NewTaskStoreWithDB(d).GetTask(child.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snapshot.LLMChainRevision
+	}
 
-	transition, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[0], "insufficient_quota")
+	transition, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[0], replacementRevision, "insufficient_quota")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,28 +333,29 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 	if got.LLMChainRevision != replacementRevision+1 {
 		t.Fatalf("automatic cursor advance did not increment revision: before=%d after=%d", replacementRevision, got.LLMChainRevision)
 	}
-	late, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[0], "late duplicate")
+	late, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[0], replacementRevision, "late duplicate")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if late.Advanced || late.NextProfileID == nil || *late.NextProfileID != profileIDs[1] {
-		t.Fatalf("late failure advanced past current profile: %+v", late)
+	if !late.Stale || late.Advanced || late.NextProfileID != nil {
+		t.Fatalf("late failure must reject the previous revision: %+v", late)
 	}
-	if _, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[1], "quota_exceeded"); err != nil {
+	if _, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[1], currentRevision(), "quota_exceeded"); err != nil {
 		t.Fatal(err)
 	}
-	last, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[2], "余额不足")
+	lastRevision := currentRevision()
+	last, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[2], lastRevision, "余额不足")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !last.Advanced || !last.ChainExhausted || last.NextProfileID != nil {
 		t.Fatalf("unexpected exhausted transition: %+v", last)
 	}
-	duplicateLast, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[2], "late final duplicate")
+	duplicateLast, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[2], lastRevision, "late final duplicate")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if duplicateLast.Advanced || !duplicateLast.ChainExhausted || duplicateLast.NextProfileID != nil {
+	if !duplicateLast.Stale || duplicateLast.Advanced || duplicateLast.NextProfileID != nil {
 		t.Fatalf("duplicate final failure must be idempotent: %+v", duplicateLast)
 	}
 	got, err = NewTaskStoreWithDB(d).GetTask(child.ID)
@@ -327,18 +367,19 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 	}
 
 	// Two requests can observe the same last active profile. Only the transaction
-	// that clears the cursor may report an advance; the late one is idempotent.
+	// that clears the cursor may report an advance; the late one is stale.
 	if err := NewTaskStoreWithDB(d).ReplaceTaskLLMProfiles(child.ID, []int64{profileIDs[2]}, profileIDs[2]); err != nil {
 		t.Fatal(err)
 	}
 	transitions := make(chan TaskLLMTransition, 2)
 	errs := make(chan error, 2)
+	concurrentRevision := currentRevision()
 	var wg sync.WaitGroup
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			transition, markErr := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[2], "concurrent final quota")
+			transition, markErr := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[2], concurrentRevision, "concurrent final quota")
 			if markErr != nil {
 				errs <- markErr
 				return
@@ -353,7 +394,15 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 		t.Fatal(markErr)
 	}
 	advanced := 0
+	staleCount := 0
 	for transition := range transitions {
+		if transition.Stale {
+			staleCount++
+			if transition.Advanced || transition.NextProfileID != nil {
+				t.Fatalf("stale concurrent failure changed the cursor: %+v", transition)
+			}
+			continue
+		}
 		if transition.Advanced {
 			advanced++
 		}
@@ -361,8 +410,8 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 			t.Fatalf("concurrent final transition must report exhausted chain: %+v", transition)
 		}
 	}
-	if advanced != 1 {
-		t.Fatalf("last profile advanced %d times, want exactly once", advanced)
+	if advanced != 1 || staleCount != 1 {
+		t.Fatalf("last profile advanced=%d stale=%d, want one of each", advanced, staleCount)
 	}
 
 	// Starting manually from the middle consumes only candidates after that cursor.
@@ -370,10 +419,10 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 	if err := NewTaskStoreWithDB(d).ReplaceTaskLLMProfiles(child.ID, []int64{profileIDs[2], profileIDs[0], profileIDs[1]}, profileIDs[0]); err != nil {
 		t.Fatal(err)
 	}
-	if step, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[0], "middle quota"); err != nil || step.NextProfileID == nil || *step.NextProfileID != profileIDs[1] {
+	if step, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[0], currentRevision(), "middle quota"); err != nil || step.NextProfileID == nil || *step.NextProfileID != profileIDs[1] {
 		t.Fatalf("middle cursor did not advance to its successor: transition=%+v err=%v", step, err)
 	}
-	if end, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[1], "tail quota"); err != nil || !end.ChainExhausted {
+	if end, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[1], currentRevision(), "tail quota"); err != nil || !end.ChainExhausted {
 		t.Fatalf("tail did not exhaust manual chain: transition=%+v err=%v", end, err)
 	}
 	got, err = NewTaskStoreWithDB(d).GetTask(child.ID)
@@ -402,14 +451,15 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 
 	// A call that finishes after its profile was removed from the chain is stale:
 	// preserve the new cursor and surface the original provider error upstream.
+	removedProfileRevision := currentRevision()
 	if err := NewTaskStoreWithDB(d).ReplaceTaskLLMProfiles(child.ID, []int64{profileIDs[2], profileIDs[1]}, profileIDs[2]); err != nil {
 		t.Fatal(err)
 	}
-	stale, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhausted(child.ID, profileIDs[0], "obsolete in-flight quota")
+	stale, err := NewTaskStoreWithDB(d).MarkTaskLLMProfileQuotaExhaustedAtRevision(child.ID, profileIDs[0], removedProfileRevision, "obsolete in-flight quota")
 	if err != nil {
 		t.Fatalf("removed in-flight profile returned an internal error: %v", err)
 	}
-	if stale.Advanced || stale.ChainExhausted || stale.NextProfileID != nil {
+	if !stale.Stale || stale.Advanced || stale.ChainExhausted || stale.NextProfileID != nil {
 		t.Fatalf("removed in-flight profile changed the replacement chain: %+v", stale)
 	}
 	got, err = NewTaskStoreWithDB(d).GetTask(child.ID)
@@ -452,7 +502,7 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 		t.Fatalf("deleting active chain tail must fall back instead of wrapping: %+v", got)
 	}
 
-	if err := NewTaskStoreWithDB(d).DeleteTask(sourceA.ID); err != nil {
+	if _, err := NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(sourceA.ID, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err = NewTaskStoreWithDB(d).GetTask(child.ID)
@@ -465,17 +515,12 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 }
 
 func TestTaskContextRejectsDuplicatesAndAllowsTerminalLLMEdits(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
-	source, err := NewTaskStoreWithDB(d).CreateTask("source", "goal", nil, 0, 0)
+	source, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("source", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(source.ID) })
 	if _, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("bad", "goal", TaskCreateOptions{SourceTaskIDs: []int64{source.ID, source.ID}}); err == nil {
 		t.Fatal("duplicate source task ids should be rejected")
 	}
@@ -489,13 +534,11 @@ func TestTaskContextRejectsDuplicatesAndAllowsTerminalLLMEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.DeleteProfile(profileID) })
 
-	task, err := NewTaskStoreWithDB(d).CreateTask("terminal", "goal", nil, 0, 0)
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("terminal", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 	if err := NewTaskStoreWithDB(d).SetStatus(task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
@@ -518,11 +561,7 @@ func TestTaskContextRejectsDuplicatesAndAllowsTerminalLLMEdits(t *testing.T) {
 }
 
 func TestCreateTaskWithCompanyScopes(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	suffix := time.Now().UnixNano()
 	companyA, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Company A %d", suffix), "")
@@ -537,15 +576,11 @@ func TestCreateTaskWithCompanyScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = d.Exec(`DELETE FROM companies WHERE id IN ($1,$2,$3)`, companyA, companyB, emptyCompany)
-	})
 
-	existingTask, err := NewTaskStoreWithDB(d).CreateTask("existing company asset owner", "goal", nil, 0, 0)
+	existingTask, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("existing company asset owner", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(existingTask.ID) })
 	var companyAssetA, companyAssetB int64
 	domainA := fmt.Sprintf("task-company-a-%d.example.test", suffix)
 	domainB := fmt.Sprintf("task-company-b-%d.example.test", suffix)
@@ -561,7 +596,6 @@ VALUES ('root_domain',$1,$1,$2,'explicit')
 RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = d.Assets().DeleteByIDs([]int64{companyAssetA, companyAssetB}) })
 
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("company-scoped task", "use company scope", TaskCreateOptions{
 		CompanyIDs: []int64{companyA, companyB},
@@ -569,7 +603,6 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 	if fmt.Sprint(task.CompanyIDs) != fmt.Sprint([]int64{companyA, companyB}) {
 		t.Fatalf("creation result company IDs=%v", task.CompanyIDs)
 	}
@@ -635,7 +668,7 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 	if assets, err := d.Assets().QueryByTask(emptyTask.ID, "", 10, 0); err != nil || len(assets) != 0 {
 		t.Fatalf("empty company task assets=%+v err=%v", assets, err)
 	}
-	if err := NewTaskStoreWithDB(d).DeleteTask(emptyTask.ID); err != nil {
+	if _, err := NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(emptyTask.ID, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -648,7 +681,7 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 	if fmt.Sprint(duplicateTask.CompanyIDs) != fmt.Sprint([]int64{companyA, companyB}) {
 		t.Fatalf("company IDs were not normalized: %v", duplicateTask.CompanyIDs)
 	}
-	if err := NewTaskStoreWithDB(d).DeleteTask(duplicateTask.ID); err != nil {
+	if _, err := NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(duplicateTask.ID, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -665,44 +698,503 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 	}
 }
 
-// TestListTasksOrderByIDDesc pins list ordering to id-descending. created_at is
-// deliberately not the sort key: tasks created in the same instant share a
-// timestamp and would reorder between polls; id is unique and monotonic.
-func TestListTasksOrderByIDDesc(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
-
-	stamp := time.Now().UnixNano()
-	var ids []int64
-	for i := range 3 {
-		tk, err := NewTaskStoreWithDB(d).CreateTask(fmt.Sprintf("order-%d-%d", stamp, i), "goal", nil, 0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(tk.ID) })
-		ids = append(ids, tk.ID)
+func TestCreateTaskRejectsTooManySourcesBeforeOpeningTransaction(t *testing.T) {
+	sourceIDs := make([]int64, MaxTaskSourceCount+1)
+	for i := range sourceIDs {
+		sourceIDs[i] = int64(i + 1)
 	}
 
-	list, err := NewTaskStoreWithDB(d).ListTasks()
+	// No database handle is needed: validation must run before Begin so an
+	// oversized request cannot consume a connection or create partial rows.
+	_, err := NewTaskStoreWithDB(&DB{}).CreateTaskWithOptions("child", "goal", TaskCreateOptions{SourceTaskIDs: sourceIDs})
+	if err == nil || !strings.Contains(err.Error(), "too many source tasks") {
+		t.Fatalf("expected source-count validation error, got %v", err)
+	}
+}
+
+func TestNormalizeTaskCompanyIDs(t *testing.T) {
+	got, err := NormalizeTaskCompanyIDs([]int64{4, 2, 4, 7, 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Reduce to just the ids created here; other rows may exist in the shared DB.
-	mine := map[int64]bool{ids[0]: true, ids[1]: true, ids[2]: true}
-	var seen []int64
-	for _, task := range list {
-		if mine[task.ID] {
-			seen = append(seen, task.ID)
+	if want := []int64{4, 2, 7}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("NormalizeTaskCompanyIDs=%v, want %v", got, want)
+	}
+	if _, err := NormalizeTaskCompanyIDs([]int64{1, 0}); !errors.Is(err, ErrTaskCompanyIDsInvalid) {
+		t.Fatalf("invalid company id error=%v", err)
+	}
+}
+
+func TestCreateTaskRejectsTooManyCompaniesBeforeOpeningTransaction(t *testing.T) {
+	companyIDs := make([]int64, MaxTaskCompanyCount+1)
+	for i := range companyIDs {
+		companyIDs[i] = int64(i + 1)
+	}
+
+	_, err := NewTaskStoreWithDB(&DB{}).CreateTaskWithOptions("child", "goal", TaskCreateOptions{CompanyIDs: companyIDs})
+	if !errors.Is(err, ErrTaskCompanyIDsInvalid) {
+		t.Fatalf("expected company-count validation error, got %v", err)
+	}
+}
+
+func TestDeleteTaskTrafficHostsUseOneLockedTransaction(t *testing.T) {
+	d, dsn := initTestDB(t)
+
+	t.Run("sharing committed before deletion lock is observed", func(t *testing.T) {
+		first, second, host, rootAssetID := createTaskDeleteRaceFixture(t, d)
+		serviceURL := "https://" + host + "/concurrent-owner"
+		t.Cleanup(func() {
+			_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(first.ID, false, false, false, nil)
+			_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(second.ID, false, false, false, nil)
+			_, _ = d.Exec(`DELETE FROM assets WHERE id=$1 OR url=$2`, rootAssetID, serviceURL)
+		})
+
+		writer, _ := openSingleConnectionTestDB(t, dsn)
+		writerTx, err := writer.Begin()
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer writerTx.Rollback()
+		if _, err := writerTx.Exec(`
+INSERT INTO assets(type, url, service_type, domain, task_ids)
+VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, second.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		deleter, deleterPID := openSingleConnectionTestDB(t, dsn)
+		var preparedHosts []string
+		deleteDone := make(chan error, 1)
+		go func() {
+			_, deleteErr := NewTaskStoreWithDB(deleter).DeleteTaskCascadePrepared(first.ID, true, false, false, func(p TaskDeletePreparation) error {
+				preparedHosts = append([]string(nil), p.TrafficHosts...)
+				return nil
+			})
+			deleteDone <- deleteErr
+		}()
+
+		if err := waitForBackendBlock(d, deleterPID, deleteDone); err != nil {
+			t.Fatal(err)
+		}
+		if err := writerTx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := waitForOperationResult(deleteDone); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(preparedHosts, host) {
+			t.Fatalf("newly shared host %q was selected for traffic deletion: %v", host, preparedHosts)
+		}
+		var remaining int
+		if err := d.QueryRow(`SELECT count(*) FROM assets WHERE url=$1 AND $2=ANY(task_ids)`, serviceURL, second.ID).Scan(&remaining); err != nil {
+			t.Fatal(err)
+		}
+		if remaining != 1 {
+			t.Fatalf("concurrent owner's asset was not preserved: count=%d", remaining)
+		}
+	})
+
+	t.Run("sharing cannot enter between host resolution and commit", func(t *testing.T) {
+		first, second, host, rootAssetID := createTaskDeleteRaceFixture(t, d)
+		serviceURL := "https://" + host + "/late-owner"
+		t.Cleanup(func() {
+			_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(first.ID, false, false, false, nil)
+			_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(second.ID, false, false, false, nil)
+			_, _ = d.Exec(`DELETE FROM assets WHERE id=$1 OR url=$2`, rootAssetID, serviceURL)
+		})
+
+		deleter, _ := openSingleConnectionTestDB(t, dsn)
+		prepared := make(chan TaskDeletePreparation, 1)
+		releasePrepare := make(chan struct{})
+		deleteDone := make(chan error, 1)
+		go func() {
+			_, deleteErr := NewTaskStoreWithDB(deleter).DeleteTaskCascadePrepared(first.ID, true, false, false, func(p TaskDeletePreparation) error {
+				prepared <- p
+				<-releasePrepare
+				return nil
+			})
+			deleteDone <- deleteErr
+		}()
+
+		var plan TaskDeletePreparation
+		select {
+		case plan = <-prepared:
+		case err := <-deleteDone:
+			close(releasePrepare)
+			t.Fatalf("delete returned before preparation: %v", err)
+		case <-time.After(5 * time.Second):
+			close(releasePrepare)
+			t.Fatal("timed out waiting for task delete preparation")
+		}
+		if !slices.Contains(plan.TrafficHosts, host) {
+			close(releasePrepare)
+			t.Fatalf("exclusive host %q missing from preparation: %v", host, plan.TrafficHosts)
+		}
+
+		writer, writerPID := openSingleConnectionTestDB(t, dsn)
+		writerDone := make(chan error, 1)
+		go func() {
+			_, writeErr := writer.Exec(`
+INSERT INTO assets(type, url, service_type, domain, task_ids)
+VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, second.ID)
+			writerDone <- writeErr
+		}()
+		if err := waitForBackendBlock(d, writerPID, writerDone); err != nil {
+			close(releasePrepare)
+			t.Fatal(err)
+		}
+
+		close(releasePrepare)
+		if err := waitForOperationResult(deleteDone); err != nil {
+			t.Fatal(err)
+		}
+		if err := waitForOperationResult(writerDone); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func createTaskDeleteRaceFixture(t *testing.T, d *DB) (first, second *Task, host string, rootAssetID int64) {
+	t.Helper()
+	var err error
+	first, err = NewTaskStoreWithDB(d).CreateTaskWithOptions("delete race owner", "delete safely", TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(seen) != 3 {
-		t.Fatalf("found %d of the created tasks in the list, want 3", len(seen))
+	second, err = NewTaskStoreWithDB(d).CreateTaskWithOptions("delete race sharer", "preserve shared host", TaskCreateOptions{})
+	if err != nil {
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(first.ID, false, false, false, nil)
+		t.Fatal(err)
 	}
-	// Newest (largest id) first.
-	if seen[0] != ids[2] || seen[1] != ids[1] || seen[2] != ids[0] {
-		t.Fatalf("order=%v, want descending %v", seen, []int64{ids[2], ids[1], ids[0]})
+	host = fmt.Sprintf("task-delete-race-%d.example.test", first.ID)
+	rootAssetID, err = d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: host, TaskID: first.ID})
+	if err != nil {
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(first.ID, false, false, false, nil)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(second.ID, false, false, false, nil)
+		t.Fatal(err)
 	}
+	return first, second, host, rootAssetID
+}
+
+type taskQueryCounter struct{ count int }
+
+func (c *taskQueryCounter) BeforeQuery(ctx context.Context, _ *bun.QueryEvent) context.Context {
+	return ctx
+}
+
+func (c *taskQueryCounter) AfterQuery(context.Context, *bun.QueryEvent) { c.count++ }
+
+func TestTaskBunQueries(t *testing.T) {
+	d, _ := initTestDB(t)
+	// Task operations must work through Bun alone, without the SQL compatibility handle.
+	writes := NewTaskStoreWithDB(&DB{Operator: d.Operator})
+	reads := writes
+	counter := new(taskQueryCounter)
+	d.BunDB.AddQueryHook(counter)
+
+	empty, err := reads.ListTasks()
+	require.NoError(t, err)
+	require.Empty(t, empty)
+	missing, err := reads.GetTask(1)
+	require.NoError(t, err)
+	require.Nil(t, missing)
+
+	first, err := writes.CreateTaskWithOptions("first", "source goal", TaskCreateOptions{})
+	require.NoError(t, err)
+	second, err := writes.CreateTaskWithOptions("second", "source goal", TaskCreateOptions{})
+	require.NoError(t, err)
+	category, err := NewTaskCategoryStoreWithDB(d).Create(t.Context(), "query category")
+	require.NoError(t, err)
+	companyID, _, err := d.Companies().UpsertCompany("query company", "")
+	require.NoError(t, err)
+	var profileIDs []int64
+	for _, name := range []string{"query profile one", "query profile two"} {
+		id, err := d.SaveProfile(&LLMProfile{
+			Name: name, Format: "openai", Model: "test", APIKey: "test-key",
+		})
+		require.NoError(t, err)
+		profileIDs = append(profileIDs, id)
+	}
+	coverage := false
+	task, err := writes.CreateTaskWithOptions("query description", "query goal", TaskCreateOptions{
+		Name: "query task", CategoryID: &category.ID,
+		SourceTaskIDs: []int64{second.ID, first.ID}, CompanyIDs: []int64{companyID},
+		LLMProfileIDs: profileIDs, TimeoutSeconds: 120,
+		PlanHeartbeatSeconds: 900, CoverageEnabled: &coverage,
+	})
+	require.NoError(t, err)
+	require.NoError(t, writes.SetParentRef(task.ID, "parent"))
+	require.NoError(t, writes.SetPaused(task.ID, true))
+	_, _, err = writes.EnqueueTask(task.ID, "resume")
+	require.NoError(t, err)
+	deadline, err := writes.StampFirstRun(task.ID, 120)
+	require.NoError(t, err)
+	require.NotNil(t, deadline)
+	pinned := true
+	_, err = writes.UpdateTask(task.ID, TaskPatch{Pinned: &pinned})
+	require.NoError(t, err)
+	require.NoError(t, writes.SetStatus(task.ID, "done"))
+
+	counter.count = 0
+	got, err := reads.GetTask(task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, 4, counter.count)
+	require.Equal(t, task.ID, got.ID)
+	require.Equal(t, task.Name, got.Name)
+	require.Equal(t, task.Description, got.Description)
+	require.Equal(t, task.Goal, got.Goal)
+	require.Equal(t, task.ExplorationID, got.ExplorationID)
+	require.Equal(t, &category.ID, got.CategoryID)
+	require.Equal(t, category.Name, got.CategoryName)
+	require.True(t, got.Pinned)
+	require.NotNil(t, got.PinnedAt)
+	require.True(t, got.Paused)
+	require.True(t, got.Queued)
+	require.NotNil(t, got.QueuedAt)
+	require.Equal(t, "resume", got.QueueMode)
+	require.Equal(t, "done", got.Status)
+	require.NotNil(t, got.CompletedAt)
+	require.Equal(t, task.CreatedAt, got.CreatedAt)
+	require.Equal(t, "parent", got.ParentRef)
+	require.Equal(t, 120, got.TimeoutSeconds)
+	require.Equal(t, 900, got.PlanHeartbeatSeconds)
+	require.False(t, got.CoverageEnabled)
+	require.Equal(t, deadline, got.DeadlineAt)
+	require.NotNil(t, got.FirstRunAt)
+	require.Equal(t, 120*time.Second, got.DeadlineAt.Sub(*got.FirstRunAt))
+	require.Equal(t, profileIDs, got.LLMProfileIDs)
+	require.Equal(t, &profileIDs[0], got.LLMProfileID)
+	require.Equal(t, &profileIDs[0], got.ActiveLLMProfileID)
+	require.Equal(t, "ready", got.LLMFailoverState)
+	require.Equal(t, []int64{companyID}, got.CompanyIDs)
+	// Relations created in one transaction share a timestamp; ID breaks ties.
+	require.Equal(t, []int64{first.ID, second.ID}, got.SourceTaskIDs)
+
+	counter.count = 0
+	listed, err := reads.ListTasks()
+	require.NoError(t, err)
+	require.Equal(t, 4, counter.count, "list context must use bulk queries")
+	require.Len(t, listed, 3)
+	require.Equal(t, got, listed[0])
+	require.Equal(t, second.ID, listed[1].ID)
+	require.Equal(t, first.ID, listed[2].ID)
+	require.Equal(t, "", listed[1].CategoryName)
+	require.Equal(t, "", listed[1].ParentRef)
+	require.False(t, listed[1].Pinned)
+	require.Nil(t, listed[1].PinnedAt)
+	require.Nil(t, listed[1].FirstRunAt)
+	require.Nil(t, listed[1].DeadlineAt)
+	require.Nil(t, listed[1].CompletedAt)
+	require.True(t, listed[1].CoverageEnabled)
+	require.Equal(t, "default", listed[1].LLMFailoverState)
+	require.Nil(t, listed[1].ActiveLLMProfileID)
+	require.Empty(t, listed[1].LLMProfileIDs)
+	defaultTask, err := reads.GetTask(second.ID)
+	require.NoError(t, err)
+	require.Equal(t, listed[1], defaultTask)
+
+	chain, err := reads.TaskLLMProfiles(task.ID)
+	require.NoError(t, err)
+	require.Len(t, chain, 2)
+	for i, entry := range chain {
+		require.Equal(t, profileIDs[i], entry.ProfileID)
+		require.Equal(t, i, entry.Position)
+		require.Equal(t, "ready", entry.Status)
+		require.Empty(t, entry.LastError)
+		require.Nil(t, entry.ExhaustedAt)
+	}
+
+	// Rejecting the active profile after replacing rows must restore the old chain.
+	err = writes.ReplaceTaskLLMProfiles(task.ID, []int64{profileIDs[1]}, profileIDs[0])
+	require.ErrorContains(t, err, "is not in the task chain")
+	restoredChain, err := reads.TaskLLMProfiles(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, chain, restoredChain)
+	restoredTask, err := reads.GetTask(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, got, restoredTask)
+
+	// Exhausting a chain started in the middle must not revive earlier entries.
+	require.NoError(t, writes.ReplaceTaskLLMProfiles(task.ID, profileIDs, profileIDs[1]))
+	got, err = reads.GetTask(task.ID)
+	require.NoError(t, err)
+	_, err = writes.MarkTaskLLMProfileQuotaExhaustedAtRevision(task.ID, profileIDs[1], got.LLMChainRevision, "quota reached")
+	require.NoError(t, err)
+	got, err = reads.GetTask(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), got.LLMChainRevision)
+	require.Nil(t, got.LLMProfileID)
+	require.Nil(t, got.ActiveLLMProfileID)
+	require.Equal(t, "chain_exhausted", got.LLMFailoverState)
+	require.Equal(t, "quota reached", got.LLMFailoverReason)
+	listed, err = reads.ListTasks()
+	require.NoError(t, err)
+	require.Equal(t, got, listed[0])
+	chain, err = reads.TaskLLMProfiles(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "quota_exhausted", chain[1].Status)
+	require.Equal(t, "quota reached", chain[1].LastError)
+	require.NotNil(t, chain[1].ExhaustedAt)
+
+	// Multiple pins sort by pin time before the descending task IDs.
+	_, err = writes.UpdateTask(first.ID, TaskPatch{Pinned: &pinned})
+	require.NoError(t, err)
+	_, err = d.Exec("UPDATE tasks SET pinned_at=$1 WHERE id=$2", got.PinnedAt.Add(time.Second), first.ID)
+	require.NoError(t, err)
+	listed, err = reads.ListTasks()
+	require.NoError(t, err)
+	require.Equal(t, first.ID, listed[0].ID)
+	require.Equal(t, task.ID, listed[1].ID)
+
+	_, err = d.Exec("UPDATE tasks SET deleted_at=now() WHERE id=$1", first.ID)
+	require.NoError(t, err)
+	missing, err = reads.GetTask(first.ID)
+	require.NoError(t, err)
+	require.Nil(t, missing)
+	listed, err = reads.ListTasks()
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	require.Equal(t, task.ID, listed[0].ID)
+	require.Equal(t, second.ID, listed[1].ID)
+}
+
+func TestTaskBunMetadataAndLifecycle(t *testing.T) {
+	d, _ := initTestDB(t)
+	require.NoError(t, d.EnsureLLMRecordsTable())
+	store := NewTaskStoreWithDB(&DB{Operator: d.Operator})
+	category, err := NewTaskCategoryStoreWithDB(d).Create(t.Context(), "metadata")
+	require.NoError(t, err)
+	task, err := store.CreateTaskWithOptions("description", "goal", TaskCreateOptions{CategoryID: &category.ID})
+	require.NoError(t, err)
+	name, pinned := "a 'quoted' task", true
+	updated, err := store.UpdateTask(task.ID, TaskPatch{Name: &name, Pinned: &pinned})
+	require.NoError(t, err)
+	require.Equal(t, name, updated.Name)
+	require.Equal(t, category.Name, updated.CategoryName)
+	require.True(t, updated.Pinned)
+	require.NotNil(t, updated.PinnedAt)
+	again, err := store.UpdateTask(task.ID, TaskPatch{Pinned: &pinned})
+	require.NoError(t, err)
+	require.Equal(t, updated, again, "re-pinning preserves the original timestamp")
+	again, err = store.UpdateTask(task.ID, TaskPatch{})
+	require.NoError(t, err)
+	require.Equal(t, updated, again, "an empty patch preserves task fields")
+	name = "renamed pinned task"
+	again, err = store.UpdateTask(task.ID, TaskPatch{Name: &name, Pinned: &pinned})
+	require.NoError(t, err)
+	require.Equal(t, name, again.Name)
+	require.Equal(t, updated.PinnedAt, again.PinnedAt, "renaming a pinned task preserves its pin time")
+	pinned = false
+	updated, err = store.UpdateTask(task.ID, TaskPatch{Pinned: &pinned})
+	require.NoError(t, err)
+	require.False(t, updated.Pinned)
+	require.Nil(t, updated.PinnedAt)
+	require.Equal(t, name, updated.Name)
+	missing, err := store.UpdateTask(-1, TaskPatch{Name: &name})
+	require.NoError(t, err)
+	require.Nil(t, missing)
+
+	state, err := store.ApplyTaskAdmission(task.ID, "running", true, "bootstrap", false, "created")
+	require.NoError(t, err)
+	require.NotNil(t, state.QueuedAt)
+	require.Equal(t, "bootstrap", state.QueueMode)
+	queuedAt, mode, err := store.EnqueueTask(task.ID, "resume")
+	require.NoError(t, err)
+	require.Equal(t, *state.QueuedAt, queuedAt)
+	require.Equal(t, "bootstrap", mode)
+	mode, err = store.ApplyTaskPause(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "bootstrap", mode)
+	got, err := store.GetTask(task.ID)
+	require.NoError(t, err)
+	require.True(t, got.Paused)
+	require.False(t, got.Queued)
+	require.Nil(t, got.QueuedAt)
+	deadline, err := store.StampFirstRun(task.ID, 60)
+	require.NoError(t, err)
+	require.NotNil(t, deadline)
+	sameDeadline, err := store.StampFirstRun(task.ID, 600)
+	require.NoError(t, err)
+	require.Equal(t, deadline, sameDeadline)
+	won, err := store.SetTerminalStatusGuarded(task.ID, "timeout")
+	require.NoError(t, err)
+	require.True(t, won)
+	won, err = store.SetTerminalStatusGuarded(task.ID, "done")
+	require.NoError(t, err)
+	require.False(t, won)
+	_, err = store.ApplyTaskAdmission(task.ID, "running", false, "resume", false, "created")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	state, err = store.ApplyTaskAdmission(task.ID, "running", false, "resume", false, "timeout")
+	require.NoError(t, err)
+	require.Nil(t, state.CompletedAt)
+	require.Nil(t, state.FirstRunAt)
+	require.Nil(t, state.DeadlineAt)
+	require.Nil(t, state.QueuedAt)
+	require.Empty(t, state.QueueMode)
+
+	failure := errors.New("external preparation failed")
+	require.NoError(t, d.InsertLLMRecord(&LLMRecord{TaskID: strconv.FormatInt(task.ID, 10)}))
+	_, err = store.DeleteTaskCascadePrepared(task.ID, true, true, true, func(preparation TaskDeletePreparation) error {
+		require.Equal(t, task.ExplorationID, preparation.ExplorationID)
+		return failure
+	})
+	require.ErrorIs(t, err, failure)
+	got, err = store.GetTask(task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got, "failed preparation rolls back deletion")
+	require.PanicsWithValue(t, "preparation panic", func() {
+		_, _ = store.DeleteTaskCascadePrepared(task.ID, true, true, true, func(TaskDeletePreparation) error {
+			panic("preparation panic")
+		})
+	})
+	got, err = store.GetTask(task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got, "preparation panic preserves the task")
+	// A subsequent deletion must succeed after the panicking callback releases its locks.
+	deleted, err := store.DeleteTaskCascadePrepared(task.ID, true, true, true, nil)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, deleted.LLMRecordsDeleted)
+	got, err = store.GetTask(task.ID)
+	require.NoError(t, err)
+	require.Nil(t, got)
+}
+
+func TestTaskBunLegacyNullDefaults(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := NewTaskStoreWithDB(&DB{Operator: d.Operator})
+	task, err := store.CreateTaskWithOptions("legacy", "defaults", TaskCreateOptions{})
+	require.NoError(t, err)
+	// Simulate old rows with nullable columns to preserve the previous projection's defaults.
+	_, err = d.Core.NewRaw(`ALTER TABLE tasks
+		ALTER COLUMN name DROP NOT NULL,
+		ALTER COLUMN queue_mode DROP NOT NULL,
+		ALTER COLUMN timeout_seconds DROP NOT NULL,
+		ALTER COLUMN plan_heartbeat_seconds DROP NOT NULL,
+		ALTER COLUMN coverage_enabled DROP NOT NULL`).Exec(t.Context())
+	require.NoError(t, err)
+	_, err = d.Core.NewUpdate().Table("tasks").Set("name = NULL").Set("queue_mode = NULL").
+		Set("timeout_seconds = NULL").Set("plan_heartbeat_seconds = NULL").Set("coverage_enabled = NULL").
+		Where("id = ?", task.ID).Exec(t.Context())
+	require.NoError(t, err)
+	got, err := store.GetTask(task.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.Name)
+	require.Empty(t, got.QueueMode)
+	require.Empty(t, got.ParentRef)
+	require.Zero(t, got.TimeoutSeconds)
+	require.Equal(t, 300, got.PlanHeartbeatSeconds)
+	require.True(t, got.CoverageEnabled)
+	listed, err := store.ListTasks()
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, got, listed[0])
+	updated, err := store.UpdateTask(task.ID, TaskPatch{})
+	require.NoError(t, err)
+	require.Equal(t, got.PlanHeartbeatSeconds, updated.PlanHeartbeatSeconds)
+	require.Equal(t, got.CoverageEnabled, updated.CoverageEnabled)
+	_, err = d.Core.NewUpdate().Table("tasks").Set("deleted_at = now()").Where("id = ?", task.ID).Exec(t.Context())
+	require.NoError(t, err)
+	updated, err = store.UpdateTask(task.ID, TaskPatch{})
+	require.NoError(t, err)
+	require.Nil(t, updated)
 }

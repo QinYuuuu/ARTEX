@@ -4,7 +4,9 @@
 
 数据库目录约定：PostgreSQL 连接与 Store 统一保留在根目录 `db/`，属于基础设施层。原 `builder/database/` 已合并回 `db/`。`db/db.go` 统一管理数据库连接：统一 `DB` 内嵌 `Operator{Core bun.IDB}`，持有 Bun 与 pgx 连接池，并提供 `NewDB`、`InitDB`、`GetDB`、`RunInTx` 和 `CloseDB`。保留 `*sql.DB` 访问入口兼容现有 SQL；两种访问方式共享同一个 pgx 池。`Open`、schema 和 seed 位于 `db/schema.go`，`Open` 调用 `NewDB` 后执行原有初始化。证据 Store 直接借用同一 `DB`，不再建立 Bun 适配包装。任务分类已按同一模式迁移为 `db.TaskCategoryStore`：接口 + `taskCategoryStoreImpl` + `NewTaskCategoryStoreWithDB`，查询与事务统一通过 Bun 构造器（`NewSelect`/`NewInsert`/`NewUpdate`/`NewDelete`/`RunInTx`）实现，不再直接拼接 SQL。
 
-任务注册表已拆为 `db.TaskStore` 接口与私有 `taskStoreImpl`，通过 `NewTaskStore` 或 `NewTaskStoreWithDB` 借用连接。任务 CRUD、状态/队列、关联任务及模型链持久化从 `*DB` 方法迁入 Store；Manager 原有的准入、暂停和入队 SQL 也归 Store，Manager 继续负责业务校验、锁和提交后的内存同步。此步保留现有 SQL、事务与锁顺序，继续共用 PostgreSQL 连接池，不涉及物理分库或数据迁移。分类、模板、归档和资产持久化保持各自边界。
+任务注册表已拆为 `db.TaskStore` 接口与私有 `taskStoreImpl`，定义集中于 `db/tasks.go`，通过 `NewTaskStoreWithDB` 借用连接。接口仅保留业务使用的 17 个方法，来源任务 ID 和公司 ID 查询作为私有方法；测试使用实际业务入口，不再保留仅供测试使用的兼容接口。任务查询和更新通过 Bun 模型映射，列表保持批量加载；创建、状态更新、模型链和删除统一通过 Bun 执行，事务复用 `DB.RunInTx`，回调内统一使用 `op.Core`，保留事务边界与锁顺序，共用 PostgreSQL 连接池。Manager 原有的准入、暂停和入队 SQL 也归 Store，Manager 继续负责业务校验、锁和提交后的内存同步。不涉及物理分库或数据迁移，分类、模板、归档和资产持久化保持各自边界。
+
+任务模板通过 `db.TaskTemplateStore` 接口与私有 `taskTemplateStoreImpl` 管理，定义和实现集中于 `db/task_templates.go`，测试对应 `db/task_templates_test.go`。`NewTaskTemplateStore` / `NewTaskTemplateStoreWithDB` 借用连接，Manager 持有模板 Store，模板接口通过 Store 完成读写。继续使用 `task_templates` 表，通过 Bun 模型与查询构造器完成 CRUD，保留名称唯一性、字段校验和原子 PATCH 行为；PATCH 仅更新显式提供的列，JSONB 规则由 Bun 编解码。模板 Store 测试使用 `db_test` 包及 `common/tests.InitTestDB(t)`，由 testcontainers 创建独立 PostgreSQL 并初始化 schema，不调用 `testDSN` 或读取业务数据库配置；连接层测试使用不初始化业务表的 `InitRawTestDB(t)`。
 
 ARTEX 的后端采用 `api → component → builder` 三层结构：API 层处理请求和响应，Component 层承载业务规则，Builder 层封装数据库及外部依赖。各层构造函数内部创建下一层对象，不通过公开构造参数注入 Store 或客户端。进程启动、共享资源初始化和关闭由 `cmd/artex` 负责，共享资源由所属包以单例管理。
 
@@ -30,7 +32,7 @@ ARTEX 的请求处理依赖方向统一为 `handler → component → builder`�
 
 分类 Handler 测试注入 mock Component，通过 `httptest` 检查请求体超限、参数错误和响应结构；Component 测试注入 mock Store，检查名称规范化、长度限制和冲突处理；Store 测试单独验证数据库唯一约束及批量归类的原子性。
 
-普通单测使用进程内 mock、fake 或本地测试服务。真实 PostgreSQL 测试作为独立集成测试任务运行，验证 SQL、事务、约束和锁语义。HTTP 参数测试无需启动完整业务系统。
+普通单测使用进程内 mock、fake 或本地测试服务。真实 PostgreSQL 测试作为独立集成测试任务运行，验证 SQL、事务、约束和锁语义。HTTP 参数测试无需启动完整业务系统。任务相关数据库测试统一使用 testcontainers 启动独立 PostgreSQL，包内外测试共用 `common/tests/testcontainer` 的容器启动逻辑，不读取应用数据库配置；并发测试的额外连接也使用该容器的 DSN。`-short` 跳过容器测试，容器启动失败则报错。旧测试的共享数据库锁仅在调用 `testDSN` 时获取。
 
 ### 1.3 内部构造与类型边界
 

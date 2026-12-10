@@ -1,19 +1,13 @@
 package db
 
 import (
-	"database/sql"
 	"fmt"
 	"testing"
 	"time"
 )
 
 func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
-	dsn := testDSN(t)
-	d, err := Open(dsn)
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, dsn := initTestDB(t)
 
 	suffix := time.Now().UnixNano()
 	first, err := d.SaveProfile(&LLMProfile{
@@ -37,11 +31,6 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 		_ = d.DeleteProfile(second)
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
-		_ = d.DeleteProfile(first)
-		_ = d.DeleteProfile(second)
-	})
 
 	replaceDB, replacePID := openSingleConnectionTestDB(t, dsn)
 	replaceBlocker, err := d.Begin()
@@ -65,7 +54,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 	if err := replaceBlocker.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitForMutationResult(replaceDone); err != nil {
+	if err := waitForOperationResult(replaceDone); err != nil {
 		t.Fatalf("replace chain: %v", err)
 	}
 
@@ -91,7 +80,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 	if err := deleteBlocker.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitForMutationResult(deleteDone); err != nil {
+	if err := waitForOperationResult(deleteDone); err != nil {
 		t.Fatalf("delete profile: %v", err)
 	}
 
@@ -105,14 +94,8 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 }
 
 func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
-	dsn := testDSN(t)
-
 	t.Run("agent", func(t *testing.T) {
-		d, err := Open(dsn)
-		if err != nil {
-			t.Skipf("postgres unavailable (%v) - skipping", err)
-		}
-		defer d.Close()
+		d, dsn := initTestDB(t)
 
 		suffix := time.Now().UnixNano()
 		profileID, err := d.SaveProfile(&LLMProfile{
@@ -131,10 +114,6 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 			_ = d.DeleteProfile(profileID)
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			_ = d.DeleteAgent(agent.Key)
-			_ = d.DeleteProfile(profileID)
-		})
 
 		blocker, err := d.Begin()
 		if err != nil {
@@ -155,7 +134,7 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		if err := blocker.Rollback(); err != nil {
 			t.Fatal(err)
 		}
-		if err := waitForMutationResult(deleteDone); err != nil {
+		if err := waitForOperationResult(deleteDone); err != nil {
 			t.Fatalf("delete agent profile: %v", err)
 		}
 		got, err := d.GetAgentByKey(agent.Key)
@@ -165,11 +144,7 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 	})
 
 	t.Run("conversation", func(t *testing.T) {
-		d, err := Open(dsn)
-		if err != nil {
-			t.Skipf("postgres unavailable (%v) - skipping", err)
-		}
-		defer d.Close()
+		d, dsn := initTestDB(t)
 
 		suffix := time.Now().UnixNano()
 		profileID, err := d.SaveProfile(&LLMProfile{
@@ -183,10 +158,6 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 			_ = d.DeleteProfile(profileID)
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			_ = d.DeleteConversation(conversation.ID)
-			_ = d.DeleteProfile(profileID)
-		})
 
 		blocker, err := d.Begin()
 		if err != nil {
@@ -207,7 +178,7 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		if err := blocker.Rollback(); err != nil {
 			t.Fatal(err)
 		}
-		if err := waitForMutationResult(deleteDone); err != nil {
+		if err := waitForOperationResult(deleteDone); err != nil {
 			t.Fatalf("delete conversation profile: %v", err)
 		}
 		got, err := d.GetConversation(conversation.ID)
@@ -218,14 +189,8 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 }
 
 func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
-	dsn := testDSN(t)
-
 	t.Run("agent", func(t *testing.T) {
-		d, err := Open(dsn)
-		if err != nil {
-			t.Skipf("postgres unavailable (%v) - skipping", err)
-		}
-		defer d.Close()
+		d, dsn := initTestDB(t)
 
 		suffix := time.Now().UnixNano()
 		profileID, err := d.SaveProfile(&LLMProfile{
@@ -239,10 +204,6 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 			_ = d.DeleteProfile(profileID)
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			_ = d.DeleteAgent(agent.Key)
-			_ = d.DeleteProfile(profileID)
-		})
 
 		blocker, err := d.Begin()
 		if err != nil {
@@ -263,17 +224,13 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 		if err := blocker.Rollback(); err != nil {
 			t.Fatal(err)
 		}
-		if err := waitForMutationResult(mutationDone); err != nil {
+		if err := waitForOperationResult(mutationDone); err != nil {
 			t.Fatalf("bind agent profile: %v", err)
 		}
 	})
 
 	t.Run("conversation", func(t *testing.T) {
-		d, err := Open(dsn)
-		if err != nil {
-			t.Skipf("postgres unavailable (%v) - skipping", err)
-		}
-		defer d.Close()
+		d, dsn := initTestDB(t)
 
 		suffix := time.Now().UnixNano()
 		profileID, err := d.SaveProfile(&LLMProfile{
@@ -287,10 +244,6 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 			_ = d.DeleteProfile(profileID)
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			_ = d.DeleteConversation(conversation.ID)
-			_ = d.DeleteProfile(profileID)
-		})
 
 		blocker, err := d.Begin()
 		if err != nil {
@@ -311,19 +264,14 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 		if err := blocker.Rollback(); err != nil {
 			t.Fatal(err)
 		}
-		if err := waitForMutationResult(mutationDone); err != nil {
+		if err := waitForOperationResult(mutationDone); err != nil {
 			t.Fatalf("bind conversation profile: %v", err)
 		}
 	})
 }
 
 func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
-	dsn := testDSN(t)
-	d, err := Open(dsn)
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, dsn := initTestDB(t)
 
 	suffix := time.Now().UnixNano()
 	profileID, err := d.SaveProfile(&LLMProfile{
@@ -333,10 +281,6 @@ func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	title := fmt.Sprintf("conversation create race %d", suffix)
-	t.Cleanup(func() {
-		_, _ = d.Exec(`DELETE FROM conversations WHERE title=$1`, title)
-		_ = d.DeleteProfile(profileID)
-	})
 
 	profileBlocker, err := d.Begin()
 	if err != nil {
@@ -381,7 +325,7 @@ func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
 	case <-time.After(12 * time.Second):
 		t.Fatal("timed out waiting for conversation creation")
 	}
-	if err := waitForMutationResult(deleteDone); err != nil {
+	if err := waitForOperationResult(deleteDone); err != nil {
 		t.Fatalf("delete profile during conversation creation: %v", err)
 	}
 	var persisted int
@@ -398,12 +342,7 @@ func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
 }
 
 func TestDeleteProfileRetriesReferenceCommittedAfterInitialScan(t *testing.T) {
-	dsn := testDSN(t)
-	d, err := Open(dsn)
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, dsn := initTestDB(t)
 
 	suffix := time.Now().UnixNano()
 	profileID, err := d.SaveProfile(&LLMProfile{
@@ -412,15 +351,11 @@ func TestDeleteProfileRetriesReferenceCommittedAfterInitialScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := NewTaskStoreWithDB(d).CreateTask("late profile reference", "exercise delete retry", nil, 0, 0)
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("late profile reference", "exercise delete retry", TaskCreateOptions{})
 	if err != nil {
 		_ = d.DeleteProfile(profileID)
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
-		_ = d.DeleteProfile(profileID)
-	})
 
 	// Keep the new reference uncommitted while deletion takes its initial
 	// READ COMMITTED snapshot. The task is therefore absent from the first lock
@@ -450,7 +385,7 @@ VALUES ($1,$2,0)`, task.ID, profileID); err != nil {
 	if err := referenceTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitForMutationResult(deleteDone); err != nil {
+	if err := waitForOperationResult(deleteDone); err != nil {
 		t.Fatalf("delete profile after late reference: %v", err)
 	}
 
@@ -461,45 +396,6 @@ VALUES ($1,$2,0)`, task.ID, profileID); err != nil {
 	if got.ActiveLLMProfileID != nil || len(got.LLMProfileIDs) != 0 || got.LLMChainRevision != 1 {
 		t.Fatalf("late task reference was not handled by a locked retry: %+v", got)
 	}
-}
-
-func openSingleConnectionTestDB(t *testing.T, dsn string) (*DB, int) {
-	t.Helper()
-	sqlDB, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	sqlDB.SetMaxIdleConns(1)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if _, err := sqlDB.Exec(`SET statement_timeout='10s'`); err != nil {
-		t.Fatal(err)
-	}
-	var pid int
-	if err := sqlDB.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	return &DB{DB: sqlDB}, pid
-}
-
-func waitForBackendBlock(observer *DB, pid int, done <-chan error) error {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		select {
-		case err := <-done:
-			return fmt.Errorf("mutation returned before reaching the expected reference-row lock: %v", err)
-		default:
-		}
-		var blockers int
-		if err := observer.QueryRow(`SELECT cardinality(pg_blocking_pids($1))`, pid).Scan(&blockers); err != nil {
-			return err
-		}
-		if blockers > 0 {
-			return nil
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return fmt.Errorf("backend %d did not block within 5s", pid)
 }
 
 func assertProfilesUnlocked(t *testing.T, d *DB, profileIDs ...int64) {
@@ -514,14 +410,5 @@ func assertProfilesUnlocked(t *testing.T, d *DB, profileIDs ...int64) {
 		if err := probe.QueryRow(`SELECT id FROM llm_profiles WHERE id=$1 FOR UPDATE NOWAIT`, profileID).Scan(&lockedID); err != nil {
 			t.Fatalf("profile %d was locked before the task row: %v", profileID, err)
 		}
-	}
-}
-
-func waitForMutationResult(done <-chan error) error {
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(12 * time.Second):
-		return fmt.Errorf("timed out waiting for task LLM mutation")
 	}
 }

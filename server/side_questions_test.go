@@ -328,7 +328,7 @@ func TestSideHTTPGlobalLimitTaskWorkerAndDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _ := strconv.ParseInt(task.ID, 10, 64)
-	t.Cleanup(func() { _ = f.m.taskStore.DeleteTask(id) })
+	t.Cleanup(func() { _, _ = f.m.taskStore.DeleteTaskCascadePrepared(id, false, false, false, nil) })
 	iid, err := task.Store.AddNode(db.KindIntent, map[string]any{"summary": "own worker"}, 1, "paused", "planner", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -451,7 +451,7 @@ func TestSideTaskDrainPersistsBeforeArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _ := strconv.ParseInt(task.ID, 10, 64)
-	t.Cleanup(func() { _ = f.m.taskStore.DeleteTask(id) })
+	t.Cleanup(func() { _, _ = f.m.taskStore.DeleteTaskCascadePrepared(id, false, false, false, nil) })
 	p := sidequestion.Parent{TaskID: id, ExplorationID: task.ExpID}
 	f.checkpoint(t, p)
 	path := "/api/tasks/" + task.ID + "/chat/side-questions"
@@ -496,7 +496,7 @@ func TestSideRestoredWorkerRuntimePublishesNewCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _ := strconv.ParseInt(task.ID, 10, 64)
-	t.Cleanup(func() { _ = f.m.taskStore.DeleteTask(id) })
+	t.Cleanup(func() { _, _ = f.m.taskStore.DeleteTaskCascadePrepared(id, false, false, false, nil) })
 	if err := f.m.taskStore.SetPaused(id, true); err != nil {
 		t.Fatal(err)
 	}

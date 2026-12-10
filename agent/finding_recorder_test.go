@@ -21,11 +21,11 @@ func (failingFindingRecorder) Record(context.Context, db.RecordFindingInput, []d
 func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
 	d := testDB(t)
 	defer d.Close()
-	task, err := db.NewTaskStoreWithDB(d).CreateTask("TCP evidence", "fixture", nil, 0, 0)
+	task, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("TCP evidence", "fixture", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.NewTaskStoreWithDB(d).DeleteTask(task.ID)
+	defer db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
 	ts := NewToolSet(nil, "")
 	ts.ts, ts.taskID = d.Exploration(task.ExplorationID), task.ID
 	ts.SetFindingRecorder(evidence.New(d, nil, t.TempDir()))
@@ -56,11 +56,11 @@ func TestReportFindingAtomicContract(t *testing.T) {
 	t.Cleanup(func() { FindingTrafficBindingEnabled = old })
 	d := testDB(t)
 	defer d.Close()
-	task, err := db.NewTaskStoreWithDB(d).CreateTask("report contract", "fixture", nil, 0, 0)
+	task, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("report contract", "fixture", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.NewTaskStoreWithDB(d).DeleteTask(task.ID)
+	defer db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
 	ts := NewToolSet(nil, "")
 	ts.ts = d.Exploration(task.ExplorationID)
 	ts.taskID = task.ID

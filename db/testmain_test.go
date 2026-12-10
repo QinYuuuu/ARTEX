@@ -3,30 +3,48 @@ package db
 import (
 	"database/sql"
 	"os"
+	"sync"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// TestMain acquires a PostgreSQL advisory lock (7337741002) for the entire
-// db test suite. Packages agent and server hold the same lock, so parallel
-// `go test ./...` runs serialize across packages on the shared dev DB and
-// avoid cross-package cleanup races (e.g. DELETE FROM assets WHERE id > X
-// from one package deleting assets created by another).
+var legacyTestDatabase struct {
+	once sync.Once
+	conn *sql.DB
+	err  error
+}
+
+// Only legacy tests using testDSN acquire the shared PostgreSQL advisory lock.
+// Container tests must not read or connect to the application's configured DB.
+func lockLegacyTestDatabase(t *testing.T, dsn string) {
+	t.Helper()
+	legacyTestDatabase.once.Do(func() {
+		conn, err := sql.Open("pgx", dsn)
+		if err != nil {
+			legacyTestDatabase.err = err
+			return
+		}
+		// Session locks must stay on one connection until the suite completes.
+		conn.SetMaxOpenConns(1)
+		conn.SetMaxIdleConns(1)
+		if _, err := conn.Exec(`SELECT pg_advisory_lock(7337741002)`); err != nil {
+			_ = conn.Close()
+			legacyTestDatabase.err = err
+			return
+		}
+		legacyTestDatabase.conn = conn
+	})
+	if legacyTestDatabase.err != nil {
+		t.Skipf("configured test database unavailable (%v)", legacyTestDatabase.err)
+	}
+}
+
 func TestMain(m *testing.M) {
-	dsn, _, err := DSN()
-	if err != nil {
-		// No DB configured — tests that need PG will skip themselves.
-		os.Exit(m.Run())
+	code := m.Run()
+	if legacyTestDatabase.conn != nil {
+		// Closing the session releases the advisory lock before os.Exit.
+		_ = legacyTestDatabase.conn.Close()
 	}
-	conn, err := sql.Open("pgx", dsn)
-	if err != nil || conn.Ping() != nil {
-		os.Exit(m.Run())
-	}
-	defer conn.Close()
-	if _, err := conn.Exec(`SELECT pg_advisory_lock(7337741002)`); err != nil {
-		os.Exit(m.Run())
-	}
-	defer conn.Exec(`SELECT pg_advisory_unlock(7337741002)`) //nolint:errcheck
-	os.Exit(m.Run())
+	os.Exit(code)
 }

@@ -23,7 +23,7 @@ func TestTaskMetadataPatchReturnsRenameAndPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
-	defer func() { _ = m.taskStore.DeleteTask(taskID) }()
+	defer func() { _, _ = m.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil) }()
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
 	token, err := signJWT(s.jwtKey)
 	if err != nil {

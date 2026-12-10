@@ -30,11 +30,14 @@ func evidenceFixture(t *testing.T) (*Store, db.RecordFindingInput, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { pg.Close() })
-	task, err := db.NewTaskStoreWithDB(pg).CreateTask("evidence integration "+t.Name(), "local fixtures", nil, 0, 0)
+	task, err := db.NewTaskStoreWithDB(pg).CreateTaskWithOptions("evidence integration "+t.Name(), "local fixtures", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { pg.DeleteFindingsByTask(task.ID); db.NewTaskStoreWithDB(pg).DeleteTask(task.ID) })
+	t.Cleanup(func() {
+		pg.DeleteFindingsByTask(task.ID)
+		db.NewTaskStoreWithDB(pg).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
+	})
 	dir := t.TempDir()
 	tr, err := traffic.Open(filepath.Join(dir, "traffic"), ":0")
 	if err != nil {

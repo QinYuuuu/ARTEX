@@ -40,7 +40,7 @@ type TaskCategory struct {
 }
 
 // taskCategoryTaskRow is the minimal tasks model used only for category
-// assignment, so the wide API Task struct never has to become an ORM model.
+// assignment, which only needs the task identity and deletion marker.
 type taskCategoryTaskRow struct {
 	bun.BaseModel `bun:"table:tasks"`
 
