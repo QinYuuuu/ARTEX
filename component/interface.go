@@ -9,6 +9,31 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
+// Visibility owns Agent-resource visibility. PrepareAgent preserves the Agent
+// lookup before decoding a bulk update body.
+type Visibility interface {
+	Ready(context.Context) error
+	PrepareAgent(context.Context, string) (int64, error)
+	Agent(context.Context, int64) (dto.AgentVisibility, error)
+	SetAgent(context.Context, int64, dto.AgentVisibility) error
+	MCP(context.Context, int64) ([]string, error)
+	SetMCP(context.Context, dto.MCPVisibilityChange) error
+	Skill(context.Context, string) ([]string, error)
+	SetSkill(context.Context, dto.SkillVisibilityChange) error
+}
+
+// Workspace manages shared workspace files using transport-independent values.
+type Workspace interface {
+	List(context.Context, string) (dto.WorkspaceList, error)
+	Read(context.Context, string) (dto.WorkspaceRead, error)
+	Write(context.Context, string, string) (string, error)
+	Mkdir(context.Context, string) (string, error)
+	Delete(context.Context, string) error
+	Download(context.Context, string) (dto.WorkspaceDownload, error)
+	PrepareUpload(context.Context, string) (string, error)
+	SaveUpload(context.Context, string, dto.WorkspaceUploadFile) (bool, error)
+}
+
 // SkillSync manages Git-backed skill snapshots and publishes explicit changes.
 type SkillSync interface {
 	Run(context.Context)

@@ -52,13 +52,6 @@ type Handlers struct {
 	AttachTaskAssets         http.HandlerFunc
 	DetachTaskAsset          http.HandlerFunc
 	TaskIntentAssets         http.HandlerFunc
-	WsList                   http.HandlerFunc
-	WsRead                   http.HandlerFunc
-	WsWrite                  http.HandlerFunc
-	WsMkdir                  http.HandlerFunc
-	WsDelete                 http.HandlerFunc
-	WsDownload               http.HandlerFunc
-	WsUpload                 http.HandlerFunc
 	TaskScopeList            http.HandlerFunc
 	TaskScopeAdd             http.HandlerFunc
 	TaskScopeDelete          http.HandlerFunc
@@ -143,12 +136,6 @@ type Handlers struct {
 	PgListPromptVersions     http.HandlerFunc
 	PgPromptVars             http.HandlerFunc
 	PgPreviewPrompt          http.HandlerFunc
-	PgGetAgentVisibility     http.HandlerFunc
-	PgSetAgentVisibility     http.HandlerFunc
-	PgResourceVisibility     http.HandlerFunc
-	PgToggleVisibility       http.HandlerFunc
-	PgSkillVisibility        http.HandlerFunc
-	PgToggleSkillVisibility  http.HandlerFunc
 	InterceptListRules       http.HandlerFunc
 	InterceptCreateRule      http.HandlerFunc
 	InterceptUpdateRule      http.HandlerFunc

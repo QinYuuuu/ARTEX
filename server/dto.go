@@ -563,12 +563,3 @@ func agentDTOs(in []*db.Agent) []AgentDTO {
 	}
 	return out
 }
-
-// idStrings formats a slice of int64 ids as strings (for visibility agent ids).
-func idStrings(in []int64) []string {
-	out := make([]string, 0, len(in))
-	for _, v := range in {
-		out = append(out, i64s(v))
-	}
-	return out
-}

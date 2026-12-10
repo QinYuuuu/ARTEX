@@ -267,6 +267,14 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 `builder/scopesentry` 封装 HTTP MCP 参数和响应解析。组件初始化时创建 `Factory`，请求读取最新数据源配置后通过 `Factory.Connect` 创建独立 `Client`；一次同步的项目及分页共用该客户端，结束或失败时关闭。重复构造不建立连接或启动后台任务。保留状态探测 12 秒、列表查询 60 秒、同步 10 分钟超时、每目标每类型 5000 条上限、逐项写入及部分成功、空数组与 `null` 契约。旧 Server 同步实现和路由绑定已删除；协议和业务测试使用 mock，客户端测试使用本地 MCP 服务，HTTP 集成测试使用隔离 PostgreSQL 容器验证缓存、入库、归属和连接释放。
 
+`/api/workspace` 的目录列表、文件读取、文本写入、创建目录、删除、下载和上传七条路由已迁入 `api/handler/workspace`，由 `api/router/workspace.go` 注册。`component.Workspace` 使用 `common/dto` 纯值类型，`component/workspace` 负责路径规范化、根目录操作限制、目录优先排序、文本识别及结果组装，`builder/file/workspace` 封装本地文件访问，不依赖数据库。Router 接收原 Manager 已解析的工作目录值，内部创建 Handler、组件和 Store；重复构造不修改目录或启动后台任务。旧 `server/workspace.go` 及 legacy HTTP 绑定已删除。
+
+该组路由保留认证、状态码和错误消息、空目录 `entries: []`、毫秒时间戳、2 MiB 内联读取阈值、512 MiB 上传请求限制及顺序覆盖和部分成功语义。下载仍使用 `http.ServeFile`，保留 Range、HEAD、条件请求和附件文件名编码。上传的 multipart 解码及请求临时文件由 Handler 管理，经临时文件路径值交给组件保存，并在成功或失败后清理。Handler／组件使用生成 mock，文件 Store 和跨层 HTTP 测试使用临时目录，无需 PostgreSQL 或完整 Server。
+
+可见性六条路由已迁入 `api/handler/visibility`，由 `api/router/visibility.go` 注册：`GET/PUT /api/agents/{key}/visibility`、`GET /api/visibility/mcp/{id}`、`POST /api/visibility/mcp/toggle`、`GET /api/visibility/skill/{name}` 和 `POST /api/visibility/skill/toggle`。当前版本固定 MCP 和 Skill 路径，不使用通用 `{kind}`；前端 MCP 写请求移到固定路径并移除正文中的 `kind`。Handler 负责路径与 JSON 解码，`component.Visibility`／`component/visibility` 负责 Agent 存在性检查、业务结果组装和批量写入编排，公开值类型放在 `common/dto/visibility.go`。
+
+`db.VisibilityStore` 在 `db/visibility.go` 中使用共享 Bun 连接池执行查询和原子替换，原 DB 方法只转发；旧 Server 可见性 HTTP 方法、字符串 ID 转换函数和 legacy HTTP 绑定已删除。保留两个关联表及约束、字符串 Agent ID／数字 MCP ID／字符串 Skill 名称、资源查询空数组与 Agent 查询的 `mcp: null`／`skill: []`、可用性和 Agent 检查先于请求解码、Agent 侧尽力读取、先提交 MCP 再提交 Skill 的部分成功语义，以及 Git 管理的 Skill 仍可配置可见性。构造不启动后台任务或重置共享状态。Handler／组件使用生成 mock；Store 和跨层 HTTP 测试使用隔离 PostgreSQL 容器，覆盖并发幂等授权、失败回滚、取消、约束和共享池复用。
+
 `component` 根包的公开接口统一收敛到 `component/interface.go`，业务实现保留在各自子包，根包不导入实现子包。
 
 `GET/PUT /api/settings` 已迁入 `api/handler/settings` 和 `component/settings`。Handler 负责 JSON 与 HTTP 错误映射，组件负责默认值、校验、部分更新、密钥存在标志及配置写入编排。`db.SettingsStore` 的接口、私有实现和旧 DB 方法的兼容转发统一放在 `db/settings.go`，使用共享 Bun 连接池，不修改 schema。保留逐项写入及部分失败、每次持久化后发布对应缓存、轮询配置更新后失效模型缓存、最后重载模型的顺序；任务并发配置写入后仍由运行时异步协调。
