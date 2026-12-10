@@ -45,7 +45,17 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { pg.SetBool(settingAgentTrafficBinding, false) })
-	if s.settingsPayload()[settingAgentTrafficBinding] != false {
+	var settings struct {
+		AgentTrafficBinding bool `json:"agent_traffic_binding"`
+	}
+	response := request("GET", "/api/settings", "")
+	if response.Code != 200 {
+		t.Fatalf("read settings: %d %s", response.Code, response.Body)
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.AgentTrafficBinding {
 		t.Fatal("missing setting must default off")
 	}
 	seedServerEvidenceFlow(t, s, "handoff-proof", []byte("verified local proof"))
@@ -269,9 +279,12 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 	if err := pg.SetBool(settingAgentTrafficBinding, true); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { pg.SetBool(settingAgentTrafficBinding, false); s.m.SetTrafficEnabled(false) })
-	if err := s.m.SetTrafficEnabled(true); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() {
+		pg.SetBool(settingAgentTrafficBinding, false)
+		request("PUT", "/api/settings", `{"traffic_capture":false}`)
+	})
+	if response := request("PUT", "/api/settings", `{"traffic_capture":true}`); response.Code != 200 {
+		t.Fatalf("enable traffic: %d %s", response.Code, response.Body)
 	}
 	seedServerEvidenceFlow(t, s, "reporter-proof", []byte("local proof payload"))
 	seedServerEvidenceFlow(t, s, "reporter-baseline", []byte("local normal response"))

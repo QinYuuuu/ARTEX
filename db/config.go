@@ -29,7 +29,7 @@ type LLMProfile struct {
 	// "disabled" = 显式关闭; "enabled" = 开启. 与 ReasoningEffort 解耦.
 	ThinkingType string `json:"thinking_type"`
 	// ReasoningEffort 独立控制思考「强度」:"" = 不发送(默认);
-	// "low"/"medium"/"high"/"xhigh"/"max" = 对应强度. 见 agent.Config.NewProvider.
+	// "low"/"medium"/"high"/"xhigh"/"max" = 对应强度. 见 client.Config.NewProvider.
 	ReasoningEffort string `json:"reasoning_effort"`
 	IsDefault       bool   `json:"is_default"`
 	// Priority orders the failover chain: higher goes first. The ACTIVE profile
@@ -42,7 +42,7 @@ type LLMProfile struct {
 	// Streaming selects the wire protocol: true (default) = streaming (SSE);
 	// false = real non-streaming (stream:false, single JSON response via
 	// Provider.Complete). Non-streaming sidesteps flaky gateway SSE at the cost of
-	// live in-run progress. Maps to agent.Config.Stream.
+	// live in-run progress. Maps to client.Config.Stream.
 	Streaming bool `json:"streaming"`
 	// MaxTokens caps a single reply's output in tokens. 0 = send no cap and let
 	// the endpoint's own default apply (the historical behaviour). Unlike
@@ -59,7 +59,7 @@ type LLMProfile struct {
 	// request built from this profile; its value is the current run's session id
 	// (chat conversation / worker intent). For gateways that key prompt caching
 	// or sticky routing off a session-id header. "" = not sent. Maps to
-	// agent.Config.SessionHeaderKey.
+	// client.Config.SessionHeaderKey.
 	SessionHeaderKey string `json:"session_header_key"`
 	// Retry overrides this profile's share of the retry ladder. Zero value =
 	// inherit the global policy (LLMRetryPolicy), so an untouched profile behaves

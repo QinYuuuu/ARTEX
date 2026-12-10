@@ -3,7 +3,8 @@ package server
 import (
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
+
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -26,13 +27,13 @@ func (s *Server) retryPolicy() db.LLMRetryPolicy {
 }
 
 // resolveRetry layers one profile's override on top of the global policy and
-// converts the result into the form agent.Config carries. Rules combine field by
+// converts the result into the form llmclient.Config carries. Rules combine field by
 // field, so a profile that only pins an interval still inherits the global count.
-func resolveRetry(o db.RetryOverride, pol db.LLMRetryPolicy) agent.RetryConfig {
+func resolveRetry(o db.RetryOverride, pol db.LLMRetryPolicy) llmclient.RetryConfig {
 	connect := o.Connect.Or(pol.Connect)
 	empty := o.Empty.Or(pol.Empty)
 	stream := o.Stream.Or(pol.Stream)
-	return agent.RetryConfig{
+	return llmclient.RetryConfig{
 		// 次数在这里保持「0=默认 / 负=关闭」的原始语义:SDK 的 MaxRetries /
 		// EmptyResponseRetries 与之完全同构,交给它自己解析即可。
 		ConnectAttempts: connect.Attempts, ConnectInterval: connect.Interval(),
@@ -42,7 +43,7 @@ func resolveRetry(o db.RetryOverride, pol db.LLMRetryPolicy) agent.RetryConfig {
 }
 
 // applyProfileRetry fills cfg.Retry for a profile read from the DB.
-func (s *Server) applyProfileRetry(cfg *agent.Config, p *db.LLMProfile) {
+func (s *Server) applyProfileRetry(cfg *llmclient.Config, p *db.LLMProfile) {
 	if p == nil {
 		return
 	}

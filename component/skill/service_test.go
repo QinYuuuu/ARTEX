@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	mockfiles "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/file/skills"
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
 	"github.com/Autumn-27/artex/common/dto"
@@ -50,7 +49,7 @@ func TestManagedSkillWrites(t *testing.T) {
 
 func TestListUsesSnapshotAndBestEffortStatistics(t *testing.T) {
 	files := mockfiles.NewMockStore(t)
-	stats := mockcomponent.NewMockSkillStatistics(t)
+	stats := mockdb.NewMockStatisticsStore(t)
 	s := &service{files: files, statistics: stats, store: mockdb.NewMockSkillStore(t), runtime: runtimeFor("snapshot", dto.SkillSyncStatus{Managed: true})}
 	files.EXPECT().WithDirectory("snapshot").Return(files).Twice()
 	files.EXPECT().List().Return([]skillfiles.Record{{Name: "demo", Description: "description"}}, nil).Once()
@@ -88,14 +87,16 @@ func TestDeletePreservesStoreOrder(t *testing.T) {
 
 func TestUsageAndMissing(t *testing.T) {
 	database := mockdb.NewMockSkillStore(t)
-	stats := mockcomponent.NewMockSkillStatistics(t)
-	s := &service{store: database, statistics: stats}
+	stats := mockdb.NewMockStatisticsStore(t)
+	archives := mockdb.NewMockTaskArchiveStore(t)
+	s := &service{store: database, statistics: stats, archives: archives}
 	database.EXPECT().RecentSkillCalls(mock.Anything, "demo", 17).Return(nil, nil).Once()
 	calls, err := s.Usage(t.Context(), "demo", 17)
 	require.NoError(t, err)
 	require.Nil(t, calls)
 	requireKind(t, func() error { _, err := s.Usage(t.Context(), "INVALID", 0); return err }(), apperrors.Invalid)
-	stats.EXPECT().MissingSkillStats(7).Return([]dto.SkillStat{{Skill: "missing", Calls: 3}}, nil).Once()
+	stats.EXPECT().MissingSkillStats().Return([]dto.SkillStat{{Skill: "missing", Calls: 3}}, nil).Once()
+	archives.EXPECT().ArchivedTaskAggregates().Return(nil, nil).Once()
 	missing, err := s.Missing(t.Context(), 7)
 	require.NoError(t, err)
 	require.Equal(t, 3, missing[0].Calls)

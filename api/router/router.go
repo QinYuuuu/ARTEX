@@ -4,10 +4,15 @@ package router
 import (
 	"net/http"
 
+	"github.com/Autumn-27/artex/api/handler/asset"
 	"github.com/Autumn-27/artex/api/handler/chat"
 	"github.com/Autumn-27/artex/api/handler/conversation"
+	"github.com/Autumn-27/artex/api/handler/llm"
+	"github.com/Autumn-27/artex/api/handler/settings"
 	"github.com/Autumn-27/artex/api/handler/siderequest"
 	"github.com/Autumn-27/artex/api/handler/skill"
+	"github.com/Autumn-27/artex/api/handler/statistics"
+	"github.com/Autumn-27/artex/api/handler/tool"
 	"github.com/Autumn-27/artex/api/middleware"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
@@ -33,11 +38,36 @@ func NewLegacy(cfg *config.Config, h legacyhttp.Handlers) (http.Handler, error) 
 	if err != nil {
 		return nil, err
 	}
+	tools, err := tool.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	models, err := llm.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	statisticsHandler, err := statistics.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	assets, err := asset.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	settingsHandler, err := settings.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
+	registerSettingsRoutes(mux, settingsHandler)
+	registerAssetRoutes(mux, assets)
 	registerSideRoutes(mux, side)
 	registerChatRoutes(mux, chatHandler)
 	registerConversationRoutes(mux, conversations)
 	registerSkillRoutes(mux, skills)
+	registerToolRoutes(mux, tools)
+	registerLLMRoutes(mux, models)
+	registerStatisticsRoutes(mux, statisticsHandler)
 
 	return newLegacy(mux, h), nil
 }
@@ -126,16 +156,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/intents/rerun-blocked", h.RerunBlocked) // 批量重跑本任务全部 blocked 意图
 	mux.HandleFunc("POST /api/active", h.SetActive)
 
-	mux.HandleFunc("GET /api/llm", h.GetLLM)
-	mux.HandleFunc("POST /api/llm", h.SetLLM)
-	mux.HandleFunc("POST /api/llm/test", h.TestLLM)
-
-	// asset system
-	mux.HandleFunc("GET /api/assets", h.ListAssets)
-	mux.HandleFunc("GET /api/assets/counts", h.AssetCounts)
-	mux.HandleFunc("POST /api/assets", h.InsertAssets)
-	mux.HandleFunc("DELETE /api/assets", h.DeleteAssets)
-
 	// company system
 	mux.HandleFunc("GET /api/companies", h.ListCompanies)
 	mux.HandleFunc("POST /api/companies", h.CreateCompany)
@@ -171,7 +191,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("GET /api/exploration/tokens", h.TokenStats)
 	mux.HandleFunc("GET /api/tokens/daily", h.TokenDailyStats)
 	mux.HandleFunc("GET /api/tokens/conversations", h.ConversationTokens)
-	mux.HandleFunc("GET /api/tokens/usage", h.PgUsageStats) // 全局 llm_usage 聚合（仪表盘新版视图）
 
 	mux.HandleFunc("GET /api/audit", h.GetAudit)
 	mux.HandleFunc("POST /api/gc", h.Gc)
@@ -182,15 +201,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("DELETE /api/traffic/all", h.DeleteAllTraffic)
 	mux.HandleFunc("GET /api/traffic/exchange", h.GetTrafficExchange)
 	mux.HandleFunc("GET /api/traffic/blob", h.GetTrafficBlob)
-	mux.HandleFunc("GET /api/commands", h.PgListCommands)
-	mux.HandleFunc("GET /api/commands/stats", h.PgToolStats) // 按工具聚合调用次数
-	mux.HandleFunc("GET /api/llm/records", h.PgListLLMRecords)
-	mux.HandleFunc("DELETE /api/llm/records", h.PgDeleteLLMRecords)
-	mux.HandleFunc("GET /api/llm/records/tasks", h.PgLLMTasks)
-	mux.HandleFunc("GET /api/llm/records/by-model", h.PgTokenByModel) // 按模型聚合本任务 token 用量
-	mux.HandleFunc("GET /api/llm/records/{id}", h.PgGetLLMRecord)
-	mux.HandleFunc("GET /api/settings", h.GetSettings)
-	mux.HandleFunc("PUT /api/settings", h.PutSettings)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
 	// REST 接口，而不是塞进扁平的 /api/settings 键值里。
 	mux.HandleFunc("GET /api/notify/meta", h.NotifyMeta)
@@ -228,15 +238,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", h.PgPreviewPrompt)
 	mux.HandleFunc("GET /api/agents/{key}/visibility", h.PgGetAgentVisibility)
 	mux.HandleFunc("PUT /api/agents/{key}/visibility", h.PgSetAgentVisibility)
-	// 内置工具目录（描述/参数默认值可改、按 agent 绑定；key 与 handler 在代码层）
-	mux.HandleFunc("GET /api/tools", h.PgListTools)
-	mux.HandleFunc("PUT /api/tools/{key}", h.PgUpdateTool)
-	mux.HandleFunc("POST /api/tools/custom", h.PgCreateCustomTool)
-	mux.HandleFunc("POST /api/tools/custom/test", h.PgTestCustomTool)
-	mux.HandleFunc("PUT /api/tools/custom/{key}", h.PgUpdateCustomTool)
-	mux.HandleFunc("DELETE /api/tools/custom/{key}", h.PgDeleteCustomTool)
-	mux.HandleFunc("POST /api/settings/python/detect", h.PgDetectPython)
-	mux.HandleFunc("POST /api/tools/{key}/reset", h.PgResetTool)
 	// MCP CRUD
 	mux.HandleFunc("GET /api/mcp", h.PgListMCP)
 	mux.HandleFunc("POST /api/mcp", h.PgSaveMCP)
@@ -255,17 +256,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	// Skill 可见性（按名称，更具体，优先于上面的通配路由）
 	mux.HandleFunc("GET /api/visibility/skill/{name}", h.PgSkillVisibility)
 	mux.HandleFunc("POST /api/visibility/skill/toggle", h.PgToggleSkillVisibility)
-	// LLM 多 profile
-	mux.HandleFunc("GET /api/llm/profiles", h.PgListProfiles)
-	mux.HandleFunc("POST /api/llm/profiles", h.PgSaveProfile)
-	mux.HandleFunc("DELETE /api/llm/profiles/{id}", h.PgDeleteProfile)
-	mux.HandleFunc("POST /api/llm/profiles/active", h.PgActivateProfile)
-	mux.HandleFunc("GET /api/llm/retry-policy", h.PgGetLLMRetryPolicy)
-	mux.HandleFunc("POST /api/llm/retry-policy", h.PgSaveLLMRetryPolicy)
-	mux.HandleFunc("GET /api/llm/pool", h.PgLLMPoolStatus)
-	mux.HandleFunc("POST /api/llm/pool/reset", h.PgLLMPoolReset)
-	mux.HandleFunc("POST /api/llm/models", h.PgListModels)
-
 	// 拦截规则管理
 	mux.HandleFunc("GET /api/intercept/rules", h.InterceptListRules)
 	mux.HandleFunc("POST /api/intercept/rules", h.InterceptCreateRule)

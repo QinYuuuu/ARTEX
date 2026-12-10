@@ -4,9 +4,10 @@ import (
 	"log"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
+
+	llmpool "github.com/Autumn-27/artex/builder/llm/pool"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -77,7 +78,7 @@ func (s *Server) poolMember(p *db.LLMProfile, rank int) *llmpool.Member {
 //
 // Returns nil when failover is off or the chain has fewer than two usable members
 // — callers then use the bare provider, which is byte-for-byte the old behavior.
-func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Config) *llmpool.Pool {
+func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg llmclient.Config) *llmpool.Pool {
 	if s.m == nil || s.m.pg == nil || !s.m.LLMPoolEnabled() {
 		return nil
 	}
@@ -127,7 +128,7 @@ func (s *Server) poolChain(headID int64, headProv llm.Provider, headCfg agent.Co
 
 // poolForActive wraps the globally-active provider in the failover chain. Returns
 // prov unchanged when failover is off or there's nothing to fall back to.
-func (s *Server) poolForActive(activeID int64, prov llm.Provider, cfg agent.Config) llm.Provider {
+func (s *Server) poolForActive(activeID int64, prov llm.Provider, cfg llmclient.Config) llm.Provider {
 	pool := s.poolChain(activeID, prov, cfg)
 	if pool == nil {
 		return prov
@@ -144,7 +145,7 @@ func (s *Server) poolForActive(activeID int64, prov llm.Provider, cfg agent.Conf
 // Only active when both the failover master switch and the bound-fallback switch
 // are on; otherwise a bound profile stays exclusive (fails hard), which is the
 // default and the documented precedence.
-func (s *Server) poolForBinding(id int64, prov llm.Provider, cfg agent.Config) llm.Provider {
+func (s *Server) poolForBinding(id int64, prov llm.Provider, cfg llmclient.Config) llm.Provider {
 	if s.m == nil || !s.m.LLMPoolEnabled() || !s.m.LLMPoolBindFallback() {
 		return prov
 	}
@@ -152,88 +153,4 @@ func (s *Server) poolForBinding(id int64, prov llm.Provider, cfg agent.Config) l
 		return pool
 	}
 	return prov
-}
-
-// LLMPoolMemberStatus is one chain entry as shown in the UI.
-type LLMPoolMemberStatus struct {
-	ProfileID string `json:"profile_id"`
-	Name      string `json:"name"`
-	Model     string `json:"model"`
-	Format    string `json:"format"`
-	Priority  int    `json:"priority"`
-	Active    bool   `json:"active"`   // is the globally-activated profile
-	Excluded  bool   `json:"excluded"` // pool_exclude — not a failover target
-	// Health: state is "ok" | "degraded" (failing but not tripped) | "tripped".
-	State        string `json:"state"`
-	Fails        int    `json:"fails"`
-	Trips        int    `json:"trips"`
-	CooldownSecs int    `json:"cooldown_secs"` // remaining cooling-off seconds; 0 = none
-	LastError    string `json:"last_error,omitempty"`
-	LastAt       string `json:"last_at,omitempty"`
-}
-
-// llmPoolStatus reports the whole picture for the LLM page: whether failover is
-// on, the resolved chain order, and each profile's breaker state. Excluded
-// profiles are listed too (flagged), so the user can see why one isn't in line.
-func (s *Server) llmPoolStatus() map[string]any {
-	out := map[string]any{
-		"enabled":       false,
-		"bind_fallback": false,
-		"chain":         []LLMPoolMemberStatus{},
-	}
-	if s.m == nil || s.m.pg == nil {
-		return out
-	}
-	out["enabled"] = s.m.LLMPoolEnabled()
-	out["bind_fallback"] = s.m.LLMPoolBindFallback()
-
-	all, err := s.m.pg.ListProfiles()
-	if err != nil {
-		return out
-	}
-	health := s.llmHealth.Snapshot()
-	now := time.Now()
-	// Chain order: active first, then priority DESC / id ASC — the same ordering
-	// PoolProfiles applies, recomputed here so excluded ones can be shown in place.
-	chain := make([]LLMPoolMemberStatus, 0, len(all))
-	for _, p := range all {
-		st := health[p.ID]
-		m := LLMPoolMemberStatus{
-			ProfileID: i64s(p.ID), Name: p.Name, Model: p.Model, Format: p.Format,
-			Priority: p.Priority, Active: p.IsDefault, Excluded: p.PoolExclude,
-			State: "ok", Fails: st.Fails, Trips: st.Trips,
-			LastError: st.LastError,
-		}
-		if st.Open() {
-			m.State = "tripped"
-			m.CooldownSecs = int(st.OpenUntil.Sub(now).Seconds()) + 1
-		} else if st.Fails > 0 {
-			m.State = "degraded"
-		}
-		if !st.LastAt.IsZero() {
-			m.LastAt = st.LastAt.Format(time.RFC3339)
-		}
-		chain = append(chain, m)
-	}
-	sortPoolStatus(chain)
-	out["chain"] = chain
-	return out
-}
-
-// sortPoolStatus orders the status rows exactly like the live chain: active first,
-// then priority DESC, then id ASC (the incoming slice is already id-ordered, so a
-// stable insertion sort on the first two keys is enough).
-func sortPoolStatus(in []LLMPoolMemberStatus) {
-	for i := 1; i < len(in); i++ {
-		for j := i; j > 0 && poolLess(in[j], in[j-1]); j-- {
-			in[j], in[j-1] = in[j-1], in[j]
-		}
-	}
-}
-
-func poolLess(a, b LLMPoolMemberStatus) bool {
-	if a.Active != b.Active {
-		return a.Active
-	}
-	return a.Priority > b.Priority
 }

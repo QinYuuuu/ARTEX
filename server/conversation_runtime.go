@@ -1,7 +1,6 @@
 package server
 
 import (
-	"errors"
 	"path/filepath"
 
 	"github.com/Autumn-27/artex/agent"
@@ -27,12 +26,8 @@ func (s *Server) conversationRuntime() legacy.Bindings {
 		},
 		ProfileReadyFunc: func(id int64) bool { _, ok := s.loadProfileConfig(id); return ok },
 		PrepareMessageFunc: func(c dto.Conversation, msg string) (string, error) {
-			message, err := composeChatMentionMessage(s.m.pg, msg)
+			message, err := s.composeChatMentionMessage(s.ctx, msg)
 			if err != nil {
-				var inputErr *chatMentionInputError
-				if errors.As(err, &inputErr) {
-					return "", apperrors.New(apperrors.Invalid, err.Error())
-				}
 				return "", err
 			}
 			if s.resolveChatAgent(conversationRecord(c)) == nil {

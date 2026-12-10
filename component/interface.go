@@ -28,11 +28,135 @@ type Release interface {
 type Statistics interface {
 	UsageByProfile() ([]db.ProfileUsage, error)
 	UsageDaily(days int) ([]db.ProfileDayUsage, error)
-	ToolUsageCounts() (map[string]int, error)
 	FindingStats() (*db.FindingStats, error)
 }
 
 // TaskArchive encodes consistent task data into cold archive snapshots.
 type TaskArchive interface {
 	SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*dto.TaskArchiveSnapshot, error)
+}
+
+// Asset owns asset queries and batch mutations. Ready preserves the database
+// availability check before mutation request decoding.
+type Asset interface {
+	Ready(context.Context) error
+	List(context.Context, dto.AssetQuery) (dto.AssetPage, error)
+	Counts(context.Context, int64) (map[string]int, error)
+	Insert(context.Context, dto.AssetInsert) (dto.AssetInsertResult, error)
+	Delete(context.Context, []int64) (int64, error)
+}
+
+// Settings owns the public runtime settings view and ordered partial updates.
+type Settings interface {
+	Get(context.Context) (dto.Settings, error)
+	Update(context.Context, dto.SettingsPatch) (dto.Settings, error)
+}
+
+// Chat exposes task chat and attachment use cases without HTTP or runtime handles.
+type Chat interface {
+	Prepare(context.Context, string) (string, error)
+	Send(context.Context, string, dto.ChatInput) (dto.ChatResult, error)
+	Status(context.Context, string) (bool, error)
+	Stop(context.Context, string) (string, error)
+	PrepareUpload(context.Context, string, string) (dto.ChatUploadTarget, error)
+	SaveUpload(context.Context, dto.ChatUploadTarget, dto.ChatUploadFile) (dto.ChatAttachment, error)
+	FinishUpload(context.Context, dto.ChatUploadTarget)
+}
+
+// ChatMentions searches and resolves record references in chat messages.
+type ChatMentions interface {
+	Compose(context.Context, string) (string, error)
+	Search(context.Context, dto.ChatMentionSearch) (dto.ChatMentionPage, error)
+}
+
+// Conversation separates request decoding from chat thread use cases. Get runs
+// before decoding mutation bodies to preserve the existing error precedence.
+type Conversation interface {
+	Ready(context.Context) error
+	Get(context.Context, int64) (dto.Conversation, error)
+	List(context.Context) ([]dto.ConversationListItem, error)
+	Create(context.Context, dto.ConversationCreate) (dto.Conversation, error)
+	Rename(context.Context, dto.Conversation, dto.ConversationPatch) (dto.Conversation, error)
+	UpdateProfile(context.Context, dto.Conversation, *int64) error
+	Delete(context.Context, dto.Conversation) error
+	DeleteBatch(context.Context, []int64) ([]dto.ConversationDeleteItem, error)
+	Messages(context.Context, dto.Conversation, dto.ConversationMessageQuery) (dto.ConversationMessages, error)
+	Detail(context.Context, dto.Conversation, int64) (string, error)
+	Send(context.Context, dto.Conversation, dto.ChatInput) error
+	Stop(context.Context, dto.Conversation) (string, error)
+}
+
+// LLM is the management boundary for /api/llm and its subresources.
+type LLM interface {
+	Ready(context.Context) error
+	Status(context.Context) (dto.LLMStatus, error)
+	Configure(context.Context, dto.LLMConfigInput) (dto.LLMStatus, error)
+	Test(context.Context, dto.LLMTestInput) (dto.LLMTestResult, error)
+	Models(context.Context, dto.LLMModelsInput) (dto.LLMModelsResult, error)
+	Profiles(context.Context) ([]dto.LLMProfile, error)
+	SaveProfile(context.Context, dto.LLMProfileInput) (int64, error)
+	DeleteProfile(context.Context, int64) error
+	ActivateProfile(context.Context, int64) error
+	RetryPolicy(context.Context) (dto.LLMRetryPolicy, error)
+	SaveRetryPolicy(context.Context, dto.LLMRetryPolicy) (dto.LLMRetryPolicy, error)
+	Pool(context.Context) (dto.LLMPoolStatus, error)
+	ResetPool(context.Context, int64) (dto.LLMPoolStatus, error)
+	Records(context.Context, dto.LLMRecordFilter) (dto.LLMRecordPage, error)
+	Record(context.Context, int64) (*dto.LLMRecord, error)
+	DeleteRecords(context.Context, string) (int64, error)
+	RecordTasks(context.Context) ([]dto.LLMTask, error)
+	TokenByModel(context.Context, string) ([]dto.ModelTokenStat, error)
+}
+
+// SideRequest exposes side-question use cases without HTTP or runtime handles.
+// Prepare preserves the existing parent/checkpoint checks before body decoding.
+type SideRequest interface {
+	Prepare(context.Context, dto.SideRequestParentRef, bool) (dto.SideRequestContext, error)
+	History(context.Context, dto.SideRequestContext, int64) (dto.SideRequestHistory, error)
+	Submit(context.Context, dto.SideRequestContext, dto.SideRequestInput) (dto.SideRequestSubmission, error)
+	Clear(context.Context, dto.SideQuestionParent) error
+	Request(context.Context, string) (*dto.SideRequest, error)
+	Cancel(context.Context, string) error
+}
+
+// Skill owns filesystem skill management and usage results.
+type Skill interface {
+	CheckWrite(context.Context) error
+	CheckName(context.Context, string) error
+	CheckFile(context.Context, string, string) error
+	GitStatus(context.Context) (dto.SkillSyncStatus, error)
+	GitSync(context.Context) (dto.SkillSyncStatus, error)
+	List(context.Context) (dto.SkillList, error)
+	Create(context.Context, dto.SkillCreate) (string, error)
+	Upload(context.Context, dto.SkillUpload) (dto.SkillInstalled, error)
+	Delete(context.Context, string) error
+	Missing(context.Context, int) ([]dto.SkillStat, error)
+	Usage(context.Context, string, int) ([]dto.SkillCall, error)
+	UpdateMeta(context.Context, string, dto.SkillMeta) error
+	CreateDir(context.Context, string, string) (string, error)
+	ListFiles(context.Context, string) ([]string, error)
+	ReadFile(context.Context, string, string) (dto.SkillFile, error)
+	WriteFile(context.Context, string, string, string) error
+	DeletePath(context.Context, string, string) (string, error)
+}
+
+// StatisticsQuery exposes read-only history and global usage reports.
+type StatisticsQuery interface {
+	Commands(context.Context, dto.CommandFilter) (dto.CommandPage, error)
+	Tools(context.Context, dto.CommandFilter) ([]dto.ToolStat, error)
+	Usage(context.Context, int) (dto.UsageReport, error)
+}
+
+// Tool manages the editable catalog. Execution remains owned by the existing runtime.
+type Tool interface {
+	Ready(context.Context) error
+	PrepareUpdate(context.Context, string, bool) (dto.Tool, error)
+	List(context.Context) ([]dto.Tool, error)
+	Update(context.Context, dto.Tool, dto.ToolUpdate) error
+	CreateCustom(context.Context, dto.CustomToolInput) (string, error)
+	UpdateCustom(context.Context, dto.Tool, dto.CustomToolInput) error
+	DeleteCustom(context.Context, string) error
+	TestCustom(context.Context, dto.ToolTestInput) (dto.ToolTestResult, error)
+	Reset(context.Context, string) error
+	DetectPython(context.Context) (string, error)
 }

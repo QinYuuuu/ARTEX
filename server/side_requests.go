@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -155,12 +154,8 @@ func (s *Server) submitSideRequest(ctx context.Context, prepared dto.SideRequest
 	if full {
 		return out, apperrors.New(apperrors.RateLimited, "旁路请求已达并发上限，请稍后重试")
 	}
-	agentQuestion, err := composeChatMentionMessage(s.m.pg, in.Question)
+	agentQuestion, err := s.composeChatMentionMessage(ctx, in.Question)
 	if err != nil {
-		var inputErr *chatMentionInputError
-		if errors.As(err, &inputErr) {
-			return out, apperrors.New(apperrors.Invalid, err.Error())
-		}
 		return out, err
 	}
 	if err = s.m.pg.SaveSideSnapshot(ctx, *snap); err != nil {

@@ -83,6 +83,3 @@ func (s *Server) toolPushSkillChanges() actool.CoreTool {
 			return jsonResult(out)
 		})
 }
-
-func validSkillName(name string) bool           { return skillcomponent.ValidName(name) }
-func skillRelPath(file string) (string, string) { return skillcomponent.RelativePath(file) }

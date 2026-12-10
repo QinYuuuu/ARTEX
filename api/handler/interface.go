@@ -3,6 +3,20 @@ package handler
 
 import "net/http"
 
+// SettingsHandler serves runtime settings reads and partial updates.
+type SettingsHandler interface {
+	Get(http.ResponseWriter, *http.Request)
+	Update(http.ResponseWriter, *http.Request)
+}
+
+// AssetHandler serves asset queries and batch mutations.
+type AssetHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Counts(http.ResponseWriter, *http.Request)
+	Insert(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
+}
+
 // ChatHandler is the HTTP boundary for chat routes.
 type ChatHandler interface {
 	SearchMentions(http.ResponseWriter, *http.Request)
@@ -51,4 +65,44 @@ type SkillHandler interface {
 	ReadFile(http.ResponseWriter, *http.Request)
 	WriteFile(http.ResponseWriter, *http.Request)
 	DeletePath(http.ResponseWriter, *http.Request)
+}
+
+// ToolHandler exposes tool catalog management endpoints.
+type ToolHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Update(http.ResponseWriter, *http.Request)
+	CreateCustom(http.ResponseWriter, *http.Request)
+	TestCustom(http.ResponseWriter, *http.Request)
+	UpdateCustom(http.ResponseWriter, *http.Request)
+	DeleteCustom(http.ResponseWriter, *http.Request)
+	DetectPython(http.ResponseWriter, *http.Request)
+	Reset(http.ResponseWriter, *http.Request)
+}
+
+// LLMHandler is the HTTP boundary for model management.
+type LLMHandler interface {
+	Status(http.ResponseWriter, *http.Request)
+	Configure(http.ResponseWriter, *http.Request)
+	Test(http.ResponseWriter, *http.Request)
+	Models(http.ResponseWriter, *http.Request)
+	Profiles(http.ResponseWriter, *http.Request)
+	SaveProfile(http.ResponseWriter, *http.Request)
+	DeleteProfile(http.ResponseWriter, *http.Request)
+	ActivateProfile(http.ResponseWriter, *http.Request)
+	RetryPolicy(http.ResponseWriter, *http.Request)
+	SaveRetryPolicy(http.ResponseWriter, *http.Request)
+	Pool(http.ResponseWriter, *http.Request)
+	ResetPool(http.ResponseWriter, *http.Request)
+	Records(http.ResponseWriter, *http.Request)
+	Record(http.ResponseWriter, *http.Request)
+	RecordTasks(http.ResponseWriter, *http.Request)
+	DeleteRecords(http.ResponseWriter, *http.Request)
+	TokenByModel(http.ResponseWriter, *http.Request)
+}
+
+// StatisticsHandler serves read-only command history and global usage reports.
+type StatisticsHandler interface {
+	Commands(http.ResponseWriter, *http.Request)
+	Tools(http.ResponseWriter, *http.Request)
+	Usage(http.ResponseWriter, *http.Request)
 }

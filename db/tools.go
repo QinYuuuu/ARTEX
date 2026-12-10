@@ -1,7 +1,7 @@
 package db
 
 import (
-	"database/sql"
+	"context"
 	"encoding/json"
 )
 
@@ -74,21 +74,7 @@ func (d *DB) RemoveAgentFromTool(agentKey, toolKey string) error {
 // the per-tool "reset" action). It resets description/schema/agents and re-enables
 // the tool, but keeps system=true.
 func (d *DB) UpsertToolForce(key, desc string, schema, agents json.RawMessage) error {
-	if len(schema) == 0 {
-		schema = json.RawMessage("{}")
-	}
-	if len(agents) == 0 {
-		agents = json.RawMessage("[]")
-	}
-	_, err := d.Exec(`
-INSERT INTO tools(key, system, description, schema, agents, enabled)
-VALUES ($1, true, $2, $3, $4, true)
-ON CONFLICT (key) DO UPDATE
-  SET description = EXCLUDED.description,
-      schema      = EXCLUDED.schema,
-      agents      = EXCLUDED.agents,
-      enabled     = true`, key, desc, schema, agents)
-	return err
+	return d.Tools().UpsertToolForce(context.Background(), key, desc, schema, agents)
 }
 
 // RefreshToolDefaults updates a system tool's model-facing description + schema to the
@@ -121,80 +107,29 @@ func scanTool(rows interface{ Scan(...any) error }) (*Tool, error) {
 
 // ListTools returns the whole tool catalog, ordered by key.
 func (d *DB) ListTools() ([]*Tool, error) {
-	rows, err := d.Query(`SELECT ` + toolCols + ` FROM tools ORDER BY key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*Tool
-	for rows.Next() {
-		t, err := scanTool(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return d.Tools().ListTools(context.Background())
 }
 
 // GetTool fetches one tool row (nil if absent).
 func (d *DB) GetTool(key string) (*Tool, error) {
-	row := d.QueryRow(`SELECT `+toolCols+` FROM tools WHERE key=$1`, key)
-	t, err := scanTool(row)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	return t, err
+	return d.Tools().GetTool(context.Background(), key)
 }
 
 // CreateCustomTool inserts a user-defined tool (system=false) with an execution
 // spec. Fails if the key already exists.
 func (d *DB) CreateCustomTool(t *Tool) error {
-	schema := t.Schema
-	if len(schema) == 0 {
-		schema = json.RawMessage("{}")
-	}
-	exec := t.Exec
-	if len(exec) == 0 {
-		exec = json.RawMessage("{}")
-	}
-	agents, _ := json.Marshal(t.Agents)
-	if len(agents) == 0 {
-		agents = json.RawMessage("[]")
-	}
-	_, err := d.Exec(`
-INSERT INTO tools(key, system, description, schema, agents, enabled, kind, exec, deferred)
-VALUES ($1, false, $2, $3, $4, $5, $6, $7, $8)`,
-		t.Key, t.Description, schema, agents, t.Enabled, t.Kind, exec, t.Deferred)
-	return err
+	return d.Tools().CreateCustomTool(context.Background(), t)
 }
 
 // UpdateCustomTool updates a custom tool's editable fields (kind/exec/deferred +
 // desc/schema/agents/enabled). Only touches system=false rows.
 func (d *DB) UpdateCustomTool(t *Tool) error {
-	schema := t.Schema
-	if len(schema) == 0 {
-		schema = json.RawMessage("{}")
-	}
-	exec := t.Exec
-	if len(exec) == 0 {
-		exec = json.RawMessage("{}")
-	}
-	agents, _ := json.Marshal(t.Agents)
-	if len(agents) == 0 {
-		agents = json.RawMessage("[]")
-	}
-	_, err := d.Exec(`
-UPDATE tools SET description=$2, schema=$3, agents=$4, enabled=$5, kind=$6, exec=$7, deferred=$8
-WHERE key=$1 AND system=false`,
-		t.Key, t.Description, schema, agents, t.Enabled, t.Kind, exec, t.Deferred)
-	return err
+	return d.Tools().UpdateCustomTool(context.Background(), t)
 }
 
 // DeleteCustomTool removes a custom tool (system=false only; built-ins protected).
 func (d *DB) DeleteCustomTool(key string) error {
-	_, err := d.Exec(`DELETE FROM tools WHERE key=$1 AND system=false`, key)
-	return err
+	return d.Tools().DeleteCustomTool(context.Background(), key)
 }
 
 // ListCustomTools returns only the user-defined (system=false) tools.
@@ -219,14 +154,5 @@ func (d *DB) ListCustomTools() ([]*Tool, error) {
 // the Go handler). system tools: the caller must keep the schema structure — only
 // per-param description/default and the agent binding are meant to move.
 func (d *DB) UpdateTool(key, desc string, schema, agents json.RawMessage, enabled bool) error {
-	if len(schema) == 0 {
-		schema = json.RawMessage("{}")
-	}
-	if len(agents) == 0 {
-		agents = json.RawMessage("[]")
-	}
-	_, err := d.Exec(`
-UPDATE tools SET description=$2, schema=$3, agents=$4, enabled=$5 WHERE key=$1`,
-		key, desc, schema, agents, enabled)
-	return err
+	return d.Tools().UpdateTool(context.Background(), key, desc, schema, agents, enabled)
 }

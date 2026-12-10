@@ -100,61 +100,6 @@ func (_c *MockStatistics_FindingStats_Call) RunAndReturn(run func() (*db.Finding
 	return _c
 }
 
-// ToolUsageCounts provides a mock function for the type MockStatistics
-func (_mock *MockStatistics) ToolUsageCounts() (map[string]int, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for ToolUsageCounts")
-	}
-
-	var r0 map[string]int
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (map[string]int, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() map[string]int); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(map[string]int)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockStatistics_ToolUsageCounts_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ToolUsageCounts'
-type MockStatistics_ToolUsageCounts_Call struct {
-	*mock.Call
-}
-
-// ToolUsageCounts is a helper method to define mock.On call
-func (_e *MockStatistics_Expecter) ToolUsageCounts() *MockStatistics_ToolUsageCounts_Call {
-	return &MockStatistics_ToolUsageCounts_Call{Call: _e.mock.On("ToolUsageCounts")}
-}
-
-func (_c *MockStatistics_ToolUsageCounts_Call) Run(run func()) *MockStatistics_ToolUsageCounts_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockStatistics_ToolUsageCounts_Call) Return(stringToInt map[string]int, err error) *MockStatistics_ToolUsageCounts_Call {
-	_c.Call.Return(stringToInt, err)
-	return _c
-}
-
-func (_c *MockStatistics_ToolUsageCounts_Call) RunAndReturn(run func() (map[string]int, error)) *MockStatistics_ToolUsageCounts_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // UsageByProfile provides a mock function for the type MockStatistics
 func (_mock *MockStatistics) UsageByProfile() ([]db.ProfileUsage, error) {
 	ret := _mock.Called()
