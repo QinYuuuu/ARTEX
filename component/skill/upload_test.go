@@ -1,19 +1,21 @@
-package server
+package skill
 
 import (
 	"archive/zip"
 	"bytes"
-	"encoding/json"
 	"io"
-	"mime/multipart"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/config"
+	legacy "github.com/Autumn-27/artex/internal/compat/skill"
 	"github.com/klauspost/compress/zstd"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
@@ -25,13 +27,13 @@ func TestValidSkillName(t *testing.T) {
 		strings.Repeat("a", 65), "1abc", "中文技能!",
 	}
 	for _, n := range ok {
-		if !validSkillName(n) {
-			t.Errorf("validSkillName(%q) = false, want true", n)
+		if !ValidName(n) {
+			t.Errorf("ValidName(%q) = false, want true", n)
 		}
 	}
 	for _, n := range bad {
-		if validSkillName(n) {
-			t.Errorf("validSkillName(%q) = true, want false", n)
+		if ValidName(n) {
+			t.Errorf("ValidName(%q) = true, want false", n)
 		}
 	}
 }
@@ -46,9 +48,9 @@ func TestSkillRelPath(t *testing.T) {
 		"assets/图片-1_v2.png": "assets/图片-1_v2.png",
 	}
 	for in, want := range ok {
-		got, msg := skillRelPath(in)
+		got, msg := RelativePath(in)
 		if msg != "" || got != want {
-			t.Errorf("skillRelPath(%q) = (%q, %q), want (%q, \"\")", in, got, msg, want)
+			t.Errorf("RelativePath(%q) = (%q, %q), want (%q, \"\")", in, got, msg, want)
 		}
 	}
 	bad := []string{
@@ -58,8 +60,8 @@ func TestSkillRelPath(t *testing.T) {
 		strings.Repeat("a", maxSkillPathLen+1),
 	}
 	for _, in := range bad {
-		if got, msg := skillRelPath(in); msg == "" {
-			t.Errorf("skillRelPath(%q) = (%q, \"\"), want rejection", in, got)
+		if got, msg := RelativePath(in); msg == "" {
+			t.Errorf("RelativePath(%q) = (%q, \"\"), want rejection", in, got)
 		}
 	}
 }
@@ -102,28 +104,19 @@ func buildZip(t *testing.T, files ...zipFile) []byte {
 	return buf.Bytes()
 }
 
-// uploadZip posts raw zip bytes to fsUploadSkill and returns the response.
-func uploadZip(t *testing.T, skillDir string, filename string, data []byte) (*httptest.ResponseRecorder, map[string]any) {
+const (
+	zipMethodZstd      = 93
+	zipMethodDeflate64 = 9
+)
+
+// uploadZip preserves the existing archive regression cases at the use-case boundary.
+func uploadZip(t *testing.T, skillDir string, filename string, data []byte) (dto.SkillInstalled, error) {
 	t.Helper()
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	fw, err := mw.CreateFormFile("file", filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fw.Write(data); err != nil {
-		t.Fatal(err)
-	}
-	mw.Close()
-
-	req := httptest.NewRequest(http.MethodPost, "/api/skills/upload", &body)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	rr := httptest.NewRecorder()
-	(&Server{skillDir: skillDir}).fsUploadSkill(rr, req)
-
-	var out map[string]any
-	_ = json.Unmarshal(rr.Body.Bytes(), &out)
-	return rr, out
+	service := &service{files: skillfiles.New(&config.Config{SkillDir: skillDir}), runtime: legacy.Bindings{
+		RootFunc:   func() string { return skillDir },
+		StatusFunc: func() (dto.SkillSyncStatus, bool) { return dto.SkillSyncStatus{}, false },
+	}}
+	return service.Upload(t.Context(), dto.SkillUpload{Filename: filename, Data: data})
 }
 
 const zhSkillMD = "---\nname: 中文技能\ndescription: 测试\n---\n正文\n"
@@ -137,12 +130,10 @@ func TestUploadSkillZstdAndChineseNames(t *testing.T) {
 		zipFile{name: "中文技能/参考/说明 文档.md", body: "参考", method: zipMethodZstd},
 		zipFile{name: "中文技能/scripts/run.py", body: "print(1)", method: zip.Deflate},
 	)
-	rr, out := uploadZip(t, dir, "中文技能.zip", data)
-	if rr.Code != 201 {
-		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body)
-	}
-	if out["name"] != "中文技能" {
-		t.Fatalf("name = %v, want 中文技能", out["name"])
+	out, err := uploadZip(t, dir, "中文技能.zip", data)
+	require.NoError(t, err)
+	if out.Name != "中文技能" {
+		t.Fatalf("name = %v, want 中文技能", out.Name)
 	}
 	for _, rel := range []string{"SKILL.md", "参考/说明 文档.md", "scripts/run.py"} {
 		if _, err := os.Stat(filepath.Join(dir, "中文技能", rel)); err != nil {
@@ -166,12 +157,10 @@ func TestUploadSkillGBKNames(t *testing.T) {
 		zipFile{name: gbk("中文技能/SKILL.md"), body: zhSkillMD, method: zip.Deflate, nonUTF8: true},
 		zipFile{name: gbk("中文技能/参考资料.md"), body: "内容", method: zip.Deflate, nonUTF8: true},
 	)
-	rr, out := uploadZip(t, dir, "skill.zip", data)
-	if rr.Code != 201 {
-		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body)
-	}
-	if out["name"] != "中文技能" {
-		t.Fatalf("name = %v, want 中文技能", out["name"])
+	out, err := uploadZip(t, dir, "skill.zip", data)
+	require.NoError(t, err)
+	if out.Name != "中文技能" {
+		t.Fatalf("name = %v, want 中文技能", out.Name)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "中文技能", "参考资料.md")); err != nil {
 		t.Errorf("GBK-named entry not extracted: %v", err)
@@ -184,11 +173,9 @@ func TestUploadSkillUnsupportedMethod(t *testing.T) {
 	data := buildZip(t,
 		zipFile{name: "demo/SKILL.md", body: "---\nname: demo\n---\n", method: zipMethodDeflate64},
 	)
-	rr, out := uploadZip(t, t.TempDir(), "demo.zip", data)
-	if rr.Code != 400 {
-		t.Fatalf("status = %d, want 400 (body %s)", rr.Code, rr.Body)
-	}
-	msg, _ := out["error"].(string)
+	_, err := uploadZip(t, t.TempDir(), "demo.zip", data)
+	requireKind(t, err, apperrors.Invalid)
+	msg := err.Error()
 	if !strings.Contains(msg, "Deflate64") || !strings.Contains(msg, "不支持的压缩方式") {
 		t.Fatalf("error = %q, want a Chinese message naming Deflate64", msg)
 	}
@@ -206,11 +193,9 @@ func TestUploadSkillEncrypted(t *testing.T) {
 	data[local+6] |= 1
 	data[central+8] |= 1
 
-	rr, out := uploadZip(t, t.TempDir(), "demo.zip", data)
-	if rr.Code != 400 {
-		t.Fatalf("status = %d, want 400 (body %s)", rr.Code, rr.Body)
-	}
-	if msg, _ := out["error"].(string); !strings.Contains(msg, "已加密") {
+	_, err := uploadZip(t, t.TempDir(), "demo.zip", data)
+	requireKind(t, err, apperrors.Invalid)
+	if msg := err.Error(); !strings.Contains(msg, "已加密") {
 		t.Fatalf("error = %q, want 加密 hint", msg)
 	}
 }
@@ -222,11 +207,9 @@ func TestUploadSkillRejectsTraversal(t *testing.T) {
 		zipFile{name: "demo/../../evil.sh", body: "rm -rf /", method: zip.Deflate},
 	)
 	dir := t.TempDir()
-	rr, out := uploadZip(t, dir, "demo.zip", data)
-	if rr.Code != 400 {
-		t.Fatalf("status = %d, want 400 (body %s)", rr.Code, rr.Body)
-	}
-	if msg, _ := out["error"].(string); !strings.Contains(msg, "非法路径") {
+	_, err := uploadZip(t, dir, "demo.zip", data)
+	requireKind(t, err, apperrors.Invalid)
+	if msg := err.Error(); !strings.Contains(msg, "非法路径") {
 		t.Fatalf("error = %q, want 非法路径", msg)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {

@@ -1,7 +1,8 @@
-package server
+// Package zip decodes and extracts uploaded ZIP archives.
+package zip
 
 import (
-	"archive/zip"
+	archivezip "archive/zip"
 	"bytes"
 	"compress/bzip2"
 	"fmt"
@@ -56,10 +57,10 @@ func zipMethodName(m uint16) string {
 	return "未知"
 }
 
-// newSkillZipReader parses an uploaded archive and registers the extra decompressors
+// NewReader parses an uploaded archive and registers the extra decompressors
 // we can support beyond the stdlib's Store/Deflate.
-func newSkillZipReader(buf []byte) (*zip.Reader, error) {
-	zr, err := zip.NewReader(bytes.NewReader(buf), int64(len(buf)))
+func NewReader(buf []byte) (*archivezip.Reader, error) {
+	zr, err := archivezip.NewReader(bytes.NewReader(buf), int64(len(buf)))
 	if err != nil {
 		return nil, fmt.Errorf("无法解析压缩包(需为 zip 格式)：%w", err)
 	}
@@ -72,17 +73,17 @@ func newSkillZipReader(buf []byte) (*zip.Reader, error) {
 	return zr, nil
 }
 
-// skillZipEntry pairs a zip entry with its decoded (UTF-8) name — f.Name may hold
+// Entry pairs a zip entry with its decoded (UTF-8) name — f.Name may hold
 // raw GBK bytes, see zipEntryName.
-type skillZipEntry struct {
-	f    *zip.File
-	name string
+type Entry struct {
+	File *archivezip.File
+	Name string
 }
 
-// skillZipEntries lists the archive's real files (no directory entries, no archiver
+// Entries lists the archive's real files (no directory entries, no archiver
 // junk) with their names decoded to UTF-8.
-func skillZipEntries(zr *zip.Reader) []skillZipEntry {
-	out := make([]skillZipEntry, 0, len(zr.File))
+func Entries(zr *archivezip.Reader) []Entry {
+	out := make([]Entry, 0, len(zr.File))
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -92,7 +93,7 @@ func skillZipEntries(zr *zip.Reader) []skillZipEntry {
 			path.Base(name) == ".DS_Store" {
 			continue // macOS 打包残留
 		}
-		out = append(out, skillZipEntry{f: f, name: name})
+		out = append(out, Entry{File: f, Name: name})
 	}
 	return out
 }
@@ -100,7 +101,7 @@ func skillZipEntries(zr *zip.Reader) []skillZipEntry {
 // zipEntryName returns the entry path as UTF-8. Windows 上的 7-Zip / WinRAR / 资源管理器
 // 在不置 UTF-8 标志位时会把中文文件名按 GBK 写进 zip，Go 原样保留这些字节，于是名字
 // 既不是合法 UTF-8 也过不了路径校验 —— 这里按 GBK 兜底解码。
-func zipEntryName(f *zip.File) string {
+func zipEntryName(f *archivezip.File) string {
 	if utf8.ValidString(f.Name) {
 		return f.Name
 	}
@@ -110,21 +111,34 @@ func zipEntryName(f *zip.File) string {
 	return f.Name
 }
 
-// checkSkillZipMethods rejects archives we cannot extract, naming the offending
+// CheckMethods rejects archives we cannot extract, naming the offending
 // entry and method instead of letting f.Open() fail with an opaque English error.
-func checkSkillZipMethods(entries []skillZipEntry) error {
+func CheckMethods(entries []Entry) error {
 	for _, e := range entries {
-		if e.f.Flags&0x1 != 0 || e.f.Method == zipMethodAES {
-			return fmt.Errorf("压缩包已加密(%s)，请上传未加密的 zip", e.name)
+		if e.File.Flags&0x1 != 0 || e.File.Method == zipMethodAES {
+			return fmt.Errorf("压缩包已加密(%s)，请上传未加密的 zip", e.Name)
 		}
-		switch e.f.Method {
+		switch e.File.Method {
 		case zipMethodStore, zipMethodDeflate, zipMethodBzip2, zipMethodZstd, zipMethodZstdPKW:
 		default:
 			return fmt.Errorf("压缩包使用了不支持的压缩方式 %s(method %d)：%s。"+
 				"请改用「存储」或「Deflate」重新打包(7-Zip/WinRAR 的压缩方式选 Deflate，"+
 				"或直接用系统自带的“压缩/发送到压缩文件夹”、命令行 zip -r)",
-				zipMethodName(e.f.Method), e.f.Method, e.name)
+				zipMethodName(e.File.Method), e.File.Method, e.Name)
 		}
 	}
 	return nil
 }
+
+// ReadEntry reads a single entry's bytes (capped). Takes the *archivezip.File rather than
+// a name because zr.Open rejects names that aren't valid UTF-8 (GBK-named archives).
+func ReadEntry(f *archivezip.File) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(io.LimitReader(rc, maxSkillFileBytes))
+}
+
+const maxSkillFileBytes = 20 << 20

@@ -5,6 +5,34 @@ import (
 	"time"
 )
 
+// ConversationStore reuses the existing atomic statements and profile-reference
+// transactions. The adapter borrows the owner's pool and never closes it.
+type ConversationStore interface {
+	ListConversations() ([]*Conversation, error)
+	GetConversation(int64) (*Conversation, error)
+	GetAgentByKey(string) (*Agent, error)
+	CreateConversation(string, string, *int64) (*Conversation, error)
+	UpdateConversation(int64, ConversationPatch) (*Conversation, error)
+	UpdateConversationProfile(int64, *int64) error
+	DeleteConversation(int64) error
+	DeleteConversations([]int64) ([]int64, error)
+	ConvActivityList(int64, int64, int) ([]Activity, int64, error)
+	ConvActivityPage(int64, int64, int) ([]Activity, bool, error)
+	ConvActivityDetail(int64, int64) (string, error)
+	AppendConvActivity(int64, Activity) (int64, error)
+	RenameConversation(int64, string) error
+	TouchConversation(int64) error
+}
+
+type conversationStore struct{ *DB }
+
+func (d *DB) Conversations() ConversationStore {
+	if d == nil {
+		return nil
+	}
+	return &conversationStore{DB: d}
+}
+
 // ConvTokenSummary is one conversation's token total (sum of its kind='result'
 // rows) with its profile + created_at, used to merge conversation usage into the
 // dashboard's per-profile / daily token stats (which otherwise cover only tasks).

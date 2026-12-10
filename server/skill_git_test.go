@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,18 +79,6 @@ func TestSkillGitManagedWritesAndReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Server{skillDir: t.TempDir(), skillSync: &skillSourceStub{root: root, status: dto.SkillSyncStatus{Managed: true}}}
-	for name, handler := range map[string]http.HandlerFunc{
-		"create": s.fsCreateSkill, "upload": s.fsUploadSkill, "delete": s.fsDeleteSkill,
-		"meta": s.fsUpdateSkillMeta, "write": s.fsWriteFile, "mkdir": s.fsCreateDir, "deletePath": s.fsDeletePath,
-	} {
-		t.Run(name, func(t *testing.T) {
-			w := httptest.NewRecorder()
-			handler(w, httptest.NewRequest("POST", "/", nil))
-			if w.Code != 409 {
-				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
-			}
-		})
-	}
 	for _, tool := range []struct {
 		name  string
 		input string
@@ -111,33 +97,5 @@ func TestSkillGitManagedWritesAndReads(t *testing.T) {
 		if !failed {
 			t.Fatalf("%s allowed managed write", tool.name)
 		}
-	}
-	r := httptest.NewRequest("GET", "/", nil)
-	r.SetPathValue("name", "example")
-	r.SetPathValue("file", "SKILL.md")
-	w := httptest.NewRecorder()
-	s.fsReadFile(w, r)
-	var result struct {
-		Content string `json:"content"`
-	}
-	if json.Unmarshal(w.Body.Bytes(), &result) != nil || w.Code != 200 || result.Content != "snapshot content" {
-		t.Fatalf("read=%s", w.Body.String())
-	}
-}
-
-func TestSkillGitSyncHTTPStatus(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		err  error
-		code int
-	}{{"accepted", nil, 202}, {"busy", skillsync.ErrBusy, 409}} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := &Server{ctx: t.Context(), skillSync: &skillSourceStub{startErr: tc.err}}
-			w := httptest.NewRecorder()
-			s.skillGitSync(w, httptest.NewRequest("POST", "/", nil))
-			if w.Code != tc.code {
-				t.Fatalf("code=%d", w.Code)
-			}
-		})
 	}
 }

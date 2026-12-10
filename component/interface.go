@@ -28,8 +28,6 @@ type Release interface {
 type Statistics interface {
 	UsageByProfile() ([]db.ProfileUsage, error)
 	UsageDaily(days int) ([]db.ProfileDayUsage, error)
-	SkillStats() ([]db.SkillStat, error)
-	MissingSkillStats(limit int) ([]db.SkillStat, error)
 	ToolUsageCounts() (map[string]int, error)
 	FindingStats() (*db.FindingStats, error)
 }
