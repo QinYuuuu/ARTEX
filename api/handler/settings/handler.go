@@ -4,6 +4,7 @@ package settings
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/Autumn-27/artex/common/dto"
@@ -65,4 +66,14 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *Handler) TestWebSearch(w http.ResponseWriter, r *http.Request) {
+	var in dto.WebSearchTestInput
+	// Empty bodies are accepted; malformed JSON remains a protocol error.
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && err != io.EOF {
+		writeError(w, apperrors.New(apperrors.Invalid, err.Error()))
+		return
+	}
+	writeJSON(w, http.StatusOK, h.settings.TestWebSearch(r.Context(), in))
 }

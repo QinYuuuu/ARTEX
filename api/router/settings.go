@@ -9,4 +9,5 @@ import (
 func registerSettingsRoutes(mux *http.ServeMux, h handler.SettingsHandler) {
 	mux.HandleFunc("GET /api/settings", h.Get)
 	mux.HandleFunc("PUT /api/settings", h.Update)
+	mux.HandleFunc("POST /api/settings/web-search/test", h.TestWebSearch)
 }

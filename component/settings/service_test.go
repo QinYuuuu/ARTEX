@@ -8,16 +8,21 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	"github.com/stretchr/testify/require"
 )
 
 type fakeStore struct {
-	values    map[string]string
-	events    *[]string
-	failKey   string
-	readError bool
+	values       map[string]string
+	events       *[]string
+	failKey      string
+	readError    bool
+	profile      *db.LLMProfile
+	profileError error
 }
+
+func (f *fakeStore) ActiveProfile() (*db.LLMProfile, error) { return f.profile, f.profileError }
 
 func (f *fakeStore) GetSetting(key string) (string, bool, error) {
 	if f.readError {

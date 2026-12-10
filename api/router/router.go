@@ -4,6 +4,7 @@ package router
 import (
 	"net/http"
 
+	"github.com/Autumn-27/artex/api/handler/agents"
 	"github.com/Autumn-27/artex/api/handler/asset"
 	"github.com/Autumn-27/artex/api/handler/assetsync"
 	"github.com/Autumn-27/artex/api/handler/auth"
@@ -34,6 +35,10 @@ import (
 // It does not initialize resources or start background work. As business slices
 // migrate, construct their handlers here and remove their legacy adapter fields.
 func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
+	agentHandler, err := agents.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	explorationHandler, err := exploration.New(cfg, workDir)
 	if err != nil {
 		return nil, err
@@ -115,6 +120,7 @@ func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h
 		return nil, err
 	}
 	mux := http.NewServeMux()
+	registerAgentRoutes(mux, agentHandler)
 	registerUpdateRoutes(mux, updates)
 	registerInterceptRoutes(mux, intercepts)
 	registerTrafficRoutes(mux, trafficHandler)
@@ -205,31 +211,10 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 
 	mux.HandleFunc("GET /api/audit", h.GetAudit)
 	mux.HandleFunc("POST /api/gc", h.Gc)
-	mux.HandleFunc("POST /api/settings/web-search/test", h.TestWebSearch)
 	mux.HandleFunc("GET /api/report", h.GetReport)
 
 	// --- 管理后台 API (PostgreSQL 数据源; 新版数据库与管理后台方案) ---
 	mux.HandleFunc("DELETE /api/tasks/{id}", h.PgDeleteTask)
-	// Agents
-	mux.HandleFunc("GET /api/agents", h.PgListAgents)
-	mux.HandleFunc("POST /api/agents", h.PgCreateAgent)
-	mux.HandleFunc("GET /api/agents/{key}", h.PgGetAgent)
-	mux.HandleFunc("PATCH /api/agents/{key}", h.PgUpdateAgent)
-	mux.HandleFunc("DELETE /api/agents/{key}", h.PgDeleteAgent)
-	mux.HandleFunc("PUT /api/agents/{key}/config", h.PgSaveAgentConfig)
-	mux.HandleFunc("PUT /api/agents/{key}/prompt", h.PgSavePrompt)
-	mux.HandleFunc("POST /api/agents/{key}/prompt/reset", h.PgResetPrompt)
-	mux.HandleFunc("PUT /api/agents/{key}/wrapup", h.PgSaveWrapup)
-	mux.HandleFunc("POST /api/agents/{key}/wrapup/reset", h.PgResetWrapup)
-	mux.HandleFunc("PUT /api/agents/{key}/wrapup/task-timeout", h.PgSaveTaskTimeoutWrapup)
-	mux.HandleFunc("POST /api/agents/{key}/wrapup/task-timeout/reset", h.PgResetTaskTimeoutWrapup)
-	mux.HandleFunc("GET /api/agents/{key}/triggers", h.PgListTriggers)
-	mux.HandleFunc("POST /api/agents/{key}/triggers", h.PgCreateTrigger)
-	mux.HandleFunc("PATCH /api/triggers/{id}", h.PgUpdateTrigger)
-	mux.HandleFunc("DELETE /api/triggers/{id}", h.PgDeleteTrigger)
-	mux.HandleFunc("GET /api/agents/{key}/prompts", h.PgListPromptVersions)
-	mux.HandleFunc("GET /api/agents/{key}/variables", h.PgPromptVars)
-	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", h.PgPreviewPrompt)
 
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the

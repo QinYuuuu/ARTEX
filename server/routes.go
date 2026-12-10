@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	agentscompat "github.com/Autumn-27/artex/internal/compat/agents"
 	chatcompat "github.com/Autumn-27/artex/internal/compat/chat"
 	companycompat "github.com/Autumn-27/artex/internal/compat/company"
 	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
@@ -96,28 +97,8 @@ func (s *Server) Handler() http.Handler {
 		ConversationTokens:       s.conversationTokens,
 		GetAudit:                 s.getAudit,
 		Gc:                       s.gc,
-		TestWebSearch:            s.testWebSearch,
 		GetReport:                s.getReport,
 		PgDeleteTask:             s.pgDeleteTask,
-		PgListAgents:             s.pgListAgents,
-		PgCreateAgent:            s.pgCreateAgent,
-		PgGetAgent:               s.pgGetAgent,
-		PgUpdateAgent:            s.pgUpdateAgent,
-		PgDeleteAgent:            s.pgDeleteAgent,
-		PgSaveAgentConfig:        s.pgSaveAgentConfig,
-		PgSavePrompt:             s.pgSavePrompt,
-		PgResetPrompt:            s.pgResetPrompt,
-		PgSaveWrapup:             s.pgSaveWrapup,
-		PgResetWrapup:            s.pgResetWrapup,
-		PgSaveTaskTimeoutWrapup:  s.pgSaveTaskTimeoutWrapup,
-		PgResetTaskTimeoutWrapup: s.pgResetTaskTimeoutWrapup,
-		PgListTriggers:           s.pgListTriggers,
-		PgCreateTrigger:          s.pgCreateTrigger,
-		PgUpdateTrigger:          s.pgUpdateTrigger,
-		PgDeleteTrigger:          s.pgDeleteTrigger,
-		PgListPromptVersions:     s.pgListPromptVersions,
-		PgPromptVars:             s.pgPromptVars,
-		PgPreviewPrompt:          s.pgPreviewPrompt,
 		WebUI:                    s.webuiHandler(),
 	})
 	if err != nil {
@@ -275,6 +256,12 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releases = append(releases, releaseTools)
 
+		releaseAgents, err := agentscompat.Register(&cfg, s.agentsRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseAgents)
 		releaseLLM, err := llmcompat.Register(&cfg, s.llmRuntime())
 		if err != nil {
 			s.apiErr = err

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -28,7 +29,7 @@ import (
 // stdin=参数 JSON + env TOOL_*、用配置的解释器)、http(原生请求+可设代理)。这些工具
 // 像流量/编排工具一样 seed 不需要(它们本就在 tools 表),经 hostTools 注入、按绑定过滤。
 
-var reToolKey = reAgentKey
+var reToolKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // ---------- Python 解释器(检测 + 入库 + 覆盖) ----------
 

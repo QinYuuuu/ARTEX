@@ -95,3 +95,32 @@ func TestInvalidJSONAndErrorMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestWebSearchDecodingAndResults(t *testing.T) {
+	for _, body := range []string{"", " \n", "{}", "null", "{} {}"} {
+		m := mocks.NewMockSettings(t)
+		m.On("TestWebSearch", mock.Anything, dto.WebSearchTestInput{}).
+			Return(dto.WebSearchTestResult{OK: true, Count: 3, Backend: "ddgs"}).Once()
+		w := httptest.NewRecorder()
+		(&Handler{settings: m}).TestWebSearch(w, httptest.NewRequest("POST", "/api/settings/web-search/test", strings.NewReader(body)))
+		require.Equal(t, 200, w.Code)
+		require.JSONEq(t, `{"ok":true,"count":3,"backend":"ddgs"}`, w.Body.String())
+	}
+	m := mocks.NewMockSettings(t)
+	in := dto.WebSearchTestInput{Backend: " brave-free ", Proxy: " http://proxy:80 ", BraveKey: "test-key", TavilyKey: "other-key"}
+	m.On("TestWebSearch", mock.Anything, in).Return(dto.WebSearchTestResult{Error: "probe failed", Backend: in.Backend}).Once()
+	w := httptest.NewRecorder()
+	(&Handler{settings: m}).TestWebSearch(w, httptest.NewRequest("POST", "/api/settings/web-search/test", strings.NewReader(`{"web_search_backend":" brave-free ","web_search_proxy":" http://proxy:80 ","brave_search_api_key":"test-key","tavily_search_api_key":"other-key"}`)))
+	require.Equal(t, 200, w.Code)
+	require.JSONEq(t, `{"ok":false,"error":"probe failed","backend":" brave-free "}`, w.Body.String())
+}
+
+func TestWebSearchRejectsMalformedJSON(t *testing.T) {
+	for _, body := range []string{"{", `[]`, `{"web_search_backend":3}`} {
+		m := mocks.NewMockSettings(t)
+		w := httptest.NewRecorder()
+		(&Handler{settings: m}).TestWebSearch(w, httptest.NewRequest("POST", "/api/settings/web-search/test", strings.NewReader(body)))
+		require.Equal(t, 400, w.Code)
+		require.Contains(t, w.Body.String(), `"error":`)
+	}
+}

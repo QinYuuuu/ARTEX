@@ -10,6 +10,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      Agents:
+        config:
+          pkgname: mock_component
+          structname: MockAgents
+          filename: agents.go
       Exploration:
         config:
           pkgname: mock_component
@@ -154,6 +159,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      AgentStore:
+        config:
+          pkgname: mock_db
+          structname: MockAgentStore
+          filename: agent_store.go
       FindingStore:
         config:
           pkgname: mock_db

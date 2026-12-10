@@ -107,6 +107,63 @@ func (_c *MockSettings_Get_Call) RunAndReturn(run func(context1 context.Context)
 	return _c
 }
 
+// TestWebSearch provides a mock function for the type MockSettings
+func (_mock *MockSettings) TestWebSearch(context1 context.Context, webSearchTestInput dto.WebSearchTestInput) dto.WebSearchTestResult {
+	ret := _mock.Called(context1, webSearchTestInput)
+
+	if len(ret) == 0 {
+		panic("no return value specified for TestWebSearch")
+	}
+
+	var r0 dto.WebSearchTestResult
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.WebSearchTestInput) dto.WebSearchTestResult); ok {
+		r0 = returnFunc(context1, webSearchTestInput)
+	} else {
+		r0 = ret.Get(0).(dto.WebSearchTestResult)
+	}
+	return r0
+}
+
+// MockSettings_TestWebSearch_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'TestWebSearch'
+type MockSettings_TestWebSearch_Call struct {
+	*mock.Call
+}
+
+// TestWebSearch is a helper method to define mock.On call
+//   - context1 context.Context
+//   - webSearchTestInput dto.WebSearchTestInput
+func (_e *MockSettings_Expecter) TestWebSearch(context1 any, webSearchTestInput any) *MockSettings_TestWebSearch_Call {
+	return &MockSettings_TestWebSearch_Call{Call: _e.mock.On("TestWebSearch", context1, webSearchTestInput)}
+}
+
+func (_c *MockSettings_TestWebSearch_Call) Run(run func(context1 context.Context, webSearchTestInput dto.WebSearchTestInput)) *MockSettings_TestWebSearch_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.WebSearchTestInput
+		if args[1] != nil {
+			arg1 = args[1].(dto.WebSearchTestInput)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSettings_TestWebSearch_Call) Return(webSearchTestResult dto.WebSearchTestResult) *MockSettings_TestWebSearch_Call {
+	_c.Call.Return(webSearchTestResult)
+	return _c
+}
+
+func (_c *MockSettings_TestWebSearch_Call) RunAndReturn(run func(context1 context.Context, webSearchTestInput dto.WebSearchTestInput) dto.WebSearchTestResult) *MockSettings_TestWebSearch_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Update provides a mock function for the type MockSettings
 func (_mock *MockSettings) Update(context1 context.Context, settingsPatch dto.SettingsPatch) (dto.Settings, error) {
 	ret := _mock.Called(context1, settingsPatch)
