@@ -1,13 +1,30 @@
 package db
 
-import "database/sql"
+import (
+	"context"
+	"database/sql"
+)
 
-// Settings is a tiny key-value store for global app config the UI toggles at
-// runtime (e.g. traffic_capture). Missing keys fall back to caller defaults.
+// SettingsStore borrows the shared connection for runtime configuration values.
+// A sequence of setting writes is deliberately not an atomic batch.
+type SettingsStore interface {
+	GetSetting(string) (string, bool, error)
+	SetSetting(string, string) error
+	GetBool(string, bool) bool
+	SetBool(string, bool) error
+}
 
-// GetSetting returns the stored value and ok=false when the key is unset.
-func (d *DB) GetSetting(key string) (value string, ok bool, err error) {
-	err = d.QueryRow(`SELECT value FROM settings WHERE key=$1`, key).Scan(&value)
+type settingsStore struct{ db *DB }
+
+func (d *DB) Settings() SettingsStore {
+	if d == nil {
+		return nil
+	}
+	return &settingsStore{db: d}
+}
+
+func (s *settingsStore) GetSetting(key string) (value string, ok bool, err error) {
+	err = s.db.Core.NewSelect().Table("settings").Column("value").Where("key = ?", key).Scan(context.Background(), &value)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -17,12 +34,38 @@ func (d *DB) GetSetting(key string) (value string, ok bool, err error) {
 	return value, true, nil
 }
 
+func (s *settingsStore) SetSetting(key, value string) error {
+	values := map[string]any{"key": key, "value": value}
+	_, err := s.db.Core.NewInsert().Model(&values).Table("settings").
+		On("CONFLICT (key) DO UPDATE").Set("value = EXCLUDED.value").
+		Set("updated_at = now()").Exec(context.Background())
+	return err
+}
+
+func (s *settingsStore) GetBool(key string, def bool) bool {
+	v, ok, err := s.GetSetting(key)
+	if err != nil || !ok {
+		return def
+	}
+	return v == "true" || v == "1"
+}
+
+func (s *settingsStore) SetBool(key string, val bool) error {
+	if val {
+		return s.SetSetting(key, "true")
+	}
+	return s.SetSetting(key, "false")
+}
+
+// GetSetting returns the stored value and ok=false when the key is unset.
+// These DB methods retain compatibility for callers not yet migrated to a Store.
+func (d *DB) GetSetting(key string) (value string, ok bool, err error) {
+	return d.Settings().GetSetting(key)
+}
+
 // SetSetting upserts a setting value.
 func (d *DB) SetSetting(key, value string) error {
-	_, err := d.Exec(`
-INSERT INTO settings(key, value) VALUES ($1, $2)
-ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, key, value)
-	return err
+	return d.Settings().SetSetting(key, value)
 }
 
 // InsertSettingIfAbsent 只在 key 尚未存在时写入，已存在则原样保留并返回 inserted=false。
@@ -43,19 +86,13 @@ ON CONFLICT (key) DO NOTHING`, key, value)
 	return n > 0, nil
 }
 
-// GetBool returns the boolean setting, or def when unset/unparseable.
+// GetBool returns true for "true"/"1", false for other stored values, or def
+// when the key is missing or cannot be read.
 func (d *DB) GetBool(key string, def bool) bool {
-	v, ok, err := d.GetSetting(key)
-	if err != nil || !ok {
-		return def
-	}
-	return v == "true" || v == "1"
+	return d.Settings().GetBool(key, def)
 }
 
 // SetBool stores a boolean setting as "true"/"false".
 func (d *DB) SetBool(key string, val bool) error {
-	if val {
-		return d.SetSetting(key, "true")
-	}
-	return d.SetSetting(key, "false")
+	return d.Settings().SetBool(key, val)
 }

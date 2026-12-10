@@ -1,0 +1,272 @@
+package settings
+
+import (
+	"encoding/json"
+	"errors"
+	"strconv"
+	"testing"
+
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	legacy "github.com/Autumn-27/artex/internal/compat/settings"
+	"github.com/stretchr/testify/require"
+)
+
+type fakeStore struct {
+	values    map[string]string
+	events    *[]string
+	failKey   string
+	readError bool
+}
+
+func (f *fakeStore) GetSetting(key string) (string, bool, error) {
+	if f.readError {
+		return "", false, errors.New("read failed")
+	}
+	v, ok := f.values[key]
+	return v, ok, nil
+}
+func (f *fakeStore) GetBool(key string, def bool) bool {
+	v, ok, err := f.GetSetting(key)
+	if err != nil || !ok {
+		return def
+	}
+	return v == "true" || v == "1"
+}
+func (f *fakeStore) SetSetting(key, value string) error {
+	*f.events = append(*f.events, "write:"+key)
+	if key == f.failKey {
+		return errors.New("write failed")
+	}
+	f.values[key] = value
+	return nil
+}
+func (f *fakeStore) SetBool(key string, value bool) error {
+	return f.SetSetting(key, strconv.FormatBool(value))
+}
+
+type fixture struct {
+	s          *service
+	store      *fakeStore
+	state      dto.SettingsState
+	events     []string
+	rebuildErr error
+	proxyErr   error
+}
+
+func newFixture() *fixture {
+	f := &fixture{}
+	f.store = &fakeStore{values: map[string]string{}, events: &f.events}
+	f.s = &service{store: f.store, runtime: legacy.Bindings{
+		SnapshotFunc:         func() dto.SettingsState { return f.state },
+		PublishTrafficFunc:   func(on bool) { f.events = append(f.events, "publish:traffic"); f.state.TrafficCapture = on },
+		PublishRecordingFunc: func(on bool) { f.events = append(f.events, "publish:recording"); f.state.LLMRecord = on },
+		PublishGlobalProxyFunc: func(proxy string) error {
+			f.events = append(f.events, "publish:proxy")
+			f.state.GlobalProxy = proxy
+			return f.proxyErr
+		},
+		PublishSearchFunc: func(in dto.WebSearchUpdate) {
+			f.events = append(f.events, "publish:search")
+			if in.Enabled != nil {
+				f.state.WebSearchEnabled = *in.Enabled
+			}
+			if in.Backend != nil {
+				f.state.WebSearchBackend = *in.Backend
+			}
+			if in.BraveKey != nil {
+				f.state.BraveKey = *in.BraveKey
+			}
+			if in.TavilyKey != nil {
+				f.state.TavilyKey = *in.TavilyKey
+			}
+			if in.Proxy != nil {
+				f.state.WebSearchProxy = *in.Proxy
+			}
+		},
+		InvalidateProfilesFunc:   func() { f.events = append(f.events, "invalidate") },
+		RebuildFunc:              func() error { f.events = append(f.events, "rebuild"); return f.rebuildErr },
+		ReconcileConcurrencyFunc: func() { f.events = append(f.events, "reconcile") },
+	}}
+	return f
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func TestGetDefaultsAndSecrets(t *testing.T) {
+	f := newFixture()
+	f.state = dto.SettingsState{BraveKey: " secret-brave ", TavilyKey: "\n", GlobalProxy: "http://localhost:8080"}
+	f.store.values[settingPythonInterp] = " /usr/bin/python3 "
+	f.store.values[settingWorkers] = "invalid"
+	f.store.values[settingConcurrencyLimit] = "19" // ignored while disabled
+	f.store.values[settingNotifyDigestMinutes] = "0"
+	out, err := f.s.Get(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, 3, out.Workers)
+	require.Equal(t, 5, out.ConcurrencyLimit)
+	require.Equal(t, 30, out.NotifyDigestMins)
+	require.Equal(t, "ddgs", out.WebSearchBackend)
+	require.Equal(t, "/usr/bin/python3", out.PythonInterpreter)
+	require.True(t, out.BraveKeySet)
+	require.False(t, out.TavilyKeySet)
+	require.True(t, out.NotifyEnabled)
+	require.True(t, out.ConstraintsInjectPlanner)
+	require.True(t, out.ConstraintsInjectWorker)
+	require.False(t, out.AgentTrafficBinding)
+	blob, err := json.Marshal(out)
+	require.NoError(t, err)
+	require.NotContains(t, string(blob), "secret-brave")
+	require.NotContains(t, string(blob), "brave_search_api_key")
+	// Read failures historically fall back instead of failing GET.
+	f.store.readError = true
+	_, err = f.s.Get(t.Context())
+	require.NoError(t, err)
+}
+
+func TestUpdateNormalizesAndKeepsPartialValues(t *testing.T) {
+	f := newFixture()
+	f.state = dto.SettingsState{WebSearchEnabled: true, WebSearchBackend: "tavily", BraveKey: "saved", TavilyKey: "saved2", WebSearchProxy: "http://saved:80"}
+	f.store.values[settingConcurrencyOn] = "true"
+	f.store.values[settingConcurrencyLimit] = "9"
+	out, err := f.s.Update(t.Context(), dto.SettingsPatch{
+		NotifyBaseURL: ptr(" https://example.com/// "), NotifyDigestMins: ptr(15),
+		PythonInterp: ptr(" /usr/bin/python3 "), Workers: ptr(4),
+		ConcurrencyLimit: ptr(0), BraveKey: ptr(""), WebSearchProxy: ptr("  "),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "https://example.com", out.NotifyBaseURL)
+	require.Equal(t, 15, out.NotifyDigestMins)
+	require.Equal(t, 4, out.Workers)
+	require.True(t, out.ConcurrencyEnabled)
+	require.Equal(t, 5, out.ConcurrencyLimit)
+	require.True(t, out.WebSearchEnabled)
+	require.Equal(t, "tavily", out.WebSearchBackend)
+	require.False(t, out.BraveKeySet)
+	require.True(t, out.TavilyKeySet)
+	require.Empty(t, out.WebSearchProxy)
+	require.Equal(t, "saved2", f.state.TavilyKey)
+	require.NotContains(t, f.events, "write:"+settingTavilyKey)
+	require.Equal(t, []string{
+		"write:" + settingNotifyPublicBaseURL, "write:" + settingNotifyDigestMinutes, "write:" + settingWorkers,
+		"write:" + settingConcurrencyLimit, "write:" + settingConcurrencyOn, "reconcile", "write:" + settingPythonInterp,
+		"write:" + settingWebSearchOn, "write:" + settingWebSearchBackend, "publish:search",
+		"write:" + settingBraveKey, "publish:search", "write:" + settingWebSearchProxy, "publish:search", "rebuild",
+	}, f.events)
+}
+
+func TestUpdateEffectsFollowPersistence(t *testing.T) {
+	f := newFixture()
+	out, err := f.s.Update(t.Context(), dto.SettingsPatch{
+		ConstraintsInjectPlanner: ptr(false), ConstraintsInjectWorker: ptr(false), NoaCompaction: ptr(true), NotifyEnabled: ptr(false),
+		LLMRecord: ptr(true), LLMPoolEnabled: ptr(true), LLMPoolBindFallback: ptr(true),
+		AgentTrafficBinding: ptr(true), TrafficCapture: ptr(true), GlobalProxy: ptr(" http://localhost:8080 "),
+	})
+	require.NoError(t, err)
+	require.True(t, out.TrafficCapture)
+	require.True(t, out.LLMRecord)
+	require.Equal(t, "http://localhost:8080", out.GlobalProxy)
+	require.Equal(t, []string{
+		"write:" + settingConstraintsInjectPlanner, "write:" + settingConstraintsInjectWorker,
+		"write:" + settingNoaCompaction, "write:" + settingNotifyEnabled,
+		"write:" + settingLLMRecord, "publish:recording", "write:" + settingLLMPoolOn,
+		"write:" + settingLLMPoolBindFallback, "invalidate", "write:" + settingAgentTrafficBinding,
+		"write:" + settingTrafficCapture, "publish:traffic", "write:" + settingGlobalProxy, "publish:proxy", "rebuild",
+	}, f.events)
+}
+
+func TestUpdateValidationAndHistoricalFailureCategories(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		in      dto.SettingsPatch
+		failKey string
+		invalid bool
+	}{
+		{"url", dto.SettingsPatch{NotifyBaseURL: ptr("ftp://example.com")}, "", true},
+		{"digest low", dto.SettingsPatch{NotifyDigestMins: ptr(0)}, "", true},
+		{"digest high", dto.SettingsPatch{NotifyDigestMins: ptr(1441)}, "", true},
+		{"workers", dto.SettingsPatch{Workers: ptr(0)}, "", true},
+		{"proxy", dto.SettingsPatch{GlobalProxy: ptr("ftp://localhost")}, "", true},
+		{"workers storage", dto.SettingsPatch{Workers: ptr(2)}, settingWorkers, true},
+		{"concurrency storage", dto.SettingsPatch{ConcurrencyEnabled: ptr(true)}, settingConcurrencyOn, true},
+		{"proxy storage", dto.SettingsPatch{GlobalProxy: ptr("")}, settingGlobalProxy, true},
+		{"recording storage", dto.SettingsPatch{LLMRecord: ptr(true)}, settingLLMRecord, false},
+		{"traffic storage", dto.SettingsPatch{TrafficCapture: ptr(true)}, settingTrafficCapture, false},
+		{"notify storage", dto.SettingsPatch{NotifyEnabled: ptr(true)}, settingNotifyEnabled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			f.store.failKey = tc.failKey
+			_, err := f.s.Update(t.Context(), tc.in)
+			require.Error(t, err)
+			var app *apperrors.Error
+			if tc.invalid {
+				require.ErrorAs(t, err, &app)
+				require.Equal(t, apperrors.Invalid, app.Kind)
+			} else {
+				require.False(t, errors.As(err, &app))
+			}
+			require.NotContains(t, f.events, "rebuild")
+			require.NotContains(t, f.events, "reconcile")
+			require.NotContains(t, f.events, "publish:recording")
+			require.NotContains(t, f.events, "publish:traffic")
+			require.NotContains(t, f.events, "publish:proxy")
+		})
+	}
+}
+
+func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
+	t.Run("late validation", func(t *testing.T) {
+		f := newFixture()
+		_, err := f.s.Update(t.Context(), dto.SettingsPatch{NotifyEnabled: ptr(false), NotifyBaseURL: ptr("ftp://bad")})
+		require.Error(t, err)
+		require.Equal(t, "false", f.store.values[settingNotifyEnabled])
+	})
+	t.Run("second pool write", func(t *testing.T) {
+		f := newFixture()
+		f.store.failKey = settingLLMPoolBindFallback
+		_, err := f.s.Update(t.Context(), dto.SettingsPatch{LLMPoolEnabled: ptr(true), LLMPoolBindFallback: ptr(true)})
+		require.Error(t, err)
+		require.Equal(t, "true", f.store.values[settingLLMPoolOn])
+		require.NotContains(t, f.events, "invalidate")
+	})
+	t.Run("web search staged publication", func(t *testing.T) {
+		f := newFixture()
+		f.store.failKey = settingTavilyKey
+		_, err := f.s.Update(t.Context(), dto.SettingsPatch{WebSearchEnabled: ptr(true), WebSearchBackend: ptr(" "), BraveKey: ptr(" raw "), TavilyKey: ptr("new"), WebSearchProxy: ptr("http://proxy:80")})
+		require.Error(t, err)
+		require.Equal(t, "ddgs", f.state.WebSearchBackend)
+		require.True(t, f.state.WebSearchEnabled)
+		require.Equal(t, " raw ", f.state.BraveKey)
+		require.Empty(t, f.state.TavilyKey)
+		require.NotContains(t, f.events, "write:"+settingWebSearchProxy)
+		require.NotContains(t, f.events, "rebuild")
+	})
+	t.Run("rebuild failure", func(t *testing.T) {
+		f := newFixture()
+		f.rebuildErr = errors.New("rebuild failed")
+		_, err := f.s.Update(t.Context(), dto.SettingsPatch{TrafficCapture: ptr(true)})
+		require.ErrorIs(t, err, f.rebuildErr)
+		require.True(t, f.state.TrafficCapture)
+		require.Equal(t, "true", f.store.values[settingTrafficCapture])
+	})
+	t.Run("proxy effect failure", func(t *testing.T) {
+		f := newFixture()
+		f.proxyErr = errors.New("proxy apply failed")
+		_, err := f.s.Update(t.Context(), dto.SettingsPatch{GlobalProxy: ptr("http://localhost:80")})
+		require.EqualError(t, err, "proxy apply failed")
+		require.Equal(t, "http://localhost:80", f.state.GlobalProxy)
+		require.NotContains(t, f.events, "rebuild")
+	})
+}
+
+func TestEmptyUpdateAndUnavailable(t *testing.T) {
+	f := newFixture()
+	_, err := f.s.Update(t.Context(), dto.SettingsPatch{})
+	require.NoError(t, err)
+	require.Empty(t, f.events)
+	f.s.store = nil
+	_, err = f.s.Get(t.Context())
+	require.EqualError(t, err, "database unavailable")
+	_, err = f.s.Update(t.Context(), dto.SettingsPatch{})
+	require.EqualError(t, err, "database unavailable")
+}

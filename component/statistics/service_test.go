@@ -27,7 +27,7 @@ func TestStatisticsMergeLiveAndArchived(t *testing.T) {
 		Tools:             map[string]int{"lookup": 3},
 		FindingStats:      db.FindingStats{Total: 2, Pending: 1, Critical: 1, High: 1, VulnClasses: []string{"z", "a", ""}},
 	}}
-	archives.EXPECT().ArchivedTaskAggregates().Return(archived, nil).Times(4)
+	archives.EXPECT().ArchivedTaskAggregates().Return(archived, nil).Times(3)
 	live.EXPECT().UsageByProfile().Return([]db.ProfileUsage{
 		{ProfileName: "main", Calls: 1, Tasks: 1, InputTokens: 5},
 		{ProfileName: "other", InputTokens: 30},
@@ -43,11 +43,6 @@ func TestStatisticsMergeLiveAndArchived(t *testing.T) {
 	daily, err := s.UsageDaily(0)
 	require.NoError(t, err)
 	require.Equal(t, []db.ProfileDayUsage{{ProfileName: "main", Date: today, InputTokens: 25, OutputTokens: 10, CacheReadTokens: 3}}, daily)
-
-	live.EXPECT().ToolUsageCounts().Return(map[string]int{"lookup": 2}, nil).Once()
-	tools, err := s.ToolUsageCounts()
-	require.NoError(t, err)
-	require.Equal(t, map[string]int{"lookup": 5}, tools)
 
 	live.EXPECT().FindingStats().Return(&db.FindingStats{Total: 1, Low: 1, VulnClasses: []string{"a"}, Tasks: []db.FindingTaskOption{{ID: 42}}}, nil).Once()
 	findings, err := s.FindingStats()

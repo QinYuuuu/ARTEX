@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"strconv"
 
@@ -26,13 +25,9 @@ func (s *Server) prepareChat(_ context.Context, key string) (string, error) {
 	return t.ID, nil
 }
 
-func (s *Server) sendChat(_ context.Context, taskID string, req dto.ChatInput) (dto.ChatResult, error) {
-	agentMessage, err := composeChatMentionMessage(s.m.pg, req.Message)
+func (s *Server) sendChat(requestCtx context.Context, taskID string, req dto.ChatInput) (dto.ChatResult, error) {
+	agentMessage, err := s.composeChatMentionMessage(requestCtx, req.Message)
 	if err != nil {
-		var inputErr *chatMentionInputError
-		if errors.As(err, &inputErr) {
-			return dto.ChatResult{}, apperrors.New(apperrors.Invalid, err.Error())
-		}
 		return dto.ChatResult{}, err
 	}
 	// Use the canonical ID captured before decoding, even if the active task changed.

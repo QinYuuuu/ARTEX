@@ -82,13 +82,6 @@ type Handlers struct {
 	RerunIntent              http.HandlerFunc
 	RerunBlocked             http.HandlerFunc
 	SetActive                http.HandlerFunc
-	GetLLM                   http.HandlerFunc
-	SetLLM                   http.HandlerFunc
-	TestLLM                  http.HandlerFunc
-	ListAssets               http.HandlerFunc
-	AssetCounts              http.HandlerFunc
-	InsertAssets             http.HandlerFunc
-	DeleteAssets             http.HandlerFunc
 	ListCompanies            http.HandlerFunc
 	CreateCompany            http.HandlerFunc
 	GetCompany               http.HandlerFunc
@@ -121,7 +114,6 @@ type Handlers struct {
 	TokenStats               http.HandlerFunc
 	TokenDailyStats          http.HandlerFunc
 	ConversationTokens       http.HandlerFunc
-	PgUsageStats             http.HandlerFunc
 	GetAudit                 http.HandlerFunc
 	Gc                       http.HandlerFunc
 	GetTraffic               http.HandlerFunc
@@ -131,15 +123,6 @@ type Handlers struct {
 	DeleteAllTraffic         http.HandlerFunc
 	GetTrafficExchange       http.HandlerFunc
 	GetTrafficBlob           http.HandlerFunc
-	PgListCommands           http.HandlerFunc
-	PgToolStats              http.HandlerFunc
-	PgListLLMRecords         http.HandlerFunc
-	PgDeleteLLMRecords       http.HandlerFunc
-	PgLLMTasks               http.HandlerFunc
-	PgTokenByModel           http.HandlerFunc
-	PgGetLLMRecord           http.HandlerFunc
-	GetSettings              http.HandlerFunc
-	PutSettings              http.HandlerFunc
 	NotifyMeta               http.HandlerFunc
 	NotifyListChannels       http.HandlerFunc
 	NotifyCreateChannel      http.HandlerFunc
@@ -172,14 +155,6 @@ type Handlers struct {
 	PgPreviewPrompt          http.HandlerFunc
 	PgGetAgentVisibility     http.HandlerFunc
 	PgSetAgentVisibility     http.HandlerFunc
-	PgListTools              http.HandlerFunc
-	PgUpdateTool             http.HandlerFunc
-	PgCreateCustomTool       http.HandlerFunc
-	PgTestCustomTool         http.HandlerFunc
-	PgUpdateCustomTool       http.HandlerFunc
-	PgDeleteCustomTool       http.HandlerFunc
-	PgDetectPython           http.HandlerFunc
-	PgResetTool              http.HandlerFunc
 	PgListMCP                http.HandlerFunc
 	PgSaveMCP                http.HandlerFunc
 	PgDeleteMCP              http.HandlerFunc
@@ -194,15 +169,6 @@ type Handlers struct {
 	PgToggleVisibility       http.HandlerFunc
 	PgSkillVisibility        http.HandlerFunc
 	PgToggleSkillVisibility  http.HandlerFunc
-	PgListProfiles           http.HandlerFunc
-	PgSaveProfile            http.HandlerFunc
-	PgDeleteProfile          http.HandlerFunc
-	PgActivateProfile        http.HandlerFunc
-	PgGetLLMRetryPolicy      http.HandlerFunc
-	PgSaveLLMRetryPolicy     http.HandlerFunc
-	PgLLMPoolStatus          http.HandlerFunc
-	PgLLMPoolReset           http.HandlerFunc
-	PgListModels             http.HandlerFunc
 	InterceptListRules       http.HandlerFunc
 	InterceptCreateRule      http.HandlerFunc
 	InterceptUpdateRule      http.HandlerFunc

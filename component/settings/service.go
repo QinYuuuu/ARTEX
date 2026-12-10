@@ -1,0 +1,282 @@
+// Package settings owns runtime settings validation and ordered persistence.
+package settings
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
+	legacydb "github.com/Autumn-27/artex/internal/compat/database"
+	legacy "github.com/Autumn-27/artex/internal/compat/settings"
+	"github.com/Autumn-27/artex/traffic"
+)
+
+type service struct {
+	store   db.SettingsStore
+	runtime legacy.Runtime
+}
+
+func New(cfg *config.Config) (component.Settings, error) {
+	pg, err := legacydb.Get(cfg)
+	if err != nil {
+		return nil, err
+	}
+	runtime, err := legacy.Get(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &service{store: pg.Settings(), runtime: runtime}, nil
+}
+
+// Update intentionally retains sequential partial writes; it is not a transaction.
+// Cache publication and runtime effects occur only after their preceding writes.
+func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settings, error) {
+	if s.store == nil {
+		return dto.Settings{}, apperrors.New(apperrors.Unavailable, "database unavailable")
+	}
+	if req.ConstraintsInjectPlanner != nil {
+		if err := s.store.SetBool(settingConstraintsInjectPlanner, *req.ConstraintsInjectPlanner); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	if req.ConstraintsInjectWorker != nil {
+		if err := s.store.SetBool(settingConstraintsInjectWorker, *req.ConstraintsInjectWorker); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	if req.NoaCompaction != nil {
+		// 每 run 读的解析器,切换即时对之后启动的 run 生效,无需 applyLLM 重建。
+		if err := s.store.SetBool(settingNoaCompaction, *req.NoaCompaction); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	// 推送全局项:投递引擎每轮重新读取,所以即时生效、无需重启。
+	if req.NotifyEnabled != nil {
+		if err := s.store.SetBool(settingNotifyEnabled, *req.NotifyEnabled); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	if req.NotifyBaseURL != nil {
+		// 统一裁掉尾部斜杠:回链拼接用的是 fmt.Sprintf("%s/function/..."),
+		// 留着尾部斜杠会产出 "//function/..." 这种双斜杠路径。
+		base := strings.TrimRight(strings.TrimSpace(*req.NotifyBaseURL), "/")
+		if base != "" && !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
+			return dto.Settings{}, apperrors.New(apperrors.Invalid, "回链地址需以 http:// 或 https:// 开头")
+		}
+		if err := s.store.SetSetting(settingNotifyPublicBaseURL, base); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	if req.NotifyDigestMins != nil {
+		// 下限 1 分钟:更短的周期等于实时推送,那样应该直接把渠道改成 realtime 模式。
+		if *req.NotifyDigestMins < 1 || *req.NotifyDigestMins > 24*60 {
+			return dto.Settings{}, apperrors.New(apperrors.Invalid, "汇总周期需在 1 到 1440 分钟之间")
+		}
+		if err := s.store.SetSetting(settingNotifyDigestMinutes, strconv.Itoa(*req.NotifyDigestMins)); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	if req.Workers != nil {
+		if err := s.setWorkers(*req.Workers); err != nil {
+			return dto.Settings{}, apperrors.New(apperrors.Invalid, err.Error())
+		}
+	}
+	if req.ConcurrencyEnabled != nil || req.ConcurrencyLimit != nil {
+		// 部分 PUT:未给的字段用当前值兜底,避免只改一个把另一个重置。
+		curOn, curLimit := s.concurrencyLimit()
+		if curLimit == 0 {
+			curLimit = defaultConcurrencyLimit
+		}
+		on, limit := curOn, curLimit
+		if req.ConcurrencyEnabled != nil {
+			on = *req.ConcurrencyEnabled
+		}
+		if req.ConcurrencyLimit != nil {
+			limit = *req.ConcurrencyLimit
+		}
+		if err := s.setConcurrency(on, limit); err != nil {
+			return dto.Settings{}, apperrors.New(apperrors.Invalid, err.Error())
+		}
+		// 立即协调一次:关闭时放行全部排队,调高上限时补位启动,不必等下一个 tick。
+		s.runtime.ReconcileConcurrency()
+	}
+	if req.PythonInterp != nil {
+		if err := s.store.SetSetting(settingPythonInterp, strings.TrimSpace(*req.PythonInterp)); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	if req.LLMRecord != nil {
+		// 录制器每次调用读取该标志，切换即时生效，无需 applyLLM 重建。
+		if err := s.setLLMRecordEnabled(*req.LLMRecord); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	changed := false
+	if req.LLMPoolEnabled != nil {
+		if err := s.store.SetBool(settingLLMPoolOn, *req.LLMPoolEnabled); err != nil {
+			return dto.Settings{}, err
+		}
+		changed = true // the provider chain itself changes shape → rebuild
+	}
+	if req.LLMPoolBindFallback != nil {
+		if err := s.store.SetBool(settingLLMPoolBindFallback, *req.LLMPoolBindFallback); err != nil {
+			return dto.Settings{}, err
+		}
+		changed = true
+	}
+	if req.LLMPoolEnabled != nil || req.LLMPoolBindFallback != nil {
+		// Pinned tasks' planner/worker and per-profile chat agents hold providers
+		// built under the OLD switch state — drop them so they pick up the new one.
+		s.runtime.InvalidateProfiles()
+	}
+	if req.AgentTrafficBinding != nil {
+		if err := s.store.SetBool(settingAgentTrafficBinding, *req.AgentTrafficBinding); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	if req.TrafficCapture != nil {
+		if err := s.setTrafficEnabled(*req.TrafficCapture); err != nil {
+			return dto.Settings{}, err
+		}
+		changed = true
+	}
+	if req.GlobalProxy != nil {
+		// Validation failure (bad scheme/host) is a client error, not a 500.
+		if err := s.setGlobalProxy(*req.GlobalProxy); err != nil {
+			return dto.Settings{}, apperrors.New(apperrors.Invalid, err.Error())
+		}
+		changed = true // capture-off egress is baked into agents at build time → rebuild
+	}
+	if req.WebSearchEnabled != nil || req.WebSearchBackend != nil || req.BraveKey != nil || req.TavilyKey != nil || req.WebSearchProxy != nil {
+		// Fill unspecified fields from current state so a partial PUT doesn't reset them.
+		on, backend, _, _, _ := s.webSearch()
+		if req.WebSearchEnabled != nil {
+			on = *req.WebSearchEnabled
+		}
+		if req.WebSearchBackend != nil {
+			backend = *req.WebSearchBackend
+		}
+		if err := s.setWebSearch(on, backend, req.BraveKey, req.TavilyKey, req.WebSearchProxy); err != nil {
+			return dto.Settings{}, err
+		}
+		changed = true
+	}
+	if changed {
+		if err := s.runtime.Rebuild(); err != nil {
+			return dto.Settings{}, err
+		}
+	}
+	return s.Get(ctx)
+}
+
+func (s *service) setWorkers(n int) error {
+	if n <= 0 {
+		return fmt.Errorf("workers 必须 >0")
+	}
+	return s.store.SetSetting(settingWorkers, strconv.Itoa(n))
+}
+
+func (s *service) setConcurrency(enabled bool, limit int) error {
+	if limit < 1 {
+		limit = defaultConcurrencyLimit
+	}
+	if err := s.store.SetSetting(settingConcurrencyLimit, strconv.Itoa(limit)); err != nil {
+		return err
+	}
+	return s.store.SetSetting(settingConcurrencyOn, strconv.FormatBool(enabled))
+}
+
+func (s *service) setLLMRecordEnabled(on bool) error {
+	if err := s.store.SetBool(settingLLMRecord, on); err != nil {
+		return err
+	}
+	s.runtime.PublishRecording(on)
+	return nil
+}
+
+func (s *service) setTrafficEnabled(on bool) error {
+	if err := s.store.SetBool(settingTrafficCapture, on); err != nil {
+		return err
+	}
+	s.runtime.PublishTraffic(on)
+	return nil
+}
+
+func (s *service) setGlobalProxy(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw != "" {
+		if _, err := traffic.ValidateProxyURL(raw); err != nil {
+			return err
+		}
+	}
+	if err := s.store.SetSetting(settingGlobalProxy, raw); err != nil {
+		return err
+	}
+	return s.runtime.PublishGlobalProxy(raw)
+}
+
+func (s *service) setWebSearch(on bool, backend string, braveKey, tavilyKey, proxy *string) error {
+	backend = strings.TrimSpace(backend)
+	if backend == "" {
+		backend = defaultWebSearchBackend
+	}
+	if err := s.store.SetBool(settingWebSearchOn, on); err != nil {
+		return err
+	}
+	if err := s.store.SetSetting(settingWebSearchBackend, backend); err != nil {
+		return err
+	}
+	s.runtime.PublishSearch(dto.WebSearchUpdate{Enabled: &on, Backend: &backend})
+	if braveKey != nil {
+		if err := s.store.SetSetting(settingBraveKey, *braveKey); err != nil {
+			return err
+		}
+		s.runtime.PublishSearch(dto.WebSearchUpdate{BraveKey: braveKey})
+	}
+	if tavilyKey != nil {
+		if err := s.store.SetSetting(settingTavilyKey, *tavilyKey); err != nil {
+			return err
+		}
+		s.runtime.PublishSearch(dto.WebSearchUpdate{TavilyKey: tavilyKey})
+	}
+	if proxy != nil {
+		p := strings.TrimSpace(*proxy)
+		if err := s.store.SetSetting(settingWebSearchProxy, p); err != nil {
+			return err
+		}
+		s.runtime.PublishSearch(dto.WebSearchUpdate{Proxy: &p})
+	}
+	return nil
+}
+
+func (s *service) workers() int {
+	v, ok, err := s.store.GetSetting(settingWorkers)
+	if err != nil || !ok {
+		return defaultWorkers
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n <= 0 {
+		return defaultWorkers
+	}
+	return n
+}
+
+func (s *service) concurrencyLimit() (enabled bool, limit int) {
+	on, _, _ := s.store.GetSetting(settingConcurrencyOn)
+	if strings.TrimSpace(on) != "true" {
+		return false, 0
+	}
+	limit = defaultConcurrencyLimit
+	if v, ok, _ := s.store.GetSetting(settingConcurrencyLimit); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
+			limit = n
+		}
+	}
+	return true, limit
+}

@@ -13,9 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
+
+	llmrec "github.com/Autumn-27/artex/builder/llm/record"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
@@ -38,13 +39,13 @@ type sideQuestionState struct {
 	outputTokens int
 }
 
-func sideModel(cfg agent.Config, id int64, name string) sidequestion.Model {
+func sideModel(cfg llmclient.Config, id int64, name string) sidequestion.Model {
 	b, _ := json.Marshal([]any{cfg.Format, cfg.BaseURL, cfg.Model, cfg.ThinkingType, cfg.ReasoningEffort, cfg.Stream, cfg.MaxTokensField, cfg.SessionHeaderKey})
 	h := sha256.Sum256(b)
 	return sidequestion.Model{ProfileID: id, Name: name, Format: string(cfg.Format), Model: cfg.Model, Identity: hex.EncodeToString(h[:]), Streaming: cfg.Stream, WindowTokens: cfg.CompactionWindow()}
 }
 
-func bindSideProvider(p llm.Provider, cfg agent.Config, id int64, name string) llm.Provider {
+func bindSideProvider(p llm.Provider, cfg llmclient.Config, id int64, name string) llm.Provider {
 	return sidequestion.Bind(p, sideModel(cfg, id, name))
 }
 
@@ -185,7 +186,7 @@ func (s *Server) cancelWorkerSide(taskID string, expID, iid int64) {
 
 func (s *Server) sideProvider(model sidequestion.Model) (llm.Provider, error) {
 	var p llm.Provider
-	var cfg agent.Config
+	var cfg llmclient.Config
 	var ok bool
 	if model.ProfileID > 0 {
 		// Validate the persisted reference even if a previous provider is cached.

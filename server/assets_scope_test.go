@@ -188,32 +188,6 @@ func TestCompanyScopeHTTPErrorClassificationAndBounds(t *testing.T) {
 	})
 }
 
-func TestListAssetsClassifiesValidationAndDatabaseErrors(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
-	if err != nil {
-		t.Skipf("postgres unavailable (%v)", err)
-	}
-	defer m.Close()
-	s := &Server{m: m}
-
-	req := httptest.NewRequest(http.MethodGet, "/api/assets?dsl=(", nil)
-	rec := httptest.NewRecorder()
-	s.listAssets(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("invalid DSL status=%d body=%s", rec.Code, rec.Body.String())
-	}
-
-	if err := m.pg.Close(); err != nil {
-		t.Fatal(err)
-	}
-	req = httptest.NewRequest(http.MethodGet, "/api/assets?type=root_domain", nil)
-	rec = httptest.NewRecorder()
-	s.listAssets(rec, req)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("database failure status=%d body=%s", rec.Code, rec.Body.String())
-	}
-}
-
 func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {

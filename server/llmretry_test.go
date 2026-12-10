@@ -4,7 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
+
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -12,7 +13,7 @@ import (
 // 与「重试可配」这个特性上线之前逐字节一致。
 func TestResolveRetryUnconfigured(t *testing.T) {
 	got := resolveRetry(db.RetryOverride{}, db.LLMRetryPolicy{})
-	if got != (agent.RetryConfig{}) {
+	if got != (llmclient.RetryConfig{}) {
 		t.Fatalf("resolveRetry=%+v, want zero", got)
 	}
 	retries, backoff := sameProviderRetryPolicy(got)
@@ -32,7 +33,7 @@ func TestResolveRetryFromGlobal(t *testing.T) {
 		Stream:  db.RetryRule{Attempts: 4, IntervalMS: 1500},
 	}
 	got := resolveRetry(db.RetryOverride{}, pol)
-	want := agent.RetryConfig{
+	want := llmclient.RetryConfig{
 		ConnectAttempts: 5, ConnectInterval: 2 * time.Second,
 		EmptyAttempts:  -1,
 		StreamAttempts: 4, StreamInterval: 1500 * time.Millisecond,
@@ -74,7 +75,7 @@ func TestResolveRetryProfileOverridesPerField(t *testing.T) {
 // -1 turns the same-provider layer off entirely (0 retries), rather than being
 // mistaken for "unset".
 func TestSameProviderRetryDisabled(t *testing.T) {
-	retries, _ := sameProviderRetryPolicy(agent.RetryConfig{StreamAttempts: -1})
+	retries, _ := sameProviderRetryPolicy(llmclient.RetryConfig{StreamAttempts: -1})
 	if retries != 0 {
 		t.Fatalf("retries=%d, want 0 (disabled)", retries)
 	}

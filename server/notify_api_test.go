@@ -655,12 +655,22 @@ func TestNotifyMetaAndSettingsRoundTrip(t *testing.T) {
 	t.Cleanup(func() {
 		f.pg.Exec(`DELETE FROM settings WHERE key IN ($1,$2)`, settingNotifyPublicBaseURL, settingNotifyDigestMinutes)
 	})
-	payload := f.s.settingsPayload()
-	if payload["notify_public_base_url"] != "https://artex.example.com" {
-		t.Fatalf("回链地址未规范化: %v", payload["notify_public_base_url"])
+	var payload struct {
+		BaseURL string `json:"notify_public_base_url"`
+		Digest  int    `json:"notify_digest_interval_min"`
 	}
-	if payload["notify_digest_interval_min"] != 15 {
-		t.Fatalf("汇总周期未生效: %v", payload["notify_digest_interval_min"])
+	response := f.request("GET", "/api/settings", "")
+	if response.Code != 200 {
+		t.Fatalf("read settings: %d %s", response.Code, response.Body)
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.BaseURL != "https://artex.example.com" {
+		t.Fatalf("回链地址未规范化: %v", payload.BaseURL)
+	}
+	if payload.Digest != 15 {
+		t.Fatalf("汇总周期未生效: %v", payload.Digest)
 	}
 
 	// 非法值应被拒。

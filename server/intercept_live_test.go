@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
+
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/llm"
@@ -35,7 +36,7 @@ func TestLiveContextReview(t *testing.T) {
 	if json.Unmarshal(b, &cfg) != nil || cfg.Judge.APIKey == "" {
 		t.Fatal("invalid live model config")
 	}
-	provider, err := (agent.Config{Format: llm.FormatOpenAI, BaseURL: cfg.Judge.BaseURL, APIKey: cfg.Judge.APIKey, Model: cfg.Judge.Model}).NewProvider()
+	provider, err := (llmclient.Config{Format: llm.FormatOpenAI, BaseURL: cfg.Judge.BaseURL, APIKey: cfg.Judge.APIKey, Model: cfg.Judge.Model}).NewProvider()
 	if err != nil {
 		t.Fatal("cannot create live review provider")
 	}

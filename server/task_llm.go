@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
+
 	"github.com/Autumn-27/artex/agent"
+	llmrec "github.com/Autumn-27/artex/builder/llm/record"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -82,7 +84,7 @@ func isTaskLLMChainExhausted(err error) bool {
 // network failure, or 5xx does not rotate providers; the response must explicitly
 // identify quota, credits, billing balance, or payment exhaustion.
 func isQuotaExhaustedError(err error) bool {
-	return err != nil && agent.IsQuotaExhaustedMessage(err.Error())
+	return err != nil && llmclient.IsQuotaExhaustedMessage(err.Error())
 }
 
 type taskLLMSelection struct {
@@ -92,7 +94,7 @@ type taskLLMSelection struct {
 	provider  llm.Provider
 	// retry 是这次选中的配置解析出来的重试参数(profile 覆盖 → 全局策略 → 内置默认)。
 	// 同 provider 安全窗口重试按它走,所以换了 profile 就换一套重试节奏。
-	retry agent.RetryConfig
+	retry llmclient.RetryConfig
 }
 
 type taskLLMStreamHooks struct {
@@ -151,14 +153,14 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 // best-effort: ok=false when nothing resolves, leaving the per-setting fallback to
 // the caller. If failover switches profiles, the change takes effect on the next
 // agent run (a fresh Session is built per run in captureRun).
-func (r *taskLLMRuntime) activeCfg() (agent.Config, bool) {
+func (r *taskLLMRuntime) activeCfg() (llmclient.Config, bool) {
 	taskNum, err := parseTaskID(r.taskID)
 	if err != nil {
-		return agent.Config{}, false
+		return llmclient.Config{}, false
 	}
 	pt, err := r.s.m.taskStore.GetTask(taskNum)
 	if err != nil || pt == nil {
-		return agent.Config{}, false
+		return llmclient.Config{}, false
 	}
 	if _, cfg, ok := r.s.agentBindingProvider(r.agentKey); ok {
 		return cfg, true
@@ -171,7 +173,7 @@ func (r *taskLLMRuntime) activeCfg() (agent.Config, bool) {
 	if _, cfg, ok := r.s.globalProvider(); ok {
 		return cfg, true
 	}
-	return agent.Config{}, false
+	return llmclient.Config{}, false
 }
 
 // nonStreaming reports whether the task's currently-active LLM source is set to
@@ -411,7 +413,7 @@ var sameProviderRetryBackoff = func(attempt int) time.Duration {
 // sameProviderRetryPolicy 解析这次调用用哪套同 provider 重试参数:配置里设了次数就
 // 用配置的(负数 = 关掉这层重试),设了间隔就把指数退避换成固定间隔,两者都没设时
 // 与改可配之前逐字节一致。
-func sameProviderRetryPolicy(r agent.RetryConfig) (retries int, backoff func(int) time.Duration) {
+func sameProviderRetryPolicy(r llmclient.RetryConfig) (retries int, backoff func(int) time.Duration) {
 	retries, backoff = sameProviderStreamRetries, sameProviderRetryBackoff
 	if r.StreamAttempts != 0 {
 		retries = max(r.StreamAttempts, 0)
@@ -459,17 +461,17 @@ func (r *taskLLMRuntime) CompactionWindow() int {
 	}
 	taskNum, err := parseTaskID(r.taskID)
 	if err != nil {
-		return (agent.Config{}).CompactionWindow()
+		return (llmclient.Config{}).CompactionWindow()
 	}
 	chain, err := r.s.m.taskStore.TaskLLMProfiles(taskNum)
 	if err != nil {
-		return (agent.Config{}).CompactionWindow()
+		return (llmclient.Config{}).CompactionWindow()
 	}
 	if len(chain) == 0 {
 		if _, cfg, ok := r.s.globalProvider(); ok {
 			return cfg.CompactionWindow()
 		}
-		return (agent.Config{}).CompactionWindow()
+		return (llmclient.Config{}).CompactionWindow()
 	}
 	minimum := 0
 	for _, entry := range chain {
@@ -481,7 +483,7 @@ func (r *taskLLMRuntime) CompactionWindow() int {
 		}
 	}
 	if minimum == 0 {
-		return (agent.Config{}).CompactionWindow()
+		return (llmclient.Config{}).CompactionWindow()
 	}
 	return minimum
 }
@@ -491,14 +493,14 @@ func (r *taskLLMRuntime) CompactionWindow() int {
 // when the role has no binding or the bound profile no longer builds, so callers
 // fall through to the task chain. A bound profile stays exclusive unless
 // llm_pool_bind_fallback is on, which is what poolForBinding encodes.
-func (s *Server) agentBindingProvider(agentKey string) (llm.Provider, agent.Config, bool) {
+func (s *Server) agentBindingProvider(agentKey string) (llm.Provider, llmclient.Config, bool) {
 	id := s.effectiveProfileForAgent(agentKey, nil)
 	if id == nil {
-		return nil, agent.Config{}, false
+		return nil, llmclient.Config{}, false
 	}
 	prov, cfg, ok := s.providerForProfile(*id)
 	if !ok {
-		return nil, agent.Config{}, false
+		return nil, llmclient.Config{}, false
 	}
 	return s.poolForBinding(*id, prov, cfg), cfg, true
 }
@@ -506,11 +508,11 @@ func (s *Server) agentBindingProvider(agentKey string) (llm.Provider, agent.Conf
 // globalProvider returns the process-wide provider (persisted active profile or
 // environment config) — the last resort once a role has neither a binding nor a
 // task chain.
-func (s *Server) globalProvider() (llm.Provider, agent.Config, bool) {
+func (s *Server) globalProvider() (llm.Provider, llmclient.Config, bool) {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	if !s.llmOn || s.llmProv == nil {
-		return nil, agent.Config{}, false
+		return nil, llmclient.Config{}, false
 	}
 	return s.llmProv, s.llmCfg, true
 }

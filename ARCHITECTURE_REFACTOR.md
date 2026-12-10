@@ -27,7 +27,7 @@ ARTEX 的请求处理依赖方向统一为 `handler → component → builder`�
 | 目标位置 | 职责 | 依赖边界 |
 | --- | --- | --- |
 | `api/handler/taskcategory/` | 解析分类请求，调用组件，转换 HTTP 响应 | 只依赖分类组件接口 |
-| `component/taskcategory.go` | 声明分类业务接口 | 只引用业务契约 |
+| `component/interface.go` | 声明分类业务接口 | 只引用业务契约 |
 | `component/taskcategory/` | 实现分类名称规则，协调存储与状态更新 | 依赖 Store 和必要的协作接口 |
 | `db/task_category.go` | 定义分类 Store，执行 SQL | 隐藏连接、事务和记录扫描 |
 | `cmd/artex/` | 初始化共享资源，启动 HTTP 服务并在退出时关闭资源 | 不负责逐个连接业务组件和 Store |
@@ -102,7 +102,7 @@ api/
     ...                       其他业务 API
   webui/                      静态资源及 embedui 构建变体
 component/
-  interface.go                已有组件接口，增长后按业务拆成多个文件
+  interface.go                统一定义组件公开接口
   taskcategory/               分类业务用例
   task/                       任务管理用例
   settings/                   配置读取和变更规则
@@ -140,7 +140,7 @@ scripts/                      分层检查及测试入口
 
 `builder` 在这里表示基础设施实现层，不是 Builder 设计模式；根目录 `db` 同属这一层。`common/dto` 保存跨层传递的请求、状态和结果结构。`common` 只接受确实跨层共享、无运行副作用的定义；日志、工具函数和业务实现不能因为难以归类而放入其中。
 
-根 `component` 包沿用当前的接口定义方式，只放接口，不导入 `component/skillsync` 等实现子包。实现子包可以导入根接口包，构造函数返回对应接口，由上层构造函数直接调用。随着业务增加，将 `interface.go` 按业务拆为多个接口文件，避免一个文件持续膨胀；业务实现始终保留子包边界。
+根 `component` 包只放接口，统一定义在 `interface.go`，不导入 `component/skillsync` 等实现子包。实现子包可以导入根接口包，构造函数返回对应接口，由上层构造函数直接调用；业务实现始终保留子包边界。
 
 ## 4 依赖规则
 
@@ -242,6 +242,22 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 会话聊天的 10 条 `/api/conversations` 路由已迁入 `api/handler/conversation`，Router 内部构造 Handler，Handler 内部构造 `component/conversation`。组件负责会话校验、批量删除编排、消息分页结果和发送前持久化，通过 `db.ConversationStore` 复用已有事务及查询，不变更 schema。公开类型位于 `common/dto`；原 HTTP 绑定已删除，旧测试入口只在 `_test.go` 中转发。
 
 会话执行器仍与任务聊天、触发队列共用 Server 的锁、运行标记和取消函数。`internal/compat/conversation` 仅发布状态快照、运行准入、取消、模型及引用解析、启动执行等窄操作，不保存第二份状态；运行绑定与数据库绑定一同注册和释放。完成聊天执行器迁移后删除该适配器；本次不迁移触发队列或修改调度规则。Store 沿用已初始化的数据库连接，后续统一数据库生命周期时替换组件内部的 `internal/compat/database` 获取入口。
+
+`/api/llm` 的 17 条路由已迁入 `api/handler/llm`，在 `api/router/llm.go` 集中注册：当前配置读写、连接测试、模型列表、Profile 管理、重试策略、轮询状态与重置、调用记录查询和删除。Handler 内部创建 `component/llm`，组件负责配置规范化、密钥来源优先级、业务错误分类、结果组装和写入后的状态发布；公开入参及结果位于 `common/dto`。旧 Server HTTP 方法、Profile 响应转换和 `legacyhttp` 绑定已删除。
+
+`db.LLMStore` 使用既有共享连接，复用已有 Profile 删除事务、引用锁及调用记录查询，不修改 schema 或存储格式。`builder/llm/client` 负责配置解析、Provider 创建、限流参数、配额错误识别、会话头及原始报文捕获传输、模型列表 HTTP 协议和连接探测。原 `agent/provider.go` 的协议实现及测试已迁入，Builder 不再依赖 `agent`；Agent 仅保留会话压缩配置组装。Provider 缓存、共享限流器、熔断 Registry 和任务运行状态仍由原运行模块持有；`internal/compat/llm` 只转发状态快照、缓存失效、热加载、熔断重置和任务同步等窄操作，不保存第二份状态，不启动后台任务。绑定按 RuntimeID 注册一次，在连接池关闭前释放；运行模块迁移后删除此适配器。保留持久化成功后再发布内存状态的顺序，以及 Profile 删除时先同步任务、再重载激活配置的顺序。
+
+该组路由保留字符串查询 ID／数字写入 ID、空密钥更新、缺省流式模式、连接测试失败返回 HTTP 200、调用记录列表空数组和任务筛选列表 `null` 等契约。Handler 和组件测试无需 PostgreSQL 或完整 Server；模型客户端使用本地 HTTP 服务；Store 契约及删除并发测试使用 `common/tests` 的隔离 PostgreSQL 容器。Mock 配置沿用 `.mockery.yaml`，本次使用 mockery v3.8.0 生成。
+
+调用录制和常开用量计量由根目录 `llmrec` 迁入 `builder/llm/record`，原始报文捕获随录制包迁移，协议和记录格式保持不变；相关数据库测试改用隔离容器，原 Server 中的原始报文集成测试迁入客户端包，不再构造 Manager。模型轮询适配器由根目录 `llmpool` 迁到 `builder/llm/pool`。`Pool` 按绑定及配置构建，不是全局单例；应用启动时由运行所有者创建并共享一份 `Registry`，其中的熔断状态按 Profile ID 隔离，多个 Pool 和重建后的 Pool 复用它。Builder 不新增隐式全局 Registry，测试及独立运行所有者仍能隔离。Provider 缓存和限流器继续由原运行所有者管理，本次不改变轮询、重试和任务调度行为。
+
+`/api/assets` 的查询、分类统计、批量写入和删除四条路由已迁入 `api/handler/asset`，在 `api/router/assets.go` 注册。Handler 仅处理查询参数、JSON 和错误到 HTTP 的映射；`component/asset` 负责分页、筛选优先级、DSL 校验、批量写入编排及结果转换，复用 `db.AssetStore` 的既有查询和逐项事务。保留部分成功、来源标记的尽力写入、空数组与 `null` 等契约，不变更 schema 或存储格式。通过现有 `internal/compat/database` 获取已初始化的共享连接，构造不连接数据库或启动后台任务。旧 Server HTTP 实现和兼容绑定已删除，协议和业务测试使用 mock，无需完整 Server 或业务数据库。
+
+`component` 根包的公开接口统一收敛到 `component/interface.go`，业务实现保留在各自子包，根包不导入实现子包。
+
+`GET/PUT /api/settings` 已迁入 `api/handler/settings` 和 `component/settings`。Handler 负责 JSON 与 HTTP 错误映射，组件负责默认值、校验、部分更新、密钥存在标志及配置写入编排。`db.SettingsStore` 的接口、私有实现和旧 DB 方法的兼容转发统一放在 `db/settings.go`，使用共享 Bun 连接池，不修改 schema。保留逐项写入及部分失败、每次持久化后发布对应缓存、轮询配置更新后失效模型缓存、最后重载模型的顺序；任务并发配置写入后仍由运行时异步协调。
+
+旧 Settings HTTP 方法、响应组装、辅助函数和 Manager 中九个配置写入方法已删除。`internal/compat/settings` 仅转发缓存快照、状态发布及运行时副作用，`server/settings_runtime.go` 保留现有状态和锁的所有权，不保存第二份状态。绑定随 HTTP 运行实例注册，并在数据库关闭前释放。Handler 与组件使用 mock/fake 测试；SettingsStore 的读写、并发 upsert、部分提交和重复构造使用隔离 PostgreSQL 容器验证。
 
 | 当前职责 | 目标归属 | 拆分要求 |
 | --- | --- | --- |
@@ -375,7 +391,7 @@ POST /api/task-categories
 以下为目标接口示意，只展示创建分类所需的部分。完整迁移还需覆盖查询、改名、删除和归类；`dto.TaskCategory` 的字段应与既有响应契约对齐，持久化内部字段不暴露到 API。
 
 ```go
-// component/taskcategory.go
+// component/interface.go
 package component
 
 import (

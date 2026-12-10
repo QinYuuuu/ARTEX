@@ -12,7 +12,7 @@ import (
 func TestSkillStatisticsMergeLiveAndArchived(t *testing.T) {
 	live := mockdb.NewMockStatisticsStore(t)
 	archives := mockdb.NewMockTaskArchiveStore(t)
-	s := &statistics{live: live, archives: archives}
+	s := &service{statistics: live, archives: archives, store: mockdb.NewMockSkillStore(t)}
 	now := time.Now().UTC()
 	older := now.Add(-time.Hour)
 	archived := []db.TaskArchiveAggregate{{
@@ -21,12 +21,12 @@ func TestSkillStatisticsMergeLiveAndArchived(t *testing.T) {
 	}}
 	archives.EXPECT().ArchivedTaskAggregates().Return(archived, nil).Twice()
 	live.EXPECT().SkillStats().Return([]db.SkillStat{{Skill: "read", Calls: 1, Tasks: 1, Agents: []string{"worker"}, LastUsed: &older}}, nil).Once()
-	skills, err := s.SkillStats()
+	skills, err := s.skillStats()
 	require.NoError(t, err)
 	require.Equal(t, []db.SkillStat{{Skill: "read", Calls: 3, Tasks: 2, Agents: []string{"worker", "planner"}, LastUsed: &now}}, skills)
 
 	live.EXPECT().MissingSkillStats().Return([]db.SkillStat{{Skill: "live", Calls: 4}}, nil).Once()
-	missing, err := s.MissingSkillStats(1)
+	missing, err := s.Missing(t.Context(), 1)
 	require.NoError(t, err)
 	require.Equal(t, archived[0].MissingSkillStats, missing, "apply the limit after merging and sorting")
 
@@ -38,7 +38,7 @@ func TestSkillStatisticsLegacy(t *testing.T) {
 		archives := mockdb.NewMockTaskArchiveStore(t)
 		live.EXPECT().SkillStats().Return([]db.SkillStat{}, nil).Once()
 		archives.EXPECT().ArchivedTaskAggregates().Return([]db.TaskArchiveAggregate{{Skills: map[string]int{"old": 3}}}, nil).Once()
-		skills, err := (&statistics{live: live, archives: archives}).SkillStats()
+		skills, err := (&service{statistics: live, archives: archives}).skillStats()
 		require.NoError(t, err)
 		require.Len(t, skills, 1)
 		require.Equal(t, "old", skills[0].Skill)

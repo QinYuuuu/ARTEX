@@ -10,34 +10,11 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
 )
-
-func TestChatMentionParsing(t *testing.T) {
-	refs, err := parseChatMentions("分析@[漏洞#12 同名] 与 @[接口#34 GET /api] @[漏洞#12 重复] user@example.com @漏洞")
-	if err != nil || len(refs) != 2 || refs[0].Kind != "finding" || refs[1].ID != 34 {
-		t.Fatalf("refs=%+v err=%v", refs, err)
-	}
-	for _, msg := range []string{"@[漏洞#0]", "@[漏洞#999999999999999999999999]"} {
-		if _, err := parseChatMentions(msg); err == nil {
-			t.Fatalf("accepted %q", msg)
-		}
-	}
-	var msg strings.Builder
-	for i := 1; i <= 11; i++ {
-		fmt.Fprintf(&msg, "@[资产#%d] ", i)
-	}
-	if _, err := parseChatMentions(msg.String()); err == nil {
-		t.Fatal("accepted more than 10 references")
-	}
-	if actual, err := composeChatMentionMessage(nil, "普通消息 user@example.com @漏洞"); err != nil || actual != "普通消息 user@example.com @漏洞" {
-		t.Fatalf("plain chat changed: %s %v", actual, err)
-	}
-}
 
 func TestChatMentionPagination(t *testing.T) {
 	s, fid := newRetestServer(t)
@@ -203,22 +180,6 @@ func TestChatMentionWorkerReceivesServerDetails(t *testing.T) {
 	}
 }
 
-func TestChatMentionBoundedJSON(t *testing.T) {
-	long := strings.Repeat("中文", 10000)
-	items := make([]any, 102)
-	for i := range items {
-		items[i] = long
-	}
-	v := boundChatMentionValue(map[string]any{"report": long, "scope": items}).(map[string]any)
-	if !strings.Contains(v["report"].(string), "已截断") || len(v["scope"].([]any)) != 101 {
-		t.Fatal("missing truncation markers")
-	}
-	encoded, err := json.Marshal(v)
-	if err != nil || !utf8.Valid(encoded) || !json.Valid(encoded) {
-		t.Fatalf("invalid bounded JSON: %v", err)
-	}
-}
-
 func TestChatMentionCatalogAndContext(t *testing.T) {
 	s, fid := newRetestServer(t)
 	pg := s.m.pg
@@ -241,7 +202,7 @@ func TestChatMentionCatalogAndContext(t *testing.T) {
 		}
 		t.Cleanup(func() { _, _ = pg.Exec(`DELETE FROM assets WHERE id=$1`, id) })
 		label := ""
-		for name, value := range chatMentionKinds {
+		for name, value := range map[string]string{"域名": "root_domain", "子域名": "subdomain", "IP": "ip", "应用": "app", "服务": "service", "接口": "endpoint"} {
 			if value == kind {
 				label = name
 			}
@@ -252,10 +213,10 @@ func TestChatMentionCatalogAndContext(t *testing.T) {
 			t.Fatalf("search %s: %+v %v", kind, items, err)
 		}
 		if kind == "ip" {
-			if _, err := composeChatMentionMessage(pg, fmt.Sprintf("@[应用#%d]", id)); err == nil {
+			if _, err := s.composeChatMentionMessage(t.Context(), fmt.Sprintf("@[应用#%d]", id)); err == nil {
 				t.Fatal("accepted mismatched type")
 			}
-			if data, err := loadChatMention(pg, chatMentionRef{"asset", id, "资产"}); err != nil || data == nil {
+			if data, err := s.composeChatMentionMessage(t.Context(), fmt.Sprintf("@[资产#%d]", id)); err != nil || data == "" {
 				t.Fatalf("generic asset: %v", err)
 			}
 		}
@@ -263,7 +224,7 @@ func TestChatMentionCatalogAndContext(t *testing.T) {
 	if _, err := pg.Exec(`UPDATE findings SET report='完整报告内容',summary='最新摘要' WHERE id=$1`, fid); err != nil {
 		t.Fatal(err)
 	}
-	msg, err := composeChatMentionMessage(pg, refs.String())
+	msg, err := s.composeChatMentionMessage(t.Context(), refs.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +233,7 @@ func TestChatMentionCatalogAndContext(t *testing.T) {
 			t.Errorf("context missing %s", want)
 		}
 	}
-	if _, err := composeChatMentionMessage(pg, "@[漏洞#9223372036854775807]"); err == nil {
+	if _, err := s.composeChatMentionMessage(t.Context(), "@[漏洞#9223372036854775807]"); err == nil {
 		t.Fatal("accepted missing record")
 	}
 	// Wildcards are literal input; no whole-table match for a '%' query.

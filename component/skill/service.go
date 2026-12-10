@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
@@ -28,7 +29,8 @@ type service struct {
 	files      skillfiles.Store
 	store      db.SkillStore
 	runtime    legacy.Runtime
-	statistics component.SkillStatistics
+	statistics db.StatisticsStore
+	archives   db.TaskArchiveStore
 }
 
 func New(cfg *config.Config) (component.Skill, error) {
@@ -41,7 +43,7 @@ func New(cfg *config.Config) (component.Skill, error) {
 		return nil, fmt.Errorf("create skill component: %w", err)
 	}
 	return &service{files: skillfiles.New(cfg), store: pg.Skills(), runtime: runtime,
-		statistics: newStatistics(pg)}, nil
+		statistics: db.NewStatisticsStoreWithDB(pg), archives: db.NewTaskArchiveStoreWithDB(pg)}, nil
 }
 
 func (s *service) managed() bool { status, _ := s.runtime.Status(); return status.Managed }
@@ -108,7 +110,7 @@ func (s *service) List(context.Context) (dto.SkillList, error) {
 	}
 	stats := map[string]dto.SkillStat{}
 	if s.store != nil {
-		values, err := s.statistics.SkillStats()
+		values, err := s.skillStats()
 		if err != nil {
 			log.Printf("[skills] 读取调用统计失败: %v", err)
 		}
@@ -156,7 +158,22 @@ func (s *service) Missing(_ context.Context, limit int) ([]dto.SkillStat, error)
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	return s.statistics.MissingSkillStats(limit)
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	out, err := s.statistics.MissingSkillStats()
+	if err != nil {
+		return nil, err
+	}
+	archived, err := s.archives.ArchivedTaskAggregates()
+	if err != nil {
+		return nil, err
+	}
+	out = mergeArchivedSkillStats(out, archived, true)
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (s *service) Create(ctx context.Context, body dto.SkillCreate) (string, error) {
@@ -407,4 +424,72 @@ func (s *service) Upload(ctx context.Context, in dto.SkillUpload) (dto.SkillInst
 		return dto.SkillInstalled{}, err
 	}
 	return dto.SkillInstalled{Name: name, Files: count}, nil
+}
+
+func (s *service) skillStats() ([]dto.SkillStat, error) {
+	out, err := s.statistics.SkillStats()
+	if err != nil {
+		return nil, err
+	}
+	archived, err := s.archives.ArchivedTaskAggregates()
+	if err != nil {
+		return nil, err
+	}
+	return mergeArchivedSkillStats(out, archived, false), nil
+}
+
+func mergeAgentKeys(current, incoming []string) []string {
+	seen := make(map[string]bool, len(current)+len(incoming))
+	out := make([]string, 0, len(current)+len(incoming))
+	for _, group := range [][]string{current, incoming} {
+		for _, key := range group {
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+func mergeArchivedSkillStats(live []dto.SkillStat, archived []db.TaskArchiveAggregate, missing bool) []dto.SkillStat {
+	byName := make(map[string]dto.SkillStat, len(live))
+	for _, current := range live {
+		byName[current.Skill] = current
+	}
+	for _, aggregate := range archived {
+		coldStats := aggregate.SkillStats
+		if missing {
+			coldStats = aggregate.MissingSkillStats
+		} else if len(coldStats) == 0 {
+			// Format v1 initially retained only the call-count map. Preserve those
+			// summaries even though agent and timestamp dimensions are unavailable.
+			for skill, calls := range aggregate.Skills {
+				coldStats = append(coldStats, dto.SkillStat{Skill: skill, Calls: calls, Tasks: 1})
+			}
+		}
+		for _, cold := range coldStats {
+			current := byName[cold.Skill]
+			current.Skill = cold.Skill
+			current.Calls += cold.Calls
+			current.Tasks += cold.Tasks
+			current.Agents = mergeAgentKeys(current.Agents, cold.Agents)
+			if cold.LastUsed != nil && (current.LastUsed == nil || cold.LastUsed.After(*current.LastUsed)) {
+				current.LastUsed = cold.LastUsed
+			}
+			byName[cold.Skill] = current
+		}
+	}
+	out := make([]dto.SkillStat, 0, len(byName))
+	for _, current := range byName {
+		out = append(out, current)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Calls != out[j].Calls {
+			return out[i].Calls > out[j].Calls
+		}
+		return out[i].Skill < out[j].Skill
+	})
+	return out
 }

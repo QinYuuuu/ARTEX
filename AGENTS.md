@@ -18,7 +18,7 @@
 | `api/router/`、`api/middleware/` | 路由注册、认证身份建立及 HTTP 中间件 |
 | `api/handler/<业务>/`、`api/httpbase/` | 请求解析、大小限制、调用组件、响应编码及错误到 HTTP 的映射 |
 | `api/webui/` | 静态资源与 `embedui` 构建变体 |
-| `component/` | 组件接口，按业务拆文件；根包不导入实现子包 |
+| `component/` | 组件接口统一放在 `interface.go`；根包不导入实现子包 |
 | `component/<业务>/` | 业务校验、权限规则、用例编排及业务结果组装 |
 | `db/` | PostgreSQL 连接、schema、持久化记录、Store 接口及私有实现 |
 | `builder/` | Git、模型协议、MCP、通知传输、配置文件等基础设施适配；`store/` 承接 SQLite 和文件存储 |

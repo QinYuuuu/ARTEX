@@ -3,9 +3,10 @@ package server
 import (
 	"context"
 	"fmt"
+	"net/http"
+
 	"github.com/Autumn-27/artex/config"
 	"github.com/google/uuid"
-	"net/http"
 
 	"github.com/Autumn-27/artex/api/router"
 	"github.com/Autumn-27/artex/common/dto"
@@ -14,8 +15,11 @@ import (
 	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
 	dbcompat "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
+	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
+	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
 	skillcompat "github.com/Autumn-27/artex/internal/compat/skill"
+	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 )
 
 // Handler preserves the existing entry point while router owns all registration.
@@ -99,13 +103,6 @@ func (s *Server) Handler() http.Handler {
 		RerunIntent:              s.rerunIntent,
 		RerunBlocked:             s.rerunBlocked,
 		SetActive:                s.setActive,
-		GetLLM:                   s.getLLM,
-		SetLLM:                   s.setLLM,
-		TestLLM:                  s.testLLM,
-		ListAssets:               s.listAssets,
-		AssetCounts:              s.assetCounts,
-		InsertAssets:             s.insertAssets,
-		DeleteAssets:             s.deleteAssets,
 		ListCompanies:            s.listCompanies,
 		CreateCompany:            s.createCompany,
 		GetCompany:               s.getCompany,
@@ -138,7 +135,6 @@ func (s *Server) Handler() http.Handler {
 		TokenStats:               s.tokenStats,
 		TokenDailyStats:          s.tokenDailyStats,
 		ConversationTokens:       s.conversationTokens,
-		PgUsageStats:             s.pgUsageStats,
 		GetAudit:                 s.getAudit,
 		Gc:                       s.gc,
 		GetTraffic:               s.getTraffic,
@@ -148,15 +144,6 @@ func (s *Server) Handler() http.Handler {
 		DeleteAllTraffic:         s.deleteAllTraffic,
 		GetTrafficExchange:       s.getTrafficExchange,
 		GetTrafficBlob:           s.getTrafficBlob,
-		PgListCommands:           s.pgListCommands,
-		PgToolStats:              s.pgToolStats,
-		PgListLLMRecords:         s.pgListLLMRecords,
-		PgDeleteLLMRecords:       s.pgDeleteLLMRecords,
-		PgLLMTasks:               s.pgLLMTasks,
-		PgTokenByModel:           s.pgTokenByModel,
-		PgGetLLMRecord:           s.pgGetLLMRecord,
-		GetSettings:              s.getSettings,
-		PutSettings:              s.putSettings,
 		NotifyMeta:               s.notifyMeta,
 		NotifyListChannels:       s.notifyListChannels,
 		NotifyCreateChannel:      s.notifyCreateChannel,
@@ -189,14 +176,6 @@ func (s *Server) Handler() http.Handler {
 		PgPreviewPrompt:          s.pgPreviewPrompt,
 		PgGetAgentVisibility:     s.pgGetAgentVisibility,
 		PgSetAgentVisibility:     s.pgSetAgentVisibility,
-		PgListTools:              s.pgListTools,
-		PgUpdateTool:             s.pgUpdateTool,
-		PgCreateCustomTool:       s.pgCreateCustomTool,
-		PgTestCustomTool:         s.pgTestCustomTool,
-		PgUpdateCustomTool:       s.pgUpdateCustomTool,
-		PgDeleteCustomTool:       s.pgDeleteCustomTool,
-		PgDetectPython:           s.pgDetectPython,
-		PgResetTool:              s.pgResetTool,
 		PgListMCP:                s.pgListMCP,
 		PgSaveMCP:                s.pgSaveMCP,
 		PgDeleteMCP:              s.pgDeleteMCP,
@@ -211,15 +190,6 @@ func (s *Server) Handler() http.Handler {
 		PgToggleVisibility:       s.pgToggleVisibility,
 		PgSkillVisibility:        s.pgSkillVisibility,
 		PgToggleSkillVisibility:  s.pgToggleSkillVisibility,
-		PgListProfiles:           s.pgListProfiles,
-		PgSaveProfile:            s.pgSaveProfile,
-		PgDeleteProfile:          s.pgDeleteProfile,
-		PgActivateProfile:        s.pgActivateProfile,
-		PgGetLLMRetryPolicy:      s.pgGetLLMRetryPolicy,
-		PgSaveLLMRetryPolicy:     s.pgSaveLLMRetryPolicy,
-		PgLLMPoolStatus:          s.pgLLMPoolStatus,
-		PgLLMPoolReset:           s.pgLLMPoolReset,
-		PgListModels:             s.pgListModels,
 		InterceptListRules:       s.interceptListRules,
 		InterceptCreateRule:      s.interceptCreateRule,
 		InterceptUpdateRule:      s.interceptUpdateRule,
@@ -275,6 +245,17 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		if ctx == nil {
 			ctx = context.Background()
 		}
+		var releases []func()
+		releaseResources := func() {
+			for i := len(releases) - 1; i >= 0; i-- {
+				releases[i]()
+			}
+		}
+		defer func() {
+			if s.apiErr != nil {
+				releaseResources()
+			}
+		}()
 		release, err := sidecompat.Register(&cfg, ctx, sidecompat.Bindings{
 			PrepareRequest: s.prepareSideRequest,
 			ReadHistory:    s.sideRequestHistory,
@@ -287,16 +268,17 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			s.apiErr = err
 			return
 		}
+		releases = append(releases, release)
 		var pg *db.DB
 		if s.m != nil {
 			pg = s.m.pg
 		}
 		releaseDB, err := dbcompat.Register(&cfg, pg)
 		if err != nil {
-			release()
 			s.apiErr = err
 			return
 		}
+		releases = append(releases, releaseDB)
 		releaseChat, err := chatcompat.Register(&cfg, chatcompat.Bindings{
 			PrepareTask:   s.prepareChat,
 			SendMessage:   s.sendChat,
@@ -307,19 +289,16 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			ReleaseUpload: s.finishChatUpload,
 		})
 		if err != nil {
-			releaseDB()
-			release()
 			s.apiErr = err
 			return
 		}
+		releases = append(releases, releaseChat)
 		releaseConversations, err := convcompat.Register(&cfg, s.conversationRuntime())
 		if err != nil {
-			releaseChat()
-			releaseDB()
-			release()
 			s.apiErr = err
 			return
 		}
+		releases = append(releases, releaseConversations)
 		releaseSkills, err := skillcompat.Register(&cfg, skillcompat.Bindings{
 			RootFunc: s.skillRoot,
 			StatusFunc: func() (dto.SkillSyncStatus, bool) {
@@ -331,20 +310,29 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			StartFunc: func() error { return s.skillSync.Start(ctx) },
 		})
 		if err != nil {
-			releaseConversations()
-			releaseChat()
-			releaseDB()
-			release()
 			s.apiErr = err
 			return
 		}
-		releaseResources := func() {
-			releaseSkills()
-			releaseConversations()
-			releaseChat()
-			releaseDB()
-			release()
+		releases = append(releases, releaseSkills)
+		releaseTools, err := toolcompat.Register(&cfg, s.toolRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
 		}
+		releases = append(releases, releaseTools)
+
+		releaseLLM, err := llmcompat.Register(&cfg, s.llmRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseLLM)
+		releaseSettings, err := settingscompat.Register(&cfg, s.settingsRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseSettings)
 		if s.m != nil {
 			s.m.sideRequestReleases = append(s.m.sideRequestReleases, releaseResources)
 		} else {

@@ -1,0 +1,38 @@
+package router
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+type settingsRouteRecorder struct{ method string }
+
+func (h *settingsRouteRecorder) Get(w http.ResponseWriter, _ *http.Request) {
+	h.method = "get"
+	w.WriteHeader(200)
+}
+func (h *settingsRouteRecorder) Update(w http.ResponseWriter, _ *http.Request) {
+	h.method = "update"
+	w.WriteHeader(200)
+}
+
+func TestSettingsRoutes(t *testing.T) {
+	h := &settingsRouteRecorder{}
+	mux := http.NewServeMux()
+	registerSettingsRoutes(mux, h)
+	for _, tc := range []struct {
+		method, want string
+		status       int
+	}{
+		{"GET", "get", 200}, {"PUT", "update", 200}, {"POST", "", 405}, {"DELETE", "", 405},
+	} {
+		h.method = ""
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(tc.method, "/api/settings", nil))
+		require.Equal(t, tc.status, w.Code)
+		require.Equal(t, tc.want, h.method)
+	}
+}

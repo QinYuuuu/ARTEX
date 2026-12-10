@@ -10,6 +10,26 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      Settings:
+        config:
+          pkgname: mock_component
+          structname: MockSettings
+          filename: settings.go
+      Asset:
+        config:
+          pkgname: mock_component
+          structname: MockAsset
+          filename: asset.go
+      StatisticsQuery:
+        config:
+          pkgname: mock_component
+          structname: MockStatisticsQuery
+          filename: statistics_query.go
+      LLM:
+        config:
+          pkgname: mock_component
+          structname: MockLLM
+          filename: llm.go
       Conversation:
         config:
           pkgname: mock_component
@@ -25,6 +45,11 @@ packages:
           pkgname: mock_component
           structname: MockChatMentions
           filename: chat_mentions.go
+      Tool:
+        config:
+          pkgname: mock_component
+          structname: MockTool
+          filename: tool.go
       Skill:
         config:
           pkgname: mock_component
@@ -35,11 +60,6 @@ packages:
           pkgname: mock_component
           structname: MockSkillSync
           filename: skill_sync.go
-      SkillStatistics:
-        config:
-          pkgname: mock_component
-          structname: MockSkillStatistics
-          filename: skill_statistics.go
       Statistics:
         config:
           pkgname: mock_component
@@ -69,6 +89,26 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      SettingsStore:
+        config:
+          pkgname: mock_db
+          structname: MockSettingsStore
+          filename: settings_store.go
+      CommandStore:
+        config:
+          pkgname: mock_db
+          structname: MockCommandStore
+          filename: command_store.go
+      LLMStore:
+        config:
+          pkgname: mock_db
+          structname: MockLLMStore
+          filename: llm_store.go
+      ToolStore:
+        config:
+          pkgname: mock_db
+          structname: MockToolStore
+          filename: tool_store.go
       SkillStore:
         config:
           pkgname: mock_db
@@ -138,3 +178,10 @@ packages:
           pkgname: mock_skills
           structname: MockStore
           filename: store.go
+  github.com/Autumn-27/artex/builder/llm/client:
+    interfaces:
+      Client:
+        config:
+          pkgname: mock_client
+          structname: MockClient
+          filename: client.go

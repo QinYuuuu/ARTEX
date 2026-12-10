@@ -47,6 +47,254 @@ func (_m *MockChatMentionStore) EXPECT() *MockChatMentionStore_Expecter {
 	return &MockChatMentionStore_Expecter{mock: &_m.Mock}
 }
 
+// Assets provides a mock function for the type MockChatMentionStore
+func (_mock *MockChatMentionStore) Assets(int64s []int64) ([]*db.Asset, error) {
+	ret := _mock.Called(int64s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Assets")
+	}
+
+	var r0 []*db.Asset
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func([]int64) ([]*db.Asset, error)); ok {
+		return returnFunc(int64s)
+	}
+	if returnFunc, ok := ret.Get(0).(func([]int64) []*db.Asset); ok {
+		r0 = returnFunc(int64s)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Asset)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func([]int64) error); ok {
+		r1 = returnFunc(int64s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockChatMentionStore_Assets_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Assets'
+type MockChatMentionStore_Assets_Call struct {
+	*mock.Call
+}
+
+// Assets is a helper method to define mock.On call
+//   - int64s []int64
+func (_e *MockChatMentionStore_Expecter) Assets(int64s any) *MockChatMentionStore_Assets_Call {
+	return &MockChatMentionStore_Assets_Call{Call: _e.mock.On("Assets", int64s)}
+}
+
+func (_c *MockChatMentionStore_Assets_Call) Run(run func(int64s []int64)) *MockChatMentionStore_Assets_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 []int64
+		if args[0] != nil {
+			arg0 = args[0].([]int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockChatMentionStore_Assets_Call) Return(assets []*db.Asset, err error) *MockChatMentionStore_Assets_Call {
+	_c.Call.Return(assets, err)
+	return _c
+}
+
+func (_c *MockChatMentionStore_Assets_Call) RunAndReturn(run func(int64s []int64) ([]*db.Asset, error)) *MockChatMentionStore_Assets_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Company provides a mock function for the type MockChatMentionStore
+func (_mock *MockChatMentionStore) Company(n int64) (*db.Company, error) {
+	ret := _mock.Called(n)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Company")
+	}
+
+	var r0 *db.Company
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (*db.Company, error)); ok {
+		return returnFunc(n)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) *db.Company); ok {
+		r0 = returnFunc(n)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*db.Company)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(n)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockChatMentionStore_Company_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Company'
+type MockChatMentionStore_Company_Call struct {
+	*mock.Call
+}
+
+// Company is a helper method to define mock.On call
+//   - n int64
+func (_e *MockChatMentionStore_Expecter) Company(n any) *MockChatMentionStore_Company_Call {
+	return &MockChatMentionStore_Company_Call{Call: _e.mock.On("Company", n)}
+}
+
+func (_c *MockChatMentionStore_Company_Call) Run(run func(n int64)) *MockChatMentionStore_Company_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockChatMentionStore_Company_Call) Return(company *db.Company, err error) *MockChatMentionStore_Company_Call {
+	_c.Call.Return(company, err)
+	return _c
+}
+
+func (_c *MockChatMentionStore_Company_Call) RunAndReturn(run func(n int64) (*db.Company, error)) *MockChatMentionStore_Company_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Finding provides a mock function for the type MockChatMentionStore
+func (_mock *MockChatMentionStore) Finding(n int64) (*db.DBFinding, error) {
+	ret := _mock.Called(n)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Finding")
+	}
+
+	var r0 *db.DBFinding
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (*db.DBFinding, error)); ok {
+		return returnFunc(n)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) *db.DBFinding); ok {
+		r0 = returnFunc(n)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*db.DBFinding)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(n)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockChatMentionStore_Finding_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Finding'
+type MockChatMentionStore_Finding_Call struct {
+	*mock.Call
+}
+
+// Finding is a helper method to define mock.On call
+//   - n int64
+func (_e *MockChatMentionStore_Expecter) Finding(n any) *MockChatMentionStore_Finding_Call {
+	return &MockChatMentionStore_Finding_Call{Call: _e.mock.On("Finding", n)}
+}
+
+func (_c *MockChatMentionStore_Finding_Call) Run(run func(n int64)) *MockChatMentionStore_Finding_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockChatMentionStore_Finding_Call) Return(dBFinding *db.DBFinding, err error) *MockChatMentionStore_Finding_Call {
+	_c.Call.Return(dBFinding, err)
+	return _c
+}
+
+func (_c *MockChatMentionStore_Finding_Call) RunAndReturn(run func(n int64) (*db.DBFinding, error)) *MockChatMentionStore_Finding_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Scope provides a mock function for the type MockChatMentionStore
+func (_mock *MockChatMentionStore) Scope(n int64) ([]db.ScopeRule, error) {
+	ret := _mock.Called(n)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Scope")
+	}
+
+	var r0 []db.ScopeRule
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.ScopeRule, error)); ok {
+		return returnFunc(n)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) []db.ScopeRule); ok {
+		r0 = returnFunc(n)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]db.ScopeRule)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(n)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockChatMentionStore_Scope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Scope'
+type MockChatMentionStore_Scope_Call struct {
+	*mock.Call
+}
+
+// Scope is a helper method to define mock.On call
+//   - n int64
+func (_e *MockChatMentionStore_Expecter) Scope(n any) *MockChatMentionStore_Scope_Call {
+	return &MockChatMentionStore_Scope_Call{Call: _e.mock.On("Scope", n)}
+}
+
+func (_c *MockChatMentionStore_Scope_Call) Run(run func(n int64)) *MockChatMentionStore_Scope_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockChatMentionStore_Scope_Call) Return(scopeRules []db.ScopeRule, err error) *MockChatMentionStore_Scope_Call {
+	_c.Call.Return(scopeRules, err)
+	return _c
+}
+
+func (_c *MockChatMentionStore_Scope_Call) RunAndReturn(run func(n int64) ([]db.ScopeRule, error)) *MockChatMentionStore_Scope_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Search provides a mock function for the type MockChatMentionStore
 func (_mock *MockChatMentionStore) Search(context1 context.Context, s string, s1 string, s2 string) (db.ChatMentionPage, error) {
 	ret := _mock.Called(context1, s, s1, s2)

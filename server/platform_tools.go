@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	skillcomponent "github.com/Autumn-27/artex/component/skill"
+
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -96,7 +98,7 @@ func (s *Server) toolCreateSkill() actool.CoreTool {
 				return actool.Errorf(managedSkillMessage), nil
 			}
 			_ = json.Unmarshal(in, &a)
-			if !validSkillName(a.Name) {
+			if !skillcomponent.ValidName(a.Name) {
 				return actool.Errorf("skill 名不合法(小写字母开头，仅字母/数字/连字符，≤64)"), nil
 			}
 			if strings.TrimSpace(a.Description) == "" {
@@ -141,7 +143,7 @@ func (s *Server) toolUpdateSkillFile() actool.CoreTool {
 				return actool.Errorf(managedSkillMessage), nil
 			}
 			_ = json.Unmarshal(in, &a)
-			if !validSkillName(a.Name) {
+			if !skillcomponent.ValidName(a.Name) {
 				return actool.Errorf("skill 名不合法"), nil
 			}
 			skillPath := filepath.Join(s.skillDir, a.Name)
@@ -152,7 +154,7 @@ func (s *Server) toolUpdateSkillFile() actool.CoreTool {
 			if rel == "" {
 				rel = "SKILL.md"
 			}
-			clean, msg := skillRelPath(rel)
+			clean, msg := skillcomponent.RelativePath(rel)
 			if msg != "" {
 				return actool.Errorf("非法路径: " + msg), nil
 			}

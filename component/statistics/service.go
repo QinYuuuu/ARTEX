@@ -107,23 +107,6 @@ func (s *service) UsageDaily(days int) ([]db.ProfileDayUsage, error) {
 	return out, nil
 }
 
-func (s *service) ToolUsageCounts() (map[string]int, error) {
-	out, err := s.live.ToolUsageCounts()
-	if err != nil {
-		return nil, err
-	}
-	archived, err := s.archives.ArchivedTaskAggregates()
-	if err != nil {
-		return nil, err
-	}
-	for _, aggregate := range archived {
-		for key, calls := range aggregate.Tools {
-			out[key] += calls
-		}
-	}
-	return out, nil
-}
-
 func (s *service) FindingStats() (*db.FindingStats, error) {
 	st, err := s.live.FindingStats()
 	if err != nil {
