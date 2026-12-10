@@ -82,12 +82,6 @@ type Handlers struct {
 	RerunIntent              http.HandlerFunc
 	RerunBlocked             http.HandlerFunc
 	SetActive                http.HandlerFunc
-	ListCompanies            http.HandlerFunc
-	CreateCompany            http.HandlerFunc
-	GetCompany               http.HandlerFunc
-	DeleteCompany            http.HandlerFunc
-	AddCompanyScope          http.HandlerFunc
-	Reattribute              http.HandlerFunc
 	Frontier                 http.HandlerFunc
 	Findings                 http.HandlerFunc
 	FindingGroups            http.HandlerFunc
@@ -155,16 +149,6 @@ type Handlers struct {
 	PgPreviewPrompt          http.HandlerFunc
 	PgGetAgentVisibility     http.HandlerFunc
 	PgSetAgentVisibility     http.HandlerFunc
-	PgListMCP                http.HandlerFunc
-	PgSaveMCP                http.HandlerFunc
-	PgDeleteMCP              http.HandlerFunc
-	PgMCPTools               http.HandlerFunc
-	PgRefreshMCP             http.HandlerFunc
-	SyncSSStatus             http.HandlerFunc
-	SyncSSDatasource         http.HandlerFunc
-	SyncSSProjects           http.HandlerFunc
-	SyncSSTasks              http.HandlerFunc
-	SyncSSRun                http.HandlerFunc
 	PgResourceVisibility     http.HandlerFunc
 	PgToggleVisibility       http.HandlerFunc
 	PgSkillVisibility        http.HandlerFunc

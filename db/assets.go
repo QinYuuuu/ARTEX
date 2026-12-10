@@ -89,7 +89,7 @@ type PortService struct {
 // AssetStore owns asset persistence and task asset views. Callers borrow the
 // store through this interface; connection and transaction state stay private.
 type AssetStore interface {
-	Companies() *CompanyStore
+	Companies() CompanyStore
 	UpsertRootDomain(req UpsertRootDomainReq) (int64, error)
 	UpsertIP(req UpsertIPReq) (int64, error)
 	AppendIPPort(ipStr string, port int, serviceName string) error
@@ -148,7 +148,7 @@ type AssetStore interface {
 
 type assetStoreImpl struct {
 	db      *DB
-	company *CompanyStore
+	company CompanyStore
 	tx      *sql.Tx
 }
 
@@ -171,7 +171,7 @@ func (d *DB) Assets() AssetStore {
 }
 
 // Companies returns the company store associated with this asset store.
-func (s *assetStoreImpl) Companies() *CompanyStore { return s.company }
+func (s *assetStoreImpl) Companies() CompanyStore { return s.company }
 
 // withCompanyScopeMutation serializes scope resolution and every asset write
 // that consumes its result in one transaction. Nested asset side effects reuse

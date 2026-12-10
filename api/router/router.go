@@ -5,9 +5,12 @@ import (
 	"net/http"
 
 	"github.com/Autumn-27/artex/api/handler/asset"
+	"github.com/Autumn-27/artex/api/handler/assetsync"
 	"github.com/Autumn-27/artex/api/handler/chat"
+	"github.com/Autumn-27/artex/api/handler/company"
 	"github.com/Autumn-27/artex/api/handler/conversation"
 	"github.com/Autumn-27/artex/api/handler/llm"
+	"github.com/Autumn-27/artex/api/handler/mcp"
 	"github.com/Autumn-27/artex/api/handler/settings"
 	"github.com/Autumn-27/artex/api/handler/siderequest"
 	"github.com/Autumn-27/artex/api/handler/skill"
@@ -58,7 +61,22 @@ func NewLegacy(cfg *config.Config, h legacyhttp.Handlers) (http.Handler, error) 
 	if err != nil {
 		return nil, err
 	}
+	companies, err := company.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	mcps, err := mcp.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	syncHandler, err := assetsync.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
+	registerSyncRoutes(mux, syncHandler)
+	registerMCPRoutes(mux, mcps)
+	registerCompanyRoutes(mux, companies)
 	registerSettingsRoutes(mux, settingsHandler)
 	registerAssetRoutes(mux, assets)
 	registerSideRoutes(mux, side)
@@ -156,14 +174,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/intents/rerun-blocked", h.RerunBlocked) // 批量重跑本任务全部 blocked 意图
 	mux.HandleFunc("POST /api/active", h.SetActive)
 
-	// company system
-	mux.HandleFunc("GET /api/companies", h.ListCompanies)
-	mux.HandleFunc("POST /api/companies", h.CreateCompany)
-	mux.HandleFunc("GET /api/companies/{id}", h.GetCompany)
-	mux.HandleFunc("DELETE /api/companies/{id}", h.DeleteCompany)
-	mux.HandleFunc("POST /api/companies/{id}/scope", h.AddCompanyScope)
-	mux.HandleFunc("POST /api/companies/reattribute", h.Reattribute)
-
 	mux.HandleFunc("GET /api/exploration/frontier", h.Frontier)
 	mux.HandleFunc("GET /api/exploration/findings", h.Findings)
 	mux.HandleFunc("GET /api/exploration/findings/groups", h.FindingGroups)
@@ -238,18 +248,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", h.PgPreviewPrompt)
 	mux.HandleFunc("GET /api/agents/{key}/visibility", h.PgGetAgentVisibility)
 	mux.HandleFunc("PUT /api/agents/{key}/visibility", h.PgSetAgentVisibility)
-	// MCP CRUD
-	mux.HandleFunc("GET /api/mcp", h.PgListMCP)
-	mux.HandleFunc("POST /api/mcp", h.PgSaveMCP)
-	mux.HandleFunc("DELETE /api/mcp/{id}", h.PgDeleteMCP)
-	mux.HandleFunc("GET /api/mcp/{id}/tools", h.PgMCPTools)
-	mux.HandleFunc("POST /api/mcp/{id}/refresh", h.PgRefreshMCP)
-	// 资产同步 — ScopeSentry 数据源
-	mux.HandleFunc("GET /api/sync/scopesentry/status", h.SyncSSStatus)
-	mux.HandleFunc("POST /api/sync/scopesentry/datasource", h.SyncSSDatasource)
-	mux.HandleFunc("GET /api/sync/scopesentry/projects", h.SyncSSProjects)
-	mux.HandleFunc("GET /api/sync/scopesentry/tasks", h.SyncSSTasks)
-	mux.HandleFunc("POST /api/sync/scopesentry/sync", h.SyncSSRun)
 	// MCP 资源侧可见性（更具体的 skill 路由会优先匹配）
 	mux.HandleFunc("GET /api/visibility/{kind}/{id}", h.PgResourceVisibility)
 	mux.HandleFunc("POST /api/visibility/toggle", h.PgToggleVisibility)

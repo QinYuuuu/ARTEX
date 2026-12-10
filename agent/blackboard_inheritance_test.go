@@ -176,7 +176,7 @@ func TestGraphOverviewExpandsAssociatedCompanyScope(t *testing.T) {
 	}
 }
 
-func companiesName(t *testing.T, companies *db.CompanyStore, companyID int64) string {
+func companiesName(t *testing.T, companies db.CompanyStore, companyID int64) string {
 	t.Helper()
 	company, err := companies.GetCompany(companyID)
 	if err != nil || company == nil {

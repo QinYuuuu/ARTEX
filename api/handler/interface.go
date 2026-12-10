@@ -106,3 +106,31 @@ type StatisticsHandler interface {
 	Tools(http.ResponseWriter, *http.Request)
 	Usage(http.ResponseWriter, *http.Request)
 }
+
+// CompanyHandler serves company management and scope mutations.
+type CompanyHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Create(http.ResponseWriter, *http.Request)
+	Get(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
+	UpdateScope(http.ResponseWriter, *http.Request)
+	Reattribute(http.ResponseWriter, *http.Request)
+}
+
+// MCPHandler serves MCP configuration and cached tool discovery endpoints.
+type MCPHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Save(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
+	Tools(http.ResponseWriter, *http.Request)
+	Refresh(http.ResponseWriter, *http.Request)
+}
+
+// AssetSyncHandler serves the ScopeSentry synchronization endpoints.
+type AssetSyncHandler interface {
+	Status(http.ResponseWriter, *http.Request)
+	Configure(http.ResponseWriter, *http.Request)
+	Projects(http.ResponseWriter, *http.Request)
+	Tasks(http.ResponseWriter, *http.Request)
+	Run(http.ResponseWriter, *http.Request)
+}

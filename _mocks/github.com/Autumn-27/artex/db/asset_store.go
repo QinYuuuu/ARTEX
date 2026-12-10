@@ -533,19 +533,19 @@ func (_c *MockAssetStore_CheckAssetsIntercept_Call) RunAndReturn(run func(taskID
 }
 
 // Companies provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) Companies() *db.CompanyStore {
+func (_mock *MockAssetStore) Companies() db.CompanyStore {
 	ret := _mock.Called()
 
 	if len(ret) == 0 {
 		panic("no return value specified for Companies")
 	}
 
-	var r0 *db.CompanyStore
-	if returnFunc, ok := ret.Get(0).(func() *db.CompanyStore); ok {
+	var r0 db.CompanyStore
+	if returnFunc, ok := ret.Get(0).(func() db.CompanyStore); ok {
 		r0 = returnFunc()
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.CompanyStore)
+			r0 = ret.Get(0).(db.CompanyStore)
 		}
 	}
 	return r0
@@ -568,12 +568,12 @@ func (_c *MockAssetStore_Companies_Call) Run(run func()) *MockAssetStore_Compani
 	return _c
 }
 
-func (_c *MockAssetStore_Companies_Call) Return(companyStore *db.CompanyStore) *MockAssetStore_Companies_Call {
+func (_c *MockAssetStore_Companies_Call) Return(companyStore db.CompanyStore) *MockAssetStore_Companies_Call {
 	_c.Call.Return(companyStore)
 	return _c
 }
 
-func (_c *MockAssetStore_Companies_Call) RunAndReturn(run func() *db.CompanyStore) *MockAssetStore_Companies_Call {
+func (_c *MockAssetStore_Companies_Call) RunAndReturn(run func() db.CompanyStore) *MockAssetStore_Companies_Call {
 	_c.Call.Return(run)
 	return _c
 }

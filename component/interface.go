@@ -160,3 +160,36 @@ type Tool interface {
 	Reset(context.Context, string) error
 	DetectPython(context.Context) (string, error)
 }
+
+// Company owns company use cases; Ready preserves availability error precedence.
+type Company interface {
+	Ready(context.Context) error
+	List(context.Context) ([]*dto.CompanyWithScope, error)
+	Get(context.Context, int64) (dto.CompanyDetail, error)
+	Create(context.Context, dto.CompanyCreate) (dto.CompanyCreateResult, error)
+	UpdateScope(context.Context, int64, dto.CompanyScopeUpdate) (dto.CompanyScopeResult, error)
+	Delete(context.Context, int64, bool) (int64, error)
+	Reattribute(context.Context) error
+}
+
+// MCP owns configuration, cached tool descriptions and explicit discovery.
+type MCP interface {
+	Ready(context.Context) error
+	List(context.Context) ([]dto.MCPServer, error)
+	Save(context.Context, dto.MCPServer) (int64, error)
+	Delete(context.Context, int64) error
+	Tools(context.Context, int64) ([]dto.MCPTool, error)
+	Refresh(context.Context, int64) ([]dto.MCPTool, error)
+	Discover(context.Context, dto.MCPServer) error
+	DiscoverEmpty(context.Context) error
+}
+
+// AssetSync owns ScopeSentry data-source configuration and asset import use cases.
+type AssetSync interface {
+	Ready(context.Context) error
+	Status(context.Context) (dto.AssetSyncStatus, error)
+	Configure(context.Context, dto.AssetSyncDatasource) (dto.AssetSyncDatasourceResult, error)
+	Projects(context.Context, dto.AssetSyncQuery) (dto.AssetSyncProjects, error)
+	Tasks(context.Context, dto.AssetSyncQuery) (dto.AssetSyncTasks, error)
+	Run(context.Context, dto.AssetSyncInput) (dto.AssetSyncResult, error)
+}

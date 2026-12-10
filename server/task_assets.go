@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -29,9 +30,9 @@ func (s *Server) attachTaskAssets(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxTaskAssetRequestBytes)
 	var request struct {
-		AssetIDs      []int64            `json:"asset_ids"`
-		SourceSummary string             `json:"source_summary"`
-		Scope         companyScopeInputs `json:"scope"`
+		AssetIDs      []int64                `json:"asset_ids"`
+		SourceSummary string                 `json:"source_summary"`
+		Scope         dto.CompanyScopeInputs `json:"scope"`
 	}
 	if err := decode(r, &request); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -49,7 +50,11 @@ func (s *Server) attachTaskAssets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.Scope != nil {
-		mutation, err := s.m.Assets().RegisterTaskAssetScopes(taskID, request.Scope)
+		inputs := make([]db.ScopeInput, len(request.Scope))
+		for i, input := range request.Scope {
+			inputs[i] = db.ScopeInput(input)
+		}
+		mutation, err := s.m.Assets().RegisterTaskAssetScopes(taskID, inputs)
 		if err != nil {
 			writeTaskAssetError(w, err)
 			return

@@ -12,6 +12,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	chatcompat "github.com/Autumn-27/artex/internal/compat/chat"
+	companycompat "github.com/Autumn-27/artex/internal/compat/company"
 	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
 	dbcompat "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
@@ -103,12 +104,6 @@ func (s *Server) Handler() http.Handler {
 		RerunIntent:              s.rerunIntent,
 		RerunBlocked:             s.rerunBlocked,
 		SetActive:                s.setActive,
-		ListCompanies:            s.listCompanies,
-		CreateCompany:            s.createCompany,
-		GetCompany:               s.getCompany,
-		DeleteCompany:            s.deleteCompany,
-		AddCompanyScope:          s.addCompanyScope,
-		Reattribute:              s.reattribute,
 		Frontier:                 s.frontier,
 		Findings:                 s.findings,
 		FindingGroups:            s.findingGroups,
@@ -176,16 +171,6 @@ func (s *Server) Handler() http.Handler {
 		PgPreviewPrompt:          s.pgPreviewPrompt,
 		PgGetAgentVisibility:     s.pgGetAgentVisibility,
 		PgSetAgentVisibility:     s.pgSetAgentVisibility,
-		PgListMCP:                s.pgListMCP,
-		PgSaveMCP:                s.pgSaveMCP,
-		PgDeleteMCP:              s.pgDeleteMCP,
-		PgMCPTools:               s.pgMCPTools,
-		PgRefreshMCP:             s.pgRefreshMCP,
-		SyncSSStatus:             s.syncSSStatus,
-		SyncSSDatasource:         s.syncSSDatasource,
-		SyncSSProjects:           s.syncSSProjects,
-		SyncSSTasks:              s.syncSSTasks,
-		SyncSSRun:                s.syncSSRun,
 		PgResourceVisibility:     s.pgResourceVisibility,
 		PgToggleVisibility:       s.pgToggleVisibility,
 		PgSkillVisibility:        s.pgSkillVisibility,
@@ -279,6 +264,17 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseDB)
+		releaseCompanies, err := companycompat.Register(&cfg, companycompat.Bindings{
+			CommitDeletionFunc: func(id int64, commit func() (int64, error)) (int64, error) {
+				return s.m.commitCompanyDeletion(id, commit)
+			},
+		})
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseCompanies)
+
 		releaseChat, err := chatcompat.Register(&cfg, chatcompat.Bindings{
 			PrepareTask:   s.prepareChat,
 			SendMessage:   s.sendChat,
