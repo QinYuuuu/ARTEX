@@ -135,7 +135,7 @@ func (d *DB) SaveNotificationChannel(ctx context.Context, c *NotificationChannel
 	// 或 100（飞书），操作者以为放开了限流、实际被 20/分钟卡着且没有任何提示。
 	//
 	// 「未指定」与「显式 0」的区别只有调用方知道（请求体里字段缺省 vs 明确传 0），
-	// 所以默认值由 server 层在字段缺省时填，见 notifyCreateChannel。
+	// 所以默认值由 Component 在字段缺省时填，见 CreateChannel。
 	if c.RatePerMin < 0 {
 		return 0, errors.New("限流值不能为负")
 	}

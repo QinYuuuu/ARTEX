@@ -275,6 +275,10 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 `db.VisibilityStore` 在 `db/visibility.go` 中使用共享 Bun 连接池执行查询和原子替换，原 DB 方法只转发；旧 Server 可见性 HTTP 方法、字符串 ID 转换函数和 legacy HTTP 绑定已删除。保留两个关联表及约束、字符串 Agent ID／数字 MCP ID／字符串 Skill 名称、资源查询空数组与 Agent 查询的 `mcp: null`／`skill: []`、可用性和 Agent 检查先于请求解码、Agent 侧尽力读取、先提交 MCP 再提交 Skill 的部分成功语义，以及 Git 管理的 Skill 仍可配置可见性。构造不启动后台任务或重置共享状态。Handler／组件使用生成 mock；Store 和跨层 HTTP 测试使用隔离 PostgreSQL 容器，覆盖并发幂等授权、失败回滚、取消、约束和共享池复用。
 
+`/api/logs` 的近期查询、历史分页和 SSE 三条路由已迁入 `api/handler/logs`，由 `api/router/logs.go` 注册。`component/logs` 通过 `db.LogStore` 读取历史，通过 `internal/logruntime` 访问进程级日志环、订阅和游标；公开接口只传值类型，通道及锁由运行模块共同持有。标准日志捕获由 `cmd/artex` 显式启动，异步持久化仍在原 Server 启动流程中启用一次，Manager 关闭数据库前取消并等待写入者退出。订阅广播与关闭使用同一把锁，避免并发取消时向已关闭通道发送。保留近期空结果 `null`、历史空数组、分页边界、RFC3339 时间、SSE 回放和 20 秒心跳；流式退出释放订阅。协议、组件和运行模块测试覆盖取消、关闭及并发，Store 测试使用隔离 PostgreSQL 容器。
+
+`/api/traffic` 的列表、主机统计、三种删除、详情和正文下载七条路由已迁入 `api/handler/traffic`，由 `api/router/traffic.go` 注册。`component/traffic` 负责参数校验、结果组装和错误分类，`builder/store/traffic` 借用现有录制器的 SQLite 连接、文件操作与写锁，不再打开代理或数据库。`internal/compat/traffic` 仅转发原资源和捕获开关／代理状态，绑定随原 HTTP runtime 释放；录制器整体生命周期迁移后删除此适配。保留查询错误尽力返回、分页回显、禁用与空列表的不同响应、子串删除／批量精确删除、暂存文件后提交数据库再清理的原有顺序及空间回收行为。下载先打开文件，再由 `internal/trafficruntime` 持有句柄并以固定上限分块读取；Handler 只处理头部和传输，完成、断连或取消均释放文件。临时 SQLite／文件集成测试覆盖全部路由以及正文文件删除后已打开的下载仍可读完，原存储删除回滚和并发录制测试继续验证共享实现。
+
 `component` 根包的公开接口统一收敛到 `component/interface.go`，业务实现保留在各自子包，根包不导入实现子包。
 
 `GET/PUT /api/settings` 已迁入 `api/handler/settings` 和 `component/settings`。Handler 负责 JSON 与 HTTP 错误映射，组件负责默认值、校验、部分更新、密钥存在标志及配置写入编排。`db.SettingsStore` 的接口、私有实现和旧 DB 方法的兼容转发统一放在 `db/settings.go`，使用共享 Bun 连接池，不修改 schema。保留逐项写入及部分失败、每次持久化后发布对应缓存、轮询配置更新后失效模型缓存、最后重载模型的顺序；任务并发配置写入后仍由运行时异步协调。
