@@ -9,6 +9,32 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
+// Agents owns Agent management. Prepare preserves lookup and permission checks
+// before HTTP body decoding; the returned target contains only value state.
+type Agents interface {
+	Ready(context.Context) error
+	Prepare(context.Context, string, string) (dto.AgentTarget, error)
+	List(context.Context) ([]dto.Agent, error)
+	Create(context.Context, dto.AgentCreate) (dto.Agent, error)
+	Get(context.Context, string) (dto.AgentDetail, error)
+	Update(context.Context, dto.AgentTarget, dto.AgentMeta) error
+	Delete(context.Context, dto.AgentTarget) error
+	SaveConfig(context.Context, dto.AgentTarget, dto.AgentConfigPatch) error
+	SavePrompt(context.Context, dto.AgentTarget, dto.AgentPromptInput) (int, error)
+	ResetPrompt(context.Context, dto.AgentTarget) (int, error)
+	SaveWrapup(context.Context, dto.AgentTarget, dto.AgentWrapupInput) error
+	ResetWrapup(context.Context, dto.AgentTarget) (dto.AgentWrapupDefaults, error)
+	SaveTaskTimeoutWrapup(context.Context, dto.AgentTarget, dto.AgentWrapupInput) error
+	ResetTaskTimeoutWrapup(context.Context, dto.AgentTarget) (dto.AgentWrapupDefaults, error)
+	PromptVersions(context.Context, dto.AgentTarget) ([]dto.PromptVersion, error)
+	PromptVars(context.Context, dto.AgentTarget) ([]dto.PromptVar, error)
+	PreviewPrompt(context.Context, dto.AgentTarget, dto.AgentPreviewInput) dto.AgentPreview
+	ListTriggers(context.Context, dto.AgentTarget) ([]dto.AgentTrigger, error)
+	CreateTrigger(context.Context, dto.AgentTarget, dto.AgentTriggerInput) (dto.AgentTrigger, error)
+	UpdateTrigger(context.Context, int64, dto.AgentTriggerInput) error
+	DeleteTrigger(context.Context, int64) error
+}
+
 // Visibility owns Agent-resource visibility. PrepareAgent preserves the Agent
 // lookup before decoding a bulk update body.
 type Visibility interface {
@@ -85,6 +111,7 @@ type Asset interface {
 type Settings interface {
 	Get(context.Context) (dto.Settings, error)
 	Update(context.Context, dto.SettingsPatch) (dto.Settings, error)
+	TestWebSearch(context.Context, dto.WebSearchTestInput) dto.WebSearchTestResult
 }
 
 // Chat exposes task chat and attachment use cases without HTTP or runtime handles.

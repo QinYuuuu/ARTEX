@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Autumn-27/artex/builder/websearch"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
@@ -20,6 +21,7 @@ import (
 type service struct {
 	store   db.SettingsStore
 	runtime legacy.Runtime
+	search  websearch.Client
 }
 
 func New(cfg *config.Config) (component.Settings, error) {
@@ -31,7 +33,7 @@ func New(cfg *config.Config) (component.Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: pg.Settings(), runtime: runtime}, nil
+	return &service{store: pg.Settings(), runtime: runtime, search: websearch.New()}, nil
 }
 
 // Update intentionally retains sequential partial writes; it is not a transaction.

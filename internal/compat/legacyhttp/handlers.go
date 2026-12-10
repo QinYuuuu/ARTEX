@@ -69,27 +69,7 @@ type Handlers struct {
 	ConversationTokens       http.HandlerFunc
 	GetAudit                 http.HandlerFunc
 	Gc                       http.HandlerFunc
-	TestWebSearch            http.HandlerFunc
 	GetReport                http.HandlerFunc
 	PgDeleteTask             http.HandlerFunc
-	PgListAgents             http.HandlerFunc
-	PgCreateAgent            http.HandlerFunc
-	PgGetAgent               http.HandlerFunc
-	PgUpdateAgent            http.HandlerFunc
-	PgDeleteAgent            http.HandlerFunc
-	PgSaveAgentConfig        http.HandlerFunc
-	PgSavePrompt             http.HandlerFunc
-	PgResetPrompt            http.HandlerFunc
-	PgSaveWrapup             http.HandlerFunc
-	PgResetWrapup            http.HandlerFunc
-	PgSaveTaskTimeoutWrapup  http.HandlerFunc
-	PgResetTaskTimeoutWrapup http.HandlerFunc
-	PgListTriggers           http.HandlerFunc
-	PgCreateTrigger          http.HandlerFunc
-	PgUpdateTrigger          http.HandlerFunc
-	PgDeleteTrigger          http.HandlerFunc
-	PgListPromptVersions     http.HandlerFunc
-	PgPromptVars             http.HandlerFunc
-	PgPreviewPrompt          http.HandlerFunc
 	WebUI                    http.Handler
 }

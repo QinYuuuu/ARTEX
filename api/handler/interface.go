@@ -27,6 +27,7 @@ type WorkspaceHandler interface {
 type SettingsHandler interface {
 	Get(http.ResponseWriter, *http.Request)
 	Update(http.ResponseWriter, *http.Request)
+	TestWebSearch(http.ResponseWriter, *http.Request)
 }
 
 // AssetHandler serves asset queries and batch mutations.
@@ -192,4 +193,27 @@ type ExplorationHandler interface {
 	Tokens(http.ResponseWriter, *http.Request)
 	MainSessions(http.ResponseWriter, *http.Request)
 	Stream(http.ResponseWriter, *http.Request)
+}
+
+// AgentsHandler serves Agent management and its trigger editor.
+type AgentsHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Create(http.ResponseWriter, *http.Request)
+	Get(http.ResponseWriter, *http.Request)
+	Update(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
+	SaveConfig(http.ResponseWriter, *http.Request)
+	SavePrompt(http.ResponseWriter, *http.Request)
+	ResetPrompt(http.ResponseWriter, *http.Request)
+	SaveWrapup(http.ResponseWriter, *http.Request)
+	ResetWrapup(http.ResponseWriter, *http.Request)
+	SaveTaskTimeoutWrapup(http.ResponseWriter, *http.Request)
+	ResetTaskTimeoutWrapup(http.ResponseWriter, *http.Request)
+	ListTriggers(http.ResponseWriter, *http.Request)
+	CreateTrigger(http.ResponseWriter, *http.Request)
+	UpdateTrigger(http.ResponseWriter, *http.Request)
+	DeleteTrigger(http.ResponseWriter, *http.Request)
+	PromptVersions(http.ResponseWriter, *http.Request)
+	PromptVars(http.ResponseWriter, *http.Request)
+	PreviewPrompt(http.ResponseWriter, *http.Request)
 }

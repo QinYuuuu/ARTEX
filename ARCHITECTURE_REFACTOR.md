@@ -2,6 +2,10 @@
 
 状态：设计草案。日期：2026 年 12 月 10 日。
 
+`POST /api/settings/web-search/test` 已归入 settings 路由与 Handler，`component.Settings.TestWebSearch` 负责表单覆盖、已保存密钥回退、默认模型凭据读取和探测结果组装；`builder/websearch` 适配既有搜索探测协议。空请求体、空代理直连、失败返回 HTTP 200、普通后端 30 秒及 DeepSeek 120 秒超时保持兼容，探测不保存设置或刷新运行状态。原 Server 方法与 legacyhttp 字段已删除；分层测试使用 fake、本地 HTTP 服务及隔离 PostgreSQL。
+
+`/api/agents` 管理接口及配套 `/api/triggers/{id}` 编辑、删除接口已纵向拆分，共 19 条路由。`api/router/agents.go` 注册路由，`api/handler/agents/` 负责协议，`component/agents/` 负责 Agent 校验、提示词校验和预览、配置更新、触发器规则及结果组装；组件接口统一为 `component.Agents`，公开类型位于 `common/dto/agents.go`。已迁移的可见性接口继续使用原 `visibility` 组件。Agent 记录与持久化实现从 `db/config.go` 分离到 `db/agents.go`，由 `db.AgentStore` 和私有实现管理；旧 `DB` 方法仅转发同一实现。此轮保留既有 SQL、提示词版本事务、模型绑定锁顺序及 schema，不变更存储格式。配置更新保持逐项提交和失败时不刷新运行缓存的语义；创建后的提示词初始化、删除后的绑定及触发器清理仍为尽力执行。`internal/compat/agents` 按配置 ID 转发缓存失效与重建调用，缓存和锁仍由原 Server 唯一持有，绑定随其生命周期释放。旧 Agent HTTP 实现、触发器 HTTP 文件及无引用 DTO 已删除。Handler/Component 单测无需数据库；路由和 Store 集成测试使用 `common/tests` 隔离 PostgreSQL，覆盖 HTTP 契约、部分提交和事务回滚。
+
 数据库目录约定：PostgreSQL 连接与 Store 统一保留在根目录 `db/`，属于基础设施层。原 `builder/database/` 已合并回 `db/`。`db/db.go` 统一管理数据库连接：统一 `DB` 内嵌 `Operator{Core bun.IDB}`，持有 Bun 与 pgx 连接池，并提供 `NewDB`、`InitDB`、`GetDB`、`RunInTx` 和 `CloseDB`。保留 `*sql.DB` 访问入口兼容现有 SQL；两种访问方式共享同一个 pgx 池。`Open`、schema 和 seed 位于 `db/schema.go`，`Open` 调用 `NewDB` 后执行原有初始化。证据 Store 直接借用同一 `DB`，不再建立 Bun 适配包装。任务分类已按同一模式迁移为 `db.TaskCategoryStore`：接口 + `taskCategoryStoreImpl` + `NewTaskCategoryStoreWithDB`，查询与事务统一通过 Bun 构造器（`NewSelect`/`NewInsert`/`NewUpdate`/`NewDelete`/`RunInTx`）实现，不再直接拼接 SQL。
 
 任务注册表已拆为 `db.TaskStore` 接口与私有 `taskStoreImpl`，定义集中于 `db/tasks.go`，通过 `NewTaskStoreWithDB` 借用连接。接口仅保留业务使用的 17 个方法，来源任务 ID 和公司 ID 查询作为私有方法；测试使用实际业务入口，不再保留仅供测试使用的兼容接口。任务查询和更新通过 Bun 模型映射，列表保持批量加载；创建、状态更新、模型链和删除统一通过 Bun 执行，事务复用 `DB.RunInTx`，回调内统一使用 `op.Core`，保留事务边界与锁顺序，共用 PostgreSQL 连接池。Manager 原有的准入、暂停和入队 SQL 也归 Store，Manager 继续负责业务校验、锁和提交后的内存同步。不涉及物理分库或数据迁移，分类、模板、归档和资产持久化保持各自边界。

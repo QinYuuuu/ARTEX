@@ -8,6 +8,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,18 @@ import (
 func TestSettingsPostgresRoundTrip(t *testing.T) {
 	pg := tests.InitTestDB(t)
 	store := pg.Settings()
+	profile, err := store.ActiveProfile()
+	require.NoError(t, err)
+	require.Nil(t, profile)
+	profileID, err := pg.SaveProfile(&db.LLMProfile{Name: "search test", Format: "anthropic", BaseURL: "http://local.test", APIKey: "test-key", Model: "test-model"})
+	require.NoError(t, err)
+	require.NoError(t, pg.SetActiveProfile(profileID))
+	profile, err = store.ActiveProfile()
+	require.NoError(t, err)
+	require.Equal(t, profileID, profile.ID)
+	require.Equal(t, "http://local.test", profile.BaseURL)
+	require.Equal(t, "test-key", profile.APIKey)
+	require.Equal(t, "test-model", profile.Model)
 	v, ok, err := store.GetSetting("missing-settings-test")
 	require.NoError(t, err)
 	require.False(t, ok)

@@ -12,9 +12,13 @@ type SettingsStore interface {
 	SetSetting(string, string) error
 	GetBool(string, bool) bool
 	SetBool(string, bool) error
+	ActiveProfile() (*LLMProfile, error)
 }
 
 type settingsStore struct{ db *DB }
+
+// ActiveProfile reads the credentials borrowed by the DeepSeek search check.
+func (s *settingsStore) ActiveProfile() (*LLMProfile, error) { return s.db.ActiveProfile() }
 
 func (d *DB) Settings() SettingsStore {
 	if d == nil {

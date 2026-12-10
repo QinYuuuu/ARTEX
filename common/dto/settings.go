@@ -1,5 +1,20 @@
 package dto
 
+// WebSearchTestInput contains unsaved form values for a connectivity check.
+type WebSearchTestInput struct {
+	Backend   string `json:"web_search_backend"`
+	Proxy     string `json:"web_search_proxy"`
+	BraveKey  string `json:"brave_search_api_key"`
+	TavilyKey string `json:"tavily_search_api_key"`
+}
+
+type WebSearchTestResult struct {
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
+	Count   int    `json:"count,omitempty"`
+	Backend string `json:"backend"`
+}
+
 // Settings contains the public settings view. Secret values are never returned.
 type Settings struct {
 	TrafficCapture           bool   `json:"traffic_capture"`
