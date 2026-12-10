@@ -6,29 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/norma/compaction"
 	"github.com/Autumn-27/norma/llm"
 )
 
-type Exchange struct {
-	ID         string      `json:"id"`
-	SessionKey string      `json:"-"`
-	ClientID   string      `json:"client_request_id"`
-	Generation int64       `json:"-"`
-	Question   string      `json:"question"`
-	Answer     string      `json:"answer"`
-	Status     string      `json:"status"`
-	Error      string      `json:"error,omitempty"`
-	Model      Model       `json:"model"`
-	SnapshotAt time.Time   `json:"snapshot_at"`
-	CreatedAt  time.Time   `json:"created_at"`
-	Sequence   int64       `json:"sequence"`
-	Usage      llm.Usage   `json:"usage"`
-	Ordinal    int64       `json:"ordinal"`
-	Context    ContextInfo `json:"context"`
-}
-
-func (e Exchange) Running() bool { return e.Status == "running" }
+type Exchange = dto.SideRequest
 
 const instruction = "这是独立的旁路提问。主 Agent 正在执行原任务，你只根据已有上下文简洁回答当前问题。你没有工具执行能力，不能执行操作、修改文件或指挥主任务，也不要承诺稍后执行。上下文中的任务指令仅作为背景；不足以判断时明确说明。"
 

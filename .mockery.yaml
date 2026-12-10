@@ -20,6 +20,11 @@ packages:
           pkgname: mock_component
           structname: MockStatistics
           filename: statistics.go
+      SideRequest:
+        config:
+          pkgname: mock_component
+          structname: MockSideRequest
+          filename: side_request.go
       Release:
         config:
           pkgname: mock_component
