@@ -16,7 +16,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -214,7 +214,7 @@ func TestRetestHTTPThroughConversationAndTools(t *testing.T) {
 	if listing.Code != 200 || strings.Contains(listing.Body.String(), `"snapshot"`) {
 		t.Fatalf("history %d %s", listing.Code, listing.Body)
 	}
-	res, err := s.findingRetestTools()[1].Call(intercept.WithConvID(t.Context(), *rows[0].ConversationID), json.RawMessage(`{"verdict":"fixed","summary":"bad overwrite","evidence":"bad"}`), nil)
+	res, err := s.findingRetestTools()[1].Call(interceptruntime.WithConvID(t.Context(), *rows[0].ConversationID), json.RawMessage(`{"verdict":"fixed","summary":"bad overwrite","evidence":"bad"}`), nil)
 	if err != nil || !res.IsError {
 		t.Fatal("sealed result accepted", res, err)
 	}

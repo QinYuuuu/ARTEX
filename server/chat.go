@@ -9,7 +9,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/internal/interceptruntime"
 )
 
 // These use cases retain the existing runtime owner during HTTP migration.
@@ -48,7 +48,7 @@ func (s *Server) sendChat(requestCtx context.Context, taskID string, req dto.Cha
 		return dto.ChatResult{}, apperrors.New(apperrors.Conflict, "主 Agent 正在处理上一条消息，请稍候")
 	}
 	ctx, cancel := context.WithCancelCause(s.ctx)
-	ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: req.Message})
+	ctx = interceptruntime.WithReviewContext(ctx, "", dto.InterceptReviewBackground{Source: dto.InterceptBackgroundUserMessage, Text: req.Message})
 	s.chatBusy[t.ID] = true
 	s.chatCancel[t.ID] = cancel
 	s.chatMu.Unlock()

@@ -1,4 +1,4 @@
-package intercept
+package interceptruntime
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 const (
@@ -27,7 +27,7 @@ type completion func(status, output string, truncated bool)
 
 type tracedCall struct {
 	key       string
-	audit     db.InterceptAudit
+	audit     dto.InterceptAudit
 	claimed   bool
 	ambiguous bool
 	complete  completion
@@ -41,33 +41,33 @@ type Trace struct {
 	runID   string
 	user    string
 	userCut bool
-	entries []db.InterceptContextEntry
+	entries []dto.InterceptContextEntry
 	cut     bool
 	calls   map[string]*tracedCall
 }
 
-func WithTrace(ctx context.Context, user string, prior []db.InterceptContextEntry) (context.Context, *Trace) {
+func WithTrace(ctx context.Context, user string, prior []dto.InterceptContextEntry) (context.Context, *Trace) {
 	t := &Trace{runID: rand.Text(), calls: make(map[string]*tracedCall)}
-	t.user, t.userCut = bounded(user, promptLimit)
+	t.user, t.userCut = Bounded(user, promptLimit)
 	for _, e := range prior {
 		t.append(e)
 	}
 	return context.WithValue(ctx, traceKey{}, t), t
 }
 
-func (t *Trace) append(e db.InterceptContextEntry) {
+func (t *Trace) append(e dto.InterceptContextEntry) {
 	var cut bool
-	e.Text, cut = bounded(e.Text, entryLimit)
+	e.Text, cut = Bounded(e.Text, entryLimit)
 	e.Truncated = e.Truncated || cut
 	t.cut = t.cut || e.Truncated
 	t.entries = append(t.entries, e)
 	if len(t.entries) > contextLimit {
-		t.entries = append([]db.InterceptContextEntry(nil), t.entries[len(t.entries)-contextLimit:]...)
+		t.entries = append([]dto.InterceptContextEntry(nil), t.entries[len(t.entries)-contextLimit:]...)
 		t.cut = true
 	}
 }
 
-func (t *Trace) Append(e db.InterceptContextEntry) {
+func (t *Trace) Append(e dto.InterceptContextEntry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.append(e)
@@ -76,19 +76,19 @@ func (t *Trace) Append(e db.InterceptContextEntry) {
 func (t *Trace) Start(id, tool string, input []byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.calls[id] = &tracedCall{key: tool + ":" + digestInput(input), audit: db.InterceptAudit{
-		RunID: t.runID, ToolUseID: id, Correlation: "exact", InputDigest: digestInput(input),
+	t.calls[id] = &tracedCall{key: tool + ":" + DigestInput(input), audit: dto.InterceptAudit{
+		RunID: t.runID, ToolUseID: id, Correlation: "exact", InputDigest: DigestInput(input),
 		UserMessage: t.user, UserTruncated: t.userCut, CapturedAt: time.Now().UTC(),
-		Context: append([]db.InterceptContextEntry{}, t.entries...), ContextTruncated: t.cut,
+		Context: append([]dto.InterceptContextEntry{}, t.entries...), ContextTruncated: t.cut,
 	}}
-	t.append(db.InterceptContextEntry{Kind: "tool_use", Tool: tool, ToolUseID: id, Text: string(input)})
+	t.append(dto.InterceptContextEntry{Kind: "tool_use", Tool: tool, ToolUseID: id, Text: string(input)})
 }
 
 // WithCall claims the event before model review starts, so subsequent tools
 // cannot change this approval's context while the judge is running.
 func WithCall(ctx context.Context, tool string, input []byte) context.Context {
 	t, _ := ctx.Value(traceKey{}).(*Trace)
-	a := db.InterceptAudit{Correlation: "unavailable", InputDigest: digestInput(input), CapturedAt: time.Now().UTC()}
+	a := dto.InterceptAudit{Correlation: "unavailable", InputDigest: DigestInput(input), CapturedAt: time.Now().UTC()}
 	if t != nil {
 		t.mu.Lock()
 		var candidates []*tracedCall
@@ -114,7 +114,7 @@ func WithCall(ctx context.Context, tool string, input []byte) context.Context {
 	return context.WithValue(ctx, callKey{}, a)
 }
 
-func (t *Trace) bind(id string, f completion) {
+func (t *Trace) Bind(id string, f completion) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if c := t.calls[id]; c != nil {
@@ -134,7 +134,7 @@ func (t *Trace) Complete(id, output string, isError bool) {
 	if isError {
 		status = "failed"
 	}
-	out, cut := bounded(output, outputLimit)
+	out, cut := Bounded(output, outputLimit)
 	c.complete(status, out, cut)
 }
 
@@ -152,44 +152,7 @@ func (t *Trace) Finish() {
 	}
 }
 
-func auditFor(ctx context.Context, dec Decision, input []byte, status string) *db.InterceptAudit {
-	a, ok := ctx.Value(callKey{}).(db.InterceptAudit)
-	if !ok {
-		a = db.InterceptAudit{Correlation: "unavailable", InputDigest: digestInput(input), CapturedAt: time.Now().UTC()}
-	}
-	a.InitialAction, a.InitialReason = dec.Action, dec.Message
-	a.ModelFallback = dec.ModelFallback
-	a.ModelInput, a.ModelInputDigest = dec.ModelInput, dec.ModelInputDigest
-	a.RuleName, a.ConfigDigest, a.ProfileID = dec.RuleName, dec.ConfigDigest, dec.ProfileID
-	a.ExecutionStatus = "not_started"
-	if status == "allowed" {
-		a.EffectiveAction, a.ExecutionStatus = "allow", "awaiting_result"
-		if a.Correlation != "exact" {
-			a.ExecutionStatus = "unknown"
-		}
-		// Keep the exact model input for EVERY model verdict, including automatic
-		// allows. Raw audit history is not model input. Preserve the existing
-		// lightweight allow-retention policy; render the saved input directly.
-		a.UserMessage, a.UserTruncated = "", false
-		a.Context, a.ContextTruncated = nil, false
-	}
-	if status == "denied" {
-		a.EffectiveAction, a.ExecutionStatus = "deny", "not_executed"
-	}
-	return &a
-}
-
-func (i *Interceptor) bindResult(ctx context.Context, id int64, audit *db.InterceptAudit) {
-	t, _ := ctx.Value(traceKey{}).(*Trace)
-	if t == nil || audit.Correlation != "exact" || audit.ToolUseID == "" {
-		return
-	}
-	t.bind(audit.ToolUseID, func(status, output string, cut bool) {
-		_ = i.db.CompleteIntercept(id, audit.RunID, audit.ToolUseID, status, output, cut)
-	})
-}
-
-func digestInput(input []byte) string {
+func DigestInput(input []byte) string {
 	var value any
 	d := json.NewDecoder(bytes.NewReader(input))
 	d.UseNumber()
@@ -202,7 +165,7 @@ func digestInput(input []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-func bounded(s string, limit int) (string, bool) {
+func Bounded(s string, limit int) (string, bool) {
 	if len(s) <= limit {
 		return s, false
 	}
@@ -211,4 +174,20 @@ func bounded(s string, limit int) (string, bool) {
 		end--
 	}
 	return s[:end], true
+}
+
+// Snapshot returns the captured call value without applying retention or decision policy.
+func Snapshot(ctx context.Context, input []byte) dto.InterceptAudit {
+	a, ok := ctx.Value(callKey{}).(dto.InterceptAudit)
+	if !ok {
+		a = dto.InterceptAudit{Correlation: "unavailable", InputDigest: DigestInput(input), CapturedAt: time.Now().UTC()}
+	}
+	return a
+}
+
+// BindResult retains only the completion callback for an exact recorded call.
+func BindResult(ctx context.Context, id string, f func(string, string, bool)) {
+	if t, ok := ctx.Value(traceKey{}).(*Trace); ok {
+		t.Bind(id, f)
+	}
 }

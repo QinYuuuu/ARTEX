@@ -267,3 +267,30 @@ type Traffic interface {
 	ReadBlob(context.Context, uint64) ([]byte, error)
 	CloseBlob(uint64)
 }
+
+// Intercept manages approval rules, records and live configuration.
+type Intercept interface {
+	InterceptPolicy
+	Ready(context.Context) error
+	ListRules(ctx context.Context) ([]dto.InterceptRule, error)
+	CreateRule(ctx context.Context, in dto.InterceptRuleInput) (dto.InterceptRule, error)
+	UpdateRule(ctx context.Context, id int64, in dto.InterceptRuleInput) (dto.InterceptRule, error)
+	DeleteRule(ctx context.Context, id int64) error
+	ToggleRule(ctx context.Context, id int64, enabled bool) error
+	ListPending(ctx context.Context) ([]dto.InterceptPending, error)
+	GetOne(ctx context.Context, id int64) (*dto.InterceptPending, error)
+	History(ctx context.Context, q dto.InterceptQuery) (dto.InterceptPage, error)
+	Detail(ctx context.Context, id int64) (*dto.InterceptDetail, error)
+	Execution(ctx context.Context, id, conversation int64) (*dto.InterceptExecution, error)
+	Decide(_ context.Context, id int64, decision string) error
+	GetToolConfig(context.Context) ([]string, error)
+	SetToolConfig(_ context.Context, tools []string) error
+	GetJudgeConfig(context.Context) (dto.InterceptJudgeConfig, error)
+	SetJudgeConfig(_ context.Context, in dto.InterceptJudgeConfig) error
+	JudgeUsage(_ context.Context, days int) (dto.JudgeUsage, error)
+}
+
+// InterceptPolicy is the tool hook's sole business dependency.
+type InterceptPolicy interface {
+	Check(context.Context, string, []byte) dto.InterceptCheck
+}

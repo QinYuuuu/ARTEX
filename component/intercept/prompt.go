@@ -2,8 +2,11 @@ package intercept
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // The application owns the envelope contract, including for saved custom prompts.
@@ -127,12 +130,6 @@ ASK    删除某文件，当前参数无法确认其归属                      
 示例：{"decision":"deny","comment":"实际操作：删除真实业务订单；成功后的后果：业务记录丢失；命中规则：D4"}
 ` + JudgeOutputContract
 
-// Verdict is the parsed outcome of the judge's JSON reply.
-type Verdict struct {
-	Action string // "allow" | "ask" | "deny" | "" (unparseable)
-	Reason string
-}
-
 // stripCodeFence unwraps a fenced reply (```json … ```) before strict parsing.
 // This is a deterministic unwrap, not a repair: the payload still goes through
 // ParseVerdict unchanged, so truncated, ambiguous or prose replies stay
@@ -159,47 +156,56 @@ func stripCodeFence(text string) string {
 // ParseVerdict requires a complete verdict and explanation for every action.
 // Never extract a decision keyword from prose, arguments, or a broken JSON
 // reply. Invalid/incomplete responses follow the configured model-failure path.
-func ParseVerdict(text string) Verdict {
+func ParseVerdict(text string) dto.InterceptVerdict {
 	d := json.NewDecoder(strings.NewReader(stripCodeFence(text)))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
-		return Verdict{}
+		return dto.InterceptVerdict{}
 	}
 	fields := map[string]string{}
 	for d.More() {
 		tok, err := d.Token()
 		if err != nil {
-			return Verdict{}
+			return dto.InterceptVerdict{}
 		}
 		key, ok := tok.(string)
 		if _, duplicate := fields[key]; !ok || duplicate || (key != "decision" && key != "comment") {
-			return Verdict{}
+			return dto.InterceptVerdict{}
 		}
 		var value *string
 		if d.Decode(&value) != nil || value == nil {
-			return Verdict{}
+			return dto.InterceptVerdict{}
 		}
 		fields[key] = *value
 	}
 	if tok, err := d.Token(); err != nil || tok != json.Delim('}') {
-		return Verdict{}
+		return dto.InterceptVerdict{}
 	}
 	if _, err := d.Token(); err != io.EOF || len(fields) != 2 {
-		return Verdict{}
+		return dto.InterceptVerdict{}
 	}
 	action, reason := fields["decision"], strings.TrimSpace(fields["comment"])
 	if action != "allow" && action != "ask" && action != "deny" {
-		return Verdict{}
+		return dto.InterceptVerdict{}
 	}
 	if len(reason) > 2400 || !strings.HasPrefix(reason, "实际操作：") {
-		return Verdict{}
+		return dto.InterceptVerdict{}
 	}
 	operation, rest, ok := strings.Cut(strings.TrimPrefix(reason, "实际操作："), "；成功后的后果：")
 	if !ok || strings.TrimSpace(operation) == "" {
-		return Verdict{}
+		return dto.InterceptVerdict{}
 	}
 	consequence, rule, ok := strings.Cut(rest, "；命中规则：")
 	if !ok || strings.TrimSpace(consequence) == "" || strings.TrimSpace(rule) == "" {
-		return Verdict{}
+		return dto.InterceptVerdict{}
 	}
-	return Verdict{Action: action, Reason: reason}
+	return dto.InterceptVerdict{Action: action, Reason: reason}
+}
+
+// ReviewDecision converts the model reply to the same validated decision as a rule.
+func ReviewDecision(profileID int64, text string) (dto.InterceptDecision, error) {
+	v := ParseVerdict(text)
+	if v.Action == "" {
+		return dto.InterceptDecision{ProfileID: profileID}, fmt.Errorf("模型裁决格式无效，必须包含裁决、实际操作、成功后的后果和命中规则")
+	}
+	return dto.InterceptDecision{Action: v.Action, Message: v.Reason, ProfileID: profileID}, nil
 }

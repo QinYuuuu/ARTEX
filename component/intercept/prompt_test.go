@@ -73,3 +73,14 @@ func TestParseVerdictKeepsCompleteChineseExplanation(t *testing.T) {
 		t.Fatal("accepted unbounded explanation")
 	}
 }
+
+func TestReviewDecisionRetainsProfileOnInvalidReply(t *testing.T) {
+	d, err := ReviewDecision(7, "invalid")
+	if err == nil || d.ProfileID != 7 || d.Action != "" {
+		t.Fatalf("invalid reply: %+v %v", d, err)
+	}
+	d, err = ReviewDecision(7, `{"decision":"deny","comment":"实际操作：修改文件；成功后的后果：覆盖已有内容；命中规则：D1"}`)
+	if err != nil || d.Action != "deny" || d.ProfileID != 7 || d.Message == "" {
+		t.Fatalf("valid reply: %+v %v", d, err)
+	}
+}

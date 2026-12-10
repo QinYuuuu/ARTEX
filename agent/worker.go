@@ -10,8 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -391,7 +392,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as db.A
 	runDir := ensureRunDir(w.workDir, taskID, intent.ID)
 	// The run-wide intent is not the current tool action. Do not forward it or
 	// inherit a parent run's background into the action reviewer.
-	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
+	ctx = interceptruntime.WithReviewContext(ctx, runDir, dto.InterceptReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
 	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
 	if w.wantConstraints() {

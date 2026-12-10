@@ -10,6 +10,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      Intercept:
+        config:
+          pkgname: mock_component
+          structname: MockIntercept
+          filename: intercept.go
       Visibility:
         config:
           pkgname: mock_component
@@ -134,6 +139,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      InterceptStore:
+        config:
+          pkgname: mock_db
+          structname: MockInterceptStore
+          filename: intercept_store.go
       VisibilityStore:
         config:
           pkgname: mock_db
@@ -255,6 +265,11 @@ packages:
           filename: store.go
   github.com/Autumn-27/artex/builder/llm/client:
     interfaces:
+      ReviewClient:
+        config:
+          pkgname: mock_client
+          structname: MockReviewClient
+          filename: review_client.go
       Client:
         config:
           pkgname: mock_client
