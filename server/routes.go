@@ -8,6 +8,9 @@ import (
 	"net/http"
 
 	"github.com/Autumn-27/artex/api/router"
+	"github.com/Autumn-27/artex/db"
+	chatcompat "github.com/Autumn-27/artex/internal/compat/chat"
+	dbcompat "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
 )
@@ -161,11 +164,6 @@ func (s *Server) Handler() http.Handler {
 		NotifyRetryDelivery:        s.notifyRetryDelivery,
 		TestWebSearch:              s.testWebSearch,
 		GetReport:                  s.getReport,
-		SearchChatMentions:         s.searchChatMentions,
-		Chat:                       s.chat,
-		ChatUpload:                 s.chatUpload,
-		TaskChatStatus:             s.taskChatStatus,
-		StopChat:                   s.stopChat,
 		PgDeleteTask:               s.pgDeleteTask,
 		PgListConversations:        s.pgListConversations,
 		PgCreateConversation:       s.pgCreateConversation,
@@ -279,7 +277,7 @@ func (s *Server) Handler() http.Handler {
 	return handler
 }
 
-// httpConfig publishes only the legacy side-request boundary once per owner.
+// httpConfig publishes the legacy resource bindings once per owner.
 // Config carries an identity value, never services, contexts, or factories.
 func (s *Server) httpConfig() (*config.Config, error) {
 	s.apiOnce.Do(func() {
@@ -309,10 +307,40 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			s.apiErr = err
 			return
 		}
+		var pg *db.DB
 		if s.m != nil {
-			s.m.sideRequestReleases = append(s.m.sideRequestReleases, release)
+			pg = s.m.pg
+		}
+		releaseDB, err := dbcompat.Register(&cfg, pg)
+		if err != nil {
+			release()
+			s.apiErr = err
+			return
+		}
+		releaseChat, err := chatcompat.Register(&cfg, chatcompat.Bindings{
+			PrepareTask:   s.prepareChat,
+			SendMessage:   s.sendChat,
+			TaskStatus:    s.chatStatus,
+			StopTask:      s.stopTaskChat,
+			BeginUpload:   s.prepareChatUpload,
+			SaveFile:      s.saveChatUpload,
+			ReleaseUpload: s.finishChatUpload,
+		})
+		if err != nil {
+			releaseDB()
+			release()
+			s.apiErr = err
+			return
+		}
+		releaseResources := func() {
+			releaseChat()
+			releaseDB()
+			release()
+		}
+		if s.m != nil {
+			s.m.sideRequestReleases = append(s.m.sideRequestReleases, releaseResources)
 		} else {
-			context.AfterFunc(ctx, release)
+			context.AfterFunc(ctx, releaseResources)
 		}
 		s.apiConfig = &cfg
 	})

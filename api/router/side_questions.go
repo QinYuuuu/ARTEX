@@ -1,17 +1,12 @@
 package router
 
-import "net/http"
+import (
+	"net/http"
 
-// sideRequestHandler is the HTTP boundary required by this route group.
-type sideRequestHandler interface {
-	Conversation(http.ResponseWriter, *http.Request)
-	Main(http.ResponseWriter, *http.Request)
-	Worker(http.ResponseWriter, *http.Request)
-	Events(http.ResponseWriter, *http.Request)
-	Cancel(http.ResponseWriter, *http.Request)
-}
+	"github.com/Autumn-27/artex/api/handler"
+)
 
-func registerSideRoutes(mux *http.ServeMux, h sideRequestHandler) {
+func registerSideRoutes(mux *http.ServeMux, h handler.SideRequestHandler) {
 	mux.HandleFunc("GET /api/conversations/{id}/side-questions", h.Conversation)
 	mux.HandleFunc("POST /api/conversations/{id}/side-questions", h.Conversation)
 	mux.HandleFunc("DELETE /api/conversations/{id}/side-questions", h.Conversation)

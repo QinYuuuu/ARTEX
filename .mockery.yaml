@@ -10,6 +10,16 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      Chat:
+        config:
+          pkgname: mock_component
+          structname: MockChat
+          filename: chat.go
+      ChatMentions:
+        config:
+          pkgname: mock_component
+          structname: MockChatMentions
+          filename: chat_mentions.go
       SkillSync:
         config:
           pkgname: mock_component
@@ -44,6 +54,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      ChatMentionStore:
+        config:
+          pkgname: mock_db
+          structname: MockChatMentionStore
+          filename: chat_mention_store.go
       AssetStore:
         config:
           pkgname: mock_db

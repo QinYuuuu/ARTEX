@@ -39,8 +39,13 @@ func New(cfg *config.Config) (*Handler, error) {
 func (h *Handler) Conversation(w http.ResponseWriter, r *http.Request) {
 	h.questions(w, r, "conversation")
 }
-func (h *Handler) Main(w http.ResponseWriter, r *http.Request)   { h.questions(w, r, "main") }
-func (h *Handler) Worker(w http.ResponseWriter, r *http.Request) { h.questions(w, r, "worker") }
+
+func (h *Handler) Main(w http.ResponseWriter, r *http.Request) {
+	h.questions(w, r, "main")
+}
+func (h *Handler) Worker(w http.ResponseWriter, r *http.Request) {
+	h.questions(w, r, "worker")
+}
 
 func parseID(value string) int64 {
 	id, err := strconv.ParseInt(value, 10, 64)

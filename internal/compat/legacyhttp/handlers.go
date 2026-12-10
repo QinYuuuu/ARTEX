@@ -150,11 +150,6 @@ type Handlers struct {
 	NotifyRetryDelivery        http.HandlerFunc
 	TestWebSearch              http.HandlerFunc
 	GetReport                  http.HandlerFunc
-	SearchChatMentions         http.HandlerFunc
-	Chat                       http.HandlerFunc
-	ChatUpload                 http.HandlerFunc
-	TaskChatStatus             http.HandlerFunc
-	StopChat                   http.HandlerFunc
 	PgDeleteTask               http.HandlerFunc
 	PgListConversations        http.HandlerFunc
 	PgCreateConversation       http.HandlerFunc

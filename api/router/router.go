@@ -4,6 +4,7 @@ package router
 import (
 	"net/http"
 
+	"github.com/Autumn-27/artex/api/handler/chat"
 	"github.com/Autumn-27/artex/api/handler/siderequest"
 	"github.com/Autumn-27/artex/api/middleware"
 	"github.com/Autumn-27/artex/config"
@@ -18,13 +19,18 @@ func NewLegacy(cfg *config.Config, h legacyhttp.Handlers) (http.Handler, error) 
 	if err != nil {
 		return nil, err
 	}
-	return newLegacy(h, side), nil
-}
-
-func newLegacy(h legacyhttp.Handlers, side sideRequestHandler) http.Handler {
+	chatHandler, err := chat.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	registerSideRoutes(mux, side)
+	registerChatRoutes(mux, chatHandler)
 
+	return newLegacy(mux, h), nil
+}
+
+func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", h.AuthStatus)
 	mux.HandleFunc("POST /api/auth/init", h.AuthInit)
@@ -185,11 +191,6 @@ func newLegacy(h legacyhttp.Handlers, side sideRequestHandler) http.Handler {
 	mux.HandleFunc("POST /api/notify/deliveries/{id}/retry", h.NotifyRetryDelivery)
 	mux.HandleFunc("POST /api/settings/web-search/test", h.TestWebSearch)
 	mux.HandleFunc("GET /api/report", h.GetReport)
-	mux.HandleFunc("GET /api/chat/mentions", h.SearchChatMentions)
-	mux.HandleFunc("POST /api/chat", h.Chat)
-	mux.HandleFunc("POST /api/chat/upload", h.ChatUpload) // 方式1 文件上传:落到会话/任务工作目录 uploads/
-	mux.HandleFunc("GET /api/tasks/{id}/chat/status", h.TaskChatStatus)
-	mux.HandleFunc("POST /api/tasks/{id}/chat/stop", h.StopChat)
 
 	// --- 管理后台 API (PostgreSQL 数据源; 新版数据库与管理后台方案) ---
 	mux.HandleFunc("DELETE /api/tasks/{id}", h.PgDeleteTask)

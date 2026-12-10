@@ -7,6 +7,7 @@ import (
 	sidehandler "github.com/Autumn-27/artex/api/handler/siderequest"
 	sidecomponent "github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/config"
+	dbcompat "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,12 +18,17 @@ func TestSideRequestConfigReusesRuntimeAndReleasesBindings(t *testing.T) {
 		if cfg != nil {
 			_, err := sidecomponent.New(cfg)
 			require.ErrorContains(t, err, "not initialized")
+			_, err = dbcompat.Get(cfg)
+			require.ErrorContains(t, err, "not initialized")
 		}
 	})
 	f := newSideHTTPFixture(t)
 	var err error
 	cfg, err = f.s.httpConfig()
 	require.NoError(t, err)
+	pg, err := dbcompat.Get(cfg)
+	require.NoError(t, err)
+	require.Same(t, f.m.pg, pg)
 	state := f.s.side
 	var wg sync.WaitGroup
 	for range 8 {
