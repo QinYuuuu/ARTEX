@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/builder/updateclient"
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/selfupdate"
 )
@@ -23,7 +23,7 @@ const (
 type service struct {
 	client updateclient.Client
 	mu     sync.Mutex
-	rel    *contracts.Release
+	rel    *dto.Release
 	err    error
 	at     time.Time
 }
@@ -36,7 +36,7 @@ var shared = sync.OnceValue(func() component.Release {
 // must use the same cached release. Dependencies are constructed internally.
 func New() component.Release { return shared() }
 
-func (s *service) Latest(ctx context.Context, proxy string, force bool) (*contracts.Release, error) {
+func (s *service) Latest(ctx context.Context, proxy string, force bool) (*dto.Release, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !force {
@@ -60,8 +60,8 @@ func (s *service) Latest(ctx context.Context, proxy string, force bool) (*contra
 	return rel, err
 }
 
-func (s *service) Check(ctx context.Context, in contracts.UpdateCheckInput, force bool) contracts.UpdateCheckResult {
-	out := contracts.UpdateCheckResult{
+func (s *service) Check(ctx context.Context, in dto.UpdateCheckInput, force bool) dto.UpdateCheckResult {
+	out := dto.UpdateCheckResult{
 		Current: in.Current, Mode: "binary", OS: in.OS, Arch: in.Arch,
 		HasBackup: in.HasBackup, Repo: selfupdate.Repo,
 		BootNotice: in.BootNotice, RolledBack: in.RolledBack,
@@ -74,7 +74,7 @@ func (s *service) Check(ctx context.Context, in contracts.UpdateCheckInput, forc
 		out.Error = err.Error()
 		return out
 	}
-	info := &contracts.ReleaseUpdateInfo{
+	info := &dto.ReleaseUpdateInfo{
 		Latest: rel.TagName, Notes: rel.Body, HTMLURL: rel.HTMLURL,
 		Asset: selfupdate.AssetName(rel.TagName, in.OS, in.Arch),
 	}

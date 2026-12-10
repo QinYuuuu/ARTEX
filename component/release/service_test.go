@@ -10,7 +10,7 @@ import (
 	"time"
 
 	mockclient "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/updateclient"
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -30,9 +30,9 @@ func TestNewSharesService(t *testing.T) {
 
 func TestConcurrentLatestFetchesOnce(t *testing.T) {
 	var calls atomic.Int32
-	s := &service{client: fetchFunc(func(ctx context.Context, proxy string) (*contracts.Release, error) {
+	s := &service{client: fetchFunc(func(ctx context.Context, proxy string) (*dto.Release, error) {
 		calls.Add(1)
-		return &contracts.Release{TagName: "v1.2.0"}, nil
+		return &dto.Release{TagName: "v1.2.0"}, nil
 	})}
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -56,12 +56,12 @@ func TestCheckResultAndRequestContext(t *testing.T) {
 	client.EXPECT().Latest(mock.MatchedBy(func(ctx context.Context) bool {
 		deadline, ok := ctx.Deadline()
 		return ok && time.Until(deadline) > 0 && time.Until(deadline) <= releaseTimeout
-	}), "http://proxy.invalid:8080").Return(&contracts.Release{
+	}), "http://proxy.invalid:8080").Return(&dto.Release{
 		TagName: "v1.2.0", PublishedAt: published,
-		Assets: []contracts.ReleaseAsset{{Name: "artex-1.2.0-linux-amd64.zip", Size: 0}},
+		Assets: []dto.ReleaseAsset{{Name: "artex-1.2.0-linux-amd64.zip", Size: 0}},
 	}, nil).Once()
 	s := &service{client: client}
-	out := s.Check(t.Context(), contracts.UpdateCheckInput{
+	out := s.Check(t.Context(), dto.UpdateCheckInput{
 		Current: "v1.1.0", Proxy: "http://proxy.invalid:8080", OS: "linux", Arch: "amd64",
 		InDocker: true, HasBackup: true, BootNotice: "restored", RolledBack: true,
 	}, false)
@@ -93,9 +93,9 @@ func TestCheckVersionAndMissingAsset(t *testing.T) {
 	} {
 		t.Run(tc.current, func(t *testing.T) {
 			client := mockclient.NewMockClient(t)
-			client.EXPECT().Latest(mock.Anything, "").Return(&contracts.Release{TagName: "v1.2.0"}, nil).Once()
+			client.EXPECT().Latest(mock.Anything, "").Return(&dto.Release{TagName: "v1.2.0"}, nil).Once()
 			s := &service{client: client}
-			out := s.Check(t.Context(), contracts.UpdateCheckInput{Current: tc.current, OS: "linux", Arch: "arm64"}, false)
+			out := s.Check(t.Context(), dto.UpdateCheckInput{Current: tc.current, OS: "linux", Arch: "arm64"}, false)
 			require.Equal(t, tc.comparable, out.Comparable)
 			require.Equal(t, tc.update, out.HasUpdate)
 			require.Equal(t, !tc.comparable, out.Reason != "")
@@ -115,7 +115,7 @@ func TestCheckFailureOmitsReleaseFields(t *testing.T) {
 	client := mockclient.NewMockClient(t)
 	client.EXPECT().Latest(mock.Anything, "").Return(nil, errors.New("offline")).Once()
 	s := &service{client: client}
-	out := s.Check(t.Context(), contracts.UpdateCheckInput{Current: "v1.0.0"}, false)
+	out := s.Check(t.Context(), dto.UpdateCheckInput{Current: "v1.0.0"}, false)
 	require.Equal(t, "offline", out.Error)
 	b, err := json.Marshal(out)
 	require.NoError(t, err)

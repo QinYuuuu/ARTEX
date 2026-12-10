@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/builder/gitclient"
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 )
@@ -27,7 +27,7 @@ type service struct {
 	load       func() (config.SkillGitSource, error)
 	mu         sync.Mutex
 	pushMu     sync.Mutex
-	status     contracts.SkillSyncStatus
+	status     dto.SkillSyncStatus
 	lastConfig config.SkillGitSource
 }
 
@@ -54,7 +54,7 @@ func NewWithGitClient(root string, load func() (config.SkillGitSource, error), g
 	s := &service{root: root, load: load, git: git}
 	b, err := os.ReadFile(s.statePath())
 	if err == nil {
-		var snapshot contracts.SkillSnapshot
+		var snapshot dto.SkillSnapshot
 		if err := json.Unmarshal(b, &snapshot); err != nil {
 			return nil, fmt.Errorf("read skill snapshot: %w", err)
 		}
@@ -84,7 +84,7 @@ func (s *service) Root() string {
 	return s.root
 }
 
-func (s *service) Status() contracts.SkillSyncStatus {
+func (s *service) Status() dto.SkillSyncStatus {
 	s.mu.Lock()
 	out := s.status
 	out.SkillRoot = s.root
@@ -252,7 +252,7 @@ func (s *service) sync(ctx context.Context, c config.SkillGitSource) error {
 	if latest != c {
 		return errors.New("同步期间配置已变化，已保留当前版本，请重新同步")
 	}
-	snapshot := contracts.SkillSnapshot{URL: publicURL(c.URL), Branch: c.Branch, Commit: commit, Directory: filepath.Base(dir)}
+	snapshot := dto.SkillSnapshot{URL: publicURL(c.URL), Branch: c.Branch, Commit: commit, Directory: filepath.Base(dir)}
 	b, err := json.Marshal(snapshot)
 	if err != nil {
 		return err

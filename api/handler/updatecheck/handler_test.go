@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,9 +18,9 @@ func TestCheckForceAndResponseContract(t *testing.T) {
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			r := httptest.NewRequest("GET", "/api/update/check"+tc.query, nil)
-			in := contracts.UpdateCheckInput{Current: "dev", Proxy: "http://proxy.invalid"}
+			in := dto.UpdateCheckInput{Current: "dev", Proxy: "http://proxy.invalid"}
 			service := mockcomponent.NewMockRelease(t)
-			service.EXPECT().Check(r.Context(), in, tc.force).Return(contracts.UpdateCheckResult{
+			service.EXPECT().Check(r.Context(), in, tc.force).Return(dto.UpdateCheckResult{
 				Current: "dev", Mode: "binary", Error: "offline",
 			}).Once()
 			h := &Handler{releases: service}

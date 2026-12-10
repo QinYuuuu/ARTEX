@@ -13,13 +13,13 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 )
 
 var ErrConflict = errors.New("Skill 仓库分支已变化，请读取最新版本并重新处理改动")
 
-func validateChanges(change contracts.SkillChangeSet) error {
+func validateChanges(change dto.SkillChangeSet) error {
 	if !commitPattern.MatchString(change.BaseCommit) {
 		return errors.New("base_commit 必须是完整的小写 Git commit")
 	}
@@ -92,7 +92,7 @@ func (s *service) branchHead(ctx context.Context, c config.SkillGitSource) (stri
 // makes the remote ref update a compare-and-swap, including when another writer
 // rewinds the branch between our check and the push. No caller-controlled ref,
 // merge, rebase or unguarded force push is exposed.
-func (s *service) PushChanges(ctx context.Context, change contracts.SkillChangeSet) (result contracts.SkillPushResult, err error) {
+func (s *service) PushChanges(ctx context.Context, change dto.SkillChangeSet) (result dto.SkillPushResult, err error) {
 	c, err := s.load()
 	if err != nil {
 		return result, err
@@ -237,7 +237,7 @@ func (s *service) PushChanges(ctx context.Context, change contracts.SkillChangeS
 	return result, nil
 }
 
-func applyChange(root string, change contracts.SkillFileChange) error {
+func applyChange(root string, change dto.SkillFileChange) error {
 	full := filepath.Join(root, filepath.FromSlash(change.Path))
 	// Guard each ancestor as well as the leaf; do not follow filesystem links
 	// even if an external process altered the isolated draft after checkout.

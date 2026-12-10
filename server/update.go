@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/api/handler/updatecheck"
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/release"
 	"github.com/Autumn-27/artex/selfupdate"
 )
@@ -151,7 +151,7 @@ func (h *updateHub) subscribe() (<-chan updateProgress, func()) {
 // 不如在检查这一步就如实报错。
 func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 	boot := bootUpdateState()
-	updatecheck.New().Check(w, r, contracts.UpdateCheckInput{
+	updatecheck.New().Check(w, r, dto.UpdateCheckInput{
 		Current: BuildVersion, Proxy: s.m.GlobalProxy(),
 		OS: runtime.GOOS, Arch: runtime.GOARCH,
 		InDocker: selfupdate.InDocker(), HasBackup: selfupdate.HasBackup(),

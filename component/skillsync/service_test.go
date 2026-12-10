@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/builder/gitclient"
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 )
@@ -84,7 +84,7 @@ func (c *sourceConfig) set(value config.SkillGitSource) {
 	c.value = value
 }
 
-func waitSync(t *testing.T, s component.SkillSync) contracts.SkillSyncStatus {
+func waitSync(t *testing.T, s component.SkillSync) dto.SkillSyncStatus {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
@@ -95,7 +95,7 @@ func waitSync(t *testing.T, s component.SkillSync) contracts.SkillSyncStatus {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("sync did not finish")
-	return contracts.SkillSyncStatus{}
+	return dto.SkillSyncStatus{}
 }
 
 func TestSyncWithoutBundledSkills(t *testing.T) {

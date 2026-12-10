@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // Repo 是发布源。写死而不是做成配置项：更新源可配等于给任何能改配置的人一条
@@ -35,8 +35,8 @@ var allowedHosts = map[string]bool{
 }
 
 // Release and Asset retain the update package API while sharing metadata contracts.
-type Release = contracts.Release
-type Asset = contracts.ReleaseAsset
+type Release = dto.Release
+type Asset = dto.ReleaseAsset
 
 // Private release assets use the authenticated API download URL.
 func assetDownloadURL(a Asset) string {
