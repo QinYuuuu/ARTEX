@@ -134,3 +134,11 @@ type AssetSyncHandler interface {
 	Tasks(http.ResponseWriter, *http.Request)
 	Run(http.ResponseWriter, *http.Request)
 }
+
+// AuthHandler serves administrator authentication endpoints.
+type AuthHandler interface {
+	Status(http.ResponseWriter, *http.Request)
+	Init(http.ResponseWriter, *http.Request)
+	Login(http.ResponseWriter, *http.Request)
+	ChangePassword(http.ResponseWriter, *http.Request)
+}

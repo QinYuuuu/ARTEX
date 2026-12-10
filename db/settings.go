@@ -24,7 +24,11 @@ func (d *DB) Settings() SettingsStore {
 }
 
 func (s *settingsStore) GetSetting(key string) (value string, ok bool, err error) {
-	err = s.db.Core.NewSelect().Table("settings").Column("value").Where("key = ?", key).Scan(context.Background(), &value)
+	return s.getSetting(context.Background(), key)
+}
+
+func (s *settingsStore) getSetting(ctx context.Context, key string) (value string, ok bool, err error) {
+	err = s.db.Core.NewSelect().Table("settings").Column("value").Where("key = ?", key).Scan(ctx, &value)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -35,10 +39,14 @@ func (s *settingsStore) GetSetting(key string) (value string, ok bool, err error
 }
 
 func (s *settingsStore) SetSetting(key, value string) error {
+	return s.setSetting(context.Background(), key, value)
+}
+
+func (s *settingsStore) setSetting(ctx context.Context, key, value string) error {
 	values := map[string]any{"key": key, "value": value}
 	_, err := s.db.Core.NewInsert().Model(&values).Table("settings").
 		On("CONFLICT (key) DO UPDATE").Set("value = EXCLUDED.value").
-		Set("updated_at = now()").Exec(context.Background())
+		Set("updated_at = now()").Exec(ctx)
 	return err
 }
 
@@ -73,9 +81,12 @@ func (d *DB) SetSetting(key, value string) error {
 // 调用方先 GetSetting 再写的那种检查就只是快速失败路径——读出错或并发撞车时，
 // 已有的值也不会被 ON CONFLICT DO UPDATE 顺手覆盖掉。
 func (d *DB) InsertSettingIfAbsent(key, value string) (inserted bool, err error) {
-	res, err := d.Exec(`
-INSERT INTO settings(key, value) VALUES ($1, $2)
-ON CONFLICT (key) DO NOTHING`, key, value)
+	return (&settingsStore{db: d}).insertSettingIfAbsent(context.Background(), key, value)
+}
+
+func (s *settingsStore) insertSettingIfAbsent(ctx context.Context, key, value string) (bool, error) {
+	values := map[string]any{"key": key, "value": value}
+	res, err := s.db.Core.NewInsert().Model(&values).Table("settings").On("CONFLICT (key) DO NOTHING").Exec(ctx)
 	if err != nil {
 		return false, err
 	}

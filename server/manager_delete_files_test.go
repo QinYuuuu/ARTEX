@@ -46,7 +46,7 @@ func TestSeedAssociatesTargetAssetWithTask(t *testing.T) {
 	}
 }
 
-func TestDeleteTaskFilesRemovesOnlyOwnedWorkspaceAndTranscripts(t *testing.T) {
+func TestStageTaskFilesCommitRemovesOnlyOwnedWorkspaceAndTranscripts(t *testing.T) {
 	dataDir := t.TempDir()
 
 	removed := []struct {
@@ -79,11 +79,14 @@ func TestDeleteTaskFilesRemovesOnlyOwnedWorkspaceAndTranscripts(t *testing.T) {
 		createDeleteFixture(t, dataDir, fixture.path, fixture.isDir)
 	}
 
-	deleted, err := deleteTaskFiles(dataDir, "77", 12)
+	stage, err := stageTaskFiles(dataDir, "77", 12)
 	if err != nil {
 		t.Fatalf("delete task files: %v", err)
 	}
-	if !deleted {
+	if err := stage.commit(); err != nil {
+		t.Fatalf("commit task file deletion: %v", err)
+	}
+	if !stage.deleted {
 		t.Fatal("expected deletion to be reported")
 	}
 	for _, fixture := range removed {
@@ -94,27 +97,33 @@ func TestDeleteTaskFilesRemovesOnlyOwnedWorkspaceAndTranscripts(t *testing.T) {
 	}
 }
 
-func TestDeleteTaskFilesReportsTranscriptOnlyDeletion(t *testing.T) {
+func TestStageTaskFilesCommitReportsTranscriptOnlyDeletion(t *testing.T) {
 	dataDir := t.TempDir()
 	path := filepath.Join("transcripts", "exp44-main.jsonl")
 	createDeleteFixture(t, dataDir, path, false)
 
-	deleted, err := deleteTaskFiles(dataDir, "missing-task", 44)
+	stage, err := stageTaskFiles(dataDir, "missing-task", 44)
 	if err != nil {
 		t.Fatalf("delete task files: %v", err)
 	}
-	if !deleted {
+	if err := stage.commit(); err != nil {
+		t.Fatalf("commit task file deletion: %v", err)
+	}
+	if !stage.deleted {
 		t.Fatal("expected transcript deletion to be reported")
 	}
 	assertPathMissing(t, filepath.Join(dataDir, path))
 }
 
-func TestDeleteTaskFilesMissingTargetsIsIdempotent(t *testing.T) {
-	deleted, err := deleteTaskFiles(t.TempDir(), "77", 12)
+func TestStageTaskFilesCommitMissingTargetsIsIdempotent(t *testing.T) {
+	stage, err := stageTaskFiles(t.TempDir(), "77", 12)
 	if err != nil {
 		t.Fatalf("delete missing task files: %v", err)
 	}
-	if deleted {
+	if err := stage.commit(); err != nil {
+		t.Fatalf("commit task file deletion: %v", err)
+	}
+	if stage.deleted {
 		t.Fatal("missing targets must not be reported as deleted")
 	}
 }

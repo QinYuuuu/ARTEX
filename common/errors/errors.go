@@ -10,6 +10,8 @@ const (
 	Unavailable
 	RateLimited
 	Upstream
+	Unauthorized
+	Forbidden
 )
 
 // Error retains the existing user-facing message while classifying the failure.

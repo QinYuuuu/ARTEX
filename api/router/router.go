@@ -6,6 +6,7 @@ import (
 
 	"github.com/Autumn-27/artex/api/handler/asset"
 	"github.com/Autumn-27/artex/api/handler/assetsync"
+	"github.com/Autumn-27/artex/api/handler/auth"
 	"github.com/Autumn-27/artex/api/handler/chat"
 	"github.com/Autumn-27/artex/api/handler/company"
 	"github.com/Autumn-27/artex/api/handler/conversation"
@@ -24,7 +25,11 @@ import (
 // NewLegacy assembles routes around the handlers still owned by server.
 // It does not initialize resources or start background work. As business slices
 // migrate, construct their handlers here and remove their legacy adapter fields.
-func NewLegacy(cfg *config.Config, h legacyhttp.Handlers) (http.Handler, error) {
+func NewLegacy(cfg *config.Config, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
+	authHandler, err := auth.New(cfg, key)
+	if err != nil {
+		return nil, err
+	}
 	side, err := siderequest.New(cfg)
 	if err != nil {
 		return nil, err
@@ -74,6 +79,7 @@ func NewLegacy(cfg *config.Config, h legacyhttp.Handlers) (http.Handler, error) 
 		return nil, err
 	}
 	mux := http.NewServeMux()
+	registerAuthRoutes(mux, authHandler)
 	registerSyncRoutes(mux, syncHandler)
 	registerMCPRoutes(mux, mcps)
 	registerCompanyRoutes(mux, companies)
@@ -87,23 +93,17 @@ func NewLegacy(cfg *config.Config, h legacyhttp.Handlers) (http.Handler, error) 
 	registerLLMRoutes(mux, models)
 	registerStatisticsRoutes(mux, statisticsHandler)
 
-	return newLegacy(mux, h), nil
+	return newLegacy(mux, key, h), nil
 }
 
-func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
-	// Auth routes — exempt from JWT check (handled in requireAuth)
-	mux.HandleFunc("GET /api/auth/status", h.AuthStatus)
-	mux.HandleFunc("POST /api/auth/init", h.AuthInit)
-	mux.HandleFunc("POST /api/auth/login", h.AuthLogin)
-	mux.HandleFunc("POST /api/auth/change-password", h.AuthChangePassword)
-
+func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("GET /api/health", h.Health)
 	mux.HandleFunc("GET /api/stats", h.Stats)
 	mux.HandleFunc("GET /api/logs", h.GetLogs)
 	mux.HandleFunc("GET /api/logs/history", h.GetLogsHistory)
 	mux.HandleFunc("GET /api/logs/stream", h.StreamLogs)
 
-	// 页面一键更新。走的是默认的 JWT 鉴权（auth.go 只放行 /api/auth/* 和
+	// 页面一键更新。走的是默认的 JWT 鉴权（middleware/auth.go 只放行 /api/auth/* 和
 	// /api/health），所以这几个改动程序自身的接口天然需要登录。
 	mux.HandleFunc("GET /api/update/check", h.UpdateCheck)
 	mux.HandleFunc("POST /api/update/apply", h.UpdateApply)
@@ -284,7 +284,7 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the
 	// no-embed build the webui handler just 404s (run `next dev` separately).
-	api := middleware.CORS(h.RequireAuth(mux))
+	api := middleware.CORS(middleware.RequireAuth(key, mux))
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
 	root.Handle("/", h.WebUI)

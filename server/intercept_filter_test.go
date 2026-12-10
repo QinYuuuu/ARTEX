@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
 )
@@ -23,7 +24,7 @@ func TestInterceptFilterHTTP(t *testing.T) {
 	m := &Manager{pg: d, interceptor: intercept.New(d)}
 	s := &Server{m: m, jwtKey: []byte("approval-filter-test-key")}
 	h := s.Handler()
-	token, err := signJWT(s.jwtKey)
+	token, err := authbuilder.Sign(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
 	}

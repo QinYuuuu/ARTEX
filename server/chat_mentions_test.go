@@ -259,7 +259,7 @@ func TestChatMentionConversationReceivesServerDetails(t *testing.T) {
 	t.Cleanup(func() { waitRetestIdle(t, s); _, _ = s.m.pg.Exec(`DELETE FROM conversations WHERE id=$1`, c.ID) })
 	message := fmt.Sprintf("请查看 @[漏洞#%d 示例]", fid)
 	body, _ := json.Marshal(map[string]any{"message": message})
-	w := retestRequest(s.pgSendConversationMessage, http.MethodPost, c.ID, string(body))
+	w := retestRequest(s.conversationHandlerForTest().Send, http.MethodPost, c.ID, string(body))
 	if w.Code != 202 {
 		t.Fatalf("send: %d %s", w.Code, w.Body)
 	}
@@ -283,7 +283,7 @@ func TestChatMentionConversationReceivesServerDetails(t *testing.T) {
 	if !foundUser || !foundResult {
 		t.Fatalf("turn incomplete: user=%v result=%v", foundUser, foundResult)
 	}
-	w = retestRequest(s.pgSendConversationMessage, http.MethodPost, c.ID, `{"message":"@[漏洞#9223372036854775807]"}`)
+	w = retestRequest(s.conversationHandlerForTest().Send, http.MethodPost, c.ID, `{"message":"@[漏洞#9223372036854775807]"}`)
 	if w.Code != 400 {
 		t.Fatalf("missing ref send: %d %s", w.Code, w.Body)
 	}

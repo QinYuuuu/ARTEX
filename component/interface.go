@@ -193,3 +193,15 @@ type AssetSync interface {
 	Tasks(context.Context, dto.AssetSyncQuery) (dto.AssetSyncTasks, error)
 	Run(context.Context, dto.AssetSyncInput) (dto.AssetSyncResult, error)
 }
+
+// Auth owns administrator password rules and token issuance. CheckInitialization
+// preserves the existing read-before-decode check; Initialize enforces uniqueness
+// atomically in the Store even if concurrent callers pass that preliminary check.
+type Auth interface {
+	Ready(context.Context) error
+	Status(context.Context) (dto.AuthStatus, error)
+	CheckInitialization(context.Context) error
+	Initialize(context.Context, string) (dto.AuthToken, error)
+	Login(context.Context, dto.AuthLogin) (dto.AuthToken, error)
+	ChangePassword(context.Context, dto.AuthPasswordChange) error
+}

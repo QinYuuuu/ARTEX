@@ -10,6 +10,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      Auth:
+        config:
+          pkgname: mock_component
+          structname: MockAuth
+          filename: auth.go
       AssetSync:
         config:
           pkgname: mock_component
@@ -104,6 +109,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      AuthStore:
+        config:
+          pkgname: mock_db
+          structname: MockAuthStore
+          filename: auth_store.go
       MCPStore:
         config:
           pkgname: mock_db
