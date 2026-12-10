@@ -294,3 +294,57 @@ type Intercept interface {
 type InterceptPolicy interface {
 	Check(context.Context, string, []byte) dto.InterceptCheck
 }
+
+// Exploration queries stored exploration history and observes the existing event
+// stream. Stream invokes emit serially; nil marks a heartbeat/initial flush.
+type Exploration interface {
+	ExplorationFindings
+	ExplorationFindingActions
+	Frontier(context.Context, string, int) ([]dto.ExplorationNode, error)
+	Intents(context.Context, dto.ExplorationIntentQuery) (dto.ExplorationIntentPage, error)
+	Graph(context.Context, string) (dto.ExplorationGraph, error)
+	Nodes(context.Context, dto.ExplorationNodeQuery) (dto.ExplorationNodePage, error)
+	Activity(context.Context, dto.ExplorationActivityQuery) (dto.ExplorationActivityPage, error)
+	History(context.Context, dto.ExplorationHistoryQuery) (dto.ExplorationHistoryPage, error)
+	Detail(context.Context, string, int64) (string, error)
+	Tokens(context.Context, string) (dto.ExplorationTokens, error)
+	MainSessions(context.Context, string) (dto.ExplorationMainSessions, error)
+	PrepareStream(context.Context, string) (dto.ExplorationTask, error)
+	Stream(context.Context, dto.ExplorationTask, dto.ExplorationActivityQuery, func(*dto.Activity) error) error
+}
+
+// ExplorationFindings manages stored finding records and evidence, including
+// reads of retest history.
+type ExplorationFindings interface {
+	FindingsReady(context.Context) error
+	Findings(context.Context, dto.FindingQuery) (dto.FindingPage, error)
+	FindingGroups(context.Context, dto.FindingQuery) (dto.FindingGroupPage, error)
+	FindingAssetTree(context.Context, dto.FindingFilter) (*dto.FindingAssetTree, error)
+	FindingStats(context.Context) (*dto.FindingStats, error)
+	GetFinding(context.Context, int64, string) (dto.Finding, error)
+	FindingLineage(context.Context, int64) (dto.ExplorationGraph, error)
+	PatchFinding(context.Context, int64, dto.FindingPatch) (dto.Finding, error)
+	DeleteFinding(context.Context, int64) error
+	FindingRetests(context.Context, int64) ([]dto.FindingRetest, error)
+	ActiveFindingRetests(context.Context) ([]dto.ActiveFindingRetest, error)
+	ExportFindings(context.Context, dto.FindingExportQuery) (dto.FindingDownload, error)
+	ReadFindingDownload(context.Context, uint64, int) ([]byte, error)
+	SeekFindingDownload(context.Context, uint64, int64, int) (int64, error)
+	CloseFindingDownload(uint64)
+	FindingTrafficAccess(context.Context, int64, string, bool) error
+	FindingTraffic(context.Context, int64) (dto.FindingTraffic, error)
+	BindFindingTraffic(context.Context, int64, []dto.TrafficRef) (dto.FindingTraffic, error)
+	EditFindingTraffic(context.Context, dto.FindingTrafficEdit) error
+	FindingTrafficDetail(context.Context, int64, int64) (dto.FindingTrafficDetail, error)
+	FindingTrafficBinding(context.Context, int64, int64) (dto.FindingTrafficBinding, error)
+	FindingTrafficPreview(context.Context, dto.TrafficEvidenceSnapshot, string, int64, int64) (dto.FindingEvidencePreview, error)
+	FindingTrafficDownload(context.Context, dto.FindingTrafficBinding, string) (dto.FindingDownload, error)
+}
+
+// ExplorationFindingActions starts follow-up work from a stored finding. The
+// runtime-owned task graph, admission and chat launch remain behind the
+// exploration runtime binding; this contract owns validation and orchestration.
+type ExplorationFindingActions interface {
+	DeepenFinding(context.Context, dto.FindingDeepen) (dto.FindingDeepenResult, error)
+	StartFindingRetest(context.Context, dto.FindingRetestStart) (dto.FindingRetestStartResult, error)
+}

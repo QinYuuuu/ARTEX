@@ -104,7 +104,7 @@ func TestRetestActiveStatusLifecycle(t *testing.T) {
 	s, fid := newRetestServer(t)
 	check := func(want string, conversationID int64) {
 		t.Helper()
-		w := retestRequest(s.listActiveFindingRetests, http.MethodGet, 0, "")
+		w := retestRequest(explorationHandlerForTest(t, s).ActiveFindingRetests, http.MethodGet, 0, "")
 		if w.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 		}
@@ -184,7 +184,7 @@ func TestRetestHTTPThroughConversationAndTools(t *testing.T) {
 		}
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: strconv.Itoa(int(n)), Name: name, Input: json.RawMessage(input)}}}, "tool_use", llm.Usage{}, nil
 	}})
-	w := retestRequest(s.startFindingRetest, "POST", fid, `{"notes":"仅验证原接口"}`)
+	w := retestRequest(explorationHandlerForTest(t, s).StartFindingRetest, "POST", fid, `{"notes":"仅验证原接口"}`)
 	if w.Code != 202 {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -193,7 +193,7 @@ func TestRetestHTTPThroughConversationAndTools(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("provider not called")
 	}
-	dup := retestRequest(s.startFindingRetest, "POST", fid, `{}`)
+	dup := retestRequest(explorationHandlerForTest(t, s).StartFindingRetest, "POST", fid, `{}`)
 	if dup.Code != 200 || !strings.Contains(dup.Body.String(), `"created":false`) {
 		t.Fatalf("duplicate %d %s", dup.Code, dup.Body)
 	}
@@ -210,7 +210,7 @@ func TestRetestHTTPThroughConversationAndTools(t *testing.T) {
 	if f.Status != db.FindingPending || f.Evidence != "original proof" {
 		t.Fatal("source modified")
 	}
-	listing := retestRequest(s.listFindingRetests, "GET", fid, "")
+	listing := retestRequest(explorationHandlerForTest(t, s).FindingRetests, "GET", fid, "")
 	if listing.Code != 200 || strings.Contains(listing.Body.String(), `"snapshot"`) {
 		t.Fatalf("history %d %s", listing.Code, listing.Body)
 	}
@@ -234,7 +234,7 @@ func TestRetestStopsFailuresAndNoVerdict(t *testing.T) {
 				}
 				return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("未保存结论")}}, "end_turn", llm.Usage{}, nil
 			}})
-			w := retestRequest(s.startFindingRetest, "POST", fid, `{}`)
+			w := retestRequest(explorationHandlerForTest(t, s).StartFindingRetest, "POST", fid, `{}`)
 			if w.Code != 202 {
 				t.Fatalf("create %d %s", w.Code, w.Body)
 			}
@@ -270,7 +270,7 @@ func TestRetestFixedUpdatesFindingThroughConversation(t *testing.T) {
 		}
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("结论已保存")}}, "end_turn", llm.Usage{}, nil
 	}})
-	w := retestRequest(s.startFindingRetest, "POST", fid, `{}`)
+	w := retestRequest(explorationHandlerForTest(t, s).StartFindingRetest, "POST", fid, `{}`)
 	if w.Code != http.StatusAccepted {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -280,7 +280,7 @@ func TestRetestFixedUpdatesFindingThroughConversation(t *testing.T) {
 		t.Fatalf("fixed finding=%+v err=%v", f, err)
 	}
 	// The new manual status is also accepted by the existing update API.
-	w = retestRequest(s.patchFinding, "PATCH", fid, `{"status":"fixed"}`)
+	w = retestRequest(explorationHandlerForTest(t, s).PatchFinding, "PATCH", fid, `{"status":"fixed"}`)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"fixed"`) {
 		t.Fatalf("manual fixed: %d %s", w.Code, w.Body)
 	}
@@ -288,12 +288,13 @@ func TestRetestFixedUpdatesFindingThroughConversation(t *testing.T) {
 
 func TestRetestValidationSeedingAndScope(t *testing.T) {
 	s, fid := newRetestServer(t)
+	h := explorationHandlerForTest(t, s)
 	for _, tc := range []struct {
 		id   int64
 		body string
 		code int
 	}{{0, `{}`, 400}, {fid, `{`, 400}, {fid, `{"notes":"` + strings.Repeat("文", 4001) + `"}`, 400}, {999999999, `{}`, 404}, {fid, `{}`, 503}} {
-		w := retestRequest(s.startFindingRetest, "POST", tc.id, tc.body)
+		w := retestRequest(h.StartFindingRetest, "POST", tc.id, tc.body)
 		if w.Code != tc.code {
 			t.Fatalf("code=%d want=%d %s", w.Code, tc.code, w.Body)
 		}

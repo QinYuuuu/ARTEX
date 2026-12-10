@@ -13,6 +13,7 @@ const (
 	Unauthorized
 	Forbidden
 	Gone
+	Unprocessable
 )
 
 // Error retains the existing user-facing message while classifying the failure.

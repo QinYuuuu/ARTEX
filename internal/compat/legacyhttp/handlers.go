@@ -68,30 +68,7 @@ type Handlers struct {
 	RerunIntent              http.HandlerFunc
 	RerunBlocked             http.HandlerFunc
 	SetActive                http.HandlerFunc
-	Frontier                 http.HandlerFunc
-	Findings                 http.HandlerFunc
-	FindingGroups            http.HandlerFunc
-	FindingAssetTree         http.HandlerFunc
-	FindingStats             http.HandlerFunc
-	FindingsExport           http.HandlerFunc
-	GetFinding               http.HandlerFunc
-	FindingLineage           http.HandlerFunc
-	DeepenFinding            http.HandlerFunc
-	ListFindingRetests       http.HandlerFunc
-	ListActiveFindingRetests http.HandlerFunc
-	StartFindingRetest       http.HandlerFunc
-	PatchFinding             http.HandlerFunc
-	DeleteFinding            http.HandlerFunc
-	Intents                  http.HandlerFunc
-	ExplorationGraph         http.HandlerFunc
-	ExplorationNodes         http.HandlerFunc
-	Activity                 http.HandlerFunc
-	ActivityHistory          http.HandlerFunc
-	MainSessions             http.HandlerFunc
 	NewMainSession           http.HandlerFunc
-	StreamActivity           http.HandlerFunc
-	ActivityDetail           http.HandlerFunc
-	TokenStats               http.HandlerFunc
 	TokenDailyStats          http.HandlerFunc
 	ConversationTokens       http.HandlerFunc
 	GetAudit                 http.HandlerFunc
@@ -123,10 +100,5 @@ type Handlers struct {
 	AssetInterceptUpdateRule http.HandlerFunc
 	AssetInterceptDeleteRule http.HandlerFunc
 	AssetInterceptToggleRule http.HandlerFunc
-	GetFindingTraffic        http.HandlerFunc
-	BindFindingTraffic       http.HandlerFunc
-	EditFindingTraffic       http.HandlerFunc
-	GetFindingTrafficDetail  http.HandlerFunc
-	GetFindingTrafficBody    http.HandlerFunc
 	WebUI                    http.Handler
 }

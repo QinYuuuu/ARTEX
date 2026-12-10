@@ -1,0 +1,159 @@
+package exploration
+
+import (
+	"context"
+	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
+)
+
+func (s *service) Activity(ctx context.Context, in dto.ExplorationActivityQuery) (dto.ExplorationActivityPage, error) {
+	out := dto.ExplorationActivityPage{Items: []dto.Activity{}}
+	store, ok := s.resolve(in.Task)
+	if !ok {
+		return out, nil
+	}
+	var rows []db.Activity
+	var err error
+	if in.Intent != nil {
+		rows, out.Cursor, err = store.ActivityListWithSources(*in.Intent, in.Since, in.Limit)
+	} else {
+		rows, out.Cursor, err = store.ActivityList(nil, in.Since, in.Limit)
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Items = activityDTOs(rows)
+	return out, nil
+}
+
+func (s *service) History(ctx context.Context, in dto.ExplorationHistoryQuery) (dto.ExplorationHistoryPage, error) {
+	out := dto.ExplorationHistoryPage{}
+	local, ok := s.resolve(in.Task)
+	if !ok {
+		return out, apperrors.New(apperrors.NotFound, "task not found")
+	}
+	filter, ok := parseActivitySession(in.Session)
+	if !ok {
+		return out, apperrors.New(apperrors.Invalid, "bad session")
+	}
+	if filter.Main && filter.MainSeg == nil {
+		seg, err := local.CurrentMainSeg()
+		if err != nil {
+			return out, err
+		}
+		filter.MainSeg = &seg
+	}
+	store, sourceID, err := activitySessionStore(local, filter)
+	if err != nil {
+		return out, err
+	}
+	if store == nil {
+		return out, apperrors.New(apperrors.NotFound, "session not found")
+	}
+	snapshot, err := local.ActivityMaxID()
+	if err != nil {
+		return out, err
+	}
+	var rows []db.Activity
+	var more bool
+	limit := min(in.Limit, 500)
+	if sourceID > 0 {
+		rows, more, err = store.ActivityPageForTerminalIntent(*filter.NodeID, in.Before, limit)
+	} else {
+		rows, more, err = store.ActivityPage(filter, in.Before, limit)
+	}
+	if err != nil {
+		return out, err
+	}
+	if sourceID > 0 {
+		for i := range rows {
+			rows[i].SourceTaskID = sourceID
+			rows[i].Inherited = true
+		}
+	}
+	earliest := in.Before
+	if len(rows) > 0 {
+		earliest = rows[0].ID
+	}
+	out.Items, out.SnapshotCursor, out.EarliestCursor, out.HasMore = activityDTOs(rows), snapshot, earliest, more
+	return out, nil
+}
+
+func (s *service) Detail(ctx context.Context, task string, seq int64) (string, error) {
+	store, ok := s.resolve(task)
+	if !ok {
+		return "", apperrors.New(apperrors.NotFound, "no task")
+	}
+	return store.ActivityDetailWithSources(seq)
+}
+
+func (s *service) PrepareStream(ctx context.Context, id string) (dto.ExplorationTask, error) {
+	task, ok := s.runtime.ResolveTask(id)
+	if !ok {
+		return task, apperrors.New(apperrors.NotFound, "task not found")
+	}
+	return task, nil
+}
+
+func (s *service) Stream(ctx context.Context, task dto.ExplorationTask, in dto.ExplorationActivityQuery, emit func(*dto.Activity) error) error {
+	// Subscribe before replay, and retain the exact resolved task for the stream.
+	ch, unsub := s.runtime.Subscribe(task.ID)
+	defer unsub()
+	store := s.store(task.ExplorationID)
+	since := in.Since
+	const batch = 500
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rows, cursor, err := store.ActivityList(in.Intent, since, batch)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			a := activityDTO(row)
+			if err := emit(&a); err != nil {
+				return err
+			}
+		}
+		if cursor > since {
+			since = cursor
+		}
+		if len(rows) < batch {
+			break
+		}
+	}
+	if err := emit(nil); err != nil {
+		return err
+	}
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case row, ok := <-ch:
+			if !ok {
+				return nil
+			}
+			if row.ID <= since {
+				continue
+			}
+			if in.Intent != nil && (row.NodeID == nil || *row.NodeID != *in.Intent) {
+				continue
+			}
+			since = row.ID
+			a := activityDTO(row)
+			if err := emit(&a); err != nil {
+				return err
+			}
+		case <-ping.C:
+			if err := emit(nil); err != nil {
+				return err
+			}
+		}
+	}
+}

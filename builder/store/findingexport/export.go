@@ -1,4 +1,4 @@
-package server
+package findingexport
 
 import (
 	"archive/zip"
@@ -89,7 +89,7 @@ func writeFindingsZipEntries(zw *zip.Writer, findings []*db.DBFinding, stage str
 	return nil
 }
 
-func buildFindingsEvidenceZip(path string, findings []*db.DBFinding, stage string, now time.Time) error {
+func BuildZip(path string, findings []*db.DBFinding, stage string, now time.Time) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -119,3 +119,9 @@ func buildFindingsEvidenceZip(path string, findings []*db.DBFinding, stage strin
 	}
 	return nil
 }
+
+func Markdown(findings []*db.DBFinding, now time.Time) string {
+	return report.FindingsMarkdown(findings, now)
+}
+
+func CSV(findings []*db.DBFinding) []byte { return report.FindingsCSV(findings) }

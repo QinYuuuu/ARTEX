@@ -1,0 +1,267 @@
+// Package exploration owns read-only exploration queries and result assembly.
+package exploration
+
+import (
+	"context"
+	"log"
+	"path/filepath"
+	"sort"
+
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/statistics"
+	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/evidence"
+	legacydb "github.com/Autumn-27/artex/internal/compat/database"
+	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
+	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
+	"github.com/Autumn-27/artex/internal/explorationruntime"
+)
+
+type service struct {
+	findings        db.FindingStore
+	retests         db.FindingRetestStore
+	statistics      component.Statistics
+	evidence        evidenceStore
+	bindingEvidence func() (evidenceBinder, error)
+	downloads       explorationruntime.Downloads
+	runtime         legacy.Runtime
+	store           func(int64) db.ExplorationQueryStore
+	assets          interface {
+		GetByIDs([]int64) ([]*db.Asset, error)
+	}
+}
+
+func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
+	pg, err := legacydb.Get(cfg)
+	if err != nil {
+		return nil, err
+	}
+	runtime, err := legacy.Get(cfg)
+	if err != nil {
+		return nil, err
+	}
+	s := &service{findings: db.NewFindingStoreWithDB(pg), retests: db.NewFindingRetestStoreWithDB(pg), downloads: explorationruntime.Get(), evidence: evidence.New(pg, nil, filepath.Join(dataDir, "evidence")), runtime: runtime, store: func(id int64) db.ExplorationQueryStore { return db.NewExplorationQueryStoreWithDB(pg, id) }}
+	s.bindingEvidence = func() (evidenceBinder, error) {
+		runtime, err := legacytraffic.Get(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return evidence.New(pg, runtime.Source(), filepath.Join(dataDir, "evidence")), nil
+	}
+	if pg != nil {
+		s.statistics = statistics.New(db.NewStatisticsStoreWithDB(pg), db.NewTaskArchiveStoreWithDB(pg))
+		s.assets = pg.Assets()
+	}
+	return s, nil
+}
+
+func (s *service) resolve(id string) (db.ExplorationQueryStore, bool) {
+	task, ok := s.runtime.ResolveTask(id)
+	if !ok {
+		return nil, false
+	}
+	return s.store(task.ExplorationID), true
+}
+
+func (s *service) Frontier(ctx context.Context, task string, limit int) ([]dto.ExplorationNode, error) {
+	store, ok := s.resolve(task)
+	if !ok {
+		return []dto.ExplorationNode{}, nil
+	}
+	nodes, _ := store.Frontier(limit) // Preserve the legacy best-effort endpoint.
+	return nodeDTOs(nodes), nil
+}
+
+func (s *service) Intents(ctx context.Context, in dto.ExplorationIntentQuery) (dto.ExplorationIntentPage, error) {
+	out := dto.ExplorationIntentPage{Items: []dto.ExplorationNode{}}
+	store, ok := s.resolve(in.Task)
+	if !ok {
+		return out, nil
+	}
+	limit := min(in.Limit, 500)
+	if !in.Paged {
+		nodes, err := store.ListByKind(db.KindIntent, limit)
+		if err != nil {
+			return out, err
+		}
+		out.Items = nodeDTOs(nodes)
+		return out, nil
+	}
+	out.Paged = true
+	nodes, more, err := taskIntentHistoryPage(store, in.Before, limit, false, 0)
+	if err != nil {
+		return out, err
+	}
+	sources, err := store.Sources()
+	if err != nil {
+		return out, err
+	}
+	for _, source := range sources {
+		rows, sourceMore, err := taskIntentHistoryPage(source.Store, in.Before, limit, true, source.TaskID)
+		if err != nil {
+			return out, err
+		}
+		nodes = append(nodes, rows...)
+		more = more || sourceMore
+	}
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID > nodes[j].ID })
+	if len(nodes) > limit {
+		nodes = nodes[:limit]
+		more = true
+	}
+	out.Items, out.HasMore = nodeDTOs(nodes), more
+	return out, nil
+}
+
+func (s *service) Graph(ctx context.Context, task string) (dto.ExplorationGraph, error) {
+	out := dto.ExplorationGraph{Nodes: []dto.ExplorationNode{}, Edges: []dto.ExplorationEdge{}}
+	store, ok := s.resolve(task)
+	if !ok {
+		return out, nil
+	}
+	nodes, err := store.Nodes(2000)
+	if err != nil {
+		return out, err
+	}
+	edges, err := store.Edges(5000)
+	if err != nil {
+		return out, err
+	}
+	sources, err := store.Sources()
+	if err != nil {
+		return out, err
+	}
+	for _, source := range sources {
+		ns, err := source.Store.Nodes(2000)
+		if err != nil {
+			return out, err
+		}
+		es, err := source.Store.Edges(5000)
+		if err != nil {
+			return out, err
+		}
+		ns, es = inheritedGraphSnapshot(ns, es, source.TaskID)
+		nodes = append(nodes, ns...)
+		edges = append(edges, es...)
+	}
+	out.Nodes, out.Edges = nodeDTOs(nodes), edgeDTOs(edges)
+	return out, nil
+}
+
+func (s *service) Nodes(ctx context.Context, in dto.ExplorationNodeQuery) (dto.ExplorationNodePage, error) {
+	out := dto.ExplorationNodePage{Items: []dto.ExplorationNode{}, Edges: []dto.ExplorationEdge{}, Refs: map[string]dto.ExplorationNode{}, Page: in.Page, Size: in.Size}
+	store, ok := s.resolve(in.Task)
+	if !ok {
+		return out, nil
+	}
+	nodes, total, err := store.NodesPage(db.NodeFilter{Kinds: in.Kinds, States: in.States, Query: in.Query, Asc: in.Asc}, in.Page, in.Size)
+	if err != nil {
+		return out, err
+	}
+	ids := make([]int64, 0, len(nodes))
+	onPage := map[int64]bool{}
+	for _, n := range nodes {
+		ids = append(ids, n.ID)
+		onPage[n.ID] = true
+	}
+	edges, err := store.EdgesTouching(ids)
+	if err != nil {
+		return out, err
+	}
+	neighbourSet := map[int64]bool{}
+	for _, e := range edges {
+		if !onPage[e.From] {
+			neighbourSet[e.From] = true
+		}
+		if !onPage[e.To] {
+			neighbourSet[e.To] = true
+		}
+	}
+	neighbourIDs := make([]int64, 0, len(neighbourSet))
+	for id := range neighbourSet {
+		neighbourIDs = append(neighbourIDs, id)
+	}
+	neighbours, err := store.NodesByIDs(neighbourIDs)
+	if err != nil {
+		return out, err
+	}
+	for _, n := range neighbours {
+		out.Refs[i64s(n.ID)] = nodeDTO(n)
+	}
+	assets := s.nodeAssets(store, append(ids, neighbourIDs...))
+	out.Items, out.Total, out.Edges, out.Assets = nodeDTOs(nodes), total, edgeDTOs(edges), &assets
+	return out, nil
+}
+
+func (s *service) nodeAssets(store db.ExplorationQueryStore, ids []int64) map[string][]dto.ExplorationAsset {
+	out := map[string][]dto.ExplorationAsset{}
+	anchors, err := store.NodeAssets(ids)
+	if err != nil {
+		log.Printf("[broadcast] node assets: %v", err)
+		return out
+	}
+	var flat []int64
+	for _, ids := range anchors {
+		flat = append(flat, ids...)
+	}
+	assets := s.resolveAssetIDs(flat)
+	for nodeID, ids := range anchors {
+		if values := assetDTOs(ids, assets); len(values) > 0 {
+			out[i64s(nodeID)] = values
+		}
+	}
+	return out
+}
+
+func (s *service) Tokens(ctx context.Context, task string) (dto.ExplorationTokens, error) {
+	out := dto.ExplorationTokens{Workers: []dto.ExplorationWorkerTokens{}, Sessions: []dto.ExplorationSessionTokens{}}
+	store, ok := s.resolve(task)
+	if !ok {
+		return out, nil
+	}
+	workers, err := store.TokenStatsByWorker()
+	if err != nil {
+		return out, err
+	}
+	sessions, err := store.TokenStatsBySession()
+	if err != nil {
+		return out, err
+	}
+	total, err := store.TokenTotal()
+	if err != nil {
+		return out, err
+	}
+	for _, row := range workers {
+		out.Workers = append(out.Workers, dto.ExplorationWorkerTokens(row))
+	}
+	for _, row := range sessions {
+		out.Sessions = append(out.Sessions, dto.ExplorationSessionTokens(row))
+	}
+	out.Total = tokenTotalDTO(total)
+	return out, nil
+}
+
+func (s *service) MainSessions(ctx context.Context, task string) (dto.ExplorationMainSessions, error) {
+	out := dto.ExplorationMainSessions{}
+	store, ok := s.resolve(task)
+	if !ok {
+		return out, apperrors.New(apperrors.NotFound, "task not found")
+	}
+	rows, err := store.ListMainSessions()
+	if err != nil {
+		return out, err
+	}
+	if rows != nil {
+		out.Sessions = make([]dto.ExplorationMainSession, 0, len(rows))
+	}
+	for _, row := range rows {
+		out.Sessions = append(out.Sessions, dto.ExplorationMainSession(row))
+	}
+	if len(rows) > 0 {
+		out.Current = rows[0].Seq
+	}
+	return out, nil
+}
