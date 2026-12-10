@@ -7,7 +7,7 @@ package mock_component
 import (
 	"context"
 
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -48,18 +48,18 @@ func (_m *MockRelease) EXPECT() *MockRelease_Expecter {
 }
 
 // Check provides a mock function for the type MockRelease
-func (_mock *MockRelease) Check(context1 context.Context, updateCheckInput contracts.UpdateCheckInput, b bool) contracts.UpdateCheckResult {
+func (_mock *MockRelease) Check(context1 context.Context, updateCheckInput dto.UpdateCheckInput, b bool) dto.UpdateCheckResult {
 	ret := _mock.Called(context1, updateCheckInput, b)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Check")
 	}
 
-	var r0 contracts.UpdateCheckResult
-	if returnFunc, ok := ret.Get(0).(func(context.Context, contracts.UpdateCheckInput, bool) contracts.UpdateCheckResult); ok {
+	var r0 dto.UpdateCheckResult
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.UpdateCheckInput, bool) dto.UpdateCheckResult); ok {
 		r0 = returnFunc(context1, updateCheckInput, b)
 	} else {
-		r0 = ret.Get(0).(contracts.UpdateCheckResult)
+		r0 = ret.Get(0).(dto.UpdateCheckResult)
 	}
 	return r0
 }
@@ -71,21 +71,21 @@ type MockRelease_Check_Call struct {
 
 // Check is a helper method to define mock.On call
 //   - context1 context.Context
-//   - updateCheckInput contracts.UpdateCheckInput
+//   - updateCheckInput dto.UpdateCheckInput
 //   - b bool
 func (_e *MockRelease_Expecter) Check(context1 any, updateCheckInput any, b any) *MockRelease_Check_Call {
 	return &MockRelease_Check_Call{Call: _e.mock.On("Check", context1, updateCheckInput, b)}
 }
 
-func (_c *MockRelease_Check_Call) Run(run func(context1 context.Context, updateCheckInput contracts.UpdateCheckInput, b bool)) *MockRelease_Check_Call {
+func (_c *MockRelease_Check_Call) Run(run func(context1 context.Context, updateCheckInput dto.UpdateCheckInput, b bool)) *MockRelease_Check_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 contracts.UpdateCheckInput
+		var arg1 dto.UpdateCheckInput
 		if args[1] != nil {
-			arg1 = args[1].(contracts.UpdateCheckInput)
+			arg1 = args[1].(dto.UpdateCheckInput)
 		}
 		var arg2 bool
 		if args[2] != nil {
@@ -100,34 +100,34 @@ func (_c *MockRelease_Check_Call) Run(run func(context1 context.Context, updateC
 	return _c
 }
 
-func (_c *MockRelease_Check_Call) Return(updateCheckResult contracts.UpdateCheckResult) *MockRelease_Check_Call {
+func (_c *MockRelease_Check_Call) Return(updateCheckResult dto.UpdateCheckResult) *MockRelease_Check_Call {
 	_c.Call.Return(updateCheckResult)
 	return _c
 }
 
-func (_c *MockRelease_Check_Call) RunAndReturn(run func(context1 context.Context, updateCheckInput contracts.UpdateCheckInput, b bool) contracts.UpdateCheckResult) *MockRelease_Check_Call {
+func (_c *MockRelease_Check_Call) RunAndReturn(run func(context1 context.Context, updateCheckInput dto.UpdateCheckInput, b bool) dto.UpdateCheckResult) *MockRelease_Check_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Latest provides a mock function for the type MockRelease
-func (_mock *MockRelease) Latest(context1 context.Context, s string, b bool) (*contracts.Release, error) {
+func (_mock *MockRelease) Latest(context1 context.Context, s string, b bool) (*dto.Release, error) {
 	ret := _mock.Called(context1, s, b)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Latest")
 	}
 
-	var r0 *contracts.Release
+	var r0 *dto.Release
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, bool) (*contracts.Release, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, bool) (*dto.Release, error)); ok {
 		return returnFunc(context1, s, b)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, bool) *contracts.Release); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, bool) *dto.Release); ok {
 		r0 = returnFunc(context1, s, b)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*contracts.Release)
+			r0 = ret.Get(0).(*dto.Release)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, string, bool) error); ok {
@@ -174,12 +174,12 @@ func (_c *MockRelease_Latest_Call) Run(run func(context1 context.Context, s stri
 	return _c
 }
 
-func (_c *MockRelease_Latest_Call) Return(release *contracts.Release, err error) *MockRelease_Latest_Call {
+func (_c *MockRelease_Latest_Call) Return(release *dto.Release, err error) *MockRelease_Latest_Call {
 	_c.Call.Return(release, err)
 	return _c
 }
 
-func (_c *MockRelease_Latest_Call) RunAndReturn(run func(context1 context.Context, s string, b bool) (*contracts.Release, error)) *MockRelease_Latest_Call {
+func (_c *MockRelease_Latest_Call) RunAndReturn(run func(context1 context.Context, s string, b bool) (*dto.Release, error)) *MockRelease_Latest_Call {
 	_c.Call.Return(run)
 	return _c
 }

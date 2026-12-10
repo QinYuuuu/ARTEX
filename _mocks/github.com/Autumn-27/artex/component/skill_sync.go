@@ -7,7 +7,7 @@ package mock_component
 import (
 	"context"
 
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -48,24 +48,24 @@ func (_m *MockSkillSync) EXPECT() *MockSkillSync_Expecter {
 }
 
 // PushChanges provides a mock function for the type MockSkillSync
-func (_mock *MockSkillSync) PushChanges(context1 context.Context, skillChangeSet contracts.SkillChangeSet) (contracts.SkillPushResult, error) {
+func (_mock *MockSkillSync) PushChanges(context1 context.Context, skillChangeSet dto.SkillChangeSet) (dto.SkillPushResult, error) {
 	ret := _mock.Called(context1, skillChangeSet)
 
 	if len(ret) == 0 {
 		panic("no return value specified for PushChanges")
 	}
 
-	var r0 contracts.SkillPushResult
+	var r0 dto.SkillPushResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, contracts.SkillChangeSet) (contracts.SkillPushResult, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SkillChangeSet) (dto.SkillPushResult, error)); ok {
 		return returnFunc(context1, skillChangeSet)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, contracts.SkillChangeSet) contracts.SkillPushResult); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SkillChangeSet) dto.SkillPushResult); ok {
 		r0 = returnFunc(context1, skillChangeSet)
 	} else {
-		r0 = ret.Get(0).(contracts.SkillPushResult)
+		r0 = ret.Get(0).(dto.SkillPushResult)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, contracts.SkillChangeSet) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.SkillChangeSet) error); ok {
 		r1 = returnFunc(context1, skillChangeSet)
 	} else {
 		r1 = ret.Error(1)
@@ -80,20 +80,20 @@ type MockSkillSync_PushChanges_Call struct {
 
 // PushChanges is a helper method to define mock.On call
 //   - context1 context.Context
-//   - skillChangeSet contracts.SkillChangeSet
+//   - skillChangeSet dto.SkillChangeSet
 func (_e *MockSkillSync_Expecter) PushChanges(context1 any, skillChangeSet any) *MockSkillSync_PushChanges_Call {
 	return &MockSkillSync_PushChanges_Call{Call: _e.mock.On("PushChanges", context1, skillChangeSet)}
 }
 
-func (_c *MockSkillSync_PushChanges_Call) Run(run func(context1 context.Context, skillChangeSet contracts.SkillChangeSet)) *MockSkillSync_PushChanges_Call {
+func (_c *MockSkillSync_PushChanges_Call) Run(run func(context1 context.Context, skillChangeSet dto.SkillChangeSet)) *MockSkillSync_PushChanges_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 contracts.SkillChangeSet
+		var arg1 dto.SkillChangeSet
 		if args[1] != nil {
-			arg1 = args[1].(contracts.SkillChangeSet)
+			arg1 = args[1].(dto.SkillChangeSet)
 		}
 		run(
 			arg0,
@@ -103,12 +103,12 @@ func (_c *MockSkillSync_PushChanges_Call) Run(run func(context1 context.Context,
 	return _c
 }
 
-func (_c *MockSkillSync_PushChanges_Call) Return(skillPushResult contracts.SkillPushResult, err error) *MockSkillSync_PushChanges_Call {
+func (_c *MockSkillSync_PushChanges_Call) Return(skillPushResult dto.SkillPushResult, err error) *MockSkillSync_PushChanges_Call {
 	_c.Call.Return(skillPushResult, err)
 	return _c
 }
 
-func (_c *MockSkillSync_PushChanges_Call) RunAndReturn(run func(context1 context.Context, skillChangeSet contracts.SkillChangeSet) (contracts.SkillPushResult, error)) *MockSkillSync_PushChanges_Call {
+func (_c *MockSkillSync_PushChanges_Call) RunAndReturn(run func(context1 context.Context, skillChangeSet dto.SkillChangeSet) (dto.SkillPushResult, error)) *MockSkillSync_PushChanges_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -249,18 +249,18 @@ func (_c *MockSkillSync_Start_Call) RunAndReturn(run func(context1 context.Conte
 }
 
 // Status provides a mock function for the type MockSkillSync
-func (_mock *MockSkillSync) Status() contracts.SkillSyncStatus {
+func (_mock *MockSkillSync) Status() dto.SkillSyncStatus {
 	ret := _mock.Called()
 
 	if len(ret) == 0 {
 		panic("no return value specified for Status")
 	}
 
-	var r0 contracts.SkillSyncStatus
-	if returnFunc, ok := ret.Get(0).(func() contracts.SkillSyncStatus); ok {
+	var r0 dto.SkillSyncStatus
+	if returnFunc, ok := ret.Get(0).(func() dto.SkillSyncStatus); ok {
 		r0 = returnFunc()
 	} else {
-		r0 = ret.Get(0).(contracts.SkillSyncStatus)
+		r0 = ret.Get(0).(dto.SkillSyncStatus)
 	}
 	return r0
 }
@@ -282,12 +282,12 @@ func (_c *MockSkillSync_Status_Call) Run(run func()) *MockSkillSync_Status_Call 
 	return _c
 }
 
-func (_c *MockSkillSync_Status_Call) Return(skillSyncStatus contracts.SkillSyncStatus) *MockSkillSync_Status_Call {
+func (_c *MockSkillSync_Status_Call) Return(skillSyncStatus dto.SkillSyncStatus) *MockSkillSync_Status_Call {
 	_c.Call.Return(skillSyncStatus)
 	return _c
 }
 
-func (_c *MockSkillSync_Status_Call) RunAndReturn(run func() contracts.SkillSyncStatus) *MockSkillSync_Status_Call {
+func (_c *MockSkillSync_Status_Call) RunAndReturn(run func() dto.SkillSyncStatus) *MockSkillSync_Status_Call {
 	_c.Call.Return(run)
 	return _c
 }

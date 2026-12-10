@@ -4,7 +4,7 @@ package component
 import (
 	"context"
 
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // SkillSync manages Git-backed skill snapshots and publishes explicit changes.
@@ -12,12 +12,12 @@ type SkillSync interface {
 	Run(context.Context)
 	Start(context.Context) error
 	Root() string
-	Status() contracts.SkillSyncStatus
-	PushChanges(context.Context, contracts.SkillChangeSet) (contracts.SkillPushResult, error)
+	Status() dto.SkillSyncStatus
+	PushChanges(context.Context, dto.SkillChangeSet) (dto.SkillPushResult, error)
 }
 
 // Release shares the latest-version cache between checking and installation.
 type Release interface {
-	Latest(context.Context, string, bool) (*contracts.Release, error)
-	Check(context.Context, contracts.UpdateCheckInput, bool) contracts.UpdateCheckResult
+	Latest(context.Context, string, bool) (*dto.Release, error)
+	Check(context.Context, dto.UpdateCheckInput, bool) dto.UpdateCheckResult
 }

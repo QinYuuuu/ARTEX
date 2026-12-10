@@ -67,7 +67,7 @@ ARTEX 新代码统一采用以下约束：
 
 ### 2.4 接续工作区已有改动
 
-当前工作区已出现 [`builder/gitclient`](builder/gitclient/interface.go)、[`component.SkillSync`](component/interface.go)、[`skillsync.NewWithGitClient`](component/skillsync/service.go)、[`common/contracts/skill_sync.go`](common/contracts/skill_sync.go)、[`.mockery.yaml`](.mockery.yaml) 和根目录 `_mocks`。这些是重构起点，不代表所有模块已完成分层。跨层契约统一使用 `common/contracts`，避免与 LLM 模型混淆；生成代码继续放在 `_mocks`。
+当前工作区已出现 [`builder/gitclient`](builder/gitclient/interface.go)、[`component.SkillSync`](component/interface.go)、[`skillsync.NewWithGitClient`](component/skillsync/service.go)、[`common/dto/skill_sync.go`](common/dto/skill_sync.go)、[`.mockery.yaml`](.mockery.yaml) 和根目录 `_mocks`。这些是重构起点，不代表所有模块已完成分层。跨层传递的数据结构统一放在 `common/dto`；生成代码继续放在 `_mocks`。
 
 ## 3 目标目录
 
@@ -116,7 +116,7 @@ builder/
   updateclient/               发布元数据查询，内部创建 HTTP 客户端
 config/                       保留启动配置结构及解析
 common/
-  contracts/                  跨层业务值类型和稳定契约
+  dto/                        跨层传递的请求、状态和结果结构
   errors/                     跨层可识别的错误类别，按需建立
 _mocks/                       沿用现有 mockery 生成目录
 agent/                        保留现有执行模块，逐步收窄依赖
@@ -128,7 +128,7 @@ tests/
 scripts/                      分层检查及测试入口
 ```
 
-`builder` 在这里表示基础设施实现层，不是 Builder 设计模式。`common/contracts` 保存业务契约，不是所有数据库表结构的集合。`common` 只接受确实跨层共享、无运行副作用的定义；日志、工具函数和业务实现不能因为难以归类而放入其中。
+`builder` 在这里表示基础设施实现层，不是 Builder 设计模式。`common/dto` 保存跨层传递的请求、状态和结果结构。`common` 只接受确实跨层共享、无运行副作用的定义；日志、工具函数和业务实现不能因为难以归类而放入其中。
 
 根 `component` 包沿用当前的接口定义方式，只放接口，不导入 `component/skillsync` 等实现子包。实现子包可以导入根接口包，构造函数返回对应接口，由上层构造函数直接调用。随着业务增加，将 `interface.go` 按业务拆为多个接口文件，避免一个文件持续膨胀；业务实现始终保留子包边界。
 
@@ -142,7 +142,7 @@ flowchart TD
     API --> COMP[component 业务组件]
     COMP --> BUILD
     RUN --> BUILD
-    API --> COMMON[common/contracts 与 config 及公共错误]
+    API --> COMMON[common/dto 与 config 及公共错误]
     COMP --> COMMON
     BUILD --> COMMON
     RUN --> COMMON
@@ -162,7 +162,7 @@ flowchart TD
 
 同层组件协作必须显式声明，避免双向引用。一个用例确实跨越多个业务域时，由拥有该用例的组件协调多个窄接口；不能新增一个包含所有依赖的 `Manager` 替代品。
 
-`component` 导入 Builder 的接口和构造函数是本方案允许的普通三层依赖。单例按资源职责分别管理，不建立任意字符串查找服务的全局容器。运行模块不得反向导入调用它的组件；共享值类型放到 `common/contracts`，以免形成循环。
+`component` 导入 Builder 的接口和构造函数是本方案允许的普通三层依赖。单例按资源职责分别管理，不建立任意字符串查找服务的全局容器。运行模块不得反向导入调用它的组件；共享值类型放到 `common/dto`，以免形成循环。
 
 ### 4.1 共享资源的单例边界
 
@@ -211,8 +211,8 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 | 类型 | 归属 | 约束 |
 | --- | --- | --- |
 | HTTP 请求和响应 DTO | 对应 Handler 包 | 保持现有 JSON 契约 |
-| Component 公开入参和结果 | `common/contracts`，按业务拆文件 | 不包含 SQL、HTTP、锁、通道或客户端；实现内部类型留在实现包 |
-| 跨层标识和值对象 | `common/contracts` | 仅提取实际需要共享的稳定类型 |
+| Component 公开入参和结果 | `common/dto`，按业务拆文件 | 不包含 SQL、HTTP、锁、通道或客户端；实现内部类型留在实现包 |
+| 跨层标识和值对象 | `common/dto` | 仅提取实际需要共享的稳定类型 |
 | 数据库记录 | `builder/store/database` | 不直接成为 Component 的公开返回类型 |
 | 运行状态、锁和取消函数 | 对应运行模块 | 不作为 API DTO 序列化 |
 | Store 和客户端接口 | 对应 Builder 包 | 不接收上层 Component 类型 |
@@ -276,7 +276,7 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 沿用 `.mockery.yaml` 和根目录 `_mocks`，按迁入的 Component、Store 和客户端接口逐项增加配置。固定生成器版本，生成文件不手工修改。
 
-需要替换依赖的测试使用同包测试，在测试文件中构造私有实现并给接口字段设置 mock，不改变生产构造函数，也不替换全局单例。生成 mock 引用根接口包和 `common/contracts`；生产代码不导入 mock。单例并发获取与共享状态另设测试，避免测试之间修改同一全局对象。
+需要替换依赖的测试使用同包测试，在测试文件中构造私有实现并给接口字段设置 mock，不改变生产构造函数，也不替换全局单例。生成 mock 引用根接口包和 `common/dto`；生产代码不导入 mock。单例并发获取与共享状态另设测试，避免测试之间修改同一全局对象。
 
 ### 8.3 数据库测试隔离
 
@@ -346,13 +346,13 @@ POST /api/task-categories
       由 component/taskcategory 实现名称规范化和业务校验
   → database.TaskCategoryStore.Create
       执行 INSERT，以数据库唯一约束处理并发名称冲突
-  → Component 将数据库记录转换为 contracts.TaskCategory
+  → Component 将数据库记录转换为 dto.TaskCategory
   → Handler 输出原有状态码和 JSON 字段
 ```
 
 ### 9.2 接口和构造函数示例
 
-以下为目标接口示意，只展示创建分类所需的部分。完整迁移还需覆盖查询、改名、删除和归类；`contracts.TaskCategory` 的字段应与既有响应契约对齐，持久化内部字段不暴露到 API。
+以下为目标接口示意，只展示创建分类所需的部分。完整迁移还需覆盖查询、改名、删除和归类；`dto.TaskCategory` 的字段应与既有响应契约对齐，持久化内部字段不暴露到 API。
 
 ```go
 // component/taskcategory.go
@@ -361,11 +361,11 @@ package component
 import (
     "context"
 
-    "github.com/Autumn-27/artex/common/contracts"
+    "github.com/Autumn-27/artex/common/dto"
 )
 
 type TaskCategory interface {
-    Create(ctx context.Context, name string) (*contracts.TaskCategory, error)
+    Create(ctx context.Context, name string) (*dto.TaskCategory, error)
 }
 ```
 
@@ -404,7 +404,7 @@ func New() (*Handler, error) {
 }
 ```
 
-上面的片段分别属于不同文件，省略了 import 和方法实现。`service.Create` 应承接现有 `normalizeTaskCategoryName` 的规则，调用 Store，并将 `TaskCategoryRecord` 转换为 `contracts.TaskCategory`；Handler 不再引用 `db.MaxTaskCategoryNameRunes` 或获取数据库连接。
+上面的片段分别属于不同文件，省略了 import 和方法实现。`service.Create` 应承接现有 `normalizeTaskCategoryName` 的规则，调用 Store，并将 `TaskCategoryRecord` 转换为 `dto.TaskCategory`；Handler 不再引用 `db.MaxTaskCategoryNameRunes` 或获取数据库连接。
 
 ### 9.3 初始化连接池后内部创建各层
 

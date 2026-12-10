@@ -7,7 +7,7 @@ package mock_updateclient
 import (
 	"context"
 
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -48,23 +48,23 @@ func (_m *MockClient) EXPECT() *MockClient_Expecter {
 }
 
 // Latest provides a mock function for the type MockClient
-func (_mock *MockClient) Latest(ctx context.Context, proxy string) (*contracts.Release, error) {
+func (_mock *MockClient) Latest(ctx context.Context, proxy string) (*dto.Release, error) {
 	ret := _mock.Called(ctx, proxy)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Latest")
 	}
 
-	var r0 *contracts.Release
+	var r0 *dto.Release
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*contracts.Release, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*dto.Release, error)); ok {
 		return returnFunc(ctx, proxy)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *contracts.Release); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *dto.Release); ok {
 		r0 = returnFunc(ctx, proxy)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*contracts.Release)
+			r0 = ret.Get(0).(*dto.Release)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
@@ -105,12 +105,12 @@ func (_c *MockClient_Latest_Call) Run(run func(ctx context.Context, proxy string
 	return _c
 }
 
-func (_c *MockClient_Latest_Call) Return(release *contracts.Release, err error) *MockClient_Latest_Call {
+func (_c *MockClient_Latest_Call) Return(release *dto.Release, err error) *MockClient_Latest_Call {
 	_c.Call.Return(release, err)
 	return _c
 }
 
-func (_c *MockClient_Latest_Call) RunAndReturn(run func(ctx context.Context, proxy string) (*contracts.Release, error)) *MockClient_Latest_Call {
+func (_c *MockClient_Latest_Call) RunAndReturn(run func(ctx context.Context, proxy string) (*dto.Release, error)) *MockClient_Latest_Call {
 	_c.Call.Return(run)
 	return _c
 }

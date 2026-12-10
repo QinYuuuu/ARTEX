@@ -6,22 +6,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/common/contracts"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // releaseCache 是保护 GitHub 配额的那一层：未认证的 API 只有 60 次/小时/IP，
 // 而顶栏的"有新版本"提示每次整页加载都会查一次。缓存一旦失效，用户多开几个
 // 标签页就会把配额耗光，之后真想更新反而查不动。
 
-func newTestCache(fetch func(context.Context, string) (*contracts.Release, error)) *service {
+func newTestCache(fetch func(context.Context, string) (*dto.Release, error)) *service {
 	return &service{client: fetchFunc(fetch)}
 }
 
 func TestReleaseCacheServesFromCache(t *testing.T) {
 	calls := 0
-	c := newTestCache(func(context.Context, string) (*contracts.Release, error) {
+	c := newTestCache(func(context.Context, string) (*dto.Release, error) {
 		calls++
-		return &contracts.Release{TagName: "v0.3.8"}, nil
+		return &dto.Release{TagName: "v0.3.8"}, nil
 	})
 
 	for range 5 {
@@ -40,9 +40,9 @@ func TestReleaseCacheServesFromCache(t *testing.T) {
 
 func TestReleaseCacheForceBypasses(t *testing.T) {
 	calls := 0
-	c := newTestCache(func(context.Context, string) (*contracts.Release, error) {
+	c := newTestCache(func(context.Context, string) (*dto.Release, error) {
 		calls++
-		return &contracts.Release{TagName: "v0.3.8"}, nil
+		return &dto.Release{TagName: "v0.3.8"}, nil
 	})
 
 	if _, err := c.Latest(t.Context(), "", false); err != nil {
@@ -59,9 +59,9 @@ func TestReleaseCacheForceBypasses(t *testing.T) {
 
 func TestReleaseCacheExpiresAfterTTL(t *testing.T) {
 	calls := 0
-	c := newTestCache(func(context.Context, string) (*contracts.Release, error) {
+	c := newTestCache(func(context.Context, string) (*dto.Release, error) {
 		calls++
-		return &contracts.Release{TagName: "v0.3.8"}, nil
+		return &dto.Release{TagName: "v0.3.8"}, nil
 	})
 
 	if _, err := c.Latest(t.Context(), "", false); err != nil {
@@ -79,7 +79,7 @@ func TestReleaseCacheExpiresAfterTTL(t *testing.T) {
 
 func TestReleaseCacheUsesShorterTTLForErrors(t *testing.T) {
 	calls := 0
-	c := newTestCache(func(context.Context, string) (*contracts.Release, error) {
+	c := newTestCache(func(context.Context, string) (*dto.Release, error) {
 		calls++
 		return nil, errors.New("github 不可达")
 	})
@@ -109,8 +109,8 @@ func TestReleaseCacheUsesShorterTTLForErrors(t *testing.T) {
 }
 
 func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
-	good := &contracts.Release{TagName: "v0.3.8"}
-	c := newTestCache(func(ctx context.Context, _ string) (*contracts.Release, error) {
+	good := &dto.Release{TagName: "v0.3.8"}
+	c := newTestCache(func(ctx context.Context, _ string) (*dto.Release, error) {
 		return good, nil
 	})
 	if _, err := c.Latest(t.Context(), "", false); err != nil {
@@ -119,7 +119,7 @@ func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
 
 	// 访客关掉标签页会取消请求。那不代表 GitHub 有问题，绝不能把"已取消"
 	// 写进缓存——否则接下来 30 分钟内每个访客都会收到一条莫名其妙的错误。
-	c.client = fetchFunc(func(ctx context.Context, _ string) (*contracts.Release, error) {
+	c.client = fetchFunc(func(ctx context.Context, _ string) (*dto.Release, error) {
 		return nil, ctx.Err()
 	})
 	c.at = time.Now().Add(-releaseTTL - time.Second) // 让缓存过期，逼它回源
@@ -141,7 +141,7 @@ func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
 
 	// 那次取消没换来任何新数据，所以下一个访客理应重新回源——而且能正常拿到结果，
 	// 不会被上一次的取消连累。
-	c.client = fetchFunc(func(context.Context, string) (*contracts.Release, error) {
+	c.client = fetchFunc(func(context.Context, string) (*dto.Release, error) {
 		return good, nil
 	})
 	rel, err := c.Latest(t.Context(), "", false)
@@ -154,8 +154,8 @@ func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
 }
 
 // Test-local fake; production constructors never accept a client dependency.
-type fetchFunc func(context.Context, string) (*contracts.Release, error)
+type fetchFunc func(context.Context, string) (*dto.Release, error)
 
-func (f fetchFunc) Latest(ctx context.Context, proxy string) (*contracts.Release, error) {
+func (f fetchFunc) Latest(ctx context.Context, proxy string) (*dto.Release, error) {
 	return f(ctx, proxy)
 }
