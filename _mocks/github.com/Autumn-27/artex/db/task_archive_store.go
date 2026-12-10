@@ -8,6 +8,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -223,7 +224,7 @@ func (_c *MockTaskArchiveStore_ClaimTaskArchiveJob_Call) RunAndReturn(run func(c
 }
 
 // CompleteTaskArchive provides a mock function for the type MockTaskArchiveStore
-func (_mock *MockTaskArchiveStore) CompleteTaskArchive(archiveID int64, snapshot *db.TaskArchiveSnapshot, archivePath string, sha256 string, originalSize int64, compressedSize int64) error {
+func (_mock *MockTaskArchiveStore) CompleteTaskArchive(archiveID int64, snapshot *dto.TaskArchiveSnapshot, archivePath string, sha256 string, originalSize int64, compressedSize int64) error {
 	ret := _mock.Called(archiveID, snapshot, archivePath, sha256, originalSize, compressedSize)
 
 	if len(ret) == 0 {
@@ -231,7 +232,7 @@ func (_mock *MockTaskArchiveStore) CompleteTaskArchive(archiveID int64, snapshot
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, *db.TaskArchiveSnapshot, string, string, int64, int64) error); ok {
+	if returnFunc, ok := ret.Get(0).(func(int64, *dto.TaskArchiveSnapshot, string, string, int64, int64) error); ok {
 		r0 = returnFunc(archiveID, snapshot, archivePath, sha256, originalSize, compressedSize)
 	} else {
 		r0 = ret.Error(0)
@@ -246,7 +247,7 @@ type MockTaskArchiveStore_CompleteTaskArchive_Call struct {
 
 // CompleteTaskArchive is a helper method to define mock.On call
 //   - archiveID int64
-//   - snapshot *db.TaskArchiveSnapshot
+//   - snapshot *dto.TaskArchiveSnapshot
 //   - archivePath string
 //   - sha256 string
 //   - originalSize int64
@@ -255,15 +256,15 @@ func (_e *MockTaskArchiveStore_Expecter) CompleteTaskArchive(archiveID any, snap
 	return &MockTaskArchiveStore_CompleteTaskArchive_Call{Call: _e.mock.On("CompleteTaskArchive", archiveID, snapshot, archivePath, sha256, originalSize, compressedSize)}
 }
 
-func (_c *MockTaskArchiveStore_CompleteTaskArchive_Call) Run(run func(archiveID int64, snapshot *db.TaskArchiveSnapshot, archivePath string, sha256 string, originalSize int64, compressedSize int64)) *MockTaskArchiveStore_CompleteTaskArchive_Call {
+func (_c *MockTaskArchiveStore_CompleteTaskArchive_Call) Run(run func(archiveID int64, snapshot *dto.TaskArchiveSnapshot, archivePath string, sha256 string, originalSize int64, compressedSize int64)) *MockTaskArchiveStore_CompleteTaskArchive_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 *db.TaskArchiveSnapshot
+		var arg1 *dto.TaskArchiveSnapshot
 		if args[1] != nil {
-			arg1 = args[1].(*db.TaskArchiveSnapshot)
+			arg1 = args[1].(*dto.TaskArchiveSnapshot)
 		}
 		var arg2 string
 		if args[2] != nil {
@@ -298,7 +299,7 @@ func (_c *MockTaskArchiveStore_CompleteTaskArchive_Call) Return(err error) *Mock
 	return _c
 }
 
-func (_c *MockTaskArchiveStore_CompleteTaskArchive_Call) RunAndReturn(run func(archiveID int64, snapshot *db.TaskArchiveSnapshot, archivePath string, sha256 string, originalSize int64, compressedSize int64) error) *MockTaskArchiveStore_CompleteTaskArchive_Call {
+func (_c *MockTaskArchiveStore_CompleteTaskArchive_Call) RunAndReturn(run func(archiveID int64, snapshot *dto.TaskArchiveSnapshot, archivePath string, sha256 string, originalSize int64, compressedSize int64) error) *MockTaskArchiveStore_CompleteTaskArchive_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -854,6 +855,80 @@ func (_c *MockTaskArchiveStore_QueueTaskArchiveRestore_Call) RunAndReturn(run fu
 	return _c
 }
 
+// ReadTaskArchive provides a mock function for the type MockTaskArchiveStore
+func (_mock *MockTaskArchiveStore) ReadTaskArchive(ctx context.Context, taskID int64, llmRecords chan<- dto.TaskArchiveLLMRecord) (*db.TaskArchiveData, error) {
+	ret := _mock.Called(ctx, taskID, llmRecords)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReadTaskArchive")
+	}
+
+	var r0 *db.TaskArchiveData
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, chan<- dto.TaskArchiveLLMRecord) (*db.TaskArchiveData, error)); ok {
+		return returnFunc(ctx, taskID, llmRecords)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, chan<- dto.TaskArchiveLLMRecord) *db.TaskArchiveData); ok {
+		r0 = returnFunc(ctx, taskID, llmRecords)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*db.TaskArchiveData)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64, chan<- dto.TaskArchiveLLMRecord) error); ok {
+		r1 = returnFunc(ctx, taskID, llmRecords)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskArchiveStore_ReadTaskArchive_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReadTaskArchive'
+type MockTaskArchiveStore_ReadTaskArchive_Call struct {
+	*mock.Call
+}
+
+// ReadTaskArchive is a helper method to define mock.On call
+//   - ctx context.Context
+//   - taskID int64
+//   - llmRecords chan<- dto.TaskArchiveLLMRecord
+func (_e *MockTaskArchiveStore_Expecter) ReadTaskArchive(ctx any, taskID any, llmRecords any) *MockTaskArchiveStore_ReadTaskArchive_Call {
+	return &MockTaskArchiveStore_ReadTaskArchive_Call{Call: _e.mock.On("ReadTaskArchive", ctx, taskID, llmRecords)}
+}
+
+func (_c *MockTaskArchiveStore_ReadTaskArchive_Call) Run(run func(ctx context.Context, taskID int64, llmRecords chan<- dto.TaskArchiveLLMRecord)) *MockTaskArchiveStore_ReadTaskArchive_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 chan<- dto.TaskArchiveLLMRecord
+		if args[2] != nil {
+			arg2 = args[2].(chan<- dto.TaskArchiveLLMRecord)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskArchiveStore_ReadTaskArchive_Call) Return(taskArchiveData *db.TaskArchiveData, err error) *MockTaskArchiveStore_ReadTaskArchive_Call {
+	_c.Call.Return(taskArchiveData, err)
+	return _c
+}
+
+func (_c *MockTaskArchiveStore_ReadTaskArchive_Call) RunAndReturn(run func(ctx context.Context, taskID int64, llmRecords chan<- dto.TaskArchiveLLMRecord) (*db.TaskArchiveData, error)) *MockTaskArchiveStore_ReadTaskArchive_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RecoverTaskArchiveJobs provides a mock function for the type MockTaskArchiveStore
 func (_mock *MockTaskArchiveStore) RecoverTaskArchiveJobs() error {
 	ret := _mock.Called()
@@ -899,7 +974,7 @@ func (_c *MockTaskArchiveStore_RecoverTaskArchiveJobs_Call) RunAndReturn(run fun
 }
 
 // RestoreTaskArchive provides a mock function for the type MockTaskArchiveStore
-func (_mock *MockTaskArchiveStore) RestoreTaskArchive(archiveID int64, snapshot *db.TaskArchiveSnapshot, remainingTimeoutSeconds int64) ([]string, error) {
+func (_mock *MockTaskArchiveStore) RestoreTaskArchive(archiveID int64, snapshot *dto.TaskArchiveSnapshot, remainingTimeoutSeconds int64) ([]string, error) {
 	ret := _mock.Called(archiveID, snapshot, remainingTimeoutSeconds)
 
 	if len(ret) == 0 {
@@ -908,17 +983,17 @@ func (_mock *MockTaskArchiveStore) RestoreTaskArchive(archiveID int64, snapshot 
 
 	var r0 []string
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, *db.TaskArchiveSnapshot, int64) ([]string, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(int64, *dto.TaskArchiveSnapshot, int64) ([]string, error)); ok {
 		return returnFunc(archiveID, snapshot, remainingTimeoutSeconds)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, *db.TaskArchiveSnapshot, int64) []string); ok {
+	if returnFunc, ok := ret.Get(0).(func(int64, *dto.TaskArchiveSnapshot, int64) []string); ok {
 		r0 = returnFunc(archiveID, snapshot, remainingTimeoutSeconds)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]string)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, *db.TaskArchiveSnapshot, int64) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(int64, *dto.TaskArchiveSnapshot, int64) error); ok {
 		r1 = returnFunc(archiveID, snapshot, remainingTimeoutSeconds)
 	} else {
 		r1 = ret.Error(1)
@@ -933,21 +1008,21 @@ type MockTaskArchiveStore_RestoreTaskArchive_Call struct {
 
 // RestoreTaskArchive is a helper method to define mock.On call
 //   - archiveID int64
-//   - snapshot *db.TaskArchiveSnapshot
+//   - snapshot *dto.TaskArchiveSnapshot
 //   - remainingTimeoutSeconds int64
 func (_e *MockTaskArchiveStore_Expecter) RestoreTaskArchive(archiveID any, snapshot any, remainingTimeoutSeconds any) *MockTaskArchiveStore_RestoreTaskArchive_Call {
 	return &MockTaskArchiveStore_RestoreTaskArchive_Call{Call: _e.mock.On("RestoreTaskArchive", archiveID, snapshot, remainingTimeoutSeconds)}
 }
 
-func (_c *MockTaskArchiveStore_RestoreTaskArchive_Call) Run(run func(archiveID int64, snapshot *db.TaskArchiveSnapshot, remainingTimeoutSeconds int64)) *MockTaskArchiveStore_RestoreTaskArchive_Call {
+func (_c *MockTaskArchiveStore_RestoreTaskArchive_Call) Run(run func(archiveID int64, snapshot *dto.TaskArchiveSnapshot, remainingTimeoutSeconds int64)) *MockTaskArchiveStore_RestoreTaskArchive_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 *db.TaskArchiveSnapshot
+		var arg1 *dto.TaskArchiveSnapshot
 		if args[1] != nil {
-			arg1 = args[1].(*db.TaskArchiveSnapshot)
+			arg1 = args[1].(*dto.TaskArchiveSnapshot)
 		}
 		var arg2 int64
 		if args[2] != nil {
@@ -967,13 +1042,13 @@ func (_c *MockTaskArchiveStore_RestoreTaskArchive_Call) Return(strings []string,
 	return _c
 }
 
-func (_c *MockTaskArchiveStore_RestoreTaskArchive_Call) RunAndReturn(run func(archiveID int64, snapshot *db.TaskArchiveSnapshot, remainingTimeoutSeconds int64) ([]string, error)) *MockTaskArchiveStore_RestoreTaskArchive_Call {
+func (_c *MockTaskArchiveStore_RestoreTaskArchive_Call) RunAndReturn(run func(archiveID int64, snapshot *dto.TaskArchiveSnapshot, remainingTimeoutSeconds int64) ([]string, error)) *MockTaskArchiveStore_RestoreTaskArchive_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // RestoreTaskArchiveWithLLMRecords provides a mock function for the type MockTaskArchiveStore
-func (_mock *MockTaskArchiveStore) RestoreTaskArchiveWithLLMRecords(archiveID int64, snapshot *db.TaskArchiveSnapshot, remainingTimeoutSeconds int64, llmRecords io.Reader) ([]string, error) {
+func (_mock *MockTaskArchiveStore) RestoreTaskArchiveWithLLMRecords(archiveID int64, snapshot *dto.TaskArchiveSnapshot, remainingTimeoutSeconds int64, llmRecords io.Reader) ([]string, error) {
 	ret := _mock.Called(archiveID, snapshot, remainingTimeoutSeconds, llmRecords)
 
 	if len(ret) == 0 {
@@ -982,17 +1057,17 @@ func (_mock *MockTaskArchiveStore) RestoreTaskArchiveWithLLMRecords(archiveID in
 
 	var r0 []string
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, *db.TaskArchiveSnapshot, int64, io.Reader) ([]string, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(int64, *dto.TaskArchiveSnapshot, int64, io.Reader) ([]string, error)); ok {
 		return returnFunc(archiveID, snapshot, remainingTimeoutSeconds, llmRecords)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, *db.TaskArchiveSnapshot, int64, io.Reader) []string); ok {
+	if returnFunc, ok := ret.Get(0).(func(int64, *dto.TaskArchiveSnapshot, int64, io.Reader) []string); ok {
 		r0 = returnFunc(archiveID, snapshot, remainingTimeoutSeconds, llmRecords)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]string)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, *db.TaskArchiveSnapshot, int64, io.Reader) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(int64, *dto.TaskArchiveSnapshot, int64, io.Reader) error); ok {
 		r1 = returnFunc(archiveID, snapshot, remainingTimeoutSeconds, llmRecords)
 	} else {
 		r1 = ret.Error(1)
@@ -1007,22 +1082,22 @@ type MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call struct {
 
 // RestoreTaskArchiveWithLLMRecords is a helper method to define mock.On call
 //   - archiveID int64
-//   - snapshot *db.TaskArchiveSnapshot
+//   - snapshot *dto.TaskArchiveSnapshot
 //   - remainingTimeoutSeconds int64
 //   - llmRecords io.Reader
 func (_e *MockTaskArchiveStore_Expecter) RestoreTaskArchiveWithLLMRecords(archiveID any, snapshot any, remainingTimeoutSeconds any, llmRecords any) *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call {
 	return &MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call{Call: _e.mock.On("RestoreTaskArchiveWithLLMRecords", archiveID, snapshot, remainingTimeoutSeconds, llmRecords)}
 }
 
-func (_c *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call) Run(run func(archiveID int64, snapshot *db.TaskArchiveSnapshot, remainingTimeoutSeconds int64, llmRecords io.Reader)) *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call {
+func (_c *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call) Run(run func(archiveID int64, snapshot *dto.TaskArchiveSnapshot, remainingTimeoutSeconds int64, llmRecords io.Reader)) *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 *db.TaskArchiveSnapshot
+		var arg1 *dto.TaskArchiveSnapshot
 		if args[1] != nil {
-			arg1 = args[1].(*db.TaskArchiveSnapshot)
+			arg1 = args[1].(*dto.TaskArchiveSnapshot)
 		}
 		var arg2 int64
 		if args[2] != nil {
@@ -1047,137 +1122,7 @@ func (_c *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call) Return(str
 	return _c
 }
 
-func (_c *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call) RunAndReturn(run func(archiveID int64, snapshot *db.TaskArchiveSnapshot, remainingTimeoutSeconds int64, llmRecords io.Reader) ([]string, error)) *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// SnapshotTaskArchive provides a mock function for the type MockTaskArchiveStore
-func (_mock *MockTaskArchiveStore) SnapshotTaskArchive(taskID int64) (*db.TaskArchiveSnapshot, error) {
-	ret := _mock.Called(taskID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SnapshotTaskArchive")
-	}
-
-	var r0 *db.TaskArchiveSnapshot
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (*db.TaskArchiveSnapshot, error)); ok {
-		return returnFunc(taskID)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64) *db.TaskArchiveSnapshot); ok {
-		r0 = returnFunc(taskID)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.TaskArchiveSnapshot)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(taskID)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockTaskArchiveStore_SnapshotTaskArchive_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SnapshotTaskArchive'
-type MockTaskArchiveStore_SnapshotTaskArchive_Call struct {
-	*mock.Call
-}
-
-// SnapshotTaskArchive is a helper method to define mock.On call
-//   - taskID int64
-func (_e *MockTaskArchiveStore_Expecter) SnapshotTaskArchive(taskID any) *MockTaskArchiveStore_SnapshotTaskArchive_Call {
-	return &MockTaskArchiveStore_SnapshotTaskArchive_Call{Call: _e.mock.On("SnapshotTaskArchive", taskID)}
-}
-
-func (_c *MockTaskArchiveStore_SnapshotTaskArchive_Call) Run(run func(taskID int64)) *MockTaskArchiveStore_SnapshotTaskArchive_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskArchiveStore_SnapshotTaskArchive_Call) Return(taskArchiveSnapshot *db.TaskArchiveSnapshot, err error) *MockTaskArchiveStore_SnapshotTaskArchive_Call {
-	_c.Call.Return(taskArchiveSnapshot, err)
-	return _c
-}
-
-func (_c *MockTaskArchiveStore_SnapshotTaskArchive_Call) RunAndReturn(run func(taskID int64) (*db.TaskArchiveSnapshot, error)) *MockTaskArchiveStore_SnapshotTaskArchive_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// SnapshotTaskArchiveWithLLMRecords provides a mock function for the type MockTaskArchiveStore
-func (_mock *MockTaskArchiveStore) SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*db.TaskArchiveSnapshot, error) {
-	ret := _mock.Called(taskID, llmRecords)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SnapshotTaskArchiveWithLLMRecords")
-	}
-
-	var r0 *db.TaskArchiveSnapshot
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, io.Writer) (*db.TaskArchiveSnapshot, error)); ok {
-		return returnFunc(taskID, llmRecords)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, io.Writer) *db.TaskArchiveSnapshot); ok {
-		r0 = returnFunc(taskID, llmRecords)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.TaskArchiveSnapshot)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, io.Writer) error); ok {
-		r1 = returnFunc(taskID, llmRecords)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SnapshotTaskArchiveWithLLMRecords'
-type MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call struct {
-	*mock.Call
-}
-
-// SnapshotTaskArchiveWithLLMRecords is a helper method to define mock.On call
-//   - taskID int64
-//   - llmRecords io.Writer
-func (_e *MockTaskArchiveStore_Expecter) SnapshotTaskArchiveWithLLMRecords(taskID any, llmRecords any) *MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call {
-	return &MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call{Call: _e.mock.On("SnapshotTaskArchiveWithLLMRecords", taskID, llmRecords)}
-}
-
-func (_c *MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call) Run(run func(taskID int64, llmRecords io.Writer)) *MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 io.Writer
-		if args[1] != nil {
-			arg1 = args[1].(io.Writer)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call) Return(taskArchiveSnapshot *db.TaskArchiveSnapshot, err error) *MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call {
-	_c.Call.Return(taskArchiveSnapshot, err)
-	return _c
-}
-
-func (_c *MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call) RunAndReturn(run func(taskID int64, llmRecords io.Writer) (*db.TaskArchiveSnapshot, error)) *MockTaskArchiveStore_SnapshotTaskArchiveWithLLMRecords_Call {
+func (_c *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call) RunAndReturn(run func(archiveID int64, snapshot *dto.TaskArchiveSnapshot, remainingTimeoutSeconds int64, llmRecords io.Reader) ([]string, error)) *MockTaskArchiveStore_RestoreTaskArchiveWithLLMRecords_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -61,7 +61,8 @@ func (d *taskStoreImpl) DeleteTaskCascadePrepared(
 			}
 		}
 		if prepare != nil {
-			hosts, err := hostsForTaskDeletion(taskDeletionHostsQuery(op.Core, id, expID))
+			assets := &assetStoreImpl{db: d.db}
+			hosts, err := assets.hostsForTaskDeletion(assets.taskDeletionHostsQuery(id, expID).Conn(op.Core))
 			if err != nil {
 				return err
 			}

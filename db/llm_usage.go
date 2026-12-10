@@ -1,6 +1,10 @@
 package db
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/Autumn-27/artex/common/dto"
+)
 
 // LLMUsage is one lightweight LLM-call metering row — the always-on usage ledger,
 // distinct from llm_records (which stores full request/response bodies and is a
@@ -105,15 +109,7 @@ ORDER BY SUM(input_tokens) + SUM(output_tokens) DESC, model`, taskID)
 
 // ProfileUsage aggregates the whole ledger's token spend for one LLM profile
 // (global, all tasks). Powers the dashboard's per-profile token card (new source).
-type ProfileUsage struct {
-	ProfileName      string `json:"profile_name"`
-	Calls            int    `json:"calls"`
-	Tasks            int    `json:"tasks"`
-	InputTokens      int    `json:"input_tokens"`
-	OutputTokens     int    `json:"output_tokens"`
-	CacheReadTokens  int    `json:"cache_read_tokens"`
-	CacheWriteTokens int    `json:"cache_write_tokens"`
-}
+type ProfileUsage = dto.ProfileUsage
 
 // UsageByProfile returns global token spend grouped by profile name, most-used
 // first. profile_name may be empty for calls made on env/non-persisted configs.
@@ -151,13 +147,7 @@ ORDER BY SUM(input_tokens) + SUM(output_tokens) DESC`)
 // ProfileDayUsage is one (profile, UTC calendar day) token bucket for the daily
 // chart. Unlike the activity-based chart, ts is the real call time, so this is
 // actual per-day consumption rather than tokens bucketed by task creation date.
-type ProfileDayUsage struct {
-	ProfileName     string `json:"profile_name"`
-	Date            string `json:"date"` // YYYY-MM-DD (UTC)
-	InputTokens     int    `json:"input_tokens"`
-	OutputTokens    int    `json:"output_tokens"`
-	CacheReadTokens int    `json:"cache_read_tokens"`
-}
+type ProfileDayUsage = dto.ProfileDayUsage
 
 // UsageDaily returns per-(profile, day) token buckets for the past `days` days
 // (default 365 when days<=0), so the dashboard can slice by profile + range.

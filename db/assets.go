@@ -1346,15 +1346,15 @@ FROM assets WHERE $1 = ANY(task_ids)`, taskID)
 // were anchor-only) are covered. Protection is host-wide: if another live task
 // references any asset for a candidate host, that host's global traffic remains.
 func (s *assetStoreImpl) HostsForTaskDeletion(taskID, explorationID int64) ([]string, error) {
-	return hostsForTaskDeletion(taskDeletionHostsQuery(s.db.Core, taskID, explorationID))
+	return s.hostsForTaskDeletion(s.taskDeletionHostsQuery(taskID, explorationID))
 }
 
 // taskDeletionHostsQuery is shared by the read-only AssetStore API and the task
 // deletion transaction. Coordinated traffic deletion must call it through the
 // transaction path so asset/anchor writes stay locked until the task delete is
 // committed.
-func taskDeletionHostsQuery(core bun.IDB, taskID, explorationID int64) *bun.RawQuery {
-	return core.NewRaw(`
+func (s *assetStoreImpl) taskDeletionHostsQuery(taskID, explorationID int64) *bun.RawQuery {
+	return s.db.Core.NewRaw(`
 WITH current_assets AS (
   SELECT id FROM assets WHERE ?0 = ANY(task_ids)
   UNION
@@ -1384,7 +1384,7 @@ SELECT COALESCE(a.domain,''), COALESCE(a.ip,''), COALESCE(a.url,''), false
 FROM assets a JOIN other_assets o ON o.id=a.id`, taskID, explorationID)
 }
 
-func hostsForTaskDeletion(query *bun.RawQuery) ([]string, error) {
+func (s *assetStoreImpl) hostsForTaskDeletion(query *bun.RawQuery) ([]string, error) {
 	var rows []struct {
 		Domain    string
 		IP        string

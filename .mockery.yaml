@@ -25,6 +25,11 @@ packages:
           pkgname: mock_component
           structname: MockRelease
           filename: release.go
+      TaskArchive:
+        config:
+          pkgname: mock_component
+          structname: MockTaskArchive
+          filename: task_archive.go
   github.com/Autumn-27/artex/builder/updateclient:
     interfaces:
       Client:
@@ -74,3 +79,10 @@ packages:
           pkgname: mock_db
           structname: MockStatisticsStore
           filename: statistics_store.go
+  io:
+    interfaces:
+      Writer:
+        config:
+          pkgname: mock_io
+          structname: MockWriter
+          filename: writer.go

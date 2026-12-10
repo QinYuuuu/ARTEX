@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"net/http"
 	"net/http/httptest"
@@ -14,11 +16,16 @@ import (
 	"testing"
 	"time"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 type sideHTTPProvider struct {
@@ -444,49 +451,60 @@ func TestSideRejectsDeletedOrChangedCachedProfile(t *testing.T) {
 	}
 }
 
-func TestSideTaskDrainPersistsBeforeArchive(t *testing.T) {
-	f := newSideHTTPFixture(t)
-	task, err := f.m.CreateTask("side archive drain", "context", nil, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, _ := strconv.ParseInt(task.ID, 10, 64)
-	t.Cleanup(func() { _, _ = f.m.taskStore.DeleteTaskCascadePrepared(id, false, false, false, nil) })
-	p := sidequestion.Parent{TaskID: id, ExplorationID: task.ExpID}
-	f.checkpoint(t, p)
-	path := "/api/tasks/" + task.ID + "/chat/side-questions"
-	e := decodeSide(t, f.call(t, "POST", path, map[string]string{"question": "answer before archive", "client_request_id": "drain"}, 202))
-	select {
-	case <-f.provider.started:
-	case <-time.After(time.Second):
-		t.Fatal("side never started")
-	}
-	// The real archive entry point closes this same admission barrier first.
-	if !f.s.beginTaskDelete(task.ID) {
-		t.Fatal("cannot close task admission")
-	}
-	defer f.s.abortTaskDelete(task.ID)
-	f.call(t, "POST", path, map[string]string{"question": "too late", "client_request_id": "late"}, 409)
+func TestSideTaskDrainWaitsBeforeArchiveSnapshot(t *testing.T) {
+	tasks := mockdb.NewMockTaskStore(t)
+	archives := mockdb.NewMockTaskArchiveStore(t)
+	snapshots := mockcomponent.NewMockTaskArchive(t)
+	m := &Manager{dir: t.TempDir(), taskStore: tasks, taskArchives: archives}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	if err := f.s.drainTaskSideQuestions(ctx, task.ID); err != nil {
-		t.Fatal(err)
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	done := make(chan struct{})
+	s := &Server{
+		m: m, engine: NewEngine(m), ctx: ctx, taskArchive: snapshots,
+		side: &sideQuestionState{runs: map[string]sideRun{
+			"request": {parent: sidequestion.Parent{TaskID: 42}, cancel: cancelRun, done: done},
+		}},
 	}
-	row, err := f.m.pg.SideRequest(t.Context(), e.ID)
-	if err != nil || row == nil || row.Status != "cancelled" || row.Answer != "partial answer" || row.Usage.InputTokens != 19 {
-		t.Fatalf("drain returned before final persistence: %+v %v", row, err)
+	tasks.EXPECT().GetTask(int64(42)).Return(&db.Task{ID: 42, ExplorationID: 7}, nil).Once()
+	archives.EXPECT().UpdateTaskArchiveProgress(int64(11), "stage_files", 10).Return(nil).Once()
+	archives.EXPECT().UpdateTaskArchiveProgress(int64(11), "snapshot_database", 20).Return(nil).Once()
+	snapshotErr := errors.New("snapshot failed")
+	snapshots.EXPECT().SnapshotTaskArchiveWithLLMRecords(int64(42), mock.Anything).RunAndReturn(func(id int64, writer io.Writer) (*dto.TaskArchiveSnapshot, error) {
+		select {
+		case <-done:
+		default:
+			t.Error("snapshot started before the side request finished persisting")
+		}
+		if !s.engine.IsDeleting("42") {
+			t.Error("snapshot started without the task admission barrier")
+		}
+		return nil, snapshotErr
+	}).Once()
+	result := make(chan error, 1)
+	go func() { result <- s.archiveTask(&db.TaskArchive{ID: 11, TaskID: 42}) }()
+	select {
+	case <-runCtx.Done():
+		require.NoError(t, ctx.Err(), "archive must cancel the side request")
+	case <-ctx.Done():
+		t.Fatal("archive did not cancel the side request")
 	}
-	archive, err := f.m.taskArchives.SnapshotTaskArchive(id)
-	if err != nil {
-		t.Fatal(err)
+	require.True(t, s.engine.IsDeleting("42"), "draining must hold the admission barrier")
+	select {
+	case err := <-result:
+		t.Fatalf("archive returned before the side request finished: %v", err)
+	case <-time.After(20 * time.Millisecond):
 	}
-	var rows []sidequestion.Exchange
-	if err := json.Unmarshal(archive.Tables["side_question_requests"], &rows); err != nil {
-		t.Fatal(err)
+	// Closing done represents completion of the side request's final writes.
+	close(done)
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, snapshotErr)
+	case <-ctx.Done():
+		t.Fatal("archive did not finish after the side request drained")
 	}
-	if len(rows) != 1 || rows[0].Status != "cancelled" || rows[0].Usage.InputTokens != 19 {
-		t.Fatalf("archive lost drained side answer/usage: %+v", rows)
-	}
+	require.False(t, s.engine.IsDeleting("42"), "snapshot failure must release the admission barrier")
 }
 
 func TestSideRestoredWorkerRuntimePublishesNewCheckpoint(t *testing.T) {
