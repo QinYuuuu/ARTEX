@@ -219,6 +219,10 @@ type DeleteTaskResult struct {
 // Manager owns the PostgreSQL data source (asset graph + every task's exploration
 // graph + config) and the in-memory set of task handles.
 type Manager struct {
+	// Protected by mu; released before the shared database is closed.
+	sideRequestReleases []func()
+	sideRequestsClosed  bool
+
 	dir            string
 	pg             *pgdb.DB
 	assets         pgdb.AssetStore
@@ -822,6 +826,11 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.sideRequestsClosed = true
+	for _, release := range m.sideRequestReleases {
+		release()
+	}
+	m.sideRequestReleases = nil
 	if m.traffic != nil {
 		m.traffic.Close()
 	}

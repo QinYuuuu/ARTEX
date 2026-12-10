@@ -27,6 +27,9 @@ type Database struct {
 
 // Config is the on-disk config file shape.
 type Config struct {
+	// RuntimeID identifies resources published by this application instance.
+	// It is assigned at startup and never read from or written to config.json.
+	RuntimeID      string         `json:"-"`
 	Database       Database       `json:"database"`
 	SkillDir       string         `json:"skill_dir"`
 	SkillGitSource SkillGitSource `json:"skill_git_source"`

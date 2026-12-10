@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -23,16 +24,7 @@ type Memory struct {
 	TailStart       int    `json:"tail_start,omitempty"`
 }
 
-type ContextInfo struct {
-	Phase                string `json:"phase,omitempty"`
-	RecentExchanges      int    `json:"recent_exchanges"`
-	HistorySummarized    bool   `json:"history_summarized"`
-	SnapshotSummarized   bool   `json:"snapshot_summarized"`
-	EstimatedInputTokens int    `json:"estimated_input_tokens,omitempty"`
-	InputBudget          int    `json:"input_budget,omitempty"`
-	OutputTokens         int    `json:"output_tokens,omitempty"`
-	OverflowRetried      bool   `json:"overflow_retried,omitempty"`
-}
+type ContextInfo = dto.SideQuestionContextInfo
 
 // Load returns ascending completed exchanges after the cursor, in bounded
 // pages, restricted to ordinals before this request. Save must reject writes

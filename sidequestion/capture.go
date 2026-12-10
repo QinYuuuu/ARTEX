@@ -5,52 +5,19 @@ package sidequestion
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"iter"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
 
-type Parent struct {
-	ConversationID int64 `json:"conversation_id,omitempty"`
-	TaskID         int64 `json:"task_id,omitempty"`
-	ExplorationID  int64 `json:"exploration_id,omitempty"`
-	IntentID       int64 `json:"intent_id,omitempty"`
-}
-
-func (p Parent) Key() string {
-	if p.ConversationID > 0 {
-		return fmt.Sprintf("conv-%d", p.ConversationID)
-	}
-	if p.IntentID > 0 {
-		return fmt.Sprintf("task-%d-exp-%d-worker-i%d", p.TaskID, p.ExplorationID, p.IntentID)
-	}
-	return fmt.Sprintf("task-%d-exp-%d-main", p.TaskID, p.ExplorationID)
-}
-
-// Model contains only configuration identity, never credentials or proxy URLs.
-type Model struct {
-	ProfileID    int64  `json:"profile_id"`
-	Name         string `json:"name"`
-	Format       string `json:"format"`
-	Model        string `json:"model"`
-	Identity     string `json:"identity"`
-	Streaming    bool   `json:"streaming"`
-	WindowTokens int    `json:"window_tokens"`
-}
-
-type Snapshot struct {
-	Parent     Parent                `json:"parent"`
-	RunID      int64                 `json:"run_id"`
-	Version    int64                 `json:"version"`
-	CapturedAt time.Time             `json:"captured_at"`
-	Model      Model                 `json:"model"`
-	Request    llm.CompletionRequest `json:"request"`
-}
+type Parent = dto.SideQuestionParent
+type Model = dto.SideQuestionModel
+type Snapshot = dto.SideQuestionSnapshot
 
 func CloneRequest(req llm.CompletionRequest) (llm.CompletionRequest, error) {
 	b, err := json.Marshal(req)
