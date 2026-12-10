@@ -12,40 +12,40 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/contracts"
 	"github.com/Autumn-27/artex/component/skillsync"
-	"github.com/Autumn-27/artex/model"
 )
 
 type skillSourceStub struct {
 	root     string
-	status   model.SkillSyncStatus
+	status   contracts.SkillSyncStatus
 	startErr error
-	pushFn   func(context.Context, model.SkillChangeSet) (model.SkillPushResult, error)
+	pushFn   func(context.Context, contracts.SkillChangeSet) (contracts.SkillPushResult, error)
 }
 
-func (*skillSourceStub) Run(context.Context)             {}
-func (s *skillSourceStub) Start(context.Context) error   { return s.startErr }
-func (s *skillSourceStub) Root() string                  { return s.root }
-func (s *skillSourceStub) Status() model.SkillSyncStatus { return s.status }
-func (s *skillSourceStub) PushChanges(ctx context.Context, change model.SkillChangeSet) (model.SkillPushResult, error) {
+func (*skillSourceStub) Run(context.Context)                 {}
+func (s *skillSourceStub) Start(context.Context) error       { return s.startErr }
+func (s *skillSourceStub) Root() string                      { return s.root }
+func (s *skillSourceStub) Status() contracts.SkillSyncStatus { return s.status }
+func (s *skillSourceStub) PushChanges(ctx context.Context, change contracts.SkillChangeSet) (contracts.SkillPushResult, error) {
 	if s.pushFn != nil {
 		return s.pushFn(ctx, change)
 	}
-	return model.SkillPushResult{}, errors.New("push not configured")
+	return contracts.SkillPushResult{}, errors.New("push not configured")
 }
 
 func TestPushSkillToolKeepsPublicationSeparateFromSync(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
 			stub := &skillSourceStub{startErr: skillsync.ErrBusy}
-			stub.pushFn = func(_ context.Context, c model.SkillChangeSet) (model.SkillPushResult, error) {
+			stub.pushFn = func(_ context.Context, c contracts.SkillChangeSet) (contracts.SkillPushResult, error) {
 				if c.BaseCommit != "base" || len(c.Files) != 1 || c.Files[0].Path != "example/SKILL.md" {
 					t.Fatalf("input lost: %+v", c)
 				}
 				if conflict {
-					return model.SkillPushResult{Conflict: true, DraftPath: "draft"}, skillsync.ErrConflict
+					return contracts.SkillPushResult{Conflict: true, DraftPath: "draft"}, skillsync.ErrConflict
 				}
-				return model.SkillPushResult{Published: true, Commit: "new"}, nil
+				return contracts.SkillPushResult{Published: true, Commit: "new"}, nil
 			}
 			s := &Server{ctx: t.Context(), skillSync: stub}
 			res, err := s.toolPushSkillChanges().Call(t.Context(), json.RawMessage(`{"base_commit":"base","message":"change","files":[{"path":"example/SKILL.md","content":"new"}]}`), nil)
@@ -61,7 +61,7 @@ func TestPushSkillToolKeepsPublicationSeparateFromSync(t *testing.T) {
 }
 
 func TestSkillGitSourceToolUsesOneSnapshot(t *testing.T) {
-	s := &Server{skillSync: &skillSourceStub{root: "newer-root", status: model.SkillSyncStatus{SkillRoot: "captured-root", Current: &model.SkillSnapshot{Commit: "captured-commit"}}}}
+	s := &Server{skillSync: &skillSourceStub{root: "newer-root", status: contracts.SkillSyncStatus{SkillRoot: "captured-root", Current: &contracts.SkillSnapshot{Commit: "captured-commit"}}}}
 	result, err := s.toolGetSkillGitSource().Call(t.Context(), json.RawMessage(`{}`), nil)
 	if err != nil || result.IsError {
 		t.Fatalf("result=%+v error=%v", result, err)
@@ -80,7 +80,7 @@ func TestSkillGitManagedWritesAndReads(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "example", "SKILL.md"), []byte("snapshot content"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{skillDir: t.TempDir(), skillSync: &skillSourceStub{root: root, status: model.SkillSyncStatus{Managed: true}}}
+	s := &Server{skillDir: t.TempDir(), skillSync: &skillSourceStub{root: root, status: contracts.SkillSyncStatus{Managed: true}}}
 	for name, handler := range map[string]http.HandlerFunc{
 		"create": s.fsCreateSkill, "upload": s.fsUploadSkill, "delete": s.fsDeleteSkill,
 		"meta": s.fsUpdateSkillMeta, "write": s.fsWriteFile, "mkdir": s.fsCreateDir, "deletePath": s.fsDeletePath,

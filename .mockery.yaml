@@ -15,3 +15,15 @@ packages:
           pkgname: mock_component
           structname: MockSkillSync
           filename: skill_sync.go
+      Release:
+        config:
+          pkgname: mock_component
+          structname: MockRelease
+          filename: release.go
+  github.com/Autumn-27/artex/builder/updateclient:
+    interfaces:
+      Client:
+        config:
+          pkgname: mock_updateclient
+          structname: MockClient
+          filename: client.go

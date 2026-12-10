@@ -1,32 +1,31 @@
-package server
+package release
 
 import (
 	"context"
 	"errors"
-	"net/http"
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/selfupdate"
+	"github.com/Autumn-27/artex/common/contracts"
 )
 
 // releaseCache 是保护 GitHub 配额的那一层：未认证的 API 只有 60 次/小时/IP，
 // 而顶栏的"有新版本"提示每次整页加载都会查一次。缓存一旦失效，用户多开几个
 // 标签页就会把配额耗光，之后真想更新反而查不动。
 
-func newTestCache(fetch func(context.Context, *http.Client) (*selfupdate.Release, error)) *releaseCache {
-	return &releaseCache{fetch: fetch}
+func newTestCache(fetch func(context.Context, string) (*contracts.Release, error)) *service {
+	return &service{client: fetchFunc(fetch)}
 }
 
 func TestReleaseCacheServesFromCache(t *testing.T) {
 	calls := 0
-	c := newTestCache(func(context.Context, *http.Client) (*selfupdate.Release, error) {
+	c := newTestCache(func(context.Context, string) (*contracts.Release, error) {
 		calls++
-		return &selfupdate.Release{TagName: "v0.3.8"}, nil
+		return &contracts.Release{TagName: "v0.3.8"}, nil
 	})
 
 	for range 5 {
-		rel, err := c.get(t.Context(), nil, false)
+		rel, err := c.Latest(t.Context(), "", false)
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
@@ -41,16 +40,16 @@ func TestReleaseCacheServesFromCache(t *testing.T) {
 
 func TestReleaseCacheForceBypasses(t *testing.T) {
 	calls := 0
-	c := newTestCache(func(context.Context, *http.Client) (*selfupdate.Release, error) {
+	c := newTestCache(func(context.Context, string) (*contracts.Release, error) {
 		calls++
-		return &selfupdate.Release{TagName: "v0.3.8"}, nil
+		return &contracts.Release{TagName: "v0.3.8"}, nil
 	})
 
-	if _, err := c.get(t.Context(), nil, false); err != nil {
+	if _, err := c.Latest(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	// 用户点「检查更新」必须拿到实时结果，否则刚发布的版本要等缓存过期才看得见。
-	if _, err := c.get(t.Context(), nil, true); err != nil {
+	if _, err := c.Latest(t.Context(), "", true); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
@@ -60,17 +59,17 @@ func TestReleaseCacheForceBypasses(t *testing.T) {
 
 func TestReleaseCacheExpiresAfterTTL(t *testing.T) {
 	calls := 0
-	c := newTestCache(func(context.Context, *http.Client) (*selfupdate.Release, error) {
+	c := newTestCache(func(context.Context, string) (*contracts.Release, error) {
 		calls++
-		return &selfupdate.Release{TagName: "v0.3.8"}, nil
+		return &contracts.Release{TagName: "v0.3.8"}, nil
 	})
 
-	if _, err := c.get(t.Context(), nil, false); err != nil {
+	if _, err := c.Latest(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	// 把落库时间往前拨到刚过期，模拟 TTL 到点。
 	c.at = time.Now().Add(-releaseTTL - time.Second)
-	if _, err := c.get(t.Context(), nil, false); err != nil {
+	if _, err := c.Latest(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
@@ -80,16 +79,16 @@ func TestReleaseCacheExpiresAfterTTL(t *testing.T) {
 
 func TestReleaseCacheUsesShorterTTLForErrors(t *testing.T) {
 	calls := 0
-	c := newTestCache(func(context.Context, *http.Client) (*selfupdate.Release, error) {
+	c := newTestCache(func(context.Context, string) (*contracts.Release, error) {
 		calls++
 		return nil, errors.New("github 不可达")
 	})
 
-	if _, err := c.get(t.Context(), nil, false); err == nil {
+	if _, err := c.Latest(t.Context(), "", false); err == nil {
 		t.Fatal("期望返回错误")
 	}
 	// 失败结果也要缓存一会儿，否则 GitHub 不可达时每次页面加载都白等一次超时。
-	if _, err := c.get(t.Context(), nil, false); err == nil {
+	if _, err := c.Latest(t.Context(), "", false); err == nil {
 		t.Fatal("期望返回错误")
 	}
 	if calls != 1 {
@@ -101,7 +100,7 @@ func TestReleaseCacheUsesShorterTTLForErrors(t *testing.T) {
 		t.Fatalf("错误 TTL(%v) 必须短于成功 TTL(%v)", releaseErrTTL, releaseTTL)
 	}
 	c.at = time.Now().Add(-releaseErrTTL - time.Second)
-	if _, err := c.get(t.Context(), nil, false); err == nil {
+	if _, err := c.Latest(t.Context(), "", false); err == nil {
 		t.Fatal("期望返回错误")
 	}
 	if calls != 2 {
@@ -110,24 +109,24 @@ func TestReleaseCacheUsesShorterTTLForErrors(t *testing.T) {
 }
 
 func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
-	good := &selfupdate.Release{TagName: "v0.3.8"}
-	c := newTestCache(func(ctx context.Context, _ *http.Client) (*selfupdate.Release, error) {
+	good := &contracts.Release{TagName: "v0.3.8"}
+	c := newTestCache(func(ctx context.Context, _ string) (*contracts.Release, error) {
 		return good, nil
 	})
-	if _, err := c.get(t.Context(), nil, false); err != nil {
+	if _, err := c.Latest(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
 
 	// 访客关掉标签页会取消请求。那不代表 GitHub 有问题，绝不能把"已取消"
 	// 写进缓存——否则接下来 30 分钟内每个访客都会收到一条莫名其妙的错误。
-	c.fetch = func(ctx context.Context, _ *http.Client) (*selfupdate.Release, error) {
+	c.client = fetchFunc(func(ctx context.Context, _ string) (*contracts.Release, error) {
 		return nil, ctx.Err()
-	}
+	})
 	c.at = time.Now().Add(-releaseTTL - time.Second) // 让缓存过期，逼它回源
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.get(ctx, nil, false); err == nil {
+	if _, err := c.Latest(ctx, "", false); err == nil {
 		t.Fatal("调用方已取消时应把错误透传给它")
 	}
 
@@ -142,14 +141,21 @@ func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
 
 	// 那次取消没换来任何新数据，所以下一个访客理应重新回源——而且能正常拿到结果，
 	// 不会被上一次的取消连累。
-	c.fetch = func(context.Context, *http.Client) (*selfupdate.Release, error) {
+	c.client = fetchFunc(func(context.Context, string) (*contracts.Release, error) {
 		return good, nil
-	}
-	rel, err := c.get(t.Context(), nil, false)
+	})
+	rel, err := c.Latest(t.Context(), "", false)
 	if err != nil {
 		t.Fatalf("取消之后的正常请求不应报错: %v", err)
 	}
 	if rel == nil || rel.TagName != "v0.3.8" {
 		t.Fatalf("应拿到正常结果，得到 %+v", rel)
 	}
+}
+
+// Test-local fake; production constructors never accept a client dependency.
+type fetchFunc func(context.Context, string) (*contracts.Release, error)
+
+func (f fetchFunc) Latest(ctx context.Context, proxy string) (*contracts.Release, error) {
+	return f(ctx, proxy)
 }

@@ -10,8 +10,8 @@ import (
 
 	mock_gitclient "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/gitclient"
 	"github.com/Autumn-27/artex/builder/gitclient"
+	"github.com/Autumn-27/artex/common/contracts"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/model"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -27,7 +27,7 @@ func TestSyncGitFailurePreservesSnapshot(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := created.(*service)
-			old := &model.SkillSnapshot{URL: c.URL, Branch: c.Branch, Commit: strings.Repeat("a", 40), Directory: "snapshot-old"}
+			old := &contracts.SkillSnapshot{URL: c.URL, Branch: c.Branch, Commit: strings.Repeat("a", 40), Directory: "snapshot-old"}
 			s.status.Current = old
 			failure := errors.New("Git unavailable")
 			head := strings.Repeat("b", 40)

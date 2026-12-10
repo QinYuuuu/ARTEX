@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/Autumn-27/artex/common/contracts"
 )
 
 // Repo 是发布源。写死而不是做成配置项：更新源可配等于给任何能改配置的人一条
@@ -32,28 +34,12 @@ var allowedHosts = map[string]bool{
 	"raw.githubusercontent.com":            true,
 }
 
-// Release 是 GitHub Release 里我们关心的字段。
-type Release struct {
-	TagName     string    `json:"tag_name"`
-	Name        string    `json:"name"`
-	Body        string    `json:"body"`
-	Draft       bool      `json:"draft"`
-	Prerelease  bool      `json:"prerelease"`
-	PublishedAt time.Time `json:"published_at"`
-	HTMLURL     string    `json:"html_url"`
-	Assets      []Asset   `json:"assets"`
-}
+// Release and Asset retain the update package API while sharing metadata contracts.
+type Release = contracts.Release
+type Asset = contracts.ReleaseAsset
 
-// Asset 是 Release 上挂的一个文件。
-type Asset struct {
-	Name   string `json:"name"`
-	URL    string `json:"browser_download_url"`
-	APIURL string `json:"url"`
-	Size   int64  `json:"size"`
-}
-
-// 私有仓库的附件需通过 Release Asset API 携带认证下载。
-func (a Asset) downloadURL() string {
+// Private release assets use the authenticated API download URL.
+func assetDownloadURL(a Asset) string {
 	if a.APIURL != "" {
 		return a.APIURL
 	}
@@ -162,14 +148,4 @@ func FetchLatest(ctx context.Context, c *http.Client) (*Release, error) {
 // artex-<版本>-<os>-<arch>.zip（版本号不带 v 前缀）。
 func AssetName(tag, goos, goarch string) string {
 	return fmt.Sprintf("artex-%s-%s-%s.zip", strings.TrimPrefix(tag, "v"), goos, goarch)
-}
-
-// FindAsset 在 Release 里按名字找资产。
-func (r *Release) FindAsset(name string) (Asset, bool) {
-	for _, a := range r.Assets {
-		if strings.EqualFold(a.Name, name) {
-			return a, true
-		}
-	}
-	return Asset{}, false
 }
