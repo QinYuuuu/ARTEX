@@ -222,6 +222,7 @@ type Manager struct {
 	assets         *pgdb.AssetStore
 	taskCategories pgdb.TaskCategoryStore
 	taskStore      pgdb.TaskStore
+	taskTemplates  pgdb.TaskTemplateStore
 	traffic        *traffic.Traffic       // process-wide recording proxy (may be nil)
 	enrich         *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
 	interceptor    *intercept.Interceptor // user-configured tool-call interception rules
@@ -382,6 +383,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		assets:         pg.Assets(),
 		taskCategories: pgdb.NewTaskCategoryStoreWithDB(pg),
 		taskStore:      pgdb.NewTaskStoreWithDB(pg),
+		taskTemplates:  pgdb.NewTaskTemplateStoreWithDB(pg),
 		tasks:          map[string]*Task{},
 		interceptor:    intercept.New(pg),
 	}

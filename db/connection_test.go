@@ -32,7 +32,7 @@ func TestNewDBRejectsInvalidConfiguration(t *testing.T) {
 }
 
 func TestDBTransactions(t *testing.T) {
-	db := tests.InitTestDB(t)
+	db := tests.InitRawTestDB(t)
 	ctx := t.Context()
 	_, err := db.Core.ExecContext(ctx, "CREATE TABLE test_values (value text NOT NULL)")
 	require.NoError(t, err)
@@ -73,8 +73,8 @@ func TestDBTransactions(t *testing.T) {
 }
 
 func TestTestDBIsolation(t *testing.T) {
-	first := tests.InitTestDB(t)
-	second := tests.InitTestDB(t)
+	first := tests.InitRawTestDB(t)
+	second := tests.InitRawTestDB(t)
 	ctx := t.Context()
 	_, err := first.Core.ExecContext(ctx, "CREATE TABLE isolation_probe (id bigint)")
 	require.NoError(t, err)
@@ -126,7 +126,7 @@ func TestSharedDBLifecycle(t *testing.T) {
 }
 
 func TestDBSQLAndBunCompatibility(t *testing.T) {
-	db := tests.InitTestDB(t)
+	db := tests.InitRawTestDB(t)
 	ctx := t.Context()
 	_, err := db.ExecContext(ctx, "CREATE TABLE compatibility_values (id bigint PRIMARY KEY, value text NOT NULL)")
 	require.NoError(t, err)

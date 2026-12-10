@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/uptrace/bun"
 )
 
 // =====================================================================
@@ -1271,50 +1274,55 @@ FROM assets WHERE $1 = ANY(task_ids)`, taskID)
 // were anchor-only) are covered. Protection is host-wide: if another live task
 // references any asset for a candidate host, that host's global traffic remains.
 func (s *AssetStore) HostsForTaskDeletion(taskID, explorationID int64) ([]string, error) {
-	return hostsForTaskDeletion(s.db, taskID, explorationID)
+	return hostsForTaskDeletion(taskDeletionHostsQuery(s.db.Core, taskID, explorationID))
 }
 
-type rowsQuerier interface {
-	Query(query string, args ...any) (*sql.Rows, error)
-}
-
-// hostsForTaskDeletion is shared by the read-only AssetStore API and the task
+// taskDeletionHostsQuery is shared by the read-only AssetStore API and the task
 // deletion transaction. Coordinated traffic deletion must call it through the
 // transaction path so asset/anchor writes stay locked until the task delete is
 // committed.
-func hostsForTaskDeletion(q rowsQuerier, taskID, explorationID int64) ([]string, error) {
-	rows, err := q.Query(`
+func taskDeletionHostsQuery(core bun.IDB, taskID, explorationID int64) *bun.RawQuery {
+	return core.NewRaw(`
 WITH current_assets AS (
-  SELECT id FROM assets WHERE $1 = ANY(task_ids)
+  SELECT id FROM assets WHERE ?0 = ANY(task_ids)
   UNION
   SELECT ea.asset_id
   FROM exploration_anchors ea
   JOIN exploration_nodes n ON n.id=ea.node_id
-  WHERE n.exploration_id=$2
+  WHERE n.exploration_id=?1
 ),
 other_assets AS (
   SELECT DISTINCT a.id
   FROM assets a
   WHERE EXISTS (
     SELECT 1 FROM tasks t
-    WHERE t.id<>$1 AND t.deleted_at IS NULL AND t.id=ANY(a.task_ids)
+    WHERE t.id<>?0 AND t.deleted_at IS NULL AND t.id=ANY(a.task_ids)
   ) OR EXISTS (
     SELECT 1
     FROM exploration_anchors ea
     JOIN exploration_nodes n ON n.id=ea.node_id
     JOIN tasks t ON t.exploration_id=n.exploration_id
-    WHERE ea.asset_id=a.id AND t.id<>$1 AND t.deleted_at IS NULL
+    WHERE ea.asset_id=a.id AND t.id<>?0 AND t.deleted_at IS NULL
   )
 )
-SELECT COALESCE(a.domain,''), COALESCE(a.ip,''), COALESCE(a.url,''), true
+SELECT COALESCE(a.domain,'') AS domain, COALESCE(a.ip,'') AS ip, COALESCE(a.url,'') AS url, true AS candidate
 FROM assets a JOIN current_assets c ON c.id=a.id
 UNION ALL
 SELECT COALESCE(a.domain,''), COALESCE(a.ip,''), COALESCE(a.url,''), false
 FROM assets a JOIN other_assets o ON o.id=a.id`, taskID, explorationID)
+}
+
+func hostsForTaskDeletion(query *bun.RawQuery) ([]string, error) {
+	var rows []struct {
+		Domain    string
+		IP        string
+		URL       string
+		Candidate bool
+	}
+	err := query.Scan(context.Background(), &rows)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	candidates := make(map[string]struct{})
 	protected := make(map[string]struct{})
@@ -1324,12 +1332,8 @@ FROM assets a JOIN other_assets o ON o.id=a.id`, taskID, explorationID)
 			dst[raw] = struct{}{}
 		}
 	}
-	for rows.Next() {
-		var domain, ip, rawURL string
-		var candidate bool
-		if err := rows.Scan(&domain, &ip, &rawURL, &candidate); err != nil {
-			return nil, err
-		}
+	for _, row := range rows {
+		domain, ip, rawURL, candidate := row.Domain, row.IP, row.URL, row.Candidate
 		dst := protected
 		if candidate {
 			dst = candidates
@@ -1339,9 +1343,6 @@ FROM assets a JOIN other_assets o ON o.id=a.id`, taskID, explorationID)
 		if u, err := url.Parse(rawURL); err == nil {
 			add(dst, u.Hostname())
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	out := make([]string, 0, len(candidates))
 	for host := range candidates {

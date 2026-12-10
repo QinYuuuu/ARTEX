@@ -674,7 +674,11 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if transition, err := m.taskStore.MarkTaskLLMProfileQuotaExhausted(taskID, profileID, "insufficient_quota"); err != nil || !transition.ChainExhausted {
+	persisted, err := m.taskStore.GetTask(taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transition, err := m.taskStore.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskID, profileID, persisted.LLMChainRevision, "insufficient_quota"); err != nil || !transition.ChainExhausted {
 		t.Fatalf("exhaust task chain: transition=%+v err=%v", transition, err)
 	}
 	if err := task.Store.SetIntentBlockedReason(intentID, db.IntentBlockedLLMQuota); err != nil {

@@ -27,7 +27,7 @@ func TestTaskArchiveAPIQueueListAndLimits(t *testing.T) {
 	}
 	defer func() {
 		_, _ = m.pg.Exec(`DELETE FROM task_archives WHERE task_id=$1`, taskID)
-		_ = m.taskStore.DeleteTask(taskID)
+		_, _ = m.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil)
 	}()
 
 	// Start with an already-cancelled context so the background archive worker

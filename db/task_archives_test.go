@@ -121,11 +121,7 @@ func TestTaskArchiveFormatCompatibility(t *testing.T) {
 }
 
 func TestTaskArchiveDatabaseRoundTrip(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	if err := d.EnsureLLMRecordsTable(); err != nil {
 		t.Fatal(err)
 	}
@@ -154,15 +150,6 @@ func TestTaskArchiveDatabaseRoundTrip(t *testing.T) {
 VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmProfileID, exhaustedAt, chainCreatedAt); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		_, _ = d.Exec(`DELETE FROM llm_usage WHERE task_id=$1 OR exploration_id=$2`, fmt.Sprint(task.ID), task.ExplorationID)
-		_, _ = d.Exec(`DELETE FROM skill_usage WHERE task_id=$1 OR exploration_id=$2`, task.ID, task.ExplorationID)
-		_, _ = d.Exec(`DELETE FROM tool_usage WHERE task_id=$1 OR exploration_id=$2`, task.ID, task.ExplorationID)
-		_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
-		_, _ = d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, llmProfileID)
-		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
-	}()
 	if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -333,11 +320,7 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 }
 
 func TestTaskArchiveBlockersIgnoreQueuedDependents(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	source, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("archive blocker source", "source", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -346,14 +329,9 @@ func TestTaskArchiveBlockersIgnoreQueuedDependents(t *testing.T) {
 		SourceTaskIDs: []int64{source.ID},
 	})
 	if err != nil {
-		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(source.ID, false, false, false, nil)
 		t.Fatal(err)
 	}
-	defer func() {
-		_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id IN ($1,$2)`, source.ID, dependent.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(dependent.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
-	}()
 
 	blockers, err := d.TaskArchiveBlockers()
 	if err != nil {
@@ -378,19 +356,11 @@ func TestTaskArchiveBlockersIgnoreQueuedDependents(t *testing.T) {
 }
 
 func TestRecoverInterruptedArchiveRequiresManualRetry(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("interrupted archive", "must not restart automatically", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
-	}()
 	if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 		t.Fatal(err)
 	}

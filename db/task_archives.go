@@ -619,7 +619,7 @@ func (d *DB) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchi
 		counts[query.name] = count
 	}
 
-	assetIDs, exclusiveAssetIDs, hosts, exclusiveHosts, err := archiveAssetMetadata(tx, taskID, expID, tables["assets"])
+	assetIDs, exclusiveAssetIDs, hosts, exclusiveHosts, err := d.archiveAssetMetadata(tx, taskID, expID, tables["assets"])
 	if err != nil {
 		return nil, err
 	}
@@ -653,7 +653,7 @@ func (d *DB) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchi
 	return snapshot, tx.Commit()
 }
 
-func archiveAssetMetadata(tx *sql.Tx, taskID, expID int64, assetRows json.RawMessage) ([]int64, []int64, []string, []string, error) {
+func (d *DB) archiveAssetMetadata(tx *sql.Tx, taskID, expID int64, assetRows json.RawMessage) ([]int64, []int64, []string, []string, error) {
 	var rows []map[string]any
 	if err := json.Unmarshal(assetRows, &rows); err != nil {
 		return nil, nil, nil, nil, err
@@ -675,7 +675,7 @@ func archiveAssetMetadata(tx *sql.Tx, taskID, expID int64, assetRows json.RawMes
 			}
 		}
 	}
-	exclusiveHosts, err := hostsForTaskDeletion(tx, taskID, expID)
+	exclusiveHosts, err := hostsForTaskDeletion(taskDeletionHostsQuery(d.Core, taskID, expID).Conn(tx))
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

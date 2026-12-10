@@ -95,7 +95,7 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 	}
 	defer d.Close()
 
-	grand, err := NewTaskStoreWithDB(d).CreateTask("grand source", "grand goal", nil, 0, 0)
+	grand, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("grand source", "grand goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,9 +112,9 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = NewTaskStoreWithDB(d).DeleteTask(current.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(grand.ID)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(current.ID, false, false, false, nil)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(source.ID, false, false, false, nil)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(grand.ID, false, false, false, nil)
 	})
 
 	grandStore := d.Exploration(grand.ExplorationID)
@@ -317,7 +317,7 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 	}
 	defer d.Close()
 
-	grand, err := NewTaskStoreWithDB(d).CreateTask("grand assets", "grand goal", nil, 0, 0)
+	grand, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("grand assets", "grand goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,9 +351,9 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = NewTaskStoreWithDB(d).DeleteTask(current.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
-		_ = NewTaskStoreWithDB(d).DeleteTask(grand.ID)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(current.ID, false, false, false, nil)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(source.ID, false, false, false, nil)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(grand.ID, false, false, false, nil)
 		_, _ = assets.DeleteByIDs([]int64{sourceTestedID, sourceUntestedID, sourceAnchoredOnlyID, grandID})
 	})
 	if _, err := assets.AddAgentScope(source.ID, "root_domain", sourceTestedDomain, "test", "agent"); err != nil {

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,11 +9,7 @@ import (
 )
 
 func TestTaskCategoryCRUDAndTaskAssignment(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	store := NewTaskCategoryStoreWithDB(d)
 	ctx := t.Context()
@@ -34,7 +29,6 @@ func TestTaskCategoryCRUDAndTaskAssignment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 	loaded, err := NewTaskStoreWithDB(d).GetTask(task.ID)
 	if err != nil || loaded == nil || loaded.CategoryID == nil || *loaded.CategoryID != category.ID || loaded.CategoryName != name {
 		t.Fatalf("categorized task=%+v err=%v", loaded, err)
@@ -73,11 +67,7 @@ func TestTaskCategoryCRUDAndTaskAssignment(t *testing.T) {
 }
 
 func TestCreateTaskRejectsMissingCategoryAtomically(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	missing := int64(1 << 62)
 	description := fmt.Sprintf("missing-category-%d", time.Now().UnixNano())
@@ -94,11 +84,7 @@ func TestCreateTaskRejectsMissingCategoryAtomically(t *testing.T) {
 }
 
 func TestSetTasksCategoryBatch(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	store := NewTaskCategoryStoreWithDB(d)
 	ctx := t.Context()
@@ -107,7 +93,6 @@ func TestSetTasksCategoryBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Delete(context.Background(), category.ID) })
 
 	ids := make([]int64, 0, 3)
 	for i := range 3 {
@@ -115,7 +100,6 @@ func TestSetTasksCategoryBatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 		ids = append(ids, task.ID)
 	}
 
@@ -153,11 +137,7 @@ func TestSetTasksCategoryBatch(t *testing.T) {
 }
 
 func TestSetTasksCategoryRejectsBadInputAtomically(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	store := NewTaskCategoryStoreWithDB(d)
 	ctx := t.Context()
@@ -166,7 +146,6 @@ func TestSetTasksCategoryRejectsBadInputAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 
 	missingCategory := int64(1 << 62)
 	if _, _, err := store.SetTasks(ctx, []int64{task.ID}, &missingCategory); !errors.Is(err, ErrTaskCategoryNotFound) {

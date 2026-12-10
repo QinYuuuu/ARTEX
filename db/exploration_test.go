@@ -3,6 +3,7 @@ package db
 import (
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestExplorationFlow(t *testing.T) {
@@ -292,5 +293,50 @@ func TestNodesPageQueryMatchesID(t *testing.T) {
 		t.Fatal(err)
 	} else if total != 0 || len(nodes) != 0 {
 		t.Fatalf("non-existent id: total=%d nodes=%+v, want empty", total, nodes)
+	}
+}
+
+func TestTaskListMetricsAll(t *testing.T) {
+	d, _ := initTestDB(t)
+
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("task-list-metrics", "goal", TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil) })
+
+	resultAt := time.Now().Add(-time.Second).Truncate(time.Second)
+	latestAt := resultAt.Add(time.Second)
+	if _, err := d.Exec(`
+INSERT INTO activity(
+    exploration_id, kind, input_tokens, output_tokens,
+    cache_read_tokens, cache_write_tokens, created_at
+) VALUES ($1,'result',11,7,3,2,$2), ($1,'tool_result',999,999,999,999,$3)`,
+		task.ExplorationID, resultAt, latestAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`
+INSERT INTO exploration_nodes(exploration_id, kind, payload, state)
+VALUES ($1,'goal','{}','met'), ($1,'goal','{}','open')`, task.ExplorationID); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := d.TaskListMetricsAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics, ok := all[task.ExplorationID]
+	if !ok {
+		t.Fatalf("metrics for exploration %d missing", task.ExplorationID)
+	}
+	if metrics.Tokens.InputTokens != 11 || metrics.Tokens.OutputTokens != 7 ||
+		metrics.Tokens.CacheReadTokens != 3 || metrics.Tokens.CacheWriteTokens != 2 {
+		t.Fatalf("unexpected token metrics: %+v", metrics.Tokens)
+	}
+	if metrics.LastActivity != latestAt.Unix() {
+		t.Fatalf("last activity=%d, want %d", metrics.LastActivity, latestAt.Unix())
+	}
+	if metrics.Goals.Total != 2 || metrics.Goals.Met != 1 {
+		t.Fatalf("unexpected goal metrics: %+v", metrics.Goals)
 	}
 }

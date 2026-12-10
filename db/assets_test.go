@@ -1010,15 +1010,18 @@ func TestQueryDSLInScopeMembership(t *testing.T) {
 	d, assets, _ := testSetup(t)
 	defer d.Close()
 
-	task, err := NewTaskStoreWithDB(d).CreateTask("scope membership", "goal", nil, 0, 0)
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("scope membership", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := NewTaskStoreWithDB(d).CreateTask("scope source", "goal", nil, 0, 0)
+	src, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("scope source", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(task.ID); _ = NewTaskStoreWithDB(d).DeleteTask(src.ID) })
+	t.Cleanup(func() {
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
+		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(src.ID, false, false, false, nil)
+	})
 	// task ← src is a direct source relation.
 	if _, err := d.Exec(`INSERT INTO task_relations(task_id, source_task_id) VALUES ($1,$2)`, task.ID, src.ID); err != nil {
 		t.Fatal(err)

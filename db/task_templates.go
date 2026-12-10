@@ -1,8 +1,8 @@
 package db
 
 import (
+	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/uptrace/bun"
 )
 
 const (
@@ -26,15 +27,27 @@ var (
 // TaskTemplate is a reusable task preset (description/goal + optional category
 // and task-level intercept/allow rules).
 type TaskTemplate struct {
-	ID             int64                    `json:"id"`
-	Name           string                   `json:"name"`
-	NKey           string                   `json:"-"`
-	Description    string                   `json:"description"`
-	Goal           string                   `json:"goal"`
-	CategoryID     *int64                   `json:"category_id"`
-	InterceptRules []TaskInterceptRuleInput `json:"intercept_rules"`
-	CreatedAt      time.Time                `json:"created_at"`
-	UpdatedAt      time.Time                `json:"updated_at"`
+	bun.BaseModel `bun:"table:task_templates"`
+
+	ID             int64                    `bun:",pk,autoincrement" json:"id"`
+	Name           string                   `bun:",notnull" json:"name"`
+	NKey           string                   `bun:"nkey,notnull,unique" json:"-"`
+	Description    string                   `bun:",notnull" json:"description"`
+	Goal           string                   `bun:",notnull" json:"goal"`
+	CategoryID     *int64                   `bun:"category_id" json:"category_id"`
+	InterceptRules []TaskInterceptRuleInput `bun:"intercept_rules,type:jsonb,notnull" json:"intercept_rules"`
+	CreatedAt      time.Time                `bun:",nullzero,notnull,default:current_timestamp" json:"created_at"`
+	UpdatedAt      time.Time                `bun:",nullzero,notnull,default:current_timestamp" json:"updated_at"`
+}
+
+var _ bun.AfterScanRowHook = (*TaskTemplate)(nil)
+
+// AfterScanRow preserves the API's empty-array representation for legacy JSON null.
+func (t *TaskTemplate) AfterScanRow(context.Context) error {
+	if t.InterceptRules == nil {
+		t.InterceptRules = []TaskInterceptRuleInput{}
+	}
+	return nil
 }
 
 // TaskTemplateInput is the create/update payload after normalization.
@@ -59,33 +72,39 @@ type TaskTemplatePatch struct {
 	SetInterceptRules bool
 }
 
-const taskTemplateCols = `id, name, nkey, description, goal, category_id, intercept_rules, created_at, updated_at`
-
-func scanTaskTemplate(row interface{ Scan(...any) error }) (TaskTemplate, error) {
-	var t TaskTemplate
-	var rulesRaw []byte
-	if err := row.Scan(&t.ID, &t.Name, &t.NKey, &t.Description, &t.Goal, &t.CategoryID, &rulesRaw, &t.CreatedAt, &t.UpdatedAt); err != nil {
-		return t, err
-	}
-	t.InterceptRules = []TaskInterceptRuleInput{}
-	if len(rulesRaw) > 0 {
-		if err := json.Unmarshal(rulesRaw, &t.InterceptRules); err != nil {
-			return t, err
-		}
-		if t.InterceptRules == nil {
-			t.InterceptRules = []TaskInterceptRuleInput{}
-		}
-	}
-	return t, nil
+// TaskTemplateStore owns reusable task template persistence. It borrows the
+// application's PostgreSQL connection; the application owns its lifecycle.
+type TaskTemplateStore interface {
+	CreateTaskTemplate(in TaskTemplateInput) (*TaskTemplate, error)
+	ListTaskTemplates() ([]*TaskTemplate, error)
+	GetTaskTemplate(id int64) (*TaskTemplate, error)
+	UpdateTaskTemplate(id int64, in TaskTemplateInput) (*TaskTemplate, error)
+	PatchTaskTemplate(id int64, patch TaskTemplatePatch) (*TaskTemplate, error)
+	DeleteTaskTemplate(id int64) (bool, error)
 }
 
-// marshalTemplateRules serializes a template's rule snapshot to JSONB text,
-// always producing a JSON array (never null).
-func marshalTemplateRules(rules []TaskInterceptRuleInput) ([]byte, error) {
-	if rules == nil {
-		rules = []TaskInterceptRuleInput{}
+type taskTemplateStoreImpl struct {
+	db *DB
+}
+
+var _ TaskTemplateStore = (*taskTemplateStoreImpl)(nil)
+
+// NewTaskTemplateStore borrows the initialized shared connection.
+func NewTaskTemplateStore() TaskTemplateStore {
+	return NewTaskTemplateStoreWithDB(GetDB())
+}
+
+// NewTaskTemplateStoreWithDB borrows an independently owned connection without
+// opening another pool or initializing schema.
+func NewTaskTemplateStoreWithDB(db *DB) TaskTemplateStore {
+	return &taskTemplateStoreImpl{db: db}
+}
+
+func (s *taskTemplateStoreImpl) core() (bun.IDB, error) {
+	if s.db == nil || s.db.Core == nil {
+		return nil, ErrDBUninitialized
 	}
-	return json.Marshal(rules)
+	return s.db.Core, nil
 }
 
 // taskTemplateName normalizes display whitespace while preserving the user's case.
@@ -161,99 +180,118 @@ func taskTemplateUniqueViolation(err error) bool {
 }
 
 // CreateTaskTemplate inserts one globally reusable preset.
-func (d *DB) CreateTaskTemplate(in TaskTemplateInput) (*TaskTemplate, error) {
+func (s *taskTemplateStoreImpl) CreateTaskTemplate(in TaskTemplateInput) (*TaskTemplate, error) {
+	core, err := s.core()
+	if err != nil {
+		return nil, err
+	}
 	in, nkey, err := normalizeTaskTemplateInput(in)
 	if err != nil {
 		return nil, err
 	}
-	rulesJSON, err := marshalTemplateRules(in.InterceptRules)
-	if err != nil {
-		return nil, err
+	if in.InterceptRules == nil {
+		in.InterceptRules = []TaskInterceptRuleInput{}
 	}
-	t, err := scanTaskTemplate(d.QueryRow(`
-INSERT INTO task_templates(name, nkey, description, goal, category_id, intercept_rules)
-VALUES ($1,$2,$3,$4,$5,$6)
-ON CONFLICT (nkey) DO NOTHING
-RETURNING `+taskTemplateCols, in.Name, nkey, in.Description, in.Goal, in.CategoryID, rulesJSON))
-	if err == sql.ErrNoRows {
+	template := &TaskTemplate{
+		Name: in.Name, NKey: nkey, Description: in.Description, Goal: in.Goal,
+		CategoryID: in.CategoryID, InterceptRules: in.InterceptRules,
+	}
+	err = core.NewInsert().Model(template).
+		On("CONFLICT (nkey) DO NOTHING").Returning("*").Scan(context.Background())
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskTemplateNameConflict
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &t, nil
+	return template, nil
 }
 
 // ListTaskTemplates returns the most recently maintained templates first.
-func (d *DB) ListTaskTemplates() ([]*TaskTemplate, error) {
-	rows, err := d.Query(`SELECT ` + taskTemplateCols + ` FROM task_templates ORDER BY updated_at DESC, id DESC`)
+func (s *taskTemplateStoreImpl) ListTaskTemplates() ([]*TaskTemplate, error) {
+	core, err := s.core()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []*TaskTemplate{}
-	for rows.Next() {
-		t, err := scanTaskTemplate(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, &t)
+	templates := make([]*TaskTemplate, 0)
+	err = core.NewSelect().Model(&templates).
+		Order("updated_at DESC", "id DESC").Scan(context.Background())
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return templates, nil
 }
 
 // GetTaskTemplate returns nil when id does not exist.
-func (d *DB) GetTaskTemplate(id int64) (*TaskTemplate, error) {
-	t, err := scanTaskTemplate(d.QueryRow(`SELECT `+taskTemplateCols+` FROM task_templates WHERE id=$1`, id))
-	if err == sql.ErrNoRows {
+func (s *taskTemplateStoreImpl) GetTaskTemplate(id int64) (*TaskTemplate, error) {
+	core, err := s.core()
+	if err != nil {
+		return nil, err
+	}
+	template := &TaskTemplate{ID: id}
+	err = core.NewSelect().Model(template).WherePK().Scan(context.Background())
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &t, nil
+	return template, nil
 }
 
-// UpdateTaskTemplate replaces the editable fields of one preset.
-func (d *DB) UpdateTaskTemplate(id int64, in TaskTemplateInput) (*TaskTemplate, error) {
+// UpdateTaskTemplate replaces the text fields of one preset.
+func (s *taskTemplateStoreImpl) UpdateTaskTemplate(id int64, in TaskTemplateInput) (*TaskTemplate, error) {
+	if _, err := s.core(); err != nil {
+		return nil, err
+	}
 	in, _, err := normalizeTaskTemplateInput(in)
 	if err != nil {
 		return nil, err
 	}
-	return d.PatchTaskTemplate(id, TaskTemplatePatch{
+	return s.PatchTaskTemplate(id, TaskTemplatePatch{
 		Name: &in.Name, Description: &in.Description, Goal: &in.Goal,
 	})
 }
 
-// PatchTaskTemplate atomically changes only the supplied fields. Keeping the
-// merge in one UPDATE prevents concurrent disjoint PATCH requests from losing
-// each other's changes.
-func (d *DB) PatchTaskTemplate(id int64, patch TaskTemplatePatch) (*TaskTemplate, error) {
+// PatchTaskTemplate updates only supplied columns in one statement, so
+// concurrent disjoint patches cannot overwrite each other's changes.
+func (s *taskTemplateStoreImpl) PatchTaskTemplate(id int64, patch TaskTemplatePatch) (*TaskTemplate, error) {
+	core, err := s.core()
+	if err != nil {
+		return nil, err
+	}
 	patch, nkey, err := normalizeTaskTemplatePatch(patch)
 	if err != nil {
 		return nil, err
 	}
-	rulesJSON, err := marshalTemplateRules(patch.InterceptRules)
-	if err != nil {
-		return nil, err
+	template := &TaskTemplate{ID: id}
+	columns := make([]string, 0, 6)
+	if patch.Name != nil {
+		template.Name, template.NKey = *patch.Name, *nkey
+		columns = append(columns, "name", "nkey")
 	}
-	t, err := scanTaskTemplate(d.QueryRow(`UPDATE task_templates
-SET name=CASE WHEN $2 THEN $3::text ELSE name END,
-    nkey=CASE WHEN $2 THEN $4::text ELSE nkey END,
-    description=CASE WHEN $5 THEN $6::text ELSE description END,
-    goal=CASE WHEN $7 THEN $8::text ELSE goal END,
-    category_id=CASE WHEN $9 THEN $10::bigint ELSE category_id END,
-    intercept_rules=CASE WHEN $11 THEN $12::jsonb ELSE intercept_rules END
-WHERE id=$1
-RETURNING `+taskTemplateCols,
-		id,
-		patch.Name != nil, patch.Name, nkey,
-		patch.Description != nil, patch.Description,
-		patch.Goal != nil, patch.Goal,
-		patch.SetCategoryID, patch.CategoryID,
-		patch.SetInterceptRules, rulesJSON,
-	))
-	if err == sql.ErrNoRows {
+	if patch.Description != nil {
+		template.Description = *patch.Description
+		columns = append(columns, "description")
+	}
+	if patch.Goal != nil {
+		template.Goal = *patch.Goal
+		columns = append(columns, "goal")
+	}
+	if patch.SetCategoryID {
+		template.CategoryID = patch.CategoryID
+		columns = append(columns, "category_id")
+	}
+	if patch.SetInterceptRules {
+		template.InterceptRules = patch.InterceptRules
+		if template.InterceptRules == nil {
+			template.InterceptRules = []TaskInterceptRuleInput{}
+		}
+		columns = append(columns, "intercept_rules")
+	}
+	err = core.NewUpdate().Model(template).Column(columns...).WherePK().
+		Returning("*").Scan(context.Background())
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskTemplateNotFound
 	}
 	if taskTemplateUniqueViolation(err) {
@@ -262,12 +300,16 @@ RETURNING `+taskTemplateCols,
 	if err != nil {
 		return nil, err
 	}
-	return &t, nil
+	return template, nil
 }
 
 // DeleteTaskTemplate deletes one preset and reports whether it existed.
-func (d *DB) DeleteTaskTemplate(id int64) (bool, error) {
-	result, err := d.Exec(`DELETE FROM task_templates WHERE id=$1`, id)
+func (s *taskTemplateStoreImpl) DeleteTaskTemplate(id int64) (bool, error) {
+	core, err := s.core()
+	if err != nil {
+		return false, err
+	}
+	result, err := core.NewDelete().Model(&TaskTemplate{ID: id}).WherePK().Exec(context.Background())
 	if err != nil {
 		return false, err
 	}

@@ -22,7 +22,7 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
 	store := db.NewEvidenceStoreWithDB(connection)
-	task, err := db.NewTaskStoreWithDB(pg).CreateTask("evidence store", "local fixture", nil, 0, 0)
+	task, err := db.NewTaskStoreWithDB(pg).CreateTaskWithOptions("evidence store", "local fixture", db.TaskCreateOptions{})
 	require.NoError(t, err)
 	input := db.RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, Summary: "fixture", Severity: "low"}
 	ctx := t.Context()
@@ -112,7 +112,7 @@ func TestEvidenceStoreFindingAndNotificationAtomicity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, connection.Close()) })
 	store := db.NewEvidenceStoreWithDB(connection)
-	task, err := db.NewTaskStoreWithDB(pg).CreateTask("atomic finding", "local fixture", nil, 0, 0)
+	task, err := db.NewTaskStoreWithDB(pg).CreateTaskWithOptions("atomic finding", "local fixture", db.TaskCreateOptions{})
 	require.NoError(t, err)
 	ctx := t.Context()
 	input := db.RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, Summary: "fixture", Severity: "low"}

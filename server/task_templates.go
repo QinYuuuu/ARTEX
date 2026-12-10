@@ -95,11 +95,10 @@ func writeTaskTemplateErr(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) pgListTaskTemplates(w http.ResponseWriter, _ *http.Request) {
-	pg := s.pg(w)
-	if pg == nil {
+	if s.pg(w) == nil {
 		return
 	}
-	templates, err := pg.ListTaskTemplates()
+	templates, err := s.m.taskTemplates.ListTaskTemplates()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -108,8 +107,7 @@ func (s *Server) pgListTaskTemplates(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) pgCreateTaskTemplate(w http.ResponseWriter, r *http.Request) {
-	pg := s.pg(w)
-	if pg == nil {
+	if s.pg(w) == nil {
 		return
 	}
 	var req taskTemplateRequest
@@ -125,7 +123,7 @@ func (s *Server) pgCreateTaskTemplate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "拦截/允许规则无效："+err.Error())
 		return
 	}
-	template, err := pg.CreateTaskTemplate(db.TaskTemplateInput{
+	template, err := s.m.taskTemplates.CreateTaskTemplate(db.TaskTemplateInput{
 		Name:           stringValue(req.Name),
 		Description:    stringValue(req.Description),
 		Goal:           stringValue(req.Goal),
@@ -140,8 +138,7 @@ func (s *Server) pgCreateTaskTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pgUpdateTaskTemplate(w http.ResponseWriter, r *http.Request) {
-	pg := s.pg(w)
-	if pg == nil {
+	if s.pg(w) == nil {
 		return
 	}
 	id, ok := pathInt(r, "id")
@@ -178,7 +175,7 @@ func (s *Server) pgUpdateTaskTemplate(w http.ResponseWriter, r *http.Request) {
 		patch.SetInterceptRules = true
 		patch.InterceptRules = rules
 	}
-	template, err := pg.PatchTaskTemplate(id, patch)
+	template, err := s.m.taskTemplates.PatchTaskTemplate(id, patch)
 	if err != nil {
 		writeTaskTemplateErr(w, err)
 		return
@@ -187,8 +184,7 @@ func (s *Server) pgUpdateTaskTemplate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pgDeleteTaskTemplate(w http.ResponseWriter, r *http.Request) {
-	pg := s.pg(w)
-	if pg == nil {
+	if s.pg(w) == nil {
 		return
 	}
 	id, ok := pathInt(r, "id")
@@ -196,7 +192,7 @@ func (s *Server) pgDeleteTaskTemplate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad task template id")
 		return
 	}
-	deleted, err := pg.DeleteTaskTemplate(id)
+	deleted, err := s.m.taskTemplates.DeleteTaskTemplate(id)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
