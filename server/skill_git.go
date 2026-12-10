@@ -6,8 +6,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/Autumn-27/artex/common/contracts"
 	"github.com/Autumn-27/artex/component/skillsync"
-	"github.com/Autumn-27/artex/model"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -97,7 +97,7 @@ func (s *Server) toolPushSkillChanges() actool.CoreTool {
 			if s.skillSync == nil {
 				return actool.Errorf("Skill Git 同步未初始化"), nil
 			}
-			var change model.SkillChangeSet
+			var change contracts.SkillChangeSet
 			if err := json.Unmarshal(input, &change); err != nil {
 				return actool.Errorf("无效的技能变更参数"), nil
 			}

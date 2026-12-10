@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/common/contracts"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/model"
 )
 
 func textPointer(s string) *string { return &s }
-func skillChange(base, body string) model.SkillChangeSet {
-	return model.SkillChangeSet{BaseCommit: base, Message: "Update document formatting", Files: []model.SkillFileChange{{Path: "example/SKILL.md", Content: textPointer(skillDoc + body + "\n")}}}
+func skillChange(base, body string) contracts.SkillChangeSet {
+	return contracts.SkillChangeSet{BaseCommit: base, Message: "Update document formatting", Files: []contracts.SkillFileChange{{Path: "example/SKILL.md", Content: textPointer(skillDoc + body + "\n")}}}
 }
 
 func TestPushChangesMainAndConflicts(t *testing.T) {
@@ -106,7 +106,7 @@ func TestTwoInstancesPushMainConcurrently(t *testing.T) {
 	defer once.Do(func() { close(release) })
 	c := config.SkillGitSource{URL: remote.URL + "/remote.git", Branch: "main", IntervalSeconds: 60, PushEnabled: true}
 	type outcome struct {
-		result model.SkillPushResult
+		result contracts.SkillPushResult
 		err    error
 	}
 	out := make(chan outcome, 2)

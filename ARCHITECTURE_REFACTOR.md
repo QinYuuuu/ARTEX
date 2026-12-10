@@ -1,0 +1,485 @@
+# ARTEX 后端分层重构设计
+
+状态：设计草案。日期：2026 年 12 月 10 日。
+
+ARTEX 的后端采用 `api → component → builder` 三层结构：API 层处理请求和响应，Component 层承载业务规则，Builder 层封装数据库及外部依赖。各层构造函数内部创建下一层对象，不通过公开构造参数注入 Store 或客户端。进程启动、共享资源初始化和关闭由 `cmd/artex` 负责，共享资源由所属包以单例管理。
+
+本次重构的目标是让业务功能可以独立修改和测试，减少对整个 `Server`、`Manager` 和真实数据库的依赖。保持现有 HTTP 契约、数据格式和运行行为，按业务功能逐步迁移。继续使用单进程部署、`net/http`、PostgreSQL 和现有 SQLite 存储；微服务拆分、HTTP 框架替换、ORM 替换及业务能力扩展均不在本次范围内。
+
+## 1 分层设计原则
+
+### 1.1 三层职责
+
+ARTEX 的请求处理依赖方向统一为 `handler → component → builder`。Handler 处理传输协议，Component 处理业务规则，Builder 实现数据库、Git、RPC 等基础设施；Component 不依赖 Handler，Builder 不反向依赖上层。
+
+以 ARTEX 任务分类功能的目标结构为例：
+
+| 目标位置 | 职责 | 依赖边界 |
+| --- | --- | --- |
+| `api/handler/taskcategory/` | 解析分类请求，调用组件，转换 HTTP 响应 | 只依赖分类组件接口 |
+| `component/taskcategory.go` | 声明分类业务接口 | 只引用业务契约 |
+| `component/taskcategory/` | 实现分类名称规则，协调存储与状态更新 | 依赖 Store 和必要的协作接口 |
+| `builder/store/database/task_category.go` | 定义分类 Store，执行 SQL | 隐藏连接、事务和记录扫描 |
+| `cmd/artex/` | 初始化共享资源，启动 HTTP 服务并在退出时关闭资源 | 不负责逐个连接业务组件和 Store |
+
+### 1.2 分层测试
+
+分类 Handler 测试注入 mock Component，通过 `httptest` 检查请求体超限、参数错误和响应结构；Component 测试注入 mock Store，检查名称规范化、长度限制和冲突处理；Store 测试单独验证数据库唯一约束及批量归类的原子性。
+
+普通单测使用进程内 mock、fake 或本地测试服务。真实 PostgreSQL 测试作为独立集成测试任务运行，验证 SQL、事务、约束和锁语义。HTTP 参数测试无需启动完整业务系统。
+
+### 1.3 内部构造与类型边界
+
+ARTEX 新代码统一采用以下约束：
+
+- Handler 在构造函数中创建 Component，Component 内部创建 Store 或客户端；公开构造函数不接收下层服务对象。
+- Component 的公开接口返回组件 DTO 或稳定业务类型，HTTP 层不接收数据库记录结构。
+- 按业务建立子包，避免将现在的大 `server` 包整体变成大 `component` 包。
+- 普通对象按需新建；数据库连接池、任务注册表及配套锁、模型限流和健康状态采用单例。
+
+## 2 ARTEX 当前结构与问题
+
+以下规模以当前工作区 Go 非测试文件统计，包含注释和空行，用于识别拆分重点。
+
+| 模块 | 当前规模 | 职责与耦合 |
+| --- | --- | --- |
+| `server` | 56 个文件，约 2.5 万行 | HTTP、业务处理、运行状态、资源管理和依赖组装集中在同一包 |
+| `db` | 49 个文件，约 2 万行 | 连接、schema、SQL、业务规则和大量业务类型集中在同一包 |
+| `agent` | 28 个文件，约 7400 行 | 执行模块直接引用数据库等具体依赖 |
+| `traffic` | 3 个文件，约 2500 行 | 代理、SQLite、正文存储和归档共享包边界 |
+| `component/skillsync` | 已出现 `component.SkillSync` 和 Git 客户端注入 | 可以延续现有接口化方向 |
+
+### 2.1 Server 承担多个层次的职责
+
+[`server/server.go`](server/server.go) 同时包含路由、处理函数、依赖初始化及多类运行状态。`Server` 持有 `Manager`、`Engine`、配置、模型客户端缓存和会话状态等对象。初始化一个 HTTP 测试往往同时引入数据库及其他服务。
+
+[`server/manager.go`](server/manager.go) 的 `Manager` 同时持有 PostgreSQL、资产 Store、流量服务和任务注册表。`Task` 同时包含 JSON 字段、数据库 Store、锁和通知通道，导致 API 数据与运行对象共用一个类型。
+
+### 2.2 业务规则跨层分散
+
+[`server/task_categories.go`](server/task_categories.go) 既解析 JSON，又校验分类名称规则，并直接调用数据库或 Manager。对应的 [`db/task_categories.go`](db/task_categories.go) 又执行名称规范化、业务校验和 SQL 操作。规则归属不清，其他入口复用时容易重复实现。
+
+`db` 还引用 `notify` 和 `sidequestion` 中的类型。将这些包直接搬到不同层会产生反向依赖；需要先抽出稳定契约，再移动实现。
+
+### 2.3 测试边界依赖完整系统
+
+部分 server 测试需要真实 PostgreSQL，数据库不可用时直接跳过。`db`、`agent`、`server` 的测试入口还尝试使用共享 advisory lock，缓解共享数据库的清理冲突。这说明当前测试隔离主要依靠执行环境，尚未充分依靠组件边界。[数据库测试入口](db/testmain_test.go)、[接口集成测试](server/core_test.go)
+
+### 2.4 接续工作区已有改动
+
+当前工作区已出现 [`builder/gitclient`](builder/gitclient/interface.go)、[`component.SkillSync`](component/interface.go)、[`skillsync.NewWithGitClient`](component/skillsync/service.go)、[`common/contracts/skill_sync.go`](common/contracts/skill_sync.go)、[`.mockery.yaml`](.mockery.yaml) 和根目录 `_mocks`。这些是重构起点，不代表所有模块已完成分层。跨层契约统一使用 `common/contracts`，避免与 LLM 模型混淆；生成代码继续放在 `_mocks`。
+
+## 3 目标目录
+
+以下是逐步迁移完成后的职责布局。目录按功能迁入时建立，不预先创建空包。根目录 `server` 和 `db` 在过渡期保留，最终移除其兼容职责。
+
+```text
+cmd/artex/                    程序入口、参数、退出码、共享资源初始化与关闭
+internal/
+  compat/                     迁移期适配器，迁移完成后删除
+  taskruntime/                任务注册表和配套锁的单例管理
+  testutil/                   测试专用构造器和隔离设施
+api/
+  router/                     注册路由和中间件
+  middleware/                 认证、请求标识等 HTTP 关注点
+  httpbase/                   JSON 编解码、错误到 HTTP 的映射
+  handler/
+    taskcategory/             分类 API
+    task/                     任务管理 API
+    settings/                 设置 API
+    skill/                    技能管理 API
+    notification/             通知 API
+    ...                       其他业务 API
+  webui/                      静态资源及 embedui 构建变体
+component/
+  interface.go                已有组件接口，增长后按业务拆成多个文件
+  taskcategory/               分类业务用例
+  task/                       任务管理用例
+  settings/                   配置读取和变更规则
+  skill/                      技能管理与快照业务
+  skillsync/                  已有技能同步组件实现
+  release/                    版本查询与进程级共享缓存
+  notification/              通知策略和投递用例
+  auth/                      认证业务
+  report/                    报告组织和生成用例
+  ...                        其他业务组件
+builder/
+  store/
+    database/                 PostgreSQL Store、记录结构、连接和 schema
+    traffic/                  SQLite 流量索引
+    blob/                     文件正文和归档读写
+  gitclient/                  已有 Git 客户端
+  llmclient/                  外部模型协议适配
+  mcpclient/                  MCP 协议适配
+  notifyclient/               通知渠道传输
+  configstore/                配置文件持久化
+  updateclient/               发布元数据查询，内部创建 HTTP 客户端
+config/                       保留启动配置结构及解析
+common/
+  contracts/                  跨层业务值类型和稳定契约
+  errors/                     跨层可识别的错误类别，按需建立
+_mocks/                       沿用现有 mockery 生成目录
+agent/                        保留现有执行模块，逐步收窄依赖
+intercept/                    保留现有拦截模块边界
+guard/                        保留现有规则模块边界
+web/                          Next.js 前端，本轮保持目录布局
+tests/
+  integration/                跨模块集成测试
+scripts/                      分层检查及测试入口
+```
+
+`builder` 在这里表示基础设施实现层，不是 Builder 设计模式。`common/contracts` 保存业务契约，不是所有数据库表结构的集合。`common` 只接受确实跨层共享、无运行副作用的定义；日志、工具函数和业务实现不能因为难以归类而放入其中。
+
+根 `component` 包沿用当前的接口定义方式，只放接口，不导入 `component/skillsync` 等实现子包。实现子包可以导入根接口包，构造函数返回对应接口，由上层构造函数直接调用。随着业务增加，将 `interface.go` 按业务拆为多个接口文件，避免一个文件持续膨胀；业务实现始终保留子包边界。
+
+## 4 依赖规则
+
+```mermaid
+flowchart TD
+    CMD[cmd/artex] --> API[api/router 与 handler]
+    CMD --> BUILD[builder 基础设施]
+    CMD --> RUN[internal/taskruntime 与现有运行模块]
+    API --> COMP[component 业务组件]
+    COMP --> BUILD
+    RUN --> BUILD
+    API --> COMMON[common/contracts 与 config 及公共错误]
+    COMP --> COMMON
+    BUILD --> COMMON
+    RUN --> COMMON
+```
+
+图中实线表示 Go 包的 `import` 依赖，不是每次请求的执行顺序。`cmd/artex → builder` 用于启动时初始化连接池等共享资源；请求沿 `Handler → Component → Store` 处理。Router 内部创建 Handler，Handler 内部创建 Component，Component 内部创建 Store，Store 从 database 包获取同一连接池。业务组件通过运行模块的单例入口访问必要状态，不接收整个 `Engine` 或 `Manager`，运行模块不引用 HTTP 类型。
+
+| 包 | 允许的依赖 | 禁止的依赖和行为 |
+| --- | --- | --- |
+| `api/handler` | 组件接口、公共契约、HTTP 辅助代码 | 直接使用 Store、执行 SQL、启动后台循环 |
+| `api/router` | Handler、中间件、静态资源 | 构造数据库客户端、编写业务规则 |
+| `component` | Builder 构造函数与接口、公共契约、运行模块的窄单例入口 | 依赖 API、HTTP 类型或可任意获取所有服务的全局容器 |
+| `builder` | 标准库、外部 SDK、公共契约及必要的底层实现 | 引用 Component、API 或运行管理模块 |
+| `common`、`config` | 标准库及少量必要的基础依赖 | 引用上层业务实现；公共类型和契约不能打开连接或启动 goroutine |
+| `cmd/artex` | 共享资源初始化入口、Router、HTTP 服务及生命周期入口 | 承载业务规则、逐层传递 Store 和客户端 |
+| `_mocks`、`internal/testutil` | 测试所需接口与辅助设施 | 被生产代码导入 |
+
+同层组件协作必须显式声明，避免双向引用。一个用例确实跨越多个业务域时，由拥有该用例的组件协调多个窄接口；不能新增一个包含所有依赖的 `Manager` 替代品。
+
+`component` 导入 Builder 的接口和构造函数是本方案允许的普通三层依赖。单例按资源职责分别管理，不建立任意字符串查找服务的全局容器。运行模块不得反向导入调用它的组件；共享值类型放到 `common/contracts`，以免形成循环。
+
+### 4.1 共享资源的单例边界
+
+| 资源 | 单例范围 | 获取与生命周期 |
+| --- | --- | --- |
+| PostgreSQL 连接池 | 进程级 | 启动时 `InitDB`，Store 内部 `GetDB`，停服后统一 `CloseDB` |
+| 任务注册表及配套锁 | 进程级 | 同一个单例同时拥有状态和锁；组件不能复制注册表或另建保护锁 |
+| 模型限流与健康状态 | 进程级管理器，内部按配置 ID 隔离 | 同配置共用状态；不同配置不混用配额或健康记录 |
+| 版本查询缓存 | 进程级 | 组件构造入口返回同一实例；检查和更新共用缓存 |
+| 普通 Handler 和无状态组件 | 无须单例 | 构造函数内部按需新建下层对象 |
+
+数据库先完成连接、schema 和 seed，再发布共享实例。重复初始化同一配置应复用实例；不同配置应报错，不静默更换运行中的连接。初始化失败应允许后续重试，不能用会记住首次失败的 `sync.Once` 永久封死重试。`GetDB` 不创建连接池；Store 和业务组件不关闭共享池。应用停止接收请求并等待使用者退出后，由初始化入口统一关闭。
+
+模型配置变更时按配置 ID 更新或失效相关客户端和限流配置；健康记录按既有策略保留或清理，不能因为重新构造 Handler 就重置。任务注册表和锁作为一个整体初始化，保持数据库提交与内存状态发布的现有顺序。
+
+单例限于单个进程。多个 ARTEX 进程仍各自拥有实例，不把进程内锁当成跨进程协调机制。测试使用独立实例或串行管理专用初始化生命周期，不能并行替换生产单例。
+
+## 5 各层实现约定
+
+### 5.1 API 层
+
+Handler 负责请求大小限制、JSON 和路径参数解析、获取认证身份、调用组件，以及输出兼容现有契约的响应。业务权限由 Component 校验；中间件负责认证身份的建立。
+
+例如，JSON 格式错误、请求体超限属于 API 层；“分类名称规范化后不能为空”“名称最多 80 个字符”“名称不能重复”属于分类业务。数据库仍通过唯一约束防止并发重复。
+
+现有接口路径、方法、状态码、JSON 字段、空数组与 `null` 的区别、时间单位和流式响应约定都作为迁移契约。分层期间不统一改写现有响应 envelope。
+
+### 5.2 Component 层
+
+每个组件围绕业务能力提供接口，在构造函数内部调用下层构造函数。公开参数仅用于必要配置和值，不接收 Store、客户端、工厂函数等依赖对象。数据库连接、加载历史状态等 I/O 使用明确的初始化阶段，普通构造函数不重复连接数据库或启动后台循环。
+
+以分类功能为例，根 `component` 包声明分类接口，`component/taskcategory` 实现分类查询、创建、改名、删除和归类规则；`api/handler/taskcategory` 只持有它需要的组件接口。复杂功能可以拆分读写接口，不要求每个类型都机械地配一个接口。
+
+组件可组合底层操作，但不接收 `*sql.DB`、`*sql.Tx` 或完整 `*db.DB`。返回业务结果和可识别的错误，不能返回 SQL 错误字符串或 HTTP 状态码。
+
+### 5.3 Builder 层
+
+`builder/store/database` 按业务提供 `TaskCategoryStore`、`SettingsStore` 等接口；各 Store 的构造函数内部通过 `GetDB()` 获取已初始化的共享连接池。第一阶段允许这些 Store 位于同一 Go 包的不同文件，避免在表关系尚未理清时过度拆包。
+
+Store 负责 SQL、记录扫描、约束和持久化错误转换。基础设施错误以包装错误保留原因为日志提供信息；上层使用 `errors.Is` 或类型判断识别不存在、冲突、不可用等语义。
+
+Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.Client` 接口可以延续；现存 `NewWithGitClient` 属于历史注入入口，迁入该模块时收敛为内部构造，新模块不增加同类入口。文件或 SQLite 测试可使用真实临时目录；外部网络使用本地测试服务。
+
+### 5.4 类型与接口归属
+
+| 类型 | 归属 | 约束 |
+| --- | --- | --- |
+| HTTP 请求和响应 DTO | 对应 Handler 包 | 保持现有 JSON 契约 |
+| Component 公开入参和结果 | `common/contracts`，按业务拆文件 | 不包含 SQL、HTTP、锁、通道或客户端；实现内部类型留在实现包 |
+| 跨层标识和值对象 | `common/contracts` | 仅提取实际需要共享的稳定类型 |
+| 数据库记录 | `builder/store/database` | 不直接成为 Component 的公开返回类型 |
+| 运行状态、锁和取消函数 | 对应运行模块 | 不作为 API DTO 序列化 |
+| Store 和客户端接口 | 对应 Builder 包 | 不接收上层 Component 类型 |
+
+组件将业务输入转换为 Store 参数，将记录转换为业务结果；Handler 根据需要转换为响应 DTO。字段和语义完全一致的纯值类型可以复用，不为每层强制建立重复结构。`db` 对 `notify`、`sidequestion` 类型的依赖，应先通过稳定值对象或 Store 专属记录解开。
+
+## 6 拆分 Server 和 Manager
+
+不能只把 `Server` 改名为 `Service`，或把 `Manager` 整体移动到 `component`。按状态的唯一所有者拆分，业务迁移完成后再移走兼容入口。
+
+| 当前职责 | 目标归属 | 拆分要求 |
+| --- | --- | --- |
+| 路由和 HTTP 处理 | `api/router`、`api/handler` | 每个 Handler 内部创建需要的组件 |
+| 初始化共享资源、启动和关闭 | `cmd/artex` | 明确所有权，部分启动失败也能清理资源 |
+| 配置管理和管理类用例 | 对应 Component | 同一个业务规则可供不同入口调用 |
+| 数据库持久化 | 各 Store | 组件与运行模块不再访问原始数据库连接 |
+| 内存注册表、锁及生命周期状态 | `internal/taskruntime` 等对应模块 | 每份可变状态只由一个模块管理 |
+| 运行模块的内部构造 | 各运行模块的初始化入口 | Handler 不直接创建运行对象，重复获取不启动第二份后台任务 |
+| 静态资源服务 | `api/webui` | 同步迁移嵌入路径和打包脚本 |
+
+`Task` 逐步拆为业务结果、持久化记录和内部运行句柄三类。迁移过程保留现有生命周期、并发控制和状态发布语义；相关设计仅调整所有权与依赖边界，不变更调度或执行策略。
+
+所有长期任务的启动、取消和等待退出都由明确的生命周期所有者负责。HTTP 请求 context 和应用生命周期 context 的既有区别必须保留，不能在搬迁时让客户端断开意外取消后台工作。
+
+## 7 数据一致性与存储迁移
+
+### 7.1 事务边界
+
+业务组件决定一次操作应满足哪些原子性要求，Store 提供完整的原子操作。例如分类批量归类应由一个 Store 操作完成，其内部事务不能因拆成多个 Store 方法而丢失。
+
+若出现确实跨多个 Store 的单库事务，再在 database 包提供窄的事务协调接口。事务对象不暴露到 API 或 Component；不预先引入覆盖所有模块的通用 Unit of Work。
+
+数据库提交、内存状态发布和文件操作分别属于不同一致性边界。重构必须保留已有的顺序约束、失败处理和清理行为，不能把跨存储操作描述成一个 PostgreSQL 事务就能解决。
+
+### 7.2 初始化与 schema
+
+当前 `db.Open` 同时负责连接、schema 应用和初始化数据。目标将连接、迁移、seed 分为显式步骤，由 `cmd/artex` 的启动流程按序执行；初始化失败应返回错误并清理已创建资源。
+
+第一轮继续使用现有 `schema.sql`、迁移锁和 seed 逻辑。拆包不同时变更表结构或更换迁移框架，以便通过原有集成测试比较迁移前后的结果。
+
+### 7.3 文件与构建兼容
+
+数据目录、正文位置、归档格式、配置字段和环境变量保持兼容。尤其需要检查 `go:embed schema.sql`、`embedui` 及前端产物复制路径。移动 `server/webui` 时同时修改 `build.sh`、Docker 构建和 Release workflow，避免普通编译通过而发布构建失败。
+
+## 8 分层测试方案
+
+### 8.1 测试职责
+
+| 测试层 | 真实依赖 | 替换依赖 | 核心断言 |
+| --- | --- | --- | --- |
+| Handler 单测 | `httptest`、真实编解码 | Component mock | 请求解析、状态码、字段、认证入口 |
+| Component 单测 | 真实业务规则 | Store、客户端及协作接口的 mock 或 fake | 业务结果、校验、错误传播和必要副作用 |
+| Builder 契约测试 | 临时文件、本地 HTTP 服务 | 外部服务端点 | 请求和响应协议、I/O 错误及资源关闭 |
+| PostgreSQL 集成测试 | 专用 PostgreSQL、真实 schema | 不 mock SQL 执行 | 约束、事务、并发、迁移及查询语义 |
+| API 集成测试 | Router、Component、Store | 外部网络依赖 | 关键管理功能的跨层行为 |
+| 前端逻辑测试 | Node 测试运行器 | 必要的输入数据 | 保留现有消息合并与引用解析测试 |
+
+不把每个内部方法调用都写成 mock 期望。优先断言可观察结果，只在提交、写入等关键副作用上检查是否调用和调用次数。并发、SQL 和真实文件语义不能全部交给 mock 验证。
+
+### 8.2 Mock 生成
+
+沿用 `.mockery.yaml` 和根目录 `_mocks`，按迁入的 Component、Store 和客户端接口逐项增加配置。固定生成器版本，生成文件不手工修改。
+
+需要替换依赖的测试使用同包测试，在测试文件中构造私有实现并给接口字段设置 mock，不改变生产构造函数，也不替换全局单例。生成 mock 引用根接口包和 `common/contracts`；生产代码不导入 mock。单例并发获取与共享状态另设测试，避免测试之间修改同一全局对象。
+
+### 8.3 数据库测试隔离
+
+新增明确的 `integration` build tag，将依赖 PostgreSQL 的测试与普通单测分开。含混合测试的文件应先按依赖拆开；对应 `TestMain` 的数据库初始化也必须受同一 tag 约束，否则普通测试仍会连接数据库。
+
+集成测试使用专用 DSN，不回退到开发配置。建议新增测试专用 `ARTEX_TEST_PG_DSN`，由测试设施显式注入；名称和测试入口在阶段 0 固定。集成模式下未配置 DSN、连接失败、迁移失败均应报错，不能 `Skip`。
+
+每个可并行执行的测试套件使用独立数据库；确实共享数据库的用例必须串行并按自身创建的 ID 清理，不能依赖宽泛的范围删除。数据库隔离与迁移锁行为需要一起验证，再移除旧的跨包测试锁。
+
+当前部分测试通过 `*sql.DB` 获取会话级 advisory lock，且在 `os.Exit(m.Run())` 前安排 `defer`。过渡期如继续使用这条路径，应改为固定 `*sql.Conn`，在返回退出码的辅助函数内执行测试和清理，最后由 `TestMain` 调用 `os.Exit`；连接池不能保证会话锁始终落在同一连接上。
+
+### 8.4 CI 入口
+
+以下为待实现的目标命令，当前仓库尚未具备对应 Makefile 和完整测试 tag 划分：
+
+| 命令 | 行为 |
+| --- | --- |
+| `make test-unit` | 执行无外部服务依赖的 Go 单测，数据库不可用不影响执行 |
+| `make test-integration` | 校验专用 DSN，执行带 `integration` tag 的测试并报告结果 |
+| `make test-race` | 对已隔离的组件及有并发状态的模块运行 race 检查 |
+| `make test-web` | 执行现有 Node 逻辑测试 |
+| `make test-docker` | 执行现有 Python 启动脚本测试 |
+| `make mock-check` | 用固定版本重新生成 mock，检查差异和新增未跟踪文件 |
+| `make check-layers` | 检查生产包依赖方向及迁移期例外 |
+
+PR CI 分别执行单测、集成测试和适用的构建检查；发布流程依赖这些检查成功。普通构建和 `embedui` 构建均需验证。覆盖率分别统计各层，先记录基线，再按已迁移模块设阈值，不用整体数字掩盖关键失败分支缺测。
+
+## 9 首轮版本查询与后续分类样板
+
+### 9.0 版本查询与自动更新待评估删除
+
+版本查询及关联的自动更新功能列为待评估删除项，目前保留现有代码和入口，暂停进一步扩展这部分重构。已完成的分层与测试暂时保留，后续模块迁移不依赖这部分功能继续存在。
+
+删除范围尚未确定，后续需区分“仅检查更新接口与前端提示”和“整套自动更新功能”。执行更新依赖内部版本查询，不能只删除查询实现而留下失效的更新入口。若决定整体移除，应一并处理前端更新卡片和提示、后端更新接口、启动换装与回滚逻辑，并同步清理测试和使用说明。手动执行的 `update.sh` 独立评估，不默认纳入删除范围。
+
+首轮选择版本查询：`api/handler/updatecheck.New()` 内部获取 `component/release.New()`，组件通过 `sync.OnceValue` 返回进程级单例，并内部创建 `builder/updateclient.NewClient()`。检查更新和执行更新复用这份缓存，保留成功缓存、失败缓存、强制刷新与取消语义。底层暂时复用 `selfupdate` 的发布源请求和版本比较函数；下载、校验、换装和回滚沿用原实现。
+
+版本查询的分层测试可独立运行，无需数据库或访问真实发布源：
+
+```bash
+go test -race ./api/handler/updatecheck ./component/release ./builder/updateclient ./selfupdate
+```
+
+任务分类作为下一步数据库分层样板。它除 CRUD 外还涉及任务内存状态同步，应在连接池与状态单例边界明确后实施。以下表格和代码是后续目标示意。
+
+| 当前实现 | 迁移目标 | 应保留的行为 |
+| --- | --- | --- |
+| `server/task_categories.go` 的编解码和响应 | `api/handler/taskcategory` | 现有路径、状态码、JSON、大小限制 |
+| 分类名称校验和规范化 | `component/taskcategory` | Unicode 长度、空白处理、名称冲突语义 |
+| `db/task_categories.go` 的 SQL 和记录扫描 | `builder/store/database` 的分类 Store | 唯一约束、批量原子性、查询排序 |
+| Manager 中分类变更后的状态同步 | 通过窄协作接口连接现有状态所有者 | 数据库与已加载状态的一致性 |
+| 原有 server 与 db 测试 | Handler、Component、Store 测试及少量接口集成测试 | 已有错误分支和并发约束 |
+
+过渡期间 Store 适配器可以委托旧 `db` 实现，状态适配器可以委托旧 Manager，但它们放在 `internal/compat`，通过初始化入口绑定一次并由对应构造函数内部获取。这只是迁移桥接，最终移除对旧 Manager 的引用。新 Component 和 Handler 不直接导入旧包。适配器只转发和转换类型，业务规则必须有一个明确的实现位置。
+
+样板验收要求：Handler 单测无需数据库；Component 单测无需构造 Server；Store 集成测试验证真实约束；现有 API 契约测试通过；依赖检查未出现新旧包循环。
+
+### 9.1 创建分类的调用结构
+
+当前 `server/task_categories.go` 中的 `pgCreateTaskCategory` 通过 `s.pg(w)` 获取数据库，调用 `CreateTaskCategory`。重构后的调用路径为：
+
+```text
+POST /api/task-categories
+  → api/handler/taskcategory.Handler.Create
+      解析 JSON，保留请求体大小限制
+  → component.TaskCategory.Create
+      由 component/taskcategory 实现名称规范化和业务校验
+  → database.TaskCategoryStore.Create
+      执行 INSERT，以数据库唯一约束处理并发名称冲突
+  → Component 将数据库记录转换为 contracts.TaskCategory
+  → Handler 输出原有状态码和 JSON 字段
+```
+
+### 9.2 接口和构造函数示例
+
+以下为目标接口示意，只展示创建分类所需的部分。完整迁移还需覆盖查询、改名、删除和归类；`contracts.TaskCategory` 的字段应与既有响应契约对齐，持久化内部字段不暴露到 API。
+
+```go
+// component/taskcategory.go
+package component
+
+import (
+    "context"
+
+    "github.com/Autumn-27/artex/common/contracts"
+)
+
+type TaskCategory interface {
+    Create(ctx context.Context, name string) (*contracts.TaskCategory, error)
+}
+```
+
+Store 接收已规范化的名称和唯一性键，返回数据库记录。Component 负责转换结果；Store 保留唯一约束，防止并发请求绕过业务检查。
+
+```go
+// builder/store/database/task_category.go
+type TaskCategoryStore interface {
+    Create(ctx context.Context, name, normalizedKey string) (*TaskCategoryRecord, error)
+}
+
+// component/taskcategory/service.go
+type service struct {
+    store database.TaskCategoryStore
+}
+
+func New() (component.TaskCategory, error) {
+    store, err := database.NewTaskCategoryStore()
+    if err != nil {
+        return nil, err
+    }
+    return &service{store: store}, nil
+}
+
+// api/handler/taskcategory/handler.go
+type Handler struct {
+    categories component.TaskCategory
+}
+
+func New() (*Handler, error) {
+    categories, err := taskcategory.New()
+    if err != nil {
+        return nil, err
+    }
+    return &Handler{categories: categories}, nil
+}
+```
+
+上面的片段分别属于不同文件，省略了 import 和方法实现。`service.Create` 应承接现有 `normalizeTaskCategoryName` 的规则，调用 Store，并将 `TaskCategoryRecord` 转换为 `contracts.TaskCategory`；Handler 不再引用 `db.MaxTaskCategoryNameRunes` 或获取数据库连接。
+
+### 9.3 初始化连接池后内部创建各层
+
+以下为后续数据库模块的目标代码。`cmd/artex` 启动时初始化连接池并创建 Router，Router 内部创建 Handler，Handler 内部创建 Component，Component 内部创建 Store。连接池不通过这些构造函数逐层传入。
+
+```go
+// cmd/artex/main.go，启动流程片段
+if err := database.InitDB(cfg.Database); err != nil {
+    return err
+}
+defer database.CloseDB()
+
+handler, err := router.New()
+if err != nil {
+    return err
+}
+// 使用 handler 启动 HTTP 服务；停止接收请求并等待使用者退出后关闭连接池。
+```
+
+路由包负责内部构造具体 Handler：
+
+```go
+// api/router/router.go，路由构造片段
+categoryHandler, err := categoryhandler.New()
+if err != nil {
+    return nil, err
+}
+// 注册在既有认证中间件保护的路由中。
+mux.HandleFunc("POST /api/task-categories", categoryHandler.Create)
+```
+
+Store 构造函数内部读取共享连接池；尚未初始化时返回明确错误，不在首次业务请求中偷偷创建连接。
+
+```go
+// builder/store/database/task_category.go，目标示意
+func NewTaskCategoryStore() (TaskCategoryStore, error) {
+    db, err := GetDB()
+    if err != nil {
+        return nil, err
+    }
+    return &taskCategoryStore{db: db}, nil
+}
+```
+
+分类 Handler 和 Component 的同包测试分别构造私有对象并设置 mock 字段；生产构造函数保持内部新建。两者均不调用 `NewManager`，也不初始化真实 PostgreSQL 连接。
+
+## 10 迁移顺序与交付
+
+每个阶段形成可独立评审的变更，目录移动、规则调整和数据变更分开提交。完成一个业务功能的纵向迁移后再扩大范围。
+
+| 阶段 | 工作 | 完成条件 |
+| --- | --- | --- |
+| 0 基线与测试设施 | 记录路由契约、配置及存储格式；区分单测与集成测试；固定 mock 生成方式 | 专用测试库可重复初始化；集成依赖失败不会被跳过；基线结果可比较 |
+| 1 版本查询样板 | 已完成首轮分层；功能待评估删除，暂时保留并暂停扩展 | 保留已有测试；删除范围确定后再处理，不作为后续迁移的前置条件 |
+| 2 分类样板 | 初始化共享数据库，内部构造各层，接通状态单例 | 分类样板验收满足；数据库与内存状态保持一致 |
+| 3 管理功能 | 按依赖逐步迁移设置、分类相关管理、通知配置等功能；接续 Git 客户端接口化 | 已迁移 Handler 不再直连数据库或持有 Manager |
+| 4 初始化与状态边界 | 将共享资源初始化和关闭集中到 `cmd/artex`，明确原 Server 和 Manager 各状态的所有者 | 每个资源只有一个关闭责任方；状态和取消行为通过既有回归测试 |
+| 5 存储职责 | 迁移其余 Store，解开 `db` 对业务包的类型依赖，分离文件与 SQLite 持久化 | Builder 无反向依赖；事务及格式兼容性验证通过 |
+| 6 移除兼容层 | 删除旧入口及临时适配器，更新构建和开发说明，收紧依赖检查 | 新代码不再依赖旧 server/db；发布构建和全部测试任务通过 |
+
+既有 `agent`、`intercept`、`guard` 等模块的移动以依赖解耦为前提；不要求为统一目录树一次性重写。运行行为的变更使用单独设计和评审，不夹带在结构迁移中。
+
+迁移期间，每条路由和写操作只能有一个权威实现。允许保留可回退的旧入口包装，但不能同时双写新旧路径。单个功能切换失败时回退该功能的路由和装配；第一轮保持 schema 和存储格式不变，使旧二进制仍可读取数据。涉及后续格式变化时另行定义兼容窗口与回滚步骤。
+
+## 11 完成标准
+
+- 已迁移 API 只处理协议，通过 Component 完成业务操作。
+- Component 的公开接口不泄露数据库记录、连接或运行句柄。
+- Builder 不依赖 API、Component 或运行管理模块。
+- `Server` 和 `Manager` 的原有职责都有明确的新所有者，没有新的全能管理对象。
+- 组件和 Handler 单测在无 PostgreSQL、无外部网络的环境中可执行。
+- 集成测试显式使用专用数据库，依赖缺失或迁移失败导致 CI 失败。
+- 路由、JSON、权限、错误语义、配置、数据格式和构建产物保持兼容。
+- 原有事务、并发和资源释放约束有对应的回归验证。
+- 临时依赖例外有删除条件；迁移完成后移除 `internal/compat` 和旧包入口。
+- 前端与 Docker 的现有测试进入统一验证入口，Release 依赖验证成功。
+
+下一步迁移任务分类，版本查询及关联自动更新功能按待评估删除项管理。每个迁移功能同时验证内部构造、共享状态唯一性、接口兼容与测试隔离，然后推广到其他模块。
