@@ -10,6 +10,21 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      AssetSync:
+        config:
+          pkgname: mock_component
+          structname: MockAssetSync
+          filename: asset_sync.go
+      MCP:
+        config:
+          pkgname: mock_component
+          structname: MockMCP
+          filename: mcp.go
+      Company:
+        config:
+          pkgname: mock_component
+          structname: MockCompany
+          filename: company.go
       Settings:
         config:
           pkgname: mock_component
@@ -89,6 +104,16 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      MCPStore:
+        config:
+          pkgname: mock_db
+          structname: MockMCPStore
+          filename: mcp_store.go
+      CompanyStore:
+        config:
+          pkgname: mock_db
+          structname: MockCompanyStore
+          filename: company_store.go
       SettingsStore:
         config:
           pkgname: mock_db
@@ -183,5 +208,29 @@ packages:
       Client:
         config:
           pkgname: mock_client
+          structname: MockClient
+          filename: client.go
+  github.com/Autumn-27/artex/builder/mcpclient:
+    interfaces:
+      Factory:
+        config:
+          pkgname: mock_mcpclient
+          structname: MockFactory
+          filename: factory.go
+      Client:
+        config:
+          pkgname: mock_mcpclient
+          structname: MockClient
+          filename: client.go
+  github.com/Autumn-27/artex/builder/scopesentry:
+    interfaces:
+      Factory:
+        config:
+          pkgname: mock_scopesentry
+          structname: MockFactory
+          filename: factory.go
+      Client:
+        config:
+          pkgname: mock_scopesentry
           structname: MockClient
           filename: client.go

@@ -9,6 +9,7 @@ const (
 	Conflict
 	Unavailable
 	RateLimited
+	Upstream
 )
 
 // Error retains the existing user-facing message while classifying the failure.

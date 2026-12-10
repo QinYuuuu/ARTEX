@@ -253,6 +253,18 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 `/api/assets` 的查询、分类统计、批量写入和删除四条路由已迁入 `api/handler/asset`，在 `api/router/assets.go` 注册。Handler 仅处理查询参数、JSON 和错误到 HTTP 的映射；`component/asset` 负责分页、筛选优先级、DSL 校验、批量写入编排及结果转换，复用 `db.AssetStore` 的既有查询和逐项事务。保留部分成功、来源标记的尽力写入、空数组与 `null` 等契约，不变更 schema 或存储格式。通过现有 `internal/compat/database` 获取已初始化的共享连接，构造不连接数据库或启动后台任务。旧 Server HTTP 实现和兼容绑定已删除，协议和业务测试使用 mock，无需完整 Server 或业务数据库。
 
+`/api/companies` 的列表、创建、详情、删除、范围更新和重新归属六条路由已迁入 `api/handler/company`，由 `api/router/companies.go` 注册。`component.Company` 统一业务接口，`component/company` 负责名称校验、范围输入长度检查、结果 DTO 转换、错误分类和提交后的警告组装；`db.CompanyStore` 改为接口、私有实现及借用共享连接的构造函数，保留现有原子写入、归属查询和 advisory lock。范围分类、规范化及部分有效规则的存储处理仍复用既有 DB 实现，后续按调用方逐步迁移。兼容字符串／结构化范围输入的 JSON 解码按当前约定先放在 `common/dto.CompanyScopeInputs`，企业与任务资产登记共用。
+
+企业删除由组件调用 Store，并通过 `internal/compat/company` 借用 Manager 的窄临界区接口：持有原有企业锁，先提交数据库，再清理实时任务的企业关联。注册表和锁仍由原 Manager 唯一持有，兼容绑定随现有 HTTP runtime 生命周期释放。旧 Server 企业 HTTP 实现和路由绑定已删除；保留 2 MiB 创建／范围请求限制、删除可选正文、错误优先级、状态码、空数组与 `null`。协议及组件测试使用 mock，企业 Store 和 HTTP 集成测试使用隔离 PostgreSQL 容器，覆盖唯一约束、回滚、归属和并发锁。
+
+`/api/mcp` 的列表、保存、删除、缓存工具查询和刷新五条路由已迁入 `api/handler/mcp`，由 `api/router/mcp.go` 注册。`component.MCP` 使用 `common/dto` 值类型，`component/mcp` 负责保存后发现、手动刷新、启动补全和缓存编排。`db.MCPStore` 集中在 `db/mcp.go`，采用接口、私有实现和共享连接构造函数，以 Bun 构造器执行配置查询及事务；原 DB 方法只转发。缓存替换与删除可见性／服务记录分别保持原有原子事务，schema、缓存格式和数据库错误状态不变。
+
+`builder/mcpclient` 使用工厂模式：`Factory.Connect(ctx, 配置)` 按 stdio、HTTP 或 SSE 创建 `Client`，客户端统一提供 `Tools` 和 `Close`。组件在工具列表持久化后关闭客户端，失败路径也释放连接；不另设 Session 或 Connection 包装。新增且启用的服务才在保存后自动发现，失败仅记日志；更新不自动重连，手动刷新保留 45 秒超时及 502 错误。工具查询的空数组和刷新后尽力读取的 `null` 行为均保留。启动补全仍由 Server 生命周期入口调用一次并串行执行，每个服务限时 90 秒；退出时取消并等待发现结束后再关闭数据库。Handler／组件使用 mock，工厂使用本地 HTTP、SSE 和 stdio 服务测试，Store 及 HTTP／退出清理集成测试使用隔离 PostgreSQL 容器。
+
+`/api/sync/scopesentry` 的状态、数据源配置、项目列表、任务列表和同步五条路由已迁入 `api/handler/assetsync`，由 `api/router/sync.go` 注册。`component.AssetSync` 使用 `common/dto` 值类型；`component/assetsync` 负责配置、同步校验、分页上限、资产映射、公司范围及导入后的归属重算，复用现有 `MCPStore`、`AssetStore` 和 `CompanyStore`，不修改 schema 或存储格式。启用的数据源配置保存后复用 MCP 组件的 `Discover` 方法缓存工具，保留 30 秒超时及失败不影响保存的行为。
+
+`builder/scopesentry` 封装 HTTP MCP 参数和响应解析。组件初始化时创建 `Factory`，请求读取最新数据源配置后通过 `Factory.Connect` 创建独立 `Client`；一次同步的项目及分页共用该客户端，结束或失败时关闭。重复构造不建立连接或启动后台任务。保留状态探测 12 秒、列表查询 60 秒、同步 10 分钟超时、每目标每类型 5000 条上限、逐项写入及部分成功、空数组与 `null` 契约。旧 Server 同步实现和路由绑定已删除；协议和业务测试使用 mock，客户端测试使用本地 MCP 服务，HTTP 集成测试使用隔离 PostgreSQL 容器验证缓存、入库、归属和连接释放。
+
 `component` 根包的公开接口统一收敛到 `component/interface.go`，业务实现保留在各自子包，根包不导入实现子包。
 
 `GET/PUT /api/settings` 已迁入 `api/handler/settings` 和 `component/settings`。Handler 负责 JSON 与 HTTP 错误映射，组件负责默认值、校验、部分更新、密钥存在标志及配置写入编排。`db.SettingsStore` 的接口、私有实现和旧 DB 方法的兼容转发统一放在 `db/settings.go`，使用共享 Bun 连接池，不修改 schema。保留逐项写入及部分失败、每次持久化后发布对应缓存、轮询配置更新后失效模型缓存、最后重载模型的顺序；任务并发配置写入后仍由运行时异步协调。

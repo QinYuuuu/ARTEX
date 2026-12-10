@@ -917,14 +917,12 @@ func (m *Manager) SetTasksCategory(ctx context.Context, taskIDs []string, catego
 	return updated, category, nil
 }
 
-// DeleteCompanyWithAssets keeps the database cascade and live task handles in
-// one manager-level critical section. This closes the gap where a task could
-// commit its company scope immediately before registration and miss the
-// post-delete in-memory sweep.
-func (m *Manager) DeleteCompanyWithAssets(id int64, deleteAssets bool) (int64, error) {
+// commitCompanyDeletion serializes the commit and live-state publication with
+// task creation. A failed commit must never change live task associations.
+func (m *Manager) commitCompanyDeletion(id int64, commit func() (int64, error)) (int64, error) {
 	m.companyMu.Lock()
 	defer m.companyMu.Unlock()
-	assetsDeleted, err := m.pg.Companies().DeleteCompanyWithAssets(id, deleteAssets)
+	assetsDeleted, err := commit()
 	if err != nil {
 		return 0, err
 	}

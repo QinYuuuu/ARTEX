@@ -10,7 +10,7 @@ import (
 )
 
 // testSetup opens a DB and returns both stores. Skips if no PG.
-func testSetup(t *testing.T) (*DB, AssetStore, *CompanyStore) {
+func testSetup(t *testing.T) (*DB, AssetStore, CompanyStore) {
 	t.Helper()
 	d, err := Open(testDSN(t))
 	if err != nil {

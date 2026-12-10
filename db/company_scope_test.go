@@ -105,8 +105,7 @@ func TestParseAutoScopeLine(t *testing.T) {
 }
 
 func TestExplicitCompanyAttributionSurvivesScopeRebuild(t *testing.T) {
-	d, as, cs := testSetup(t)
-	defer d.Close()
+	d, as, cs := companyTestSetup(t)
 
 	stamp := time.Now().UnixNano()
 	explicitCompany, _, err := cs.UpsertCompany(fmt.Sprintf("Explicit Attribution %d", stamp), "")
@@ -229,10 +228,7 @@ func TestParseStructuredCompanyScope(t *testing.T) {
 }
 
 func TestCompanyICPAttribution(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
+	d, _ := initTestDB(t)
 	// 关连接必须走 t.Cleanup 且**注册在清理之前**：t.Cleanup 是后进先出，
 	// 先注册关闭 → 关闭最后执行，下面的数据清理才连得上库。
 	// 原先这里是 `defer d.Close()`：defer 在函数返回时先跑，t.Cleanup 在那之后
@@ -314,10 +310,7 @@ func TestCompanyICPAttribution(t *testing.T) {
 // backfill of a pre-existing asset, CIDR + domain-suffix matching, and that
 // out-of-scope assets stay unattributed.
 func TestCompanyScopeAttribution(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
+	d, _ := initTestDB(t)
 	as := d.Assets()
 	cs := d.Companies()
 
