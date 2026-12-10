@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -14,65 +15,69 @@ type DBLog struct {
 	Text      string
 }
 
-// InsertLog appends one log line and returns its auto-assigned id.
-func (d *DB) InsertLog(level, tag, text string) (int64, error) {
+// LogStore borrows the shared pool for backend log persistence and history.
+type LogStore interface {
+	Append(context.Context, string, string, string) (int64, error)
+	Recent(context.Context, int) ([]*DBLog, error)
+	Before(context.Context, int64, int) ([]*DBLog, error)
+}
+
+type logStore struct{ db *DB }
+
+var _ LogStore = (*logStore)(nil)
+
+func NewLogStore() LogStore { return NewLogStoreWithDB(GetDB()) }
+
+func NewLogStoreWithDB(pg *DB) LogStore {
+	if pg == nil {
+		return nil
+	}
+	return &logStore{db: pg}
+}
+
+func (s *logStore) Append(ctx context.Context, level, tag, text string) (int64, error) {
+	values := map[string]any{"level": level, "tag": tag, "text": text}
 	var id int64
-	err := d.QueryRowContext(context.Background(),
-		"INSERT INTO server_logs(level,tag,text) VALUES($1,$2,$3) RETURNING id",
-		level, tag, text,
-	).Scan(&id)
+	err := s.db.Core.NewInsert().Model(&values).Table("server_logs").Returning("id").Scan(ctx, &id)
 	return id, err
 }
 
-// RecentLogs returns the most recent limit rows, oldest-first.
-func (d *DB) RecentLogs(limit int) ([]*DBLog, error) {
-	rows, err := d.QueryContext(context.Background(),
-		`SELECT id, created_at, level, tag, text
-		   FROM server_logs
-		  ORDER BY id DESC
-		  LIMIT $1`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*DBLog
-	for rows.Next() {
-		l := &DBLog{}
-		if err := rows.Scan(&l.ID, &l.CreatedAt, &l.Level, &l.Tag, &l.Text); err != nil {
-			return nil, err
-		}
-		out = append(out, l)
-	}
-	// Reverse to oldest-first
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, nil
+func (s *logStore) Recent(ctx context.Context, limit int) ([]*DBLog, error) {
+	return s.read(ctx, 0, limit, false)
 }
 
-// ListLogsBefore returns up to limit rows with id < beforeID, oldest-first.
-func (d *DB) ListLogsBefore(beforeID int64, limit int) ([]*DBLog, error) {
-	rows, err := d.QueryContext(context.Background(),
-		`SELECT id, created_at, level, tag, text
-		   FROM server_logs
-		  WHERE id < $1
-		  ORDER BY id DESC
-		  LIMIT $2`, beforeID, limit)
-	if err != nil {
+func (s *logStore) Before(ctx context.Context, before int64, limit int) ([]*DBLog, error) {
+	return s.read(ctx, before, limit, true)
+}
+
+func (s *logStore) read(ctx context.Context, before int64, limit int, filter bool) ([]*DBLog, error) {
+	query := "SELECT id, created_at, level, tag, text FROM server_logs"
+	args := []any{}
+	if filter {
+		query += " WHERE id < ?"
+		args = append(args, before)
+	}
+	// Keep PostgreSQL LIMIT semantics for zero and negative values; Bun's Limit(0)
+	// omits the clause, which would change the existing HTTP contract.
+	query += " ORDER BY id DESC LIMIT ?"
+	args = append(args, limit)
+	var rows []*DBLog
+	if err := s.db.Core.NewRaw(query, args...).Scan(ctx, &rows); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*DBLog
-	for rows.Next() {
-		l := &DBLog{}
-		if err := rows.Scan(&l.ID, &l.CreatedAt, &l.Level, &l.Tag, &l.Text); err != nil {
-			return nil, err
-		}
-		out = append(out, l)
-	}
-	// Reverse to oldest-first
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, nil
+	slices.Reverse(rows)
+	return rows, nil
+}
+
+// Legacy callers delegate to the same Store implementation.
+func (d *DB) InsertLog(level, tag, text string) (int64, error) {
+	return NewLogStoreWithDB(d).Append(context.Background(), level, tag, text)
+}
+
+func (d *DB) RecentLogs(limit int) ([]*DBLog, error) {
+	return NewLogStoreWithDB(d).Recent(context.Background(), limit)
+}
+
+func (d *DB) ListLogsBefore(before int64, limit int) ([]*DBLog, error) {
+	return NewLogStoreWithDB(d).Before(context.Background(), before, limit)
 }

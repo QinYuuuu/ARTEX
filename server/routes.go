@@ -21,6 +21,8 @@ import (
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
 	skillcompat "github.com/Autumn-27/artex/internal/compat/skill"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
+	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
+	"github.com/Autumn-27/artex/traffic"
 )
 
 // Handler preserves the existing entry point while router owns all registration.
@@ -33,9 +35,6 @@ func (s *Server) Handler() http.Handler {
 	handler, err := router.NewLegacy(cfg, s.m.dir, s.jwtKey, legacyhttp.Handlers{
 		Health:                   s.health,
 		Stats:                    s.stats,
-		GetLogs:                  s.getLogs,
-		GetLogsHistory:           s.getLogsHistory,
-		StreamLogs:               s.streamLogs,
 		UpdateCheck:              s.updateCheck,
 		UpdateApply:              s.updateApply,
 		UpdateRollback:           s.updateRollback,
@@ -121,21 +120,6 @@ func (s *Server) Handler() http.Handler {
 		ConversationTokens:       s.conversationTokens,
 		GetAudit:                 s.getAudit,
 		Gc:                       s.gc,
-		GetTraffic:               s.getTraffic,
-		GetTrafficHosts:          s.getTrafficHosts,
-		DeleteTraffic:            s.deleteTraffic,
-		DeleteTrafficHosts:       s.deleteTrafficHosts,
-		DeleteAllTraffic:         s.deleteAllTraffic,
-		GetTrafficExchange:       s.getTrafficExchange,
-		GetTrafficBlob:           s.getTrafficBlob,
-		NotifyMeta:               s.notifyMeta,
-		NotifyListChannels:       s.notifyListChannels,
-		NotifyCreateChannel:      s.notifyCreateChannel,
-		NotifyUpdateChannel:      s.notifyUpdateChannel,
-		NotifyDeleteChannel:      s.notifyDeleteChannel,
-		NotifyTestChannel:        s.notifyTestChannel,
-		NotifyListDeliveries:     s.notifyListDeliveries,
-		NotifyRetryDelivery:      s.notifyRetryDelivery,
 		TestWebSearch:            s.testWebSearch,
 		GetReport:                s.getReport,
 		PgDeleteTask:             s.pgDeleteTask,
@@ -311,6 +295,26 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseSettings)
+		releaseTraffic, err := trafficcompat.Register(&cfg, trafficcompat.Bindings{
+			SourceFunc: func() *traffic.Traffic {
+				if s.m == nil {
+					return nil
+				}
+				return s.m.Traffic()
+			},
+			StateFunc: func() dto.TrafficState {
+				if s.m == nil {
+					return dto.TrafficState{}
+				}
+				return dto.TrafficState{Enabled: s.m.TrafficEnabled(), Proxy: s.m.ProxyAddr()}
+			},
+		})
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseTraffic)
+
 		if s.m != nil {
 			s.m.sideRequestReleases = append(s.m.sideRequestReleases, releaseResources)
 		} else {

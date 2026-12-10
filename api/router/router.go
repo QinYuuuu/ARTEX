@@ -11,12 +11,15 @@ import (
 	"github.com/Autumn-27/artex/api/handler/company"
 	"github.com/Autumn-27/artex/api/handler/conversation"
 	"github.com/Autumn-27/artex/api/handler/llm"
+	"github.com/Autumn-27/artex/api/handler/logs"
 	"github.com/Autumn-27/artex/api/handler/mcp"
+	"github.com/Autumn-27/artex/api/handler/notify"
 	"github.com/Autumn-27/artex/api/handler/settings"
 	"github.com/Autumn-27/artex/api/handler/siderequest"
 	"github.com/Autumn-27/artex/api/handler/skill"
 	"github.com/Autumn-27/artex/api/handler/statistics"
 	"github.com/Autumn-27/artex/api/handler/tool"
+	"github.com/Autumn-27/artex/api/handler/traffic"
 	"github.com/Autumn-27/artex/api/handler/visibility"
 	"github.com/Autumn-27/artex/api/handler/workspace"
 	"github.com/Autumn-27/artex/api/middleware"
@@ -84,7 +87,22 @@ func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Hand
 	if err != nil {
 		return nil, err
 	}
+	notifications, err := notify.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	logHandler, err := logs.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	trafficHandler, err := traffic.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
+	registerTrafficRoutes(mux, trafficHandler)
+	registerLogRoutes(mux, logHandler)
+	registerNotifyRoutes(mux, notifications)
 	registerVisibilityRoutes(mux, visibilityHandler)
 	registerWorkspaceRoutes(mux, workspace.New(workDir))
 	registerAuthRoutes(mux, authHandler)
@@ -107,9 +125,6 @@ func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Hand
 func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("GET /api/health", h.Health)
 	mux.HandleFunc("GET /api/stats", h.Stats)
-	mux.HandleFunc("GET /api/logs", h.GetLogs)
-	mux.HandleFunc("GET /api/logs/history", h.GetLogsHistory)
-	mux.HandleFunc("GET /api/logs/stream", h.StreamLogs)
 
 	// 页面一键更新。走的是默认的 JWT 鉴权（middleware/auth.go 只放行 /api/auth/* 和
 	// /api/health），所以这几个改动程序自身的接口天然需要登录。
@@ -204,23 +219,6 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 
 	mux.HandleFunc("GET /api/audit", h.GetAudit)
 	mux.HandleFunc("POST /api/gc", h.Gc)
-	mux.HandleFunc("GET /api/traffic", h.GetTraffic)
-	mux.HandleFunc("GET /api/traffic/hosts", h.GetTrafficHosts)
-	mux.HandleFunc("DELETE /api/traffic", h.DeleteTraffic)
-	mux.HandleFunc("DELETE /api/traffic/hosts", h.DeleteTrafficHosts)
-	mux.HandleFunc("DELETE /api/traffic/all", h.DeleteAllTraffic)
-	mux.HandleFunc("GET /api/traffic/exchange", h.GetTrafficExchange)
-	mux.HandleFunc("GET /api/traffic/blob", h.GetTrafficBlob)
-	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
-	// REST 接口，而不是塞进扁平的 /api/settings 键值里。
-	mux.HandleFunc("GET /api/notify/meta", h.NotifyMeta)
-	mux.HandleFunc("GET /api/notify/channels", h.NotifyListChannels)
-	mux.HandleFunc("POST /api/notify/channels", h.NotifyCreateChannel)
-	mux.HandleFunc("PATCH /api/notify/channels/{id}", h.NotifyUpdateChannel)
-	mux.HandleFunc("DELETE /api/notify/channels/{id}", h.NotifyDeleteChannel)
-	mux.HandleFunc("POST /api/notify/channels/{id}/test", h.NotifyTestChannel)
-	mux.HandleFunc("GET /api/notify/deliveries", h.NotifyListDeliveries)
-	mux.HandleFunc("POST /api/notify/deliveries/{id}/retry", h.NotifyRetryDelivery)
 	mux.HandleFunc("POST /api/settings/web-search/test", h.TestWebSearch)
 	mux.HandleFunc("GET /api/report", h.GetReport)
 

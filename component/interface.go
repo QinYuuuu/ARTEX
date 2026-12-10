@@ -230,3 +230,40 @@ type Auth interface {
 	Login(context.Context, dto.AuthLogin) (dto.AuthToken, error)
 	ChangePassword(context.Context, dto.AuthPasswordChange) error
 }
+
+// Notify manages notification channels and delivery history without owning background dispatch.
+type Notify interface {
+	Ready(context.Context) error
+	CheckChannel(context.Context, int64) error
+	Meta(context.Context) (dto.NotifyMeta, error)
+	ListChannels(context.Context) ([]dto.NotifyChannel, error)
+	CreateChannel(context.Context, dto.NotifyChannelInput) (int64, error)
+	UpdateChannel(context.Context, int64, dto.NotifyChannelInput) (int64, error)
+	DeleteChannel(context.Context, int64) error
+	TestChannel(context.Context, int64) (dto.NotifyTestResult, error)
+	ListDeliveries(context.Context, dto.NotifyDeliveryQuery) (dto.NotifyDeliveryPage, error)
+	RetryDelivery(context.Context, int64) error
+}
+
+// Logs exposes pure values; subscriptions and channels remain owned by logruntime.
+type Logs interface {
+	Recent(context.Context, int64, int) dto.LogPage
+	History(context.Context, int64, int) (dto.LogHistory, error)
+	OpenStream(context.Context, int64) dto.LogStream
+	Next(context.Context, uint64) (dto.LogLine, error)
+	CloseStream(uint64)
+}
+
+// Traffic manages recorded data; downloads expose only metadata and bounded chunks.
+type Traffic interface {
+	Ready(context.Context) error
+	List(context.Context, dto.TrafficQuery) dto.TrafficPage
+	Hosts(context.Context) ([]dto.TrafficHost, error)
+	DeleteHost(context.Context, string) (int64, error)
+	DeleteHosts(context.Context, []string) (int64, error)
+	DeleteAll(context.Context) (dto.TrafficPurge, error)
+	Exchange(context.Context, string) (dto.TrafficDetail, error)
+	OpenBlob(context.Context, string) (dto.TrafficBlob, error)
+	ReadBlob(context.Context, uint64) ([]byte, error)
+	CloseBlob(uint64)
+}

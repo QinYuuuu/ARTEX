@@ -30,6 +30,21 @@ packages:
           pkgname: mock_component
           structname: MockAssetSync
           filename: asset_sync.go
+      Traffic:
+        config:
+          pkgname: mock_component
+          structname: MockTraffic
+          filename: traffic.go
+      Logs:
+        config:
+          pkgname: mock_component
+          structname: MockLogs
+          filename: logs.go
+      Notify:
+        config:
+          pkgname: mock_component
+          structname: MockNotify
+          filename: notify.go
       MCP:
         config:
           pkgname: mock_component
@@ -129,6 +144,16 @@ packages:
           pkgname: mock_db
           structname: MockAuthStore
           filename: auth_store.go
+      LogStore:
+        config:
+          pkgname: mock_db
+          structname: MockLogStore
+          filename: log_store.go
+      NotificationStore:
+        config:
+          pkgname: mock_db
+          structname: MockNotificationStore
+          filename: notification_store.go
       MCPStore:
         config:
           pkgname: mock_db
@@ -264,5 +289,20 @@ packages:
       Store:
         config:
           pkgname: mock_workspace
+          structname: MockStore
+          filename: store.go
+  github.com/Autumn-27/artex/internal/logruntime:
+    interfaces:
+      Reader:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/logruntime"
+          pkgname: mock_logruntime
+          structname: MockReader
+          filename: reader.go
+  github.com/Autumn-27/artex/builder/store/traffic:
+    interfaces:
+      Store:
+        config:
+          pkgname: mock_traffic
           structname: MockStore
           filename: store.go

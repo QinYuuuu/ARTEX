@@ -222,6 +222,7 @@ type Manager struct {
 	// Protected by mu; released before the shared database is closed.
 	sideRequestReleases []func()
 	sideRequestsClosed  bool
+	stopLogPersistence  func()
 
 	dir            string
 	pg             *pgdb.DB
@@ -693,6 +694,10 @@ func (m *Manager) Close() error {
 		release()
 	}
 	m.sideRequestReleases = nil
+	if m.stopLogPersistence != nil {
+		m.stopLogPersistence()
+		m.stopLogPersistence = nil
+	}
 	if m.traffic != nil {
 		m.traffic.Close()
 	}

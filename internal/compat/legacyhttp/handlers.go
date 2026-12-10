@@ -11,9 +11,6 @@ import "net/http"
 type Handlers struct {
 	Health                   http.HandlerFunc
 	Stats                    http.HandlerFunc
-	GetLogs                  http.HandlerFunc
-	GetLogsHistory           http.HandlerFunc
-	StreamLogs               http.HandlerFunc
 	UpdateCheck              http.HandlerFunc
 	UpdateApply              http.HandlerFunc
 	UpdateRollback           http.HandlerFunc
@@ -99,21 +96,6 @@ type Handlers struct {
 	ConversationTokens       http.HandlerFunc
 	GetAudit                 http.HandlerFunc
 	Gc                       http.HandlerFunc
-	GetTraffic               http.HandlerFunc
-	GetTrafficHosts          http.HandlerFunc
-	DeleteTraffic            http.HandlerFunc
-	DeleteTrafficHosts       http.HandlerFunc
-	DeleteAllTraffic         http.HandlerFunc
-	GetTrafficExchange       http.HandlerFunc
-	GetTrafficBlob           http.HandlerFunc
-	NotifyMeta               http.HandlerFunc
-	NotifyListChannels       http.HandlerFunc
-	NotifyCreateChannel      http.HandlerFunc
-	NotifyUpdateChannel      http.HandlerFunc
-	NotifyDeleteChannel      http.HandlerFunc
-	NotifyTestChannel        http.HandlerFunc
-	NotifyListDeliveries     http.HandlerFunc
-	NotifyRetryDelivery      http.HandlerFunc
 	TestWebSearch            http.HandlerFunc
 	GetReport                http.HandlerFunc
 	PgDeleteTask             http.HandlerFunc
