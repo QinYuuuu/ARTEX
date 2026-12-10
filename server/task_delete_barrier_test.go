@@ -311,7 +311,7 @@ func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
 	req.SetPathValue("id", "7")
 	rec := httptest.NewRecorder()
 
-	s.taskChatStatus(rec, req)
+	chatHandlerForTest(t, s).Status(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
 	}
@@ -336,7 +336,7 @@ func TestTaskChatUploadRejectsDeleteBarrierBeforeCreatingDirectory(t *testing.T)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/chat/upload?scope=task&id=7", nil)
 	rec := httptest.NewRecorder()
-	s.chatUpload(rec, req)
+	chatHandlerForTest(t, s).Upload(rec, req)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("expected 409 while deleting, got %d: %s", rec.Code, rec.Body.String())
 	}
