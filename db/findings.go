@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -547,9 +546,12 @@ type FindingTaskOption struct {
 
 // FindingStats returns whole-table counts (by severity + pending) and the sorted
 // set of distinct vuln classes.
-func (d *DB) FindingStats() (*FindingStats, error) {
+func (d *statisticsStoreImpl) FindingStats() (*FindingStats, error) {
+	if err := d.initialized(); err != nil {
+		return nil, err
+	}
 	st := &FindingStats{VulnClasses: []string{}, Tasks: []FindingTaskOption{}}
-	err := d.QueryRow(`SELECT
+	err := d.db.QueryRow(`SELECT
 		COUNT(*),
 		COUNT(*) FILTER (WHERE status = 'pending'),
 		COUNT(*) FILTER (WHERE severity = 'critical'),
@@ -560,7 +562,7 @@ func (d *DB) FindingStats() (*FindingStats, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.Query(`SELECT DISTINCT vulnclass FROM findings WHERE vulnclass <> '' ORDER BY vulnclass`)
+	rows, err := d.db.Query(`SELECT DISTINCT vulnclass FROM findings WHERE vulnclass <> '' ORDER BY vulnclass`)
 	if err != nil {
 		return nil, err
 	}
@@ -577,7 +579,7 @@ func (d *DB) FindingStats() (*FindingStats, error) {
 	}
 
 	// 任务下拉:有漏洞的任务,带描述(任务删除后为空,前端回退 id)和条数,最新有漏洞的排前。
-	trows, err := d.Query(`SELECT f.task_id, COALESCE(t.name, ''), COALESCE(t.description, ''), COUNT(*)
+	trows, err := d.db.Query(`SELECT f.task_id, COALESCE(t.name, ''), COALESCE(t.description, ''), COUNT(*)
 		FROM findings f
 		LEFT JOIN tasks t ON f.task_id = t.id
 		WHERE f.task_id IS NOT NULL
@@ -597,33 +599,6 @@ func (d *DB) FindingStats() (*FindingStats, error) {
 	if err := trows.Err(); err != nil {
 		return nil, err
 	}
-	archived, err := d.archivedTaskAggregates()
-	if err != nil {
-		return nil, err
-	}
-	vulnclasses := make(map[string]bool, len(st.VulnClasses))
-	for _, vulnclass := range st.VulnClasses {
-		vulnclasses[vulnclass] = true
-	}
-	for _, aggregate := range archived {
-		cold := aggregate.FindingStats
-		st.Total += cold.Total
-		st.Pending += cold.Pending
-		st.Critical += cold.Critical
-		st.High += cold.High
-		st.Medium += cold.Medium
-		st.Low += cold.Low
-		for _, vulnclass := range cold.VulnClasses {
-			if vulnclass != "" {
-				vulnclasses[vulnclass] = true
-			}
-		}
-	}
-	st.VulnClasses = st.VulnClasses[:0]
-	for vulnclass := range vulnclasses {
-		st.VulnClasses = append(st.VulnClasses, vulnclass)
-	}
-	sort.Strings(st.VulnClasses)
 	return st, nil
 }
 
@@ -762,7 +737,7 @@ type FindingMeta struct {
 // FindingMetaByNodeID maps a task's finding node ids to their standalone-row
 // metadata (status + anchored asset ids) via the asset store, so callers holding
 // only an AssetStore (e.g. the agent ToolSet) can reach it without a raw *DB.
-func (a *AssetStore) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
+func (a *assetStoreImpl) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 	return a.db.FindingMetaByNodeID(taskID)
 }
 

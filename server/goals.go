@@ -377,7 +377,7 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	// so FromEnv returned empty and every task silently fell back to the crude rule
 	// splitter (which shredded URLs / made meaningless 2-way splits).
 	var specs []goalSpec
-	var as *db.AssetStore
+	var as db.AssetStore
 	if s.m != nil {
 		as = s.m.Assets()
 	}

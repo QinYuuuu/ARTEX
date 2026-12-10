@@ -372,21 +372,21 @@ func TestSideTaskArchiveVersions(t *testing.T) {
 			if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			job, err := d.QueueTaskArchive(task.ID)
+			job, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchive(task.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = d.ClaimTaskArchiveJob(t.Context()); err != nil {
+			if _, err = NewTaskArchiveStoreWithDB(d).ClaimTaskArchiveJob(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			archive, err := d.SnapshotTaskArchive(task.ID)
+			archive, err := NewTaskArchiveStoreWithDB(d).SnapshotTaskArchive(task.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if archive.FormatVersion != 3 || archive.DataCounts["side_question_sessions"] != 2 || archive.DataCounts["side_question_requests"] != 2 {
 				t.Fatalf("missing side archive: %+v", archive.DataCounts)
 			}
-			if err = d.CompleteTaskArchive(job.ID, archive, "/tmp/side-fixture.tar.zst", "fixture", 1, 1); err != nil {
+			if err = NewTaskArchiveStoreWithDB(d).CompleteTaskArchive(job.ID, archive, "/tmp/side-fixture.tar.zst", "fixture", 1, 1); err != nil {
 				t.Fatal(err)
 			}
 			if err = d.SaveSideSnapshot(t.Context(), snapshots[0]); !errors.Is(err, ErrSideParentGone) {
@@ -395,10 +395,10 @@ func TestSideTaskArchiveVersions(t *testing.T) {
 			if got, err := d.SideSnapshot(t.Context(), snapshots[0].Parent.Key()); err != nil || got != nil {
 				t.Fatalf("archive retained hot snapshot %+v %v", got, err)
 			}
-			if _, err = d.QueueTaskArchiveRestore(job.ID); err != nil {
+			if _, err = NewTaskArchiveStoreWithDB(d).QueueTaskArchiveRestore(job.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = d.ClaimTaskArchiveJob(t.Context()); err != nil {
+			if _, err = NewTaskArchiveStoreWithDB(d).ClaimTaskArchiveJob(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			archive.FormatVersion = version
@@ -408,7 +408,7 @@ func TestSideTaskArchiveVersions(t *testing.T) {
 				delete(archive.DataCounts, "side_question_sessions")
 				delete(archive.DataCounts, "side_question_requests")
 			}
-			if _, err = d.RestoreTaskArchive(job.ID, archive, 0); err != nil {
+			if _, err = NewTaskArchiveStoreWithDB(d).RestoreTaskArchive(job.ID, archive, 0); err != nil {
 				t.Fatal(err)
 			}
 			for _, s := range snapshots {

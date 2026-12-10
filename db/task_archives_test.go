@@ -10,6 +10,49 @@ import (
 	"time"
 )
 
+func TestTaskArchiveStoreUninitialized(t *testing.T) {
+	for name, connection := range map[string]*DB{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			store := NewTaskArchiveStoreWithDB(connection)
+			checks := map[string]func() error{
+				"read": func() error {
+					_, err := store.GetTaskArchive(1)
+					return err
+				},
+				"list": func() error {
+					_, err := store.ListTaskArchives("", "", 1, 20)
+					return err
+				},
+				"queue transaction": func() error {
+					_, err := store.QueueTaskArchive(1)
+					return err
+				},
+				"claim transaction": func() error {
+					_, err := store.ClaimTaskArchiveJob(t.Context())
+					return err
+				},
+				"snapshot transaction": func() error {
+					_, err := store.SnapshotTaskArchive(1)
+					return err
+				},
+				"restore transaction": func() error {
+					_, err := store.RestoreTaskArchive(1, &TaskArchiveSnapshot{FormatVersion: TaskArchiveFormatVersion}, 0)
+					return err
+				},
+				"update": func() error { return store.UpdateTaskArchiveProgress(1, "queued", 0) },
+				"delete": func() error { return store.DeleteTaskArchiveStub(1) },
+			}
+			for name, check := range checks {
+				t.Run(name, func(t *testing.T) {
+					if err := check(); !errors.Is(err, ErrDBUninitialized) {
+						t.Fatalf("error = %v, want ErrDBUninitialized", err)
+					}
+				})
+			}
+		})
+	}
+}
+
 type archiveJSONTestRows struct {
 	values [][]byte
 	next   int
@@ -114,7 +157,7 @@ func TestTaskArchiveFormatCompatibility(t *testing.T) {
 		{FormatVersion: TaskArchiveFormatVersion, StreamedTables: map[string]string{"unknown": "database/unknown.ndjson"}},
 	}
 	for _, snapshot := range invalidSnapshots {
-		if _, err := (&DB{}).RestoreTaskArchive(1, snapshot, 0); !errors.Is(err, ErrTaskArchiveFormatMismatch) {
+		if _, err := NewTaskArchiveStoreWithDB((&DB{})).RestoreTaskArchive(1, snapshot, 0); !errors.Is(err, ErrTaskArchiveFormatMismatch) {
 			t.Fatalf("invalid streamed table metadata returned %v", err)
 		}
 	}
@@ -187,16 +230,16 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if _, err := d.AddFinding(task.ID, nodeID, vulnclass, "archive finding", SeverityCritical, "summary", "evidence", "worker", []int64{assetID}); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := d.QueueTaskArchive(task.ID)
+	archive, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchive(task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := d.ClaimTaskArchiveJob(t.Context())
+	claimed, err := NewTaskArchiveStoreWithDB(d).ClaimTaskArchiveJob(t.Context())
 	if err != nil || claimed == nil || claimed.ID != archive.ID || claimed.State != Archiving {
 		t.Fatalf("claim = %+v, %v", claimed, err)
 	}
 	var llmRecords bytes.Buffer
-	snapshot, err := d.SnapshotTaskArchiveWithLLMRecords(task.ID, &llmRecords)
+	snapshot, err := NewTaskArchiveStoreWithDB(d).SnapshotTaskArchiveWithLLMRecords(task.ID, &llmRecords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +252,7 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if snapshot.DataCounts["assets"] != 1 || snapshot.DataCounts["exploration_nodes"] < 2 {
 		t.Fatalf("unexpected snapshot counts: %#v", snapshot.DataCounts)
 	}
-	if err := d.CompleteTaskArchive(archive.ID, snapshot, "/tmp/test-task.tar.zst", "abc", 100, 50); err != nil {
+	if err := NewTaskArchiveStoreWithDB(d).CompleteTaskArchive(archive.ID, snapshot, "/tmp/test-task.tar.zst", "abc", 100, 50); err != nil {
 		t.Fatal(err)
 	}
 	if live, err := NewTaskStoreWithDB(d).GetTask(task.ID); err != nil || live != nil {
@@ -228,7 +271,7 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if nodes != 0 || assets != 0 || usage != 0 {
 		t.Fatalf("hot compaction left nodes=%d assets=%d usage=%d", nodes, assets, usage)
 	}
-	ready, err := d.GetTaskArchive(archive.ID)
+	ready, err := NewTaskArchiveStoreWithDB(d).GetTaskArchive(archive.ID)
 	if err != nil || ready == nil || ready.State != ArchiveReady {
 		t.Fatalf("ready archive = %+v, %v", ready, err)
 	}
@@ -239,18 +282,26 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if _, ok := stats["tokens"]; !ok {
 		t.Fatalf("archive token summary missing: %#v", stats)
 	}
-	assertArchiveGlobalStats(t, d, profileName, skillName, toolName, vulnclass)
+	aggregates, err := NewTaskArchiveStoreWithDB(d).ArchivedTaskAggregates()
+	if err != nil || len(aggregates) != 1 {
+		t.Fatalf("archive aggregates = %+v, %v", aggregates, err)
+	}
+	if len(aggregates[0].TokenProfiles) != 1 || aggregates[0].TokenProfiles[0].ProfileName != profileName ||
+		aggregates[0].TokenProfiles[0].InputTokens != 11 || aggregates[0].Skills[skillName] != 1 ||
+		aggregates[0].Tools[toolName] != 1 || aggregates[0].FindingStats.Critical != 1 {
+		t.Fatalf("archive aggregates lost persisted statistics: %+v", aggregates[0])
+	}
 	if _, err := d.Exec(`DELETE FROM companies WHERE id=$1`, companyID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.QueueTaskArchiveRestore(archive.ID); err != nil {
+	if _, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchiveRestore(archive.ID); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err = d.ClaimTaskArchiveJob(t.Context())
+	claimed, err = NewTaskArchiveStoreWithDB(d).ClaimTaskArchiveJob(t.Context())
 	if err != nil || claimed == nil || claimed.State != Restoring {
 		t.Fatalf("restore claim = %+v, %v", claimed, err)
 	}
-	warnings, err := d.RestoreTaskArchiveWithLLMRecords(
+	warnings, err := NewTaskArchiveStoreWithDB(d).RestoreTaskArchiveWithLLMRecords(
 		archive.ID, snapshot, int64((10 * time.Minute).Seconds()), bytes.NewReader(llmRecords.Bytes()),
 	)
 	if err != nil {
@@ -310,11 +361,14 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 		t.Fatalf("LLM chain state/time mismatch: status=%s error=%q exhausted=%s created=%s",
 			restoredStatus, restoredError, restoredExhaustedAt, restoredCreatedAt)
 	}
-	assertArchiveGlobalStats(t, d, profileName, skillName, toolName, vulnclass)
-	if err := d.CompleteTaskArchiveRestore(archive.ID); err != nil {
+	aggregates, err = NewTaskArchiveStoreWithDB(d).ArchivedTaskAggregates()
+	if err != nil || len(aggregates) != 0 {
+		t.Fatalf("restored task must be excluded from archive aggregates: %+v, %v", aggregates, err)
+	}
+	if err := NewTaskArchiveStoreWithDB(d).CompleteTaskArchiveRestore(archive.ID); err != nil {
 		t.Fatal(err)
 	}
-	if item, err := d.GetTaskArchive(archive.ID); err != nil || item != nil {
+	if item, err := NewTaskArchiveStoreWithDB(d).GetTaskArchive(archive.ID); err != nil || item != nil {
 		t.Fatalf("archive metadata must be consumed: %+v, %v", item, err)
 	}
 }
@@ -333,7 +387,7 @@ func TestTaskArchiveBlockersIgnoreQueuedDependents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	blockers, err := d.TaskArchiveBlockers()
+	blockers, err := NewTaskArchiveStoreWithDB(d).TaskArchiveBlockers()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,10 +397,10 @@ func TestTaskArchiveBlockersIgnoreQueuedDependents(t *testing.T) {
 	if err := NewTaskStoreWithDB(d).SetPaused(dependent.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.QueueTaskArchive(dependent.ID); err != nil {
+	if _, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchive(dependent.ID); err != nil {
 		t.Fatal(err)
 	}
-	blockers, err = d.TaskArchiveBlockers()
+	blockers, err = NewTaskArchiveStoreWithDB(d).TaskArchiveBlockers()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,75 +418,21 @@ func TestRecoverInterruptedArchiveRequiresManualRetry(t *testing.T) {
 	if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	queued, err := d.QueueTaskArchive(task.ID)
+	queued, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchive(task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(`UPDATE task_archives SET state=$2,phase='snapshot_database',progress=10 WHERE id=$1`, queued.ID, Archiving); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.RecoverTaskArchiveJobs(); err != nil {
+	if err := NewTaskArchiveStoreWithDB(d).RecoverTaskArchiveJobs(); err != nil {
 		t.Fatal(err)
 	}
-	recovered, err := d.GetTaskArchive(queued.ID)
+	recovered, err := NewTaskArchiveStoreWithDB(d).GetTaskArchive(queued.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if recovered == nil || recovered.State != ArchiveFailed || recovered.Phase != "interrupted" || recovered.Error == "" {
 		t.Fatalf("recovered archive=%+v, want explicit-retry failure", recovered)
-	}
-}
-
-func assertArchiveGlobalStats(t *testing.T, d *DB, profileName, skillName, toolName, vulnclass string) {
-	t.Helper()
-	profiles, err := d.UsageByProfile()
-	if err != nil {
-		t.Fatal(err)
-	}
-	matchedProfile := false
-	for _, profile := range profiles {
-		if profile.ProfileName != profileName {
-			continue
-		}
-		matchedProfile = true
-		if profile.Calls != 1 || profile.Tasks != 1 || profile.InputTokens != 11 || profile.OutputTokens != 7 {
-			t.Fatalf("archive profile aggregate double-counted or missing: %+v", profile)
-		}
-	}
-	if !matchedProfile {
-		t.Fatalf("archive profile aggregate %q missing", profileName)
-	}
-	skills, err := d.SkillStats()
-	if err != nil {
-		t.Fatal(err)
-	}
-	matchedSkill := false
-	for _, skill := range skills {
-		if skill.Skill == skillName {
-			matchedSkill = skill.Calls == 1 && skill.Tasks == 1
-		}
-	}
-	if !matchedSkill {
-		t.Fatalf("archive skill aggregate %q missing or double-counted: %+v", skillName, skills)
-	}
-	tools, err := d.ToolUsageCounts()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if tools[toolName] != 1 {
-		t.Fatalf("archive tool aggregate %q=%d, want 1", toolName, tools[toolName])
-	}
-	findings, err := d.FindingStats()
-	if err != nil {
-		t.Fatal(err)
-	}
-	foundClass := false
-	for _, item := range findings.VulnClasses {
-		if item == vulnclass {
-			foundClass = true
-		}
-	}
-	if !foundClass {
-		t.Fatalf("archive finding class %q missing", vulnclass)
 	}
 }

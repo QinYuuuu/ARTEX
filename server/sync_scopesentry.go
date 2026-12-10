@@ -421,7 +421,7 @@ func (s *Server) ssPageAll(ctx context.Context, cl *mcphttp.Client, ssType strin
 
 // ssIngest maps one ScopeSentry asset JSON to the ARTEX asset store and upserts it.
 // Returns a non-empty error string on failure. synced is incremented per kind.
-func (s *Server) ssIngest(as *db.AssetStore, assetType string, raw json.RawMessage, synced map[string]int) string {
+func (s *Server) ssIngest(as db.AssetStore, assetType string, raw json.RawMessage, synced map[string]int) string {
 	switch assetType {
 	case "subdomain":
 		var it struct {

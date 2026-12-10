@@ -40,7 +40,7 @@ type job struct {
 
 // Engine owns the resolver, the proxy-routed HTTP client, and the worker pool.
 type Engine struct {
-	as     *db.AssetStore
+	as     db.AssetStore
 	resolv *dnsx.DNSX
 	client *http.Client
 
@@ -60,7 +60,7 @@ const (
 // probes through (so they land in the traffic store), evaluated per request so the
 // runtime traffic-capture toggle takes effect live; "" = direct. Returns a usable
 // engine even if the resolver fails to init (DNS becomes a no-op).
-func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
+func New(as db.AssetStore, proxy func() string, workers int) *Engine {
 	if workers <= 0 {
 		workers = 4
 	}

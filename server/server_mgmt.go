@@ -755,7 +755,7 @@ func (s *Server) pgListTools(w http.ResponseWriter, r *http.Request) {
 	}
 	// Usage is best-effort decoration. Runtime tool resolution keeps using the plain
 	// catalog query, so agent assembly never pays for this aggregate.
-	counts, countErr := pg.ToolUsageCounts()
+	counts, countErr := s.m.statistics.ToolUsageCounts()
 	if countErr != nil {
 		log.Printf("[tools] 读取调用统计失败: %v", countErr)
 	} else {
@@ -993,7 +993,7 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 	// zero rather than failing the skill list itself.
 	statBySkill := map[string]db.SkillStat{}
 	if s.m.pg != nil {
-		stats, err := s.m.pg.SkillStats()
+		stats, err := s.m.statistics.SkillStats()
 		if err != nil {
 			log.Printf("[skills] 读取调用统计失败: %v", err)
 		}
@@ -1054,7 +1054,7 @@ func (s *Server) fsMissingSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	missing, err := pg.MissingSkillStats(limit)
+	missing, err := s.m.statistics.MissingSkillStats(limit)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

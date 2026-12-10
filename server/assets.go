@@ -55,7 +55,7 @@ func (items *companyScopeInputs) UnmarshalJSON(data []byte) error {
 }
 
 // assetStore returns the asset store.
-func (s *Server) assetStore() *db.AssetStore {
+func (s *Server) assetStore() db.AssetStore {
 	if s.m.pg == nil {
 		return nil
 	}

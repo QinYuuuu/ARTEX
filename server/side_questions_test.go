@@ -476,7 +476,7 @@ func TestSideTaskDrainPersistsBeforeArchive(t *testing.T) {
 	if err != nil || row == nil || row.Status != "cancelled" || row.Answer != "partial answer" || row.Usage.InputTokens != 19 {
 		t.Fatalf("drain returned before final persistence: %+v %v", row, err)
 	}
-	archive, err := f.m.pg.SnapshotTaskArchive(id)
+	archive, err := f.m.taskArchives.SnapshotTaskArchive(id)
 	if err != nil {
 		t.Fatal(err)
 	}

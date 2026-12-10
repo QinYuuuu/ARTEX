@@ -43,18 +43,18 @@ func TestFindingTrafficLegacyArchiveDefaults(t *testing.T) {
 			if err = NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			archive, err := d.QueueTaskArchive(task.ID)
+			archive, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchive(task.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = d.ClaimTaskArchiveJob(t.Context()); err != nil {
+			if _, err = NewTaskArchiveStoreWithDB(d).ClaimTaskArchiveJob(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			snapshot, err := d.SnapshotTaskArchive(task.ID)
+			snapshot, err := NewTaskArchiveStoreWithDB(d).SnapshotTaskArchive(task.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = d.CompleteTaskArchive(archive.ID, snapshot, "/tmp/legacy-test.tar.zst", "fixture", 1, 1); err != nil {
+			if err = NewTaskArchiveStoreWithDB(d).CompleteTaskArchive(archive.ID, snapshot, "/tmp/legacy-test.tar.zst", "fixture", 1, 1); err != nil {
 				t.Fatal(err)
 			}
 			snapshot.FormatVersion = version
@@ -69,13 +69,13 @@ func TestFindingTrafficLegacyArchiveDefaults(t *testing.T) {
 				delete(row, "report_evidence_version")
 			}
 			snapshot.Tables["findings"], _ = json.Marshal(rows)
-			if _, err = d.QueueTaskArchiveRestore(archive.ID); err != nil {
+			if _, err = NewTaskArchiveStoreWithDB(d).QueueTaskArchiveRestore(archive.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = d.ClaimTaskArchiveJob(t.Context()); err != nil {
+			if _, err = NewTaskArchiveStoreWithDB(d).ClaimTaskArchiveJob(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if _, err = d.RestoreTaskArchive(archive.ID, snapshot, 0); err != nil {
+			if _, err = NewTaskArchiveStoreWithDB(d).RestoreTaskArchive(archive.ID, snapshot, 0); err != nil {
 				t.Fatal(err)
 			}
 			got, err := d.GetFindingTraffic(t.Context(), f.FindingID)

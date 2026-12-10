@@ -55,11 +55,14 @@ type SkillStat struct {
 // SkillStats aggregates the whole ledger grouped by skill, most-used first. Skills
 // that were never invoked are absent — callers merge against the skill list on disk.
 // Only resolved calls count; misses are reported separately by MissingSkillStats.
-func (d *DB) SkillStats() ([]SkillStat, error) {
+func (d *statisticsStoreImpl) SkillStats() ([]SkillStat, error) {
+	if err := d.initialized(); err != nil {
+		return nil, err
+	}
 	// agent keys come back as one comma-joined string rather than text[]: the pgx
 	// stdlib driver has no database/sql Scan target for arrays, and agent keys are
 	// [a-z0-9_-] so a comma join is unambiguous.
-	rows, err := d.Query(`
+	rows, err := d.db.Query(`
 SELECT skill, COUNT(*) AS calls,
        COUNT(DISTINCT task_id) AS tasks,
        COALESCE(STRING_AGG(DISTINCT agent_key, ','), '') AS agents,
@@ -93,21 +96,17 @@ ORDER BY COUNT(*) DESC, skill`)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	archived, err := d.archivedTaskAggregates()
-	if err != nil {
-		return nil, err
-	}
-	return mergeArchivedSkillStats(out, archived, false), nil
+	return out, nil
 }
 
 // MissingSkillStats returns the skill names agents asked for that do not exist,
 // most-requested first — the "wished it existed" gap list. Names come from the model
 // so they are shown as-is (already length-capped at insert time).
-func (d *DB) MissingSkillStats(limit int) ([]SkillStat, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 20
+func (d *statisticsStoreImpl) MissingSkillStats() ([]SkillStat, error) {
+	if err := d.initialized(); err != nil {
+		return nil, err
 	}
-	rows, err := d.Query(`
+	rows, err := d.db.Query(`
 SELECT skill, COUNT(*) AS calls,
        COALESCE(STRING_AGG(DISTINCT agent_key, ','), '') AS agents,
        MAX(ts) AS last_used
@@ -139,14 +138,6 @@ ORDER BY COUNT(*) DESC, skill`)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	archived, err := d.archivedTaskAggregates()
-	if err != nil {
-		return nil, err
-	}
-	out = mergeArchivedSkillStats(out, archived, true)
-	if len(out) > limit {
-		out = out[:limit]
 	}
 	return out, nil
 }

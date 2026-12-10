@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -108,23 +107,6 @@ var _ bun.AfterScanRowHook = (*Task)(nil)
 func (t *Task) AfterScanRow(context.Context) error {
 	t.Pinned = t.PinnedAt != nil
 	return nil
-}
-
-// TaskDeleteResult reports optional related-data cleanup performed in the same
-// transaction as the task/exploration delete.
-type TaskDeleteResult struct {
-	AssetsDeleted     int64
-	AssetsDetached    int64
-	FindingsDeleted   int64
-	LLMRecordsDeleted int64
-}
-
-// TaskDeletePreparation is produced inside the PostgreSQL deletion transaction
-// after asset and anchor writers have been excluded. Prepare callbacks may use
-// TrafficHosts to stage an external traffic deletion before PostgreSQL commits.
-type TaskDeletePreparation struct {
-	ExplorationID int64
-	TrafficHosts  []string
 }
 
 // IsTerminal reports whether a task status is a terminal (finished) state.
@@ -304,64 +286,8 @@ func (d *taskStoreImpl) CreateTaskWithOptions(description, goal string, opts Tas
 	return t, nil
 }
 
-func insertTaskCompanies(ctx context.Context, tx bun.IDB, taskID int64, companyIDs []int64) error {
-	if len(companyIDs) == 0 {
-		return nil
-	}
-	// Company scope edits rebuild assets.company_id. Serialize the creation-time
-	// snapshot with those edits so the task sees one committed attribution state.
-	if _, err := tx.NewRaw("SELECT pg_advisory_xact_lock(?)", companyScopeMutationLock).Exec(ctx); err != nil {
-		return err
-	}
-	var inserted int
-	err := tx.NewRaw(`
-WITH requested(company_id, position) AS (
-    SELECT company_id, position
-    FROM unnest(?1::bigint[]) WITH ORDINALITY AS requested(company_id, position)
-), inserted AS (
-    INSERT INTO task_scope(task_id, kind, company_id, source, reason)
-    SELECT ?0, 'company', companies.id, 'manual', '任务创建时关联企业'
-    FROM requested
-    JOIN companies ON companies.id=requested.company_id
-    ORDER BY requested.position
-    RETURNING company_id
-)
-SELECT count(*) FROM inserted`, taskID, pgdialect.Array(companyIDs)).Scan(ctx, &inserted)
-	if err != nil {
-		return err
-	}
-	if inserted != len(companyIDs) {
-		return fmt.Errorf("%w: one or more companies do not exist", ErrTaskCompanyNotFound)
-	}
-
-	// Updating task_ids fires sync_task_asset_links, which first creates generic
-	// source rows. The provenance upsert must therefore run afterwards so the
-	// company name and creation-time reason remain visible to operators.
-	if _, err := tx.NewRaw(`
-UPDATE assets
-SET task_ids=CASE
-    WHEN ?0=ANY(task_ids) THEN task_ids
-    ELSE array_append(task_ids, ?0)
-END
-WHERE company_id=ANY(?1::bigint[])`, taskID, pgdialect.Array(companyIDs)).Exec(ctx); err != nil {
-		return err
-	}
-	if _, err := tx.NewRaw(`
-INSERT INTO task_asset_links(task_id, asset_id, source, source_summary)
-SELECT ?0, asset.id, ?2, '任务创建时关联企业：' || company.name
-FROM assets asset
-JOIN companies company ON company.id=asset.company_id
-WHERE asset.company_id=ANY(?1::bigint[])
-  AND ?0=ANY(asset.task_ids)
-ON CONFLICT (task_id, asset_id) DO UPDATE
-SET source=EXCLUDED.source,
-    source_summary=EXCLUDED.source_summary,
-    source_node_id=NULL`, taskID, pgdialect.Array(companyIDs), taskCompanyAssetSource).Exec(ctx); err != nil {
-		return err
-	}
-	return nil
-}
-
+// insertTaskRelations validates and inserts sources in the caller's task creation
+// transaction so any invalid source rolls back all earlier inserts.
 func insertTaskRelations(ctx context.Context, tx bun.IDB, taskID int64, sourceIDs []int64) error {
 	seen := map[int64]bool{}
 	for _, sourceID := range sourceIDs {
@@ -369,14 +295,73 @@ func insertTaskRelations(ctx context.Context, tx bun.IDB, taskID int64, sourceID
 			return fmt.Errorf("invalid or duplicate source task id %d", sourceID)
 		}
 		seen[sourceID] = true
-		res, err := tx.NewRaw(`INSERT INTO task_relations(task_id, source_task_id)
-SELECT ?0, id FROM tasks WHERE id=?1 AND deleted_at IS NULL`, taskID, sourceID).Exec(ctx)
+		source := tx.NewSelect().
+			Table("tasks").
+			ColumnExpr("?::bigint AS task_id", taskID).
+			ColumnExpr("id AS source_task_id").
+			Where("id = ?", sourceID).
+			Where("deleted_at IS NULL")
+		res, err := tx.NewInsert().
+			Table("task_relations").
+			TableExpr("(?) AS source_task", source).
+			Column("task_id", "source_task_id").
+			Exec(ctx)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			return fmt.Errorf("source task %d not found", sourceID)
 		}
+	}
+	return nil
+}
+
+// insertTaskCompanies initializes company scope and asset provenance in the
+// caller's task creation transaction. tx must be that transaction's executor.
+func insertTaskCompanies(ctx context.Context, tx bun.IDB, taskID int64, companyIDs []int64) error {
+	if len(companyIDs) == 0 {
+		return nil
+	}
+	// Serialize the creation-time snapshot with company scope edits, which
+	// rebuild assets.company_id. Hold this transaction lock through scope
+	// insertion and asset provenance updates.
+	if _, err := tx.NewSelect().ColumnExpr("pg_advisory_xact_lock(?)", companyScopeMutationLock).Exec(ctx); err != nil {
+		return err
+	}
+	scopes := &taskScopeStoreImpl{core: tx}
+	if err := scopes.insertCompanies(ctx, taskID, companyIDs); err != nil {
+		return err
+	}
+
+	// Updating task_ids fires sync_task_asset_links, which first creates generic
+	// source rows. The provenance upsert must therefore run afterwards so the
+	// company name and creation-time reason remain visible to operators.
+	if _, err := tx.NewUpdate().
+		Table("assets").
+		Set("task_ids = CASE WHEN ?0 = ANY(task_ids) THEN task_ids ELSE array_append(task_ids, ?0) END", taskID).
+		Where("company_id = ANY(?::bigint[])", pgdialect.Array(companyIDs)).
+		Exec(ctx); err != nil {
+		return err
+	}
+	companyAssets := tx.NewSelect().
+		TableExpr("assets AS asset").
+		ColumnExpr("?::bigint AS task_id", taskID).
+		ColumnExpr("asset.id AS asset_id").
+		ColumnExpr("?::text AS source", taskCompanyAssetSource).
+		ColumnExpr("'任务创建时关联企业：' || company.name AS source_summary").
+		Join("JOIN companies AS company ON company.id = asset.company_id").
+		Where("asset.company_id = ANY(?::bigint[])", pgdialect.Array(companyIDs)).
+		Where("? = ANY(asset.task_ids)", taskID)
+	if _, err := tx.NewInsert().
+		Table("task_asset_links").
+		TableExpr("(?) AS company_assets", companyAssets).
+		Column("task_id", "asset_id", "source", "source_summary").
+		On("CONFLICT (task_id, asset_id) DO UPDATE").
+		Set("source = EXCLUDED.source").
+		Set("source_summary = EXCLUDED.source_summary").
+		Set("source_node_id = NULL").
+		Exec(ctx); err != nil {
+		return err
 	}
 	return nil
 }
@@ -391,6 +376,20 @@ func insertTaskLLMProfiles(ctx context.Context, tx bun.IDB, taskID int64, profil
 		if _, err := tx.NewInsert().Model(&map[string]any{"task_id": taskID, "profile_id": profileID, "position": position}).
 			Table("task_llm_profiles").Exec(ctx); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// insertTaskInterceptRules inserts task-level rules within the task-creation
+// transaction (mirrors insertTaskCompanies).
+func insertTaskInterceptRules(ctx context.Context, tx bun.IDB, taskID int64, rules []TaskInterceptRuleInput) error {
+	for _, r := range rules {
+		if _, err := tx.NewInsert().Model(&map[string]any{
+			"task_id": taskID, "enabled": r.Enabled, "action": normalizeRuleAction(r.Action),
+			"kind": r.Kind, "pattern": r.Pattern, "note": r.Note,
+		}).Table("task_intercept_rules").Exec(ctx); err != nil {
+			return fmt.Errorf("insert task intercept rule %q: %w", r.Pattern, err)
 		}
 	}
 	return nil
@@ -569,123 +568,4 @@ func (d *taskStoreImpl) StampFirstRun(id int64, timeoutSeconds int) (*time.Time,
 			ELSE NULL END`, timeoutSeconds, timeoutSeconds).
 		Where("id = ?", id).Returning("deadline_at").Scan(ctx, &deadline)
 	return deadline, err
-}
-
-// DeleteTaskCascadePrepared hard-deletes the task and its exploration subgraph.
-// Optional cleanup removes standalone findings, LLM records, and exclusively
-// owned assets; shared assets retain their other owners. It coordinates reversible
-// external deletion with the PostgreSQL cascade. When prepare is non-nil,
-// host ownership is resolved and
-// prepare is invoked inside this transaction while asset and anchor writers are
-// excluded. The locks remain held through commit, closing the window where a
-// host could become shared after its traffic had already been staged.
-//
-// prepare must only stage reversible work. Any returned error or later database
-// error rolls PostgreSQL back; the caller remains responsible for rolling back
-// external work that its callback staged successfully.
-func (d *taskStoreImpl) DeleteTaskCascadePrepared(
-	id int64,
-	deleteAssets, deleteFindings, deleteLLMRecords bool,
-	prepare func(TaskDeletePreparation) error,
-) (TaskDeleteResult, error) {
-	if _, err := d.core(); err != nil {
-		return TaskDeleteResult{}, err
-	}
-	var result TaskDeleteResult
-	err := d.db.RunInTx(context.Background(), func(ctx context.Context, op Operator) error {
-		var expID int64
-		if err := op.Core.NewSelect().Table("tasks").Column("exploration_id").Where("id = ?", id).For("UPDATE").Scan(ctx, &expID); err != nil {
-			if err == sql.ErrNoRows {
-				return nil // already gone
-			}
-			return err
-		}
-
-		// SHARE ROW EXCLUSIVE conflicts with every INSERT/UPDATE/DELETE on these
-		// tables and with another coordinated deletion. Taking both in one fixed order
-		// prevents phantoms (a distinct asset row for the same host) as well as new
-		// ownership/anchor references until the deletion transaction commits.
-		if deleteAssets || prepare != nil {
-			if _, err := op.Core.NewRaw(`LOCK TABLE assets, exploration_anchors IN SHARE ROW EXCLUSIVE MODE`).Exec(ctx); err != nil {
-				return err
-			}
-		}
-		if prepare != nil {
-			hosts, err := hostsForTaskDeletion(taskDeletionHostsQuery(op.Core, id, expID))
-			if err != nil {
-				return err
-			}
-			if err := prepare(TaskDeletePreparation{
-				ExplorationID: expID,
-				TrafficHosts:  hosts,
-			}); err != nil {
-				return err
-			}
-		}
-		if deleteAssets {
-			// Ownership is the union of explicit task_ids and this exploration's anchors.
-			// An asset is deletable only when no other live task references it through
-			// either mechanism. This covers legacy anchor-only seeds without destroying
-			// evidence anchored by another task.
-			res, err := op.Core.NewRaw(`
-WITH candidate_assets AS (
-  SELECT id FROM assets WHERE ?0 = ANY(task_ids)
-  UNION
-  SELECT ea.asset_id
-  FROM exploration_anchors ea
-  JOIN exploration_nodes n ON n.id=ea.node_id
-  WHERE n.exploration_id=?1
-),
-deletable AS (
-  SELECT a.id
-  FROM assets a
-  JOIN candidate_assets c ON c.id=a.id
-  WHERE NOT EXISTS (
-    SELECT 1 FROM tasks t
-    WHERE t.id<>?0 AND t.deleted_at IS NULL AND t.id=ANY(a.task_ids)
-  ) AND NOT EXISTS (
-    SELECT 1
-    FROM exploration_anchors ea
-    JOIN exploration_nodes n ON n.id=ea.node_id
-    JOIN tasks t ON t.exploration_id=n.exploration_id
-    WHERE ea.asset_id=a.id AND t.id<>?0 AND t.deleted_at IS NULL
-  )
-)
-DELETE FROM assets a USING deletable d WHERE a.id=d.id`, id, expID).Exec(ctx)
-			if err != nil {
-				return err
-			}
-			result.AssetsDeleted, _ = res.RowsAffected()
-
-			res, err = op.Core.NewUpdate().Table("assets").Set("task_ids = array_remove(task_ids, ?)", id).Where("? = ANY(task_ids)", id).Exec(ctx)
-			if err != nil {
-				return err
-			}
-			result.AssetsDetached, _ = res.RowsAffected()
-		}
-		if deleteFindings {
-			res, err := op.Core.NewDelete().Table("findings").Where("task_id = ?", id).Exec(ctx)
-			if err != nil {
-				return err
-			}
-			result.FindingsDeleted, _ = res.RowsAffected()
-		}
-		if deleteLLMRecords {
-			res, err := op.Core.NewDelete().Table("llm_records").Where("COALESCE(task_id, '') = ?", strconv.FormatInt(id, 10)).Exec(ctx)
-			if err != nil {
-				return err
-			}
-			result.LLMRecordsDeleted, _ = res.RowsAffected()
-		}
-		// llm_usage (the token metering ledger) is intentionally NOT deleted with the
-		// task — it is kept as historical accounting even after the task is gone.
-		if _, err := op.Core.NewDelete().Table("tasks").Where("id = ?", id).Exec(ctx); err != nil {
-			return err
-		}
-		if _, err := op.Core.NewDelete().Table("explorations").Where("id = ?", expID).Exec(ctx); err != nil {
-			return err
-		}
-		return nil
-	})
-	return result, err
 }

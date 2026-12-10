@@ -207,14 +207,14 @@ func (h AssetInterceptHit) Describe() string {
 
 // ListAssetInterceptRules 是 *DB 同名方法的透传，让只持有 AssetStore 的调用方
 // （如 agent 工具）也能读取规则。
-func (s *AssetStore) ListAssetInterceptRules() ([]AssetInterceptRule, error) {
+func (s *assetStoreImpl) ListAssetInterceptRules() ([]AssetInterceptRule, error) {
 	return s.db.ListAssetInterceptRules()
 }
 
 // CheckAssetsIntercept 按 id 载入资产，逐个执行「先拦截后允许」闸门判定，返回所有
 // 被拒的资产。拦截规则 = 全局 ∪ 任务级 block；允许规则 = 任务级 allow（仅本任务）。
 // 无 id 时快速返回。用全局 GetByIDs（不受任务范围过滤）以保证拦截不被 scope 削弱。
-func (s *AssetStore) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInterceptHit, error) {
+func (s *assetStoreImpl) CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInterceptHit, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}

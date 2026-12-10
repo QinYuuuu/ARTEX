@@ -86,25 +86,97 @@ type PortService struct {
 	Service string `json:"service,omitempty"`
 }
 
-// AssetStore operates on the assets table.
-type AssetStore struct {
+// AssetStore owns asset persistence and task asset views. Callers borrow the
+// store through this interface; connection and transaction state stay private.
+type AssetStore interface {
+	Companies() *CompanyStore
+	UpsertRootDomain(req UpsertRootDomainReq) (int64, error)
+	UpsertIP(req UpsertIPReq) (int64, error)
+	AppendIPPort(ipStr string, port int, serviceName string) error
+	AppendIPBoundDomain(ipStr, domain string) error
+	UpsertSubdomain(req UpsertSubdomainReq) (id int64, err error)
+	UpsertApp(req UpsertAppReq) (int64, error)
+	UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error)
+	UpsertOtherService(req UpsertOtherServiceReq) (int64, error)
+	UpsertEndpoint(req UpsertEndpointReq) (int64, error)
+	QueryByType(typ string, limit, offset int) ([]*Asset, error)
+	CountByType(typ string) (int, error)
+	QueryByCompany(companyID int64, typ string, limit, offset int) ([]*Asset, error)
+	CountByCompany(companyID int64, typ string) (int, error)
+	QueryByTask(taskID int64, typ string, limit, offset int) ([]*Asset, error)
+	CountByTask(taskID int64, typ string) (int, error)
+	CountsByTypeForTask(taskID int64) (map[string]int, error)
+	DeleteByTaskID(taskID int64) (int64, error)
+	HostsByTask(taskID int64) ([]string, error)
+	HostsForTaskDeletion(taskID, explorationID int64) ([]string, error)
+	GetByIDs(ids []int64) ([]*Asset, error)
+	DeleteByCompanyID(companyID int64) (int64, error)
+	DeleteByHost(host string) (map[string]int64, error)
+	DeleteByIDs(ids []int64) (int64, error)
+	CountsByType() (map[string]int, error)
+	CountDSL(dsl, typ string, taskID int64) (int, error)
+	QueryDSL(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error)
+	QueryDSLInScope(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error)
+	GetByIDsInScope(taskID int64, ids []int64) ([]*Asset, error)
+	SetTaskAssetSource(taskID, assetID int64, source, summary string, sourceNodeID *int64) error
+	RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) (TaskAssetScopeMutation, error)
+	AttachAssetsToTask(taskID int64, assetIDs []int64, sourceSummary string) (TaskAssetMutation, error)
+	DetachAssetFromTask(taskID, assetID int64) (bool, error)
+	IntentAssets(taskID int64) ([]IntentAsset, error)
+	AddAutoScope(taskID int64, assetType, domain, rawURL, ip string) error
+	AddAgentScope(taskID int64, kind, value, reason, source string) (TaskScope, error)
+	DeleteTaskScope(taskID, scopeID int64) (bool, error)
+	ListTaskScope(taskID int64) ([]TaskScope, error)
+	ListTaskScopeWithSources(taskID int64) ([]TaskScope, error)
+	CoverageEnabled(taskID int64) bool
+	TaskCoverage(taskID, expID int64) (*Coverage, error)
+	ListUntestedAssets(taskID, expID int64, typ string, limit, offset int) ([]CoverageAsset, int, error)
+	BuildCoverageGraph(taskID, expID int64) (*CoverageGraphData, error)
+	TaskCoverageWithSources(taskID int64) (*Coverage, error)
+	ListUntestedAssetsWithSources(taskID int64, typ string, limit, offset int) ([]CoverageAsset, int, error)
+	HostsByTaskWithSources(taskID int64) ([]string, error)
+	ListTaskInterceptRules(taskID int64) ([]AssetInterceptRule, error)
+	TaskInterceptRulesSplit(taskID int64) (block, allow []AssetInterceptRule, err error)
+	CreateTaskInterceptRule(taskID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error)
+	UpdateTaskInterceptRule(taskID, ruleID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error)
+	DeleteTaskInterceptRule(taskID, ruleID int64) (bool, error)
+	ToggleTaskInterceptRule(taskID, ruleID int64, enabled bool) error
+	ListAssetInterceptRules() ([]AssetInterceptRule, error)
+	CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInterceptHit, error)
+	FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error)
+}
+
+type assetStoreImpl struct {
 	db      *DB
 	company *CompanyStore
 	tx      *sql.Tx
 }
 
-// Assets returns the asset store.
-func (d *DB) Assets() *AssetStore {
-	return &AssetStore{db: d, company: d.Companies()}
+var _ AssetStore = (*assetStoreImpl)(nil)
+
+// NewAssetStoreWithDB borrows an independently owned connection without opening
+// another pool or initializing schema.
+func NewAssetStoreWithDB(db *DB) AssetStore {
+	return &assetStoreImpl{db: db, company: db.Companies()}
+}
+
+// NewAssetStore borrows the initialized shared connection.
+func NewAssetStore() AssetStore {
+	return NewAssetStoreWithDB(GetDB())
+}
+
+// Assets returns an asset store borrowing this connection.
+func (d *DB) Assets() AssetStore {
+	return NewAssetStoreWithDB(d)
 }
 
 // Companies returns the company store associated with this asset store.
-func (s *AssetStore) Companies() *CompanyStore { return s.company }
+func (s *assetStoreImpl) Companies() *CompanyStore { return s.company }
 
 // withCompanyScopeMutation serializes scope resolution and every asset write
 // that consumes its result in one transaction. Nested asset side effects reuse
 // the same transaction through the scoped store.
-func (s *AssetStore) withCompanyScopeMutation(fn func(*AssetStore) (int64, error)) (int64, error) {
+func (s *assetStoreImpl) withCompanyScopeMutation(fn func(*assetStoreImpl) (int64, error)) (int64, error) {
 	if s.tx != nil {
 		return fn(s)
 	}
@@ -116,7 +188,7 @@ func (s *AssetStore) withCompanyScopeMutation(fn func(*AssetStore) (int64, error
 	if err := lockCompanyScopeMutation(tx); err != nil {
 		return 0, err
 	}
-	scoped := &AssetStore{db: s.db, company: s.company, tx: tx}
+	scoped := &assetStoreImpl{db: s.db, company: s.company, tx: tx}
 	id, err := fn(scoped)
 	if err != nil {
 		return 0, err
@@ -127,7 +199,7 @@ func (s *AssetStore) withCompanyScopeMutation(fn func(*AssetStore) (int64, error
 	return id, nil
 }
 
-func (s *AssetStore) resolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error) {
+func (s *assetStoreImpl) resolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error) {
 	if s.tx != nil {
 		return resolveCompanyWithICP(s.tx, rootDomain, ipStr, icp)
 	}
@@ -255,13 +327,13 @@ type UpsertRootDomainReq struct {
 }
 
 // UpsertRootDomain idempotently inserts or merges a root domain asset.
-func (s *AssetStore) UpsertRootDomain(req UpsertRootDomainReq) (int64, error) {
+func (s *assetStoreImpl) UpsertRootDomain(req UpsertRootDomainReq) (int64, error) {
 	domain := DomainKey(req.Domain)
 	if domain == "" {
 		return 0, fmt.Errorf("domain is required")
 	}
 	if s.tx == nil {
-		return s.withCompanyScopeMutation(func(scoped *AssetStore) (int64, error) {
+		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertRootDomain(req)
 		})
 	}
@@ -338,7 +410,7 @@ type UpsertIPReq struct {
 }
 
 // UpsertIP idempotently inserts or merges an IP asset.
-func (s *AssetStore) UpsertIP(req UpsertIPReq) (int64, error) {
+func (s *assetStoreImpl) UpsertIP(req UpsertIPReq) (int64, error) {
 	if req.IP == "" {
 		return 0, fmt.Errorf("ip is required")
 	}
@@ -346,7 +418,7 @@ func (s *AssetStore) UpsertIP(req UpsertIPReq) (int64, error) {
 		return 0, err
 	}
 	if s.tx == nil {
-		return s.withCompanyScopeMutation(func(scoped *AssetStore) (int64, error) {
+		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertIP(req)
 		})
 	}
@@ -405,7 +477,7 @@ RETURNING id`, req.IP, csegVal, boundDomains, openPortsJSON, companyID, taskIDs)
 }
 
 // AppendIPPort appends a {port, service} entry to an existing IP asset's open_ports.
-func (s *AssetStore) AppendIPPort(ipStr string, port int, serviceName string) error {
+func (s *assetStoreImpl) AppendIPPort(ipStr string, port int, serviceName string) error {
 	if ipStr == "" || port == 0 {
 		return nil
 	}
@@ -426,7 +498,7 @@ WHERE type = 'ip' AND ip = $2`, string(entry), ipStr)
 }
 
 // AppendIPBoundDomain appends a domain to an existing IP asset's bound_domains.
-func (s *AssetStore) AppendIPBoundDomain(ipStr, domain string) error {
+func (s *assetStoreImpl) AppendIPBoundDomain(ipStr, domain string) error {
 	if ipStr == "" || domain == "" {
 		return nil
 	}
@@ -453,13 +525,13 @@ type UpsertSubdomainReq struct {
 
 // UpsertSubdomain idempotently inserts or merges a subdomain asset and triggers
 // side effects: root_domain upsert + IP bound_domains update.
-func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err error) {
+func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err error) {
 	domain := DomainKey(req.Domain)
 	if domain == "" {
 		return 0, fmt.Errorf("domain is required")
 	}
 	if s.tx == nil {
-		return s.withCompanyScopeMutation(func(scoped *AssetStore) (int64, error) {
+		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertSubdomain(req)
 		})
 	}
@@ -568,12 +640,12 @@ type UpsertAppReq struct {
 }
 
 // UpsertApp idempotently inserts or merges an app asset.
-func (s *AssetStore) UpsertApp(req UpsertAppReq) (int64, error) {
+func (s *assetStoreImpl) UpsertApp(req UpsertAppReq) (int64, error) {
 	if req.Name == "" {
 		return 0, fmt.Errorf("app name is required")
 	}
 	if s.tx == nil {
-		return s.withCompanyScopeMutation(func(scoped *AssetStore) (int64, error) {
+		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertApp(req)
 		})
 	}
@@ -683,7 +755,7 @@ type UpsertHTTPServiceReq struct {
 
 // UpsertHTTPService inserts or merges an HTTP service asset. Domain, port,
 // service_name, and root_domain are auto-extracted from URL.
-func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) {
+func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) {
 	if req.URL == "" {
 		return 0, fmt.Errorf("url is required")
 	}
@@ -691,7 +763,7 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 		return 0, err
 	}
 	if s.tx == nil {
-		return s.withCompanyScopeMutation(func(scoped *AssetStore) (int64, error) {
+		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertHTTPService(req)
 		})
 	}
@@ -820,7 +892,7 @@ type UpsertOtherServiceReq struct {
 }
 
 // UpsertOtherService inserts or merges a non-HTTP service asset.
-func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error) {
+func (s *assetStoreImpl) UpsertOtherService(req UpsertOtherServiceReq) (int64, error) {
 	if req.Domain == "" && req.IP == "" {
 		return 0, fmt.Errorf("domain or ip is required")
 	}
@@ -834,7 +906,7 @@ func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error
 		return 0, fmt.Errorf("service_name is required")
 	}
 	if s.tx == nil {
-		return s.withCompanyScopeMutation(func(scoped *AssetStore) (int64, error) {
+		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertOtherService(req)
 		})
 	}
@@ -939,7 +1011,7 @@ RETURNING id`,
 // linkHostAssets ensures a service/endpoint's host is also registered as its own
 // root_domain and (when it's a real subdomain, not the apex or an IP) subdomain
 // asset — so those asset types stay populated and can anchor task scope. Best-effort.
-func (s *AssetStore) linkHostAssets(domain, rootDomain string, taskID int64) {
+func (s *assetStoreImpl) linkHostAssets(domain, rootDomain string, taskID int64) {
 	if rootDomain != "" {
 		_, _ = s.UpsertRootDomain(UpsertRootDomainReq{Domain: rootDomain, TaskID: taskID})
 	}
@@ -963,7 +1035,7 @@ type UpsertEndpointReq struct {
 
 // UpsertEndpoint inserts or merges an endpoint asset. Domain, port, root_domain
 // are auto-extracted from the URL.
-func (s *AssetStore) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
+func (s *assetStoreImpl) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	if req.URL == "" {
 		return 0, fmt.Errorf("url is required")
 	}
@@ -974,7 +1046,7 @@ func (s *AssetStore) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 		return 0, err
 	}
 	if s.tx == nil {
-		return s.withCompanyScopeMutation(func(scoped *AssetStore) (int64, error) {
+		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertEndpoint(req)
 		})
 	}
@@ -1067,7 +1139,7 @@ RETURNING id`,
 // =====================================================================
 
 // QueryByType returns assets rows of a given type, newest first.
-func (s *AssetStore) QueryByType(typ string, limit, offset int) ([]*Asset, error) {
+func (s *assetStoreImpl) QueryByType(typ string, limit, offset int) ([]*Asset, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -1097,7 +1169,7 @@ LIMIT $2 OFFSET $3`, typ, limit, offset)
 }
 
 // CountByType returns the total number of assets of a type (for server-side pagination).
-func (s *AssetStore) CountByType(typ string) (int, error) {
+func (s *assetStoreImpl) CountByType(typ string) (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT count(*) FROM assets WHERE type = $1`, typ).Scan(&n)
 	return n, err
@@ -1105,7 +1177,7 @@ func (s *AssetStore) CountByType(typ string) (int, error) {
 
 // QueryByCompany returns assets for a company, optionally filtered by type.
 // limit <= 0 means no limit.
-func (s *AssetStore) QueryByCompany(companyID int64, typ string, limit, offset int) ([]*Asset, error) {
+func (s *assetStoreImpl) QueryByCompany(companyID int64, typ string, limit, offset int) ([]*Asset, error) {
 	q := `SELECT id, type, company_id, array_to_json(task_ids)::text,
        COALESCE(domain,''), COALESCE(root_domain,''), COALESCE(ip,''),
        COALESCE(c_segment::text,''), port,
@@ -1131,7 +1203,7 @@ FROM assets WHERE company_id = $1`
 	return scanAssets(rows)
 }
 
-func (s *AssetStore) CountByCompany(companyID int64, typ string) (int, error) {
+func (s *assetStoreImpl) CountByCompany(companyID int64, typ string) (int, error) {
 	q := `SELECT count(*) FROM assets WHERE company_id = $1`
 	args := []any{companyID}
 	if typ != "" {
@@ -1157,7 +1229,7 @@ func pageClause(args *[]any, limit, offset int) string {
 }
 
 // QueryByTask returns assets rows that have a given task_id in task_ids.
-func (s *AssetStore) QueryByTask(taskID int64, typ string, limit, offset int) ([]*Asset, error) {
+func (s *assetStoreImpl) QueryByTask(taskID int64, typ string, limit, offset int) ([]*Asset, error) {
 	q := `SELECT id, type, company_id, array_to_json(task_ids)::text,
        COALESCE(domain,''), COALESCE(root_domain,''), COALESCE(ip,''),
        COALESCE(c_segment::text,''), port,
@@ -1190,7 +1262,7 @@ FROM assets WHERE $1 = ANY(task_ids)`
 	return assets, nil
 }
 
-func (s *AssetStore) CountByTask(taskID int64, typ string) (int, error) {
+func (s *assetStoreImpl) CountByTask(taskID int64, typ string) (int, error) {
 	q := `SELECT count(*) FROM assets WHERE $1 = ANY(task_ids)`
 	args := []any{taskID}
 	if typ != "" {
@@ -1202,7 +1274,7 @@ func (s *AssetStore) CountByTask(taskID int64, typ string) (int, error) {
 	return n, err
 }
 
-func (s *AssetStore) CountsByTypeForTask(taskID int64) (map[string]int, error) {
+func (s *assetStoreImpl) CountsByTypeForTask(taskID int64) (map[string]int, error) {
 	rows, err := s.db.Query(`SELECT type, COUNT(*) FROM assets WHERE $1 = ANY(task_ids) GROUP BY type`, taskID)
 	if err != nil {
 		return nil, err
@@ -1215,7 +1287,7 @@ func (s *AssetStore) CountsByTypeForTask(taskID int64) (map[string]int, error) {
 // assets shared with other tasks. Full task deletion uses the coordinated
 // transaction in DeleteTaskCascadePrepared; this method remains for callers
 // that explicitly manage only asset associations.
-func (s *AssetStore) DeleteByTaskID(taskID int64) (int64, error) {
+func (s *assetStoreImpl) DeleteByTaskID(taskID int64) (int64, error) {
 	res, err := s.db.Exec(`DELETE FROM assets WHERE task_ids = ARRAY[$1]::bigint[]`, taskID)
 	if err != nil {
 		return 0, err
@@ -1230,7 +1302,7 @@ func (s *AssetStore) DeleteByTaskID(taskID int64) (int64, error) {
 // HostsByTask returns the exact HTTP host candidates attached to a task's
 // assets. Domain/IP columns cover root domains, subdomains and non-HTTP
 // services; URL covers HTTP services and endpoints.
-func (s *AssetStore) HostsByTask(taskID int64) ([]string, error) {
+func (s *assetStoreImpl) HostsByTask(taskID int64) ([]string, error) {
 	rows, err := s.db.Query(`
 SELECT COALESCE(domain,''), COALESCE(ip,''), COALESCE(url,'')
 FROM assets WHERE $1 = ANY(task_ids)`, taskID)
@@ -1273,7 +1345,7 @@ FROM assets WHERE $1 = ANY(task_ids)`, taskID)
 // both task_ids ownership and exploration anchors so legacy seeded assets (which
 // were anchor-only) are covered. Protection is host-wide: if another live task
 // references any asset for a candidate host, that host's global traffic remains.
-func (s *AssetStore) HostsForTaskDeletion(taskID, explorationID int64) ([]string, error) {
+func (s *assetStoreImpl) HostsForTaskDeletion(taskID, explorationID int64) ([]string, error) {
 	return hostsForTaskDeletion(taskDeletionHostsQuery(s.db.Core, taskID, explorationID))
 }
 
@@ -1367,7 +1439,7 @@ const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::t
 FROM assets`
 
 // GetByIDs returns assets with the given ids (order preserved by id array order).
-func (s *AssetStore) GetByIDs(ids []int64) ([]*Asset, error) {
+func (s *assetStoreImpl) GetByIDs(ids []int64) ([]*Asset, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -1387,7 +1459,7 @@ func (s *AssetStore) GetByIDs(ids []int64) ([]*Asset, error) {
 }
 
 // DeleteByCompanyID hard-deletes all assets belonging to a company. Returns rows deleted.
-func (s *AssetStore) DeleteByCompanyID(companyID int64) (int64, error) {
+func (s *assetStoreImpl) DeleteByCompanyID(companyID int64) (int64, error) {
 	res, err := s.db.Exec(`DELETE FROM assets WHERE company_id = $1`, companyID)
 	if err != nil {
 		return 0, err
@@ -1403,7 +1475,7 @@ func (s *AssetStore) DeleteByCompanyID(companyID int64) (int64, error) {
 // and their services/endpoints (they carry root_domain = that host); passing a
 // subdomain/IP removes only that host's own assets. Referencing exploration_anchors
 // rows are cleaned by ON DELETE CASCADE. Returns rows deleted, grouped by type.
-func (s *AssetStore) DeleteByHost(host string) (map[string]int64, error) {
+func (s *assetStoreImpl) DeleteByHost(host string) (map[string]int64, error) {
 	h := DomainKey(host)
 	if h == "" {
 		return nil, fmt.Errorf("host is required")
@@ -1428,7 +1500,7 @@ RETURNING type`, h)
 }
 
 // DeleteByIDs hard-deletes assets by their IDs. Returns the number of rows deleted.
-func (s *AssetStore) DeleteByIDs(ids []int64) (int64, error) {
+func (s *assetStoreImpl) DeleteByIDs(ids []int64) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -1446,7 +1518,7 @@ func (s *AssetStore) DeleteByIDs(ids []int64) (int64, error) {
 }
 
 // CountsByType returns asset counts per type.
-func (s *AssetStore) CountsByType() (map[string]int, error) {
+func (s *assetStoreImpl) CountsByType() (map[string]int, error) {
 	rows, err := s.db.Query(`SELECT type, COUNT(*) FROM assets GROUP BY type`)
 	if err != nil {
 		return nil, err
