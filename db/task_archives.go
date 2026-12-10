@@ -1,31 +1,18 @@
 package db
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/uptrace/bun"
 )
-
-const (
-	TaskArchiveFormatVersion       = 3
-	TaskArchiveLegacyFormatVersion = 1
-	TaskArchiveLLMRecordsPath      = "database/llm_records.ndjson"
-)
-
-func IsTaskArchiveFormatSupported(version int) bool {
-	return version >= TaskArchiveLegacyFormatVersion && version <= TaskArchiveFormatVersion
-}
 
 const (
 	ArchiveQueued = "archive_queued"
@@ -47,10 +34,27 @@ var (
 	ErrTaskArchiveDependent      = errors.New("task is inherited by a live task")
 	ErrTaskArchiveState          = errors.New("task archive state does not allow this operation")
 	ErrTaskArchiveDeleteBlocked  = errors.New("task archive is required by another archive")
-	ErrTaskArchiveFormatMismatch = errors.New("task archive format is not supported")
+	ErrTaskArchiveFormatMismatch = dto.ErrTaskArchiveFormatMismatch
 )
 
-// TaskArchiveStore owns archive metadata, jobs, snapshots and restore persistence.
+// TaskArchiveData contains rows, ownership and accounting from one transaction.
+// Archive encoding and manifest assembly remain component responsibilities.
+type TaskArchiveData struct {
+	TaskID                 int64
+	ExplorationID          int64
+	SourceTaskIDs          []int64
+	ExclusiveHosts         []string
+	ExclusiveAssetIDs      []int64
+	Tables                 dto.TaskArchiveTables
+	LLMRecordCount         int64
+	TokenStatistics        TaskArchiveTokenStatistics
+	SkillStatistics        []SkillStat
+	MissingSkillStatistics []SkillStat
+	ToolCounts             []TaskArchiveCount
+	FindingStatistics      TaskArchiveFindingStatistics
+}
+
+// TaskArchiveStore owns archive metadata, jobs, transactional reads and restore persistence.
 // Stores borrow the application's connection; callers retain lifecycle ownership.
 type TaskArchiveStore interface {
 	TaskArchiveBlockers() (map[int64]int64, error)
@@ -65,11 +69,10 @@ type TaskArchiveStore interface {
 	AppendTaskArchiveWarning(id int64, warning string) error
 	IsTaskArchiveRestored(id int64) (bool, error)
 	FailTaskArchiveJob(id int64, activeState string, cause error) error
-	SnapshotTaskArchive(taskID int64) (*TaskArchiveSnapshot, error)
-	SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*TaskArchiveSnapshot, error)
-	CompleteTaskArchive(archiveID int64, snapshot *TaskArchiveSnapshot, archivePath, sha256 string, originalSize, compressedSize int64) error
-	RestoreTaskArchive(archiveID int64, snapshot *TaskArchiveSnapshot, remainingTimeoutSeconds int64) ([]string, error)
-	RestoreTaskArchiveWithLLMRecords(archiveID int64, snapshot *TaskArchiveSnapshot, remainingTimeoutSeconds int64, llmRecords io.Reader) ([]string, error)
+	ReadTaskArchive(ctx context.Context, taskID int64, llmRecords chan<- dto.TaskArchiveLLMRecord) (*TaskArchiveData, error)
+	CompleteTaskArchive(archiveID int64, snapshot *dto.TaskArchiveSnapshot, archivePath, sha256 string, originalSize, compressedSize int64) error
+	RestoreTaskArchive(archiveID int64, snapshot *dto.TaskArchiveSnapshot, remainingTimeoutSeconds int64) ([]string, error)
+	RestoreTaskArchiveWithLLMRecords(archiveID int64, snapshot *dto.TaskArchiveSnapshot, remainingTimeoutSeconds int64, llmRecords io.Reader) ([]string, error)
 	CompleteTaskArchiveRestore(archiveID int64) error
 	DeleteTaskArchiveStub(archiveID int64) error
 	ArchivedTaskAggregates() ([]TaskArchiveAggregate, error)
@@ -158,24 +161,6 @@ type TaskArchivePage struct {
 	Total int           `json:"total"`
 	Page  int           `json:"page"`
 	Size  int           `json:"size"`
-}
-
-// TaskArchiveSnapshot is serialized into manifest.json inside the cold package.
-// Small tables remain JSON arrays in Tables. Large v2 tables are streamed to
-// package files listed in StreamedTables so their size is not bounded by memory.
-type TaskArchiveSnapshot struct {
-	FormatVersion     int                        `json:"format_version"`
-	CreatedAt         time.Time                  `json:"created_at"`
-	TaskID            int64                      `json:"task_id"`
-	ExplorationID     int64                      `json:"exploration_id"`
-	SourceTaskIDs     []int64                    `json:"source_task_ids"`
-	Hosts             []string                   `json:"hosts"`
-	ExclusiveHosts    []string                   `json:"exclusive_hosts"`
-	ExclusiveAssetIDs []int64                    `json:"exclusive_asset_ids"`
-	Tables            map[string]json.RawMessage `json:"tables"`
-	StreamedTables    map[string]string          `json:"streamed_tables,omitempty"`
-	DataCounts        map[string]int64           `json:"data_counts"`
-	AggregateStats    map[string]any             `json:"aggregate_stats"`
 }
 
 func scanTaskArchive(sc interface{ Scan(...any) error }) (*TaskArchive, error) {
@@ -324,6 +309,9 @@ LIMIT 1`, taskID).Scan(&dependent)
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if sources == nil {
 		sources = []int64{}
 	}
@@ -346,7 +334,7 @@ VALUES ($1,$2,'queued',0,'','[]',$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
 	 error=CASE WHEN task_archives.state IN ('archive_failed') THEN '' ELSE task_archives.error END,
 	 format_version=CASE WHEN task_archives.state IN ('archive_failed') THEN EXCLUDED.format_version ELSE task_archives.format_version END,
 	 requested_at=CASE WHEN task_archives.state IN ('archive_failed') THEN now() ELSE task_archives.requested_at END`,
-		taskID, ArchiveQueued, TaskArchiveFormatVersion, name, description, goal, status,
+		taskID, ArchiveQueued, dto.TaskArchiveFormatVersion, name, description, goal, status,
 		categoryID, categoryName, sources, remaining)
 	if err != nil {
 		return nil, err
@@ -510,125 +498,18 @@ func (d *taskArchiveStoreImpl) FailTaskArchiveJob(id int64, activeState string, 
 	return err
 }
 
-func queryArchiveRows(ctx context.Context, core bun.IDB, inner *bun.SelectQuery) (json.RawMessage, int64, error) {
-	// Do not aggregate the result in PostgreSQL. A jsonb array has a hard limit
-	// of 256 MiB for its elements, which large LLM request/response histories can
-	// exceed even though every individual record is valid. Reading row JSON in
-	// order also avoids building a second copy of the full table in PostgreSQL.
-	rows, err := core.NewSelect().ColumnExpr("row_to_json(row_data)::text").
-		TableExpr("(?) AS row_data", inner).Rows(ctx)
-	if err != nil {
-		return nil, 0, err
+// ReadTaskArchive reads task rows, ownership and accounting from one repeatable
+// PostgreSQL snapshot. Task-owned writes must be quiescent at the server barrier.
+// A non-nil llmRecords channel streams rows instead of retaining them in Tables.
+// This method closes the channel on every exit. The consumer must drain it or
+// cancel ctx, then wait for this method to finish before using the result.
+func (d *taskArchiveStoreImpl) ReadTaskArchive(ctx context.Context, taskID int64, llmRecords chan<- dto.TaskArchiveLLMRecord) (*TaskArchiveData, error) {
+	if llmRecords != nil {
+		defer close(llmRecords)
 	}
-	defer rows.Close()
-	return encodeArchiveRows(rows)
-}
-
-func encodeArchiveRows(rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-}) (json.RawMessage, int64, error) {
-	var output bytes.Buffer
-	output.WriteByte('[')
-	var count int64
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, 0, err
-		}
-		if count > 0 {
-			output.WriteByte(',')
-		}
-		output.Write(raw)
-		count++
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	output.WriteByte(']')
-	return json.RawMessage(output.Bytes()), count, nil
-}
-
-func writeArchiveRows(rows interface {
-	Next() bool
-	Scan(dest ...any) error
-	Err() error
-}, writer io.Writer) (int64, error) {
-	var count int64
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return 0, err
-		}
-		if written, err := writer.Write(raw); err != nil {
-			return 0, err
-		} else if written != len(raw) {
-			return 0, io.ErrShortWrite
-		}
-		if written, err := io.WriteString(writer, "\n"); err != nil {
-			return 0, err
-		} else if written != 1 {
-			return 0, io.ErrShortWrite
-		}
-		count++
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	return count, nil
-}
-
-func streamArchiveRows(ctx context.Context, core bun.IDB, writer io.Writer, inner *bun.SelectQuery) (int64, error) {
-	rows, err := core.NewSelect().ColumnExpr("row_to_json(row_data)::text").
-		TableExpr("(?) AS row_data", inner).Rows(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer rows.Close()
-	return writeArchiveRows(rows, writer)
-}
-
-func rawRowCount(raw json.RawMessage) int64 {
-	var rows []json.RawMessage
-	if json.Unmarshal(raw, &rows) != nil {
-		return 0
-	}
-	return int64(len(rows))
-}
-
-func archiveAssetIDsQuery(core bun.IDB, taskID, expID int64) *bun.SelectQuery {
-	return core.NewSelect().Table("assets").Column("id").Where("? = ANY(task_ids)", taskID).
-		Union(core.NewSelect().Table("task_asset_links").Column("asset_id").Where("task_id = ?", taskID)).
-		Union(core.NewSelect().TableExpr("exploration_anchors AS anchor").Column("anchor.asset_id").
-			Join("JOIN exploration_nodes AS node ON node.id = anchor.node_id").Where("node.exploration_id = ?", expID)).
-		Union(core.NewSelect().TableExpr("findings AS finding").ColumnExpr("value::bigint").
-			Join("CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(finding.asset_ids) = 'array' THEN finding.asset_ids ELSE '[]'::jsonb END) AS value").
-			Where("finding.task_id = ?", taskID).Where("value ~ '^[0-9]+$'"))
-}
-
-// SnapshotTaskArchive reads one repeatable PostgreSQL snapshot. Task-owned Agent
-// writes are already quiescent at the server barrier; repeatable-read also keeps
-// the asset and accounting views mutually consistent during serialization.
-func (d *taskArchiveStoreImpl) SnapshotTaskArchive(taskID int64) (*TaskArchiveSnapshot, error) {
-	return d.snapshotTaskArchive(taskID, nil)
-}
-
-// SnapshotTaskArchiveWithLLMRecords streams the heavyweight record history to
-// llmRecords while all other task-owned data is read from the same repeatable
-// PostgreSQL snapshot.
-func (d *taskArchiveStoreImpl) SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*TaskArchiveSnapshot, error) {
-	if llmRecords == nil {
-		return nil, errors.New("nil LLM record archive writer")
-	}
-	return d.snapshotTaskArchive(taskID, llmRecords)
-}
-
-func (d *taskArchiveStoreImpl) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchiveSnapshot, error) {
 	if err := d.initialized(); err != nil {
 		return nil, err
 	}
-	ctx := context.Background()
 	tx, err := d.db.Core.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -645,209 +526,71 @@ func (d *taskArchiveStoreImpl) snapshotTaskArchive(taskID int64, llmRecords io.W
 		}
 		return nil, err
 	}
-	tables := make(map[string]json.RawMessage)
-	taskKey := strconv.FormatInt(taskID, 10)
-	queries := []struct {
-		name  string
-		query *bun.SelectQuery
-	}{
-		{"tasks", tx.NewSelect().Table("tasks").Where("id = ?", taskID)},
-		{"explorations", tx.NewSelect().Table("explorations").Where("id = ?", expID)},
-		{"exploration_nodes", tx.NewSelect().Table("exploration_nodes").Where("exploration_id = ?", expID).Order("id")},
-		{"exploration_edges", tx.NewSelect().Table("exploration_edges").Where("exploration_id = ?", expID).Order("src_id", "dst_id")},
-		{"exploration_anchors", tx.NewSelect().TableExpr("exploration_anchors AS anchor").ColumnExpr("anchor.*").
-			Join("JOIN exploration_nodes AS node ON node.id = anchor.node_id").Where("node.exploration_id = ?", expID).Order("node_id", "asset_id")},
-		{"task_constraints", tx.NewSelect().Table("task_constraints").Where("exploration_id = ?", expID).Order("id")},
-		{"activity", tx.NewSelect().Table("activity").Where("exploration_id = ?", expID).Order("id")},
-		{"task_relations", tx.NewSelect().Table("task_relations").Where("task_id = ?", taskID).Order("created_at", "source_task_id")},
-		{"task_asset_links", tx.NewSelect().Table("task_asset_links").Where("task_id = ?", taskID).Order("asset_id")},
-		{"task_llm_profiles", tx.NewSelect().Table("task_llm_profiles").Where("task_id = ?", taskID).Order("position")},
-		{"task_scope", tx.NewSelect().Table("task_scope").Where("task_id = ?", taskID).Order("id")},
-		{"findings", tx.NewSelect().Table("findings").Where("task_id = ?", taskID).Order("id")},
-		{"finding_traffic_bindings", tx.NewSelect().TableExpr("finding_traffic_bindings AS b").ColumnExpr("b.*").
-			Join("JOIN findings AS f ON f.id = b.finding_id").Where("f.task_id = ?", taskID).Order("b.finding_id", "b.position", "b.id")},
-		{"traffic_evidence_snapshots", tx.NewSelect().TableExpr("traffic_evidence_snapshots AS s").ColumnExpr("s.*").
-			Where("EXISTS (?)", tx.NewSelect().TableExpr("finding_traffic_bindings AS b").ColumnExpr("1").
-				Join("JOIN findings AS f ON f.id = b.finding_id").Where("b.snapshot_id = s.id").Where("f.task_id = ?", taskID)).Order("s.id")},
-		{"llm_records", tx.NewSelect().Table("llm_records").Where("COALESCE(task_id, '') = ?", taskKey).Order("id")},
-		{"llm_usage", tx.NewSelect().Table("llm_usage").Where("COALESCE(task_id, '') = ? OR exploration_id = ?", taskKey, expID).Order("id")},
-		{"skill_usage", tx.NewSelect().Table("skill_usage").Where("task_id = ? OR exploration_id = ?", taskID, expID).Order("id")},
-		{"tool_usage", tx.NewSelect().Table("tool_usage").Where("task_id = ? OR exploration_id = ?", taskID, expID).Order("id")},
-		{"intercept_pending", tx.NewSelect().Table("intercept_pending").Where("COALESCE(task_id, '') = ?", taskKey).Order("id")},
-		{"side_question_sessions", tx.NewSelect().Table("side_question_sessions").Where("task_id = ?", taskID).Order("session_key")},
-		{"side_question_requests", tx.NewSelect().TableExpr("side_question_requests AS r").ColumnExpr("r.*").
-			Join("JOIN side_question_sessions AS s ON s.session_key = r.session_key").Where("s.task_id = ?", taskID).Order("r.ordinal")},
-		{"assets", tx.NewSelect().TableExpr("assets AS asset").ColumnExpr("asset.*").Where("asset.id IN (?)", archiveAssetIDsQuery(tx, taskID, expID)).Order("asset.id")},
-	}
-	counts := make(map[string]int64, len(queries))
-	streamedTables := map[string]string{}
-	for _, query := range queries {
-		if query.name == "llm_records" && llmRecords != nil {
-			count, err := streamArchiveRows(ctx, tx, llmRecords, query.query)
-			if err != nil {
-				return nil, fmt.Errorf("snapshot %s: %w", query.name, err)
-			}
-			tables[query.name] = json.RawMessage("[]")
-			counts[query.name] = count
-			streamedTables[query.name] = TaskArchiveLLMRecordsPath
-			continue
-		}
-		raw, count, err := queryArchiveRows(ctx, tx, query.query)
-		if err != nil {
-			return nil, fmt.Errorf("snapshot %s: %w", query.name, err)
-		}
-		tables[query.name] = raw
-		counts[query.name] = count
-	}
-
-	assetIDs, exclusiveAssetIDs, hosts, exclusiveHosts, err := archiveAssetMetadata(ctx, tx, taskID, expID, tables["assets"])
+	data := &TaskArchiveData{TaskID: taskID, ExplorationID: expID}
+	data.Tables, err = d.archiveTables(ctx, tx, taskID, expID)
 	if err != nil {
 		return nil, err
 	}
-	_ = assetIDs // retained in the assets table payload; only exclusive ids need a side channel.
+	data.Tables.LLMRecords, data.LLMRecordCount, err = d.archiveLLMRecords(ctx, tx, taskID, llmRecords)
+	if err != nil {
+		return nil, err
+	}
+	data.TokenStatistics, err = d.archiveTaskTokenStatistics(ctx, tx, taskID, expID)
+	if err != nil {
+		return nil, err
+	}
+	data.SkillStatistics, err = d.archiveTaskSkillStatistics(ctx, tx, taskID, expID, true)
+	if err != nil {
+		return nil, err
+	}
+	data.MissingSkillStatistics, err = d.archiveTaskSkillStatistics(ctx, tx, taskID, expID, false)
+	if err != nil {
+		return nil, err
+	}
+	data.ToolCounts, err = d.archiveTaskToolCounts(ctx, tx, taskID, expID)
+	if err != nil {
+		return nil, err
+	}
+	data.FindingStatistics, err = d.archiveTaskFindingStatistics(ctx, tx, taskID, expID)
+	if err != nil {
+		return nil, err
+	}
+
+	exclusiveAssetIDs, exclusiveHosts, err := d.archiveExclusiveMetadata(ctx, tx, taskID, expID)
+	if err != nil {
+		return nil, err
+	}
 	var sources []int64
 	if err := tx.NewSelect().Table("task_relations").Column("source_task_id").
 		Where("task_id = ?", taskID).Order("created_at", "source_task_id").Scan(ctx, &sources); err != nil {
 		return nil, err
 	}
-	stats, err := taskArchiveAggregates(ctx, tx, taskID, expID)
-	if err != nil {
+	data.SourceTaskIDs = sources
+	data.ExclusiveHosts, data.ExclusiveAssetIDs = exclusiveHosts, exclusiveAssetIDs
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	snapshot := &TaskArchiveSnapshot{
-		FormatVersion: TaskArchiveFormatVersion, CreatedAt: time.Now().UTC(), TaskID: taskID,
-		ExplorationID: expID, SourceTaskIDs: sources, Hosts: hosts, ExclusiveHosts: exclusiveHosts,
-		ExclusiveAssetIDs: exclusiveAssetIDs, Tables: tables, StreamedTables: streamedTables,
-		DataCounts: counts, AggregateStats: stats,
-	}
-	return snapshot, tx.Commit()
+	return data, nil
 }
 
-func archiveAssetMetadata(ctx context.Context, core bun.IDB, taskID, expID int64, assetRows json.RawMessage) ([]int64, []int64, []string, []string, error) {
-	var rows []map[string]any
-	if err := json.Unmarshal(assetRows, &rows); err != nil {
-		return nil, nil, nil, nil, err
-	}
-	allHosts := map[string]struct{}{}
-	assetIDs := make([]int64, 0, len(rows))
-	for _, row := range rows {
-		if id, ok := jsonInt64(row["id"]); ok {
-			assetIDs = append(assetIDs, id)
-		}
-		for _, key := range []string{"domain", "ip"} {
-			if value, _ := row[key].(string); strings.TrimSpace(value) != "" {
-				allHosts[strings.ToLower(strings.TrimSpace(value))] = struct{}{}
-			}
-		}
-		if rawURL, _ := row["url"].(string); rawURL != "" {
-			if parsed, err := url.Parse(rawURL); err == nil && parsed.Hostname() != "" {
-				allHosts[strings.ToLower(parsed.Hostname())] = struct{}{}
-			}
-		}
-	}
-	exclusiveHosts, err := hostsForTaskDeletion(taskDeletionHostsQuery(core, taskID, expID))
+func (d *taskArchiveStoreImpl) archiveExclusiveMetadata(ctx context.Context, tx bun.Tx, taskID, expID int64) ([]int64, []string, error) {
+	assets := &assetStoreImpl{db: d.db}
+	exclusiveHosts, err := assets.hostsForTaskDeletion(assets.taskDeletionHostsQuery(taskID, expID).Conn(tx))
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, err
 	}
 	var exclusiveIDs []int64
-	if err := core.NewSelect().With("candidate", archiveAssetIDsQuery(core, taskID, expID)).
+	if err := tx.NewSelect().With("candidate", d.archiveAssetIDsQuery(tx, taskID, expID)).
 		TableExpr("assets AS asset").Column("asset.id").Join("JOIN candidate ON candidate.id = asset.id").
 		Where("asset.company_id IS NULL").
-		Where("NOT EXISTS (?)", core.NewSelect().TableExpr("tasks AS task").ColumnExpr("1").
+		Where("NOT EXISTS (?)", tx.NewSelect().TableExpr("tasks AS task").ColumnExpr("1").
 			Where("task.id <> ?", taskID).Where("task.deleted_at IS NULL").Where("task.id = ANY(asset.task_ids)")).
-		Where("NOT EXISTS (?)", core.NewSelect().TableExpr("exploration_anchors AS anchor").ColumnExpr("1").
+		Where("NOT EXISTS (?)", tx.NewSelect().TableExpr("exploration_anchors AS anchor").ColumnExpr("1").
 			Join("JOIN exploration_nodes AS node ON node.id = anchor.node_id").
 			Join("JOIN tasks AS task ON task.exploration_id = node.exploration_id").
 			Where("anchor.asset_id = asset.id").Where("task.id <> ?", taskID).Where("task.deleted_at IS NULL")).
 		Order("asset.id").Scan(ctx, &exclusiveIDs); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, err
 	}
-	hosts := make([]string, 0, len(allHosts))
-	for host := range allHosts {
-		hosts = append(hosts, host)
-	}
-	sort.Strings(hosts)
-	return assetIDs, exclusiveIDs, hosts, exclusiveHosts, nil
-}
-
-func taskArchiveAggregates(ctx context.Context, core bun.IDB, taskID, expID int64) (map[string]any, error) {
-	usage := func() *bun.SelectQuery {
-		return core.NewSelect().Table("llm_usage").
-			Where("COALESCE(task_id, '') = ? OR exploration_id = ?", strconv.FormatInt(taskID, 10), expID)
-	}
-	stats := map[string]any{}
-	var calls, input, output, cacheRead, cacheWrite int64
-	if err := usage().ColumnExpr("count(*), COALESCE(sum(input_tokens),0), COALESCE(sum(output_tokens),0), COALESCE(sum(cache_read),0), COALESCE(sum(cache_write),0)").
-		Scan(ctx, &calls, &input, &output, &cacheRead, &cacheWrite); err != nil {
-		return nil, err
-	}
-	stats["tokens"] = map[string]int64{"calls": calls, "input_tokens": input, "output_tokens": output, "cache_read_tokens": cacheRead, "cache_write_tokens": cacheWrite}
-	array := func(query *bun.SelectQuery) *bun.SelectQuery {
-		return core.NewSelect().TableExpr("(?) AS x", query).ColumnExpr("COALESCE(jsonb_agg(to_jsonb(x)), '[]'::jsonb)")
-	}
-	object := func(query *bun.SelectQuery) *bun.SelectQuery {
-		return core.NewSelect().TableExpr("(?) AS x", query).ColumnExpr("COALESCE(jsonb_object_agg(name, n), '{}'::jsonb)")
-	}
-	skills := func(found bool) *bun.SelectQuery {
-		tasks := 0
-		if found {
-			tasks = 1
-		}
-		return core.NewSelect().Table("skill_usage").Column("skill").ColumnExpr("count(*) AS calls, ? AS tasks", tasks).
-			ColumnExpr("COALESCE(array_agg(DISTINCT agent_key) FILTER (WHERE agent_key IS NOT NULL), ARRAY[]::text[]) AS agents").
-			ColumnExpr("max(ts) AS last_used").Where("task_id = ? OR exploration_id = ?", taskID, expID).
-			Where("found = ?", found).Group("skill")
-	}
-	for _, item := range []struct {
-		name  string
-		query *bun.SelectQuery
-	}{
-		{"token_profiles", array(usage().ColumnExpr("COALESCE(profile_name,'') AS profile_name, count(*) AS calls, 1 AS tasks").
-			ColumnExpr("COALESCE(sum(input_tokens),0) AS input_tokens, COALESCE(sum(output_tokens),0) AS output_tokens").
-			ColumnExpr("COALESCE(sum(cache_read),0) AS cache_read_tokens, COALESCE(sum(cache_write),0) AS cache_write_tokens").
-			Group("profile_name").OrderExpr("sum(input_tokens) + sum(output_tokens) DESC"))},
-		{"token_daily", array(usage().ColumnExpr("COALESCE(profile_name,'') AS profile_name, to_char(ts AT TIME ZONE 'UTC','YYYY-MM-DD') AS date").
-			ColumnExpr("COALESCE(sum(input_tokens),0) AS input_tokens, COALESCE(sum(output_tokens),0) AS output_tokens, COALESCE(sum(cache_read),0) AS cache_read_tokens").
-			Group("profile_name", "date").Order("date"))},
-		{"skills", object(core.NewSelect().Table("skill_usage").ColumnExpr("skill AS name, count(*) AS n").
-			Where("task_id = ? OR exploration_id = ?", taskID, expID).Where("found").Group("skill"))},
-		{"skill_stats", array(skills(true))},
-		{"missing_skill_stats", array(skills(false))},
-		{"tools", object(core.NewSelect().Table("tool_usage").ColumnExpr("tool_key AS name, count(*) AS n").
-			Where("task_id = ? OR exploration_id = ?", taskID, expID).Group("tool_key"))},
-		{"findings", object(core.NewSelect().Table("findings").ColumnExpr("COALESCE(NULLIF(severity,''),'unknown') AS name, count(*) AS n").
-			Where("task_id = ?", taskID).Group("severity"))},
-		{"finding_stats", core.NewSelect().Table("findings").Where("task_id = ?", taskID).
-			ColumnExpr(`jsonb_build_object(
- 'total',count(*),'pending',count(*) FILTER (WHERE status='pending'),
- 'critical',count(*) FILTER (WHERE severity='critical'),'high',count(*) FILTER (WHERE severity='high'),
- 'medium',count(*) FILTER (WHERE severity='medium'),'low',count(*) FILTER (WHERE severity='low'),
- 'vulnclasses',COALESCE(jsonb_agg(DISTINCT vulnclass) FILTER (WHERE vulnclass<>''),'[]'::jsonb))`)},
-	} {
-		var raw []byte
-		if err := item.query.Scan(ctx, &raw); err != nil {
-			return nil, err
-		}
-		var value any
-		if err := json.Unmarshal(raw, &value); err != nil {
-			return nil, err
-		}
-		stats[item.name] = value
-	}
-	return stats, nil
-}
-
-func jsonInt64(value any) (int64, bool) {
-	switch value := value.(type) {
-	case float64:
-		return int64(value), value == float64(int64(value))
-	case json.Number:
-		id, err := value.Int64()
-		return id, err == nil
-	case string:
-		id, err := strconv.ParseInt(value, 10, 64)
-		return id, err == nil
-	default:
-		return 0, false
-	}
+	return exclusiveIDs, exclusiveHosts, nil
 }

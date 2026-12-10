@@ -3,6 +3,7 @@ package component
 
 import (
 	"context"
+	"io"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
@@ -31,4 +32,9 @@ type Statistics interface {
 	MissingSkillStats(limit int) ([]db.SkillStat, error)
 	ToolUsageCounts() (map[string]int, error)
 	FindingStats() (*db.FindingStats, error)
+}
+
+// TaskArchive encodes consistent task data into cold archive snapshots.
+type TaskArchive interface {
+	SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*dto.TaskArchiveSnapshot, error)
 }

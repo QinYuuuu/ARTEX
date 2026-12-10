@@ -22,6 +22,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/skillsync"
+	"github.com/Autumn-27/artex/component/taskarchive"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
@@ -122,6 +123,7 @@ type Server struct {
 	// channel coalesces enqueue bursts; the database remains the source of truth.
 	archiveWake chan struct{}
 	archiveWG   sync.WaitGroup
+	taskArchive component.TaskArchive
 	side        *sideQuestionState
 }
 
@@ -155,6 +157,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+	s.taskArchive = taskarchive.New(m.pg)
 	s.initSideQuestions()
 	s.skillSync, err = skillsync.New(skillDir, config.ReadSkillGitSource)
 	if err != nil {

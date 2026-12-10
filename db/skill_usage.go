@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"strings"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // SkillUsage is one Skill() invocation — the always-on skill call ledger. Written
@@ -44,13 +46,7 @@ func nullIfZero(v int64) any {
 }
 
 // SkillStat is one skill's aggregate usage, for the skills page.
-type SkillStat struct {
-	Skill    string     `json:"skill"`
-	Calls    int        `json:"calls"`
-	Tasks    int        `json:"tasks"`     // distinct tasks that loaded it (chat runs excluded)
-	Agents   []string   `json:"agents"`    // agent keys that loaded it, most-used first
-	LastUsed *time.Time `json:"last_used"` // nil when never called
-}
+type SkillStat = dto.SkillStat
 
 // SkillStats aggregates the whole ledger grouped by skill, most-used first. Skills
 // that were never invoked are absent — callers merge against the skill list on disk.

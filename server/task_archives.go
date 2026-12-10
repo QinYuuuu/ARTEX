@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
 )
@@ -151,7 +152,7 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 			runErr = errors.Join(runErr, fileStage.rollback())
 		}
 	}()
-	streamPath := filepath.Join(fileStage.payload, filepath.FromSlash(pgdb.TaskArchiveLLMRecordsPath))
+	streamPath := filepath.Join(fileStage.payload, filepath.FromSlash(dto.TaskArchiveLLMRecordsPath))
 	if err := os.MkdirAll(filepath.Dir(streamPath), archiveDirMode); err != nil {
 		return err
 	}
@@ -160,7 +161,7 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 		return err
 	}
 	_ = s.m.taskArchives.UpdateTaskArchiveProgress(job.ID, "snapshot_database", 20)
-	snapshot, snapshotErr := s.m.taskArchives.SnapshotTaskArchiveWithLLMRecords(job.TaskID, streamFile)
+	snapshot, snapshotErr := s.taskArchive.SnapshotTaskArchiveWithLLMRecords(job.TaskID, streamFile)
 	var syncErr error
 	if snapshotErr == nil {
 		syncErr = streamFile.Sync()
@@ -178,7 +179,7 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 		if err != nil {
 			return err
 		}
-		snapshot.DataCounts["traffic"] = trafficCount
+		snapshot.DataCounts.Traffic = trafficCount
 	}
 	archivePath := taskArchivePath(s.m.dir, job.ID, taskID)
 	evidenceSnapshots, err := pgdb.ArchiveEvidenceSnapshots(snapshot)
@@ -273,12 +274,15 @@ func (s *Server) restoreTaskArchive(job *pgdb.TaskArchive) (runErr error) {
 	if err != nil {
 		return err
 	}
-	var snapshot pgdb.TaskArchiveSnapshot
+	var snapshot dto.TaskArchiveSnapshot
 	if err := json.Unmarshal(manifestRaw, &snapshot); err != nil {
 		return err
 	}
-	if snapshot.TaskID != job.TaskID || !pgdb.IsTaskArchiveFormatSupported(snapshot.FormatVersion) {
+	if snapshot.TaskID != job.TaskID {
 		return pgdb.ErrTaskArchiveFormatMismatch
+	}
+	if err := snapshot.ValidateFormat(); err != nil {
+		return err
 	}
 	evidenceSnapshots, err := pgdb.ArchiveEvidenceSnapshots(&snapshot)
 	if err != nil {
@@ -289,17 +293,15 @@ func (s *Server) restoreTaskArchive(job *pgdb.TaskArchive) (runErr error) {
 	})
 }
 
-func (s *Server) restoreTaskArchivePayload(job *pgdb.TaskArchive, snapshot *pgdb.TaskArchiveSnapshot, extracted string) (runErr error) {
+func (s *Server) restoreTaskArchivePayload(job *pgdb.TaskArchive, snapshot *dto.TaskArchiveSnapshot, extracted string) (runErr error) {
 	var err error
 	var llmRecordsFile *os.File
-	relative, hasStreamedLLMRecords := snapshot.StreamedTables["llm_records"]
-	if len(snapshot.StreamedTables) > 0 &&
-		(snapshot.FormatVersion < 2 || !hasStreamedLLMRecords || len(snapshot.StreamedTables) != 1 ||
-			relative != pgdb.TaskArchiveLLMRecordsPath) {
-		return pgdb.ErrTaskArchiveFormatMismatch
+	relative := snapshot.StreamedTables.LLMRecords
+	if err := snapshot.ValidateFormat(); err != nil {
+		return err
 	}
-	if hasStreamedLLMRecords {
-		llmRecordsFile, err = os.Open(filepath.Join(extracted, filepath.FromSlash(relative)))
+	if relative != nil {
+		llmRecordsFile, err = os.Open(filepath.Join(extracted, filepath.FromSlash(*relative)))
 		if err != nil {
 			return err
 		}

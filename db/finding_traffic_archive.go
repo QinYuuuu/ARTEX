@@ -2,24 +2,28 @@ package db
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
-func ArchiveEvidenceSnapshots(snapshot *TaskArchiveSnapshot) ([]TrafficEvidenceSnapshot, error) {
+func ArchiveEvidenceSnapshots(snapshot *dto.TaskArchiveSnapshot) ([]TrafficEvidenceSnapshot, error) {
 	var out []TrafficEvidenceSnapshot
-	if rawRowCount(snapshot.Tables["traffic_evidence_snapshots"]) == 0 {
-		return out, nil
-	}
-	if snapshot.FormatVersion < 3 {
+	if len(snapshot.Tables.TrafficEvidenceSnapshots) > 0 && snapshot.FormatVersion < 3 {
 		return nil, ErrTaskArchiveFormatMismatch
 	}
-	err := json.Unmarshal(snapshot.Tables["traffic_evidence_snapshots"], &out)
-	return out, err
+	for _, row := range snapshot.Tables.TrafficEvidenceSnapshots {
+		out = append(out, TrafficEvidenceSnapshot{
+			ID: row.ID, SourceTrafficID: row.SourceTrafficID, CapturedAt: row.CapturedAt, URL: row.URL, Method: row.Method,
+			Status: row.Status, ContentType: row.ContentType, ReqHead: row.ReqHead, RespHead: row.RespHead,
+			ReqHash: row.ReqHash, RespHash: row.RespHash, ReqLen: row.ReqLen, RespLen: row.RespLen, CreatedAt: row.CreatedAt,
+		})
+	}
+	return out, nil
 }
 
-func restoreFindingTrafficTx(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {
+func (d *taskArchiveStoreImpl) restoreFindingTrafficTx(tx *sql.Tx, snapshot *dto.TaskArchiveSnapshot) error {
 	snapshots, err := ArchiveEvidenceSnapshots(snapshot)
 	if err != nil {
 		return err
@@ -34,20 +38,16 @@ func restoreFindingTrafficTx(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {
 			return err
 		}
 	}
-	rows, err := decodeArchiveRows(snapshot.Tables["finding_traffic_bindings"])
-	if err != nil {
-		return err
-	}
+	rows := snapshot.Tables.FindingTrafficBindings
 	if len(rows) > 0 && snapshot.FormatVersion < 3 {
 		return ErrTaskArchiveFormatMismatch
 	}
 	for _, row := range rows {
-		fid, ok := jsonInt64(row["finding_id"])
-		if !ok {
+		fid := row.FindingID
+		if fid <= 0 {
 			return errors.New("invalid archived evidence finding id")
 		}
-		sid, _ := row["snapshot_id"].(string)
-		role, _ := row["role"].(string)
+		sid, role := row.SnapshotID, row.Role
 		if !allowed[sid] || !ValidTrafficRole(role) {
 			return errors.New("invalid archived evidence binding")
 		}
@@ -60,26 +60,12 @@ func restoreFindingTrafficTx(tx *sql.Tx, snapshot *TaskArchiveSnapshot) error {
 		}
 	}
 	if len(rows) > 0 {
-		raw, _ := json.Marshal(rows)
-		if _, err = tx.Exec(`INSERT INTO finding_traffic_bindings SELECT * FROM json_populate_recordset(NULL::finding_traffic_bindings,$1::json)`, string(raw)); err != nil {
-			return err
+		for _, row := range rows {
+			if _, err = tx.Exec(`INSERT INTO finding_traffic_bindings(id,finding_id,snapshot_id,role,note,position,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, row.ID, row.FindingID, row.SnapshotID, row.Role, row.Note, row.Position, row.CreatedAt); err != nil {
+				return err
+			}
 		}
 		_, err = tx.Exec(`UPDATE traffic_evidence_snapshots s SET unreferenced_at=NULL WHERE EXISTS(SELECT 1 FROM finding_traffic_bindings b WHERE b.snapshot_id=s.id)`)
 	}
 	return err
-}
-
-func normalizeArchivedFindingVersions(raw json.RawMessage) (json.RawMessage, error) {
-	rows, err := decodeArchiveRows(raw)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		for _, key := range []string{"evidence_version", "report_evidence_version"} {
-			if row[key] == nil {
-				row[key] = 0
-			}
-		}
-	}
-	return json.Marshal(rows)
 }

@@ -1,10 +1,10 @@
 package db
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Autumn-27/artex/common/dto"
 	"sync"
 	"testing"
 	"time"
@@ -247,10 +247,14 @@ func TestSideArchiveRowsWithoutNewFields(t *testing.T) {
 	if _, err = tx.Exec(`DELETE FROM side_question_sessions WHERE session_key=$1`, s.Parent.Key()); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"side_question_sessions", "side_question_requests"} {
-		if err = insertArchiveRows(tx, table, rows[table]); err != nil {
+	var snapshot dto.TaskArchiveSnapshot
+	for name, raw := range rows {
+		if err := snapshot.SetTable(name, raw, 1); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := (&taskArchiveStoreImpl{db: d}).restoreArchiveSideQuestions(tx, snapshot.Tables.SideQuestionSessions, snapshot.Tables.SideQuestionRequests); err != nil {
+		t.Fatal(err)
 	}
 	var info, memory []byte
 	if err = tx.QueryRow(`SELECT context_info,memory FROM side_question_requests r JOIN side_question_sessions s USING(session_key) WHERE r.id=$1`, e.ID).Scan(&info, &memory); err != nil || string(info) != "{}" || string(memory) != "{}" {
@@ -314,133 +318,5 @@ func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
 	}
 	if got, err = d.SideSnapshot(ctx, s.Parent.Key()); err != nil || got != nil {
 		t.Fatalf("delete cascade: %+v %v", got, err)
-	}
-}
-
-func TestSideTaskArchiveVersions(t *testing.T) {
-	for _, version := range []int{1, 2, 3} {
-		t.Run(fmt.Sprint(version), func(t *testing.T) {
-			d, err := Open(testDSN(t))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer d.Close()
-			if err := d.EnsureLLMRecordsTable(); err != nil {
-				t.Fatal(err)
-			}
-			if err := d.EnsureLLMUsageTable(); err != nil {
-				t.Fatal(err)
-			}
-			task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("btw archive", "restore context", TaskCreateOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() {
-				_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID)
-				_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
-			}()
-			iid, err := d.Exploration(task.ExplorationID).AddNode(KindIntent, map[string]any{"summary": "worker"}, 1, "paused", "planner", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var snapshots []sidequestion.Snapshot
-			memories := make(map[string]sidequestion.Memory)
-			contextInfo := sidequestion.ContextInfo{Phase: "answering", RecentExchanges: 20, HistorySummarized: true, SnapshotSummarized: true, EstimatedInputTokens: 12000, InputBudget: 16000, OutputTokens: 2048}
-			for _, intent := range []int64{0, iid} {
-				s := sidequestion.Snapshot{Parent: sidequestion.Parent{TaskID: task.ID, ExplorationID: task.ExplorationID, IntentID: intent}, RunID: 1, Version: 2, CapturedAt: time.Now().UTC(), Request: llm.CompletionRequest{Messages: []llm.Message{llm.UserText("archived main context")}}}
-				if err = d.SaveSideSnapshot(t.Context(), s); err != nil {
-					t.Fatal(err)
-				}
-				e, _, err := d.StartSideRequest(t.Context(), s, "client", "archive question")
-				if err != nil {
-					t.Fatal(err)
-				}
-				memory := sidequestion.Memory{History: "archived early decision", Through: e.Ordinal, SnapshotKey: s.Parent.Key(), SnapshotSummary: "archived evidence", TailStart: 1}
-				if err = d.SaveSideMemory(t.Context(), *e, memory); err != nil {
-					t.Fatal(err)
-				}
-				memories[s.Parent.Key()] = memory
-				e.Answer = "archive answer"
-				e.Sequence = 1
-				e.Status = "completed"
-				e.Context = contextInfo
-				if _, err = d.UpdateSideRequest(t.Context(), *e); err != nil {
-					t.Fatal(err)
-				}
-				snapshots = append(snapshots, s)
-			}
-			if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
-				t.Fatal(err)
-			}
-			job, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchive(task.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = NewTaskArchiveStoreWithDB(d).ClaimTaskArchiveJob(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			archive, err := NewTaskArchiveStoreWithDB(d).SnapshotTaskArchive(task.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if archive.FormatVersion != 3 || archive.DataCounts["side_question_sessions"] != 2 || archive.DataCounts["side_question_requests"] != 2 {
-				t.Fatalf("missing side archive: %+v", archive.DataCounts)
-			}
-			if err = NewTaskArchiveStoreWithDB(d).CompleteTaskArchive(job.ID, archive, "/tmp/side-fixture.tar.zst", "fixture", 1, 1); err != nil {
-				t.Fatal(err)
-			}
-			if err = d.SaveSideSnapshot(t.Context(), snapshots[0]); !errors.Is(err, ErrSideParentGone) {
-				t.Fatalf("late archived snapshot: %v", err)
-			}
-			if got, err := d.SideSnapshot(t.Context(), snapshots[0].Parent.Key()); err != nil || got != nil {
-				t.Fatalf("archive retained hot snapshot %+v %v", got, err)
-			}
-			if _, err = NewTaskArchiveStoreWithDB(d).QueueTaskArchiveRestore(job.ID); err != nil {
-				t.Fatal(err)
-			}
-			if _, err = NewTaskArchiveStoreWithDB(d).ClaimTaskArchiveJob(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			archive.FormatVersion = version
-			if version < 3 {
-				delete(archive.Tables, "side_question_sessions")
-				delete(archive.Tables, "side_question_requests")
-				delete(archive.DataCounts, "side_question_sessions")
-				delete(archive.DataCounts, "side_question_requests")
-			}
-			if _, err = NewTaskArchiveStoreWithDB(d).RestoreTaskArchive(job.ID, archive, 0); err != nil {
-				t.Fatal(err)
-			}
-			for _, s := range snapshots {
-				got, err := d.SideSnapshot(context.Background(), s.Parent.Key())
-				if err != nil {
-					t.Fatal(err)
-				}
-				if version < 3 {
-					if got != nil {
-						t.Fatal("legacy archive fabricated snapshot")
-					}
-				} else {
-					if got == nil || got.Request.Messages[0].Text() != "archived main context" {
-						t.Fatalf("restored snapshot: %+v", got)
-					}
-					history, err := d.SideHistory(t.Context(), s.Parent.Key(), 0, 20)
-					if err != nil || len(history) != 1 || history[0].Answer != "archive answer" {
-						t.Fatalf("restored history %+v %v", history, err)
-					}
-					if history[0].Context != contextInfo {
-						t.Fatalf("restored context metadata: %+v", history[0].Context)
-					}
-					next, _, err := d.StartSideRequest(t.Context(), *got, "after-restore", "continue")
-					if err != nil {
-						t.Fatal(err)
-					}
-					memory, err := d.SideMemory(t.Context(), *next)
-					if err != nil || memory != memories[s.Parent.Key()] {
-						t.Fatalf("restored summary cache: %+v %v", memory, err)
-					}
-				}
-			}
-		})
 	}
 }

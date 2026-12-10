@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json"
+	"github.com/Autumn-27/artex/common/dto"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -136,7 +137,11 @@ func TestInterceptDetails(t *testing.T) {
 			if _, err := tx.Exec(`DELETE FROM intercept_pending WHERE id=$1`, id); err != nil {
 				t.Fatal(err)
 			}
-			if err := restoreInterceptRows(tx, archived); err != nil {
+			var archiveRows []dto.TaskArchiveInterceptPending
+			if err := json.Unmarshal(archived, &archiveRows); err != nil {
+				t.Fatal(err)
+			}
+			if err := (&taskArchiveStoreImpl{db: d}).restoreInterceptRows(tx, archiveRows); err != nil {
 				t.Fatalf("legacy=%t: %v", legacy, err)
 			}
 			var status, source string
