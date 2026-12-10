@@ -17,6 +17,8 @@ import (
 	"github.com/Autumn-27/artex/api/handler/skill"
 	"github.com/Autumn-27/artex/api/handler/statistics"
 	"github.com/Autumn-27/artex/api/handler/tool"
+	"github.com/Autumn-27/artex/api/handler/visibility"
+	"github.com/Autumn-27/artex/api/handler/workspace"
 	"github.com/Autumn-27/artex/api/middleware"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
@@ -25,7 +27,7 @@ import (
 // NewLegacy assembles routes around the handlers still owned by server.
 // It does not initialize resources or start background work. As business slices
 // migrate, construct their handlers here and remove their legacy adapter fields.
-func NewLegacy(cfg *config.Config, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
+func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
 	authHandler, err := auth.New(cfg, key)
 	if err != nil {
 		return nil, err
@@ -78,7 +80,13 @@ func NewLegacy(cfg *config.Config, key []byte, h legacyhttp.Handlers) (http.Hand
 	if err != nil {
 		return nil, err
 	}
+	visibilityHandler, err := visibility.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
+	registerVisibilityRoutes(mux, visibilityHandler)
+	registerWorkspaceRoutes(mux, workspace.New(workDir))
 	registerAuthRoutes(mux, authHandler)
 	registerSyncRoutes(mux, syncHandler)
 	registerMCPRoutes(mux, mcps)
@@ -146,14 +154,6 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 	mux.HandleFunc("DELETE /api/tasks/{id}/assets/{assetID}", h.DetachTaskAsset)
 	mux.HandleFunc("GET /api/tasks/{id}/intent-assets", h.TaskIntentAssets)
 
-	// 工作空间文件管理器（针对 workDir）
-	mux.HandleFunc("GET /api/workspace/list", h.WsList)
-	mux.HandleFunc("GET /api/workspace/read", h.WsRead)
-	mux.HandleFunc("POST /api/workspace/write", h.WsWrite)
-	mux.HandleFunc("POST /api/workspace/mkdir", h.WsMkdir)
-	mux.HandleFunc("DELETE /api/workspace/delete", h.WsDelete)
-	mux.HandleFunc("GET /api/workspace/download", h.WsDownload)
-	mux.HandleFunc("POST /api/workspace/upload", h.WsUpload)
 	mux.HandleFunc("GET /api/tasks/{id}/scope", h.TaskScopeList)
 	mux.HandleFunc("POST /api/tasks/{id}/scope", h.TaskScopeAdd)
 	mux.HandleFunc("DELETE /api/tasks/{id}/scope/{sid}", h.TaskScopeDelete)
@@ -246,14 +246,6 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 	mux.HandleFunc("GET /api/agents/{key}/prompts", h.PgListPromptVersions)
 	mux.HandleFunc("GET /api/agents/{key}/variables", h.PgPromptVars)
 	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", h.PgPreviewPrompt)
-	mux.HandleFunc("GET /api/agents/{key}/visibility", h.PgGetAgentVisibility)
-	mux.HandleFunc("PUT /api/agents/{key}/visibility", h.PgSetAgentVisibility)
-	// MCP 资源侧可见性（更具体的 skill 路由会优先匹配）
-	mux.HandleFunc("GET /api/visibility/{kind}/{id}", h.PgResourceVisibility)
-	mux.HandleFunc("POST /api/visibility/toggle", h.PgToggleVisibility)
-	// Skill 可见性（按名称，更具体，优先于上面的通配路由）
-	mux.HandleFunc("GET /api/visibility/skill/{name}", h.PgSkillVisibility)
-	mux.HandleFunc("POST /api/visibility/skill/toggle", h.PgToggleSkillVisibility)
 	// 拦截规则管理
 	mux.HandleFunc("GET /api/intercept/rules", h.InterceptListRules)
 	mux.HandleFunc("POST /api/intercept/rules", h.InterceptCreateRule)

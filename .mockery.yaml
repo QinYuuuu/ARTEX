@@ -10,6 +10,16 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      Visibility:
+        config:
+          pkgname: mock_component
+          structname: MockVisibility
+          filename: visibility.go
+      Workspace:
+        config:
+          pkgname: mock_component
+          structname: MockWorkspace
+          filename: workspace.go
       Auth:
         config:
           pkgname: mock_component
@@ -109,6 +119,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      VisibilityStore:
+        config:
+          pkgname: mock_db
+          structname: MockVisibilityStore
+          filename: visibility_store.go
       AuthStore:
         config:
           pkgname: mock_db
@@ -244,3 +259,10 @@ packages:
           pkgname: mock_scopesentry
           structname: MockClient
           filename: client.go
+  github.com/Autumn-27/artex/builder/file/workspace:
+    interfaces:
+      Store:
+        config:
+          pkgname: mock_workspace
+          structname: MockStore
+          filename: store.go

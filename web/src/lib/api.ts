@@ -1185,10 +1185,10 @@ export const api = {
     get<{ missing: MissingSkill[] }>(`/skills/missing?limit=${limit}`).then((r) => arr(r.missing)),
 
   // ---- visibility (MCP resource side) ---- (agent ids are strings per spec)
-  resourceVisibility: (kind: string, id: number) =>
-    get<{ agents: string[] }>(`/visibility/${kind}/${id}`).then((r) => arr(r.agents)),
-  toggleVisibility: (agentId: string, kind: string, resourceId: number, visible: boolean) =>
-    post<{ ok: boolean }>("/visibility/toggle", { agent_id: agentId, kind, resource_id: resourceId, visible }),
+  mcpVisibility: (id: number) =>
+    get<{ agents: string[] }>(`/visibility/mcp/${id}`).then((r) => arr(r.agents)),
+  toggleMcpVisibility: (agentId: string, resourceId: number, visible: boolean) =>
+    post<{ ok: boolean }>("/visibility/mcp/toggle", { agent_id: agentId, resource_id: resourceId, visible }),
 
   // ---- visibility (Skill，按名称) ----
   skillVisibility: (name: string) => get<{ agents: string[] }>(`/visibility/skill/${name}`).then((r) => arr(r.agents)),

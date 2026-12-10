@@ -65,7 +65,7 @@ export default function MCPPage() {
         setServers(ss);
         ss.forEach((s) =>
           api
-            .resourceVisibility("mcp", s.id)
+            .mcpVisibility(s.id)
             .then((ids) => setVisibility((v) => ({ ...v, [s.id]: ids })))
             .catch(() => {}),
         );
@@ -220,7 +220,7 @@ export default function MCPPage() {
   async function toggleVisibility(serverId: number, agentId: string, agentName: string) {
     const on = (visibility[serverId] ?? []).includes(agentId);
     try {
-      await api.toggleVisibility(agentId, "mcp", serverId, !on);
+      await api.toggleMcpVisibility(agentId, serverId, !on);
       toast.success(`${on ? "取消" : "授予"}「${agentName}」可见`);
       load();
     } catch (e) {

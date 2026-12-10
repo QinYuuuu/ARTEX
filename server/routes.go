@@ -30,7 +30,7 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic(fmt.Errorf("initialize HTTP config: %w", err))
 	}
-	handler, err := router.NewLegacy(cfg, s.jwtKey, legacyhttp.Handlers{
+	handler, err := router.NewLegacy(cfg, s.m.dir, s.jwtKey, legacyhttp.Handlers{
 		Health:                   s.health,
 		Stats:                    s.stats,
 		GetLogs:                  s.getLogs,
@@ -74,13 +74,6 @@ func (s *Server) Handler() http.Handler {
 		AttachTaskAssets:         s.attachTaskAssets,
 		DetachTaskAsset:          s.detachTaskAsset,
 		TaskIntentAssets:         s.taskIntentAssets,
-		WsList:                   s.wsList,
-		WsRead:                   s.wsRead,
-		WsWrite:                  s.wsWrite,
-		WsMkdir:                  s.wsMkdir,
-		WsDelete:                 s.wsDelete,
-		WsDownload:               s.wsDownload,
-		WsUpload:                 s.wsUpload,
 		TaskScopeList:            s.taskScopeList,
 		TaskScopeAdd:             s.taskScopeAdd,
 		TaskScopeDelete:          s.taskScopeDelete,
@@ -165,12 +158,6 @@ func (s *Server) Handler() http.Handler {
 		PgListPromptVersions:     s.pgListPromptVersions,
 		PgPromptVars:             s.pgPromptVars,
 		PgPreviewPrompt:          s.pgPreviewPrompt,
-		PgGetAgentVisibility:     s.pgGetAgentVisibility,
-		PgSetAgentVisibility:     s.pgSetAgentVisibility,
-		PgResourceVisibility:     s.pgResourceVisibility,
-		PgToggleVisibility:       s.pgToggleVisibility,
-		PgSkillVisibility:        s.pgSkillVisibility,
-		PgToggleSkillVisibility:  s.pgToggleSkillVisibility,
 		InterceptListRules:       s.interceptListRules,
 		InterceptCreateRule:      s.interceptCreateRule,
 		InterceptUpdateRule:      s.interceptUpdateRule,

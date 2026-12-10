@@ -3,6 +3,26 @@ package handler
 
 import "net/http"
 
+// VisibilityHandler serves fixed MCP, Skill and Agent visibility endpoints.
+type VisibilityHandler interface {
+	Agent(http.ResponseWriter, *http.Request)
+	SetAgent(http.ResponseWriter, *http.Request)
+	MCP(http.ResponseWriter, *http.Request)
+	SetMCP(http.ResponseWriter, *http.Request)
+	Skill(http.ResponseWriter, *http.Request)
+	SetSkill(http.ResponseWriter, *http.Request)
+}
+
+type WorkspaceHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Read(http.ResponseWriter, *http.Request)
+	Write(http.ResponseWriter, *http.Request)
+	Mkdir(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
+	Download(http.ResponseWriter, *http.Request)
+	Upload(http.ResponseWriter, *http.Request)
+}
+
 // SettingsHandler serves runtime settings reads and partial updates.
 type SettingsHandler interface {
 	Get(http.ResponseWriter, *http.Request)
