@@ -35,13 +35,9 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic(fmt.Errorf("initialize HTTP config: %w", err))
 	}
-	handler, err := router.NewLegacy(cfg, s.m.dir, s.jwtKey, legacyhttp.Handlers{
+	handler, err := router.NewLegacy(cfg, s.m.dir, BuildVersion, s.jwtKey, legacyhttp.Handlers{
 		Health:                   s.health,
 		Stats:                    s.stats,
-		UpdateCheck:              s.updateCheck,
-		UpdateApply:              s.updateApply,
-		UpdateRollback:           s.updateRollback,
-		UpdateStream:             s.updateStream,
 		ListTasks:                s.listTasks,
 		CreateTask:               s.createTask,
 		PgListTaskCategories:     s.pgListTaskCategories,
@@ -122,11 +118,6 @@ func (s *Server) Handler() http.Handler {
 		PgListPromptVersions:     s.pgListPromptVersions,
 		PgPromptVars:             s.pgPromptVars,
 		PgPreviewPrompt:          s.pgPreviewPrompt,
-		AssetInterceptListRules:  s.assetInterceptListRules,
-		AssetInterceptCreateRule: s.assetInterceptCreateRule,
-		AssetInterceptUpdateRule: s.assetInterceptUpdateRule,
-		AssetInterceptDeleteRule: s.assetInterceptDeleteRule,
-		AssetInterceptToggleRule: s.assetInterceptToggleRule,
 		WebUI:                    s.webuiHandler(),
 	})
 	if err != nil {

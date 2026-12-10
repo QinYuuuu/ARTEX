@@ -15,6 +15,11 @@ packages:
           pkgname: mock_component
           structname: MockExploration
           filename: exploration.go
+      AssetIntercept:
+        config:
+          pkgname: mock_component
+          structname: MockAssetIntercept
+          filename: asset_intercept.go
       Intercept:
         config:
           pkgname: mock_component
@@ -125,6 +130,11 @@ packages:
           pkgname: mock_component
           structname: MockSideRequest
           filename: side_request.go
+      Update:
+        config:
+          pkgname: mock_component
+          structname: MockUpdate
+          filename: update.go
       Release:
         config:
           pkgname: mock_component
@@ -159,6 +169,11 @@ packages:
           pkgname: mock_db
           structname: MockExplorationQueryStore
           filename: exploration_query_store.go
+      AssetInterceptStore:
+        config:
+          pkgname: mock_db
+          structname: MockAssetInterceptStore
+          filename: asset_intercept_store.go
       InterceptStore:
         config:
           pkgname: mock_db

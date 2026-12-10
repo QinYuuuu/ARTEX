@@ -24,4 +24,10 @@ func registerInterceptRoutes(mux *http.ServeMux, h *intercept.Handler) {
 	mux.HandleFunc("GET /api/intercept/judge", h.GetJudgeConfig)
 	mux.HandleFunc("PUT /api/intercept/judge", h.SetJudgeConfig)
 	mux.HandleFunc("GET /api/intercept/judge/usage", h.JudgeUsage) // 兜底审批累计 token 用量
+
+	mux.HandleFunc("GET /api/asset-intercept/rules", h.ListAssetRules)
+	mux.HandleFunc("POST /api/asset-intercept/rules", h.CreateAssetRule)
+	mux.HandleFunc("PUT /api/asset-intercept/rules/{id}", h.UpdateAssetRule)
+	mux.HandleFunc("DELETE /api/asset-intercept/rules/{id}", h.DeleteAssetRule)
+	mux.HandleFunc("POST /api/asset-intercept/rules/{id}/toggle", h.ToggleAssetRule)
 }

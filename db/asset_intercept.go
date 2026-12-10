@@ -1,18 +1,21 @@
 package db
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // AssetInterceptRule is one row of asset_intercept_rules — a global asset
 // blocklist entry. Unlike intercept_rules (which matches tool name / input),
 // these match the *target asset*: an exact/fuzzy domain·ip·url, or a CIDR range.
 // This layer only stores rules; the matching/enforcement logic lives elsewhere.
 type AssetInterceptRule struct {
-	ID        int64     `json:"id"`
-	Enabled   bool      `json:"enabled"`
-	Kind      string    `json:"kind"` // exact_domain|exact_ip|exact_url|fuzzy_domain|fuzzy_ip|fuzzy_url|cidr
-	Pattern   string    `json:"pattern"`
-	Note      string    `json:"note"`
-	Builtin   bool      `json:"builtin"`
+	ID      int64  `json:"id"`
+	Enabled bool   `json:"enabled"`
+	Kind    string `json:"kind"` // exact_domain|exact_ip|exact_url|fuzzy_domain|fuzzy_ip|fuzzy_url|cidr
+	Pattern string `json:"pattern"`
+	Note    string `json:"note"`
+	Builtin bool   `json:"builtin"`
 	// Action 仅用于任务级规则：'block'=拦截 'allow'=允许(白名单)。
 	// 全局规则(asset_intercept_rules)不带此列，恒为空，视为拦截。
 	Action    string    `json:"action,omitempty"`
@@ -22,59 +25,59 @@ type AssetInterceptRule struct {
 
 const assetInterceptRuleCols = `id, enabled, kind, pattern, note, builtin, created_at, updated_at`
 
-func scanAssetInterceptRule(row interface{ Scan(...any) error }) (AssetInterceptRule, error) {
-	var r AssetInterceptRule
-	err := row.Scan(&r.ID, &r.Enabled, &r.Kind, &r.Pattern, &r.Note, &r.Builtin, &r.CreatedAt, &r.UpdatedAt)
-	return r, err
+// AssetInterceptStore owns persistence for the global asset blocklist.
+type AssetInterceptStore interface {
+	List(context.Context) ([]AssetInterceptRule, error)
+	Create(context.Context, AssetInterceptRule) (AssetInterceptRule, error)
+	Update(context.Context, int64, AssetInterceptRule) (AssetInterceptRule, error)
+	Delete(context.Context, int64) error
+	Toggle(context.Context, int64, bool) error
 }
 
-// ListAssetInterceptRules returns all rules, built-ins first then newest first.
+type assetInterceptStore struct{ db *DB }
+
+func NewAssetInterceptStore() AssetInterceptStore { return NewAssetInterceptStoreWithDB(GetDB()) }
+func NewAssetInterceptStoreWithDB(pg *DB) AssetInterceptStore {
+	if pg == nil {
+		return nil
+	}
+	return &assetInterceptStore{db: pg}
+}
+
+func (s *assetInterceptStore) List(ctx context.Context) ([]AssetInterceptRule, error) {
+	var rows []AssetInterceptRule
+	err := s.db.Core.NewSelect().Table("asset_intercept_rules").ColumnExpr(assetInterceptRuleCols).
+		OrderExpr("builtin DESC, id DESC").Scan(ctx, &rows)
+	return rows, err
+}
+
+func (s *assetInterceptStore) Create(ctx context.Context, in AssetInterceptRule) (AssetInterceptRule, error) {
+	// Only editable fields are accepted; the database supplies IDs and timestamps.
+	values := map[string]any{"enabled": in.Enabled, "kind": in.Kind, "pattern": in.Pattern, "note": in.Note, "builtin": false}
+	var row AssetInterceptRule
+	err := s.db.Core.NewInsert().Model(&values).Table("asset_intercept_rules").Returning(assetInterceptRuleCols).Scan(ctx, &row)
+	return row, err
+}
+
+func (s *assetInterceptStore) Update(ctx context.Context, id int64, in AssetInterceptRule) (AssetInterceptRule, error) {
+	var row AssetInterceptRule
+	err := s.db.Core.NewUpdate().Table("asset_intercept_rules").
+		Set("enabled = ?", in.Enabled).Set("kind = ?", in.Kind).Set("pattern = ?", in.Pattern).Set("note = ?", in.Note).
+		Where("id = ?", id).Returning(assetInterceptRuleCols).Scan(ctx, &row)
+	return row, err
+}
+
+func (s *assetInterceptStore) Delete(ctx context.Context, id int64) error {
+	_, err := s.db.Core.NewDelete().Table("asset_intercept_rules").Where("id = ?", id).Exec(ctx)
+	return err
+}
+
+func (s *assetInterceptStore) Toggle(ctx context.Context, id int64, enabled bool) error {
+	_, err := s.db.Core.NewUpdate().Table("asset_intercept_rules").Set("enabled = ?", enabled).Where("id = ?", id).Exec(ctx)
+	return err
+}
+
+// Existing rule readers delegate to the same Store without opening another pool.
 func (d *DB) ListAssetInterceptRules() ([]AssetInterceptRule, error) {
-	rows, err := d.Query(`SELECT ` + assetInterceptRuleCols + ` FROM asset_intercept_rules ORDER BY builtin DESC, id DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AssetInterceptRule
-	for rows.Next() {
-		r, err := scanAssetInterceptRule(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// CreateAssetInterceptRule inserts a new user rule (builtin is always false here).
-func (d *DB) CreateAssetInterceptRule(kind, pattern, note string, enabled bool) (AssetInterceptRule, error) {
-	row := d.QueryRow(`
-INSERT INTO asset_intercept_rules(enabled, kind, pattern, note, builtin)
-VALUES ($1, $2, $3, $4, false)
-RETURNING `+assetInterceptRuleCols,
-		enabled, kind, pattern, note)
-	return scanAssetInterceptRule(row)
-}
-
-// UpdateAssetInterceptRule replaces the editable fields of an existing rule.
-func (d *DB) UpdateAssetInterceptRule(id int64, kind, pattern, note string, enabled bool) (AssetInterceptRule, error) {
-	row := d.QueryRow(`
-UPDATE asset_intercept_rules
-   SET enabled=$2, kind=$3, pattern=$4, note=$5
-WHERE id=$1
-RETURNING `+assetInterceptRuleCols,
-		id, enabled, kind, pattern, note)
-	return scanAssetInterceptRule(row)
-}
-
-// DeleteAssetInterceptRule removes a rule (built-in rules are deletable too).
-func (d *DB) DeleteAssetInterceptRule(id int64) error {
-	_, err := d.Exec(`DELETE FROM asset_intercept_rules WHERE id=$1`, id)
-	return err
-}
-
-// ToggleAssetInterceptRule flips the enabled state of a rule.
-func (d *DB) ToggleAssetInterceptRule(id int64, enabled bool) error {
-	_, err := d.Exec(`UPDATE asset_intercept_rules SET enabled=$2 WHERE id=$1`, id, enabled)
-	return err
+	return NewAssetInterceptStoreWithDB(d).List(context.Background())
 }

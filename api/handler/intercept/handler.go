@@ -1,4 +1,4 @@
-// Package intercept implements the approval management HTTP protocol.
+// Package intercept implements approval management and asset blocklist HTTP protocols.
 package intercept
 
 import (
@@ -14,14 +14,21 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
-type Handler struct{ intercept component.Intercept }
+type Handler struct {
+	intercept component.Intercept
+	assets    component.AssetIntercept
+}
 
 func New(cfg *config.Config) (*Handler, error) {
 	s, err := interceptcomponent.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Handler{intercept: s}, nil
+	assets, err := interceptcomponent.NewAssetRules(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{intercept: s, assets: assets}, nil
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

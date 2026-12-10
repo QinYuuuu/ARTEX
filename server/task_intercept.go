@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -26,8 +28,8 @@ func validateTaskInterceptRuleReq(req *taskInterceptRuleReq) error {
 	if req.Action != "block" && req.Action != "allow" {
 		return fmt.Errorf("action 必须是 block 或 allow")
 	}
-	v := assetInterceptRuleReq{Enabled: req.Enabled, Kind: req.Kind, Pattern: req.Pattern, Note: req.Note}
-	if err := validateAssetInterceptRuleReq(&v); err != nil {
+	v, err := intercept.NormalizeAssetRule(dto.AssetInterceptRuleInput{Enabled: req.Enabled, Kind: req.Kind, Pattern: req.Pattern, Note: req.Note})
+	if err != nil {
 		return err
 	}
 	req.Pattern = v.Pattern // 已 trim

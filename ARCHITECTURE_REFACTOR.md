@@ -90,6 +90,7 @@ cmd/artex/                    程序入口、参数、退出码、共享资源�
 internal/
   compat/                     迁移期适配器，迁移完成后删除
   taskruntime/                任务注册表和配套锁的单例管理
+  updateruntime/              更新互斥、进度订阅、后台任务与重启信号
   testutil/                   测试专用构造器和隔离设施
 api/
   router/                     注册路由和中间件
@@ -99,6 +100,7 @@ api/
     taskcategory/             分类 API
     task/                     任务管理 API
     settings/                 设置 API
+    update/                   版本检查、更新、回滚与进度流 API
     skill/                    技能管理 API
     notification/             通知 API
     ...                       其他业务 API
@@ -111,6 +113,7 @@ component/
   skill/                      技能管理与快照业务
   skillsync/                  已有技能同步组件实现
   release/                    版本查询与进程级共享缓存
+  update/                     更新校验与安装、回滚编排
   notification/              通知策略和投递用例
   auth/                      认证业务
   report/                    报告组织和生成用例
@@ -125,7 +128,7 @@ builder/
   mcpclient/                  MCP 协议适配
   notifyclient/               通知渠道传输
   configstore/                配置文件持久化
-  updateclient/               发布元数据查询，内部创建 HTTP 客户端
+  updateclient/               发布元数据查询与 selfupdate 安装协议适配
 config/                       保留启动配置结构及解析
 common/
   dto/                        跨层传递的请求、状态和结果结构
@@ -288,6 +291,8 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 `/api/intercept` 的 17 条路由及原根目录 `intercept/` 的规则匹配、模型兜底、审查输入、人工审批与审计策略已统一到 `component/intercept`。HTTP 入口在 `api/handler/intercept`；`guard` 仅通过 `component.InterceptPolicy.Check` 执行检查并适配工具钩子的阻止响应。共享 DTO 位于 `common/dto/intercept.go`；数据库记录、查询和原子审批更新通过 `db/intercept.go` 内的 `InterceptStore` 访问，保持原 schema、状态码、JSON 和配置格式。
 
+`/api/asset-intercept` 的五条全局资产规则路由也统一由 `api/handler/intercept` 承接，在 `asset_rules.go` 中实现。Handler 内部构造 `component/intercept.NewAssetRules`，通过 `component.AssetIntercept` 窄接口调用；组件负责规则校验与 DTO 转换，`db.AssetInterceptStore` 使用共享 Bun 执行器完成持久化。旧 `server/asset_intercept.go` 与 HTTP 转发字段已删除；既有规则读取入口只转发至同一 Store。任务级规则继续复用组件中的 `NormalizeAssetRule`，匹配与执行判定保持不变。保留空列表、内置规则排序及可编辑性、缺失记录的原有响应和数据库时间戳，不修改 schema，也不新增缓存或后台任务。Handler／Component 使用生成 mock 测试，Store 使用隔离 PostgreSQL 容器验证查询、约束、事务回滚与取消语义。
+
 `internal/interceptruntime` 唯一持有规则／工具缓存及锁、待审批通道，以及每轮调用的关联追踪状态。组件只获取已发布的运行实例，构造不重置状态或启动后台任务。现有 Manager 暂时负责启动发布和退出释放，HTTP 绑定复用同一份状态；数据库提交后再失效缓存／通知等待者，保留插入与通道注册之间的回读，以及取消、超时竞争与结果关联语义。裁判模型选择、裁决解析和失败策略由 Component 负责；Component 通过 `builder/llm/client.ReviewClient` 发起单次模型请求，Builder 负责请求序列化、流式文本收集及 `judge` 用量标记。Server 只发布按配置 ID 查找已有 Provider 的入口，保留原有缓存、限流和健康状态；Builder 不反向引用 Server 或运行模块。旧 `intercept/` 与 `internal/compat/intercept` 转发层已移除。测试按层隔离：Handler 使用 mock Component，裁判业务使用 mock Store 和 mock ReviewClient，Builder 使用 fake Provider；不启动完整 Server 或串联跨层调用。数据库查询、约束和事务单独使用隔离 PostgreSQL 容器验证。
 
 | 当前职责 | 目标归属 | 拆分要求 |
@@ -373,18 +378,20 @@ PR CI 分别执行单测、集成测试和适用的构建检查；发布流程�
 
 ## 9 首轮版本查询与后续分类样板
 
-### 9.0 版本查询与自动更新待评估删除
+### 9.0 版本查询与自动更新
 
-版本查询及关联的自动更新功能列为待评估删除项，目前保留现有代码和入口，暂停进一步扩展这部分重构。已完成的分层与测试暂时保留，后续模块迁移不依赖这部分功能继续存在。
+版本查询及关联的自动更新功能保留现有入口，并已按业务切片完成 `/api/update` 四条路由的分层迁移。
 
-删除范围尚未确定，后续需区分“仅检查更新接口与前端提示”和“整套自动更新功能”。执行更新依赖内部版本查询，不能只删除查询实现而留下失效的更新入口。若决定整体移除，应一并处理前端更新卡片和提示、后端更新接口、启动换装与回滚逻辑，并同步清理测试和使用说明。手动执行的 `update.sh` 独立评估，不默认纳入删除范围。
+`api/router` 创建 `api/handler/update`，Handler 内部创建 `component/update`。Component 负责版本校验、读取当前代理与启动结果、编排更新及回滚；通过 `builder/updateclient.Installer` 复用 `selfupdate` 的下载、校验、暂存与回滚协议。HTTP 状态码、JSON 字段、SSE 进度与心跳格式保持兼容。
 
-首轮选择版本查询：`api/handler/updatecheck.New()` 内部获取 `component/release.New()`，组件通过 `sync.OnceValue` 返回进程级单例，并内部创建 `builder/updateclient.NewClient()`。检查更新和执行更新复用这份缓存，保留成功缓存、失败缓存、强制刷新与取消语义。底层暂时复用 `selfupdate` 的发布源请求和版本比较函数；下载、校验、换装和回滚沿用原实现。
+`component/release.New()` 仍通过 `sync.OnceValue` 返回进程级共享发布缓存，并内部创建 `builder/updateclient.NewClient()`。检查更新和执行更新复用这份缓存，保留成功缓存、失败缓存、强制刷新与取消语义。原 `api/handler/updatecheck` 与 `server/update.go` 已删除，不保留重复实现。
+
+`internal/updateruntime` 唯一持有升级互斥、进度快照、订阅通道、后台任务及重启信号。组件接口只暴露 DTO 与订阅 ID。`cmd/artex` 显式初始化运行模块并传入 Bootstrap 结果，停止接收 HTTP 请求后取消并等待更新任务，随后关闭共享存储。重复构造 Handler/Component 不重置运行状态或启动后台任务。代理仍通过已有 settings 窄适配器读取，不持有 Manager。
 
 版本查询的分层测试可独立运行，无需数据库或访问真实发布源：
 
 ```bash
-go test -race ./api/handler/updatecheck ./component/release ./builder/updateclient ./selfupdate
+go test -race ./api/handler/update ./component/update ./internal/updateruntime ./component/release ./builder/updateclient ./selfupdate
 ```
 
 任务分类作为下一步数据库分层样板。它除 CRUD 外还涉及任务内存状态同步，应在连接池与状态单例边界明确后实施。以下表格和代码是后续目标示意。
