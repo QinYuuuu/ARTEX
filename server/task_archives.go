@@ -134,7 +134,7 @@ func (s *Server) archiveTask(job *pgdb.TaskArchive) (runErr error) {
 	if err := s.drainTaskSideQuestions(drainCtx, taskID); err != nil {
 		return err
 	}
-	task, err := s.m.pg.GetTask(job.TaskID)
+	task, err := s.m.taskStore.GetTask(job.TaskID)
 	if err != nil {
 		return err
 	}

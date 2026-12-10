@@ -236,7 +236,7 @@ func (s *Server) sideParent(w http.ResponseWriter, r *http.Request, kind string)
 		writeErr(w, 404, "task not found")
 		return p, false
 	}
-	pt, err := s.m.pg.GetTask(id)
+	pt, err := s.m.taskStore.GetTask(id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return p, false

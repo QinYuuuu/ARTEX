@@ -112,7 +112,7 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 	if err != nil {
 		return taskLLMSelection{}, err
 	}
-	pt, err := r.s.m.pg.GetTask(taskNum)
+	pt, err := r.s.m.taskStore.GetTask(taskNum)
 	if err != nil {
 		return taskLLMSelection{}, err
 	}
@@ -156,7 +156,7 @@ func (r *taskLLMRuntime) activeCfg() (agent.Config, bool) {
 	if err != nil {
 		return agent.Config{}, false
 	}
-	pt, err := r.s.m.pg.GetTask(taskNum)
+	pt, err := r.s.m.taskStore.GetTask(taskNum)
 	if err != nil || pt == nil {
 		return agent.Config{}, false
 	}
@@ -204,11 +204,11 @@ func (r *taskLLMRuntime) streamHooks() taskLLMStreamHooks {
 		current: r.current,
 		exhaust: func(selection taskLLMSelection, cause error) (db.TaskLLMTransition, error) {
 			taskNum, _ := parseTaskID(r.taskID)
-			transition, err := r.s.m.pg.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskNum, selection.profileID, selection.revision, cause.Error())
+			transition, err := r.s.m.taskStore.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskNum, selection.profileID, selection.revision, cause.Error())
 			if err != nil {
 				return transition, err
 			}
-			if pt, getErr := r.s.m.pg.GetTask(taskNum); getErr == nil && pt != nil {
+			if pt, getErr := r.s.m.taskStore.GetTask(taskNum); getErr == nil && pt != nil {
 				r.s.syncTaskLLMState(pt)
 			}
 			return transition, nil
@@ -461,7 +461,7 @@ func (r *taskLLMRuntime) CompactionWindow() int {
 	if err != nil {
 		return (agent.Config{}).CompactionWindow()
 	}
-	chain, err := r.s.m.pg.TaskLLMProfiles(taskNum)
+	chain, err := r.s.m.taskStore.TaskLLMProfiles(taskNum)
 	if err != nil {
 		return (agent.Config{}).CompactionWindow()
 	}

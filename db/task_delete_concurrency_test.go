@@ -21,8 +21,8 @@ func TestDeleteTaskTrafficHostsUseOneLockedTransaction(t *testing.T) {
 		first, second, host, rootAssetID := createTaskDeleteRaceFixture(t, d)
 		serviceURL := "https://" + host + "/concurrent-owner"
 		t.Cleanup(func() {
-			_ = d.DeleteTask(first.ID)
-			_ = d.DeleteTask(second.ID)
+			_ = NewTaskStoreWithDB(d).DeleteTask(first.ID)
+			_ = NewTaskStoreWithDB(d).DeleteTask(second.ID)
 			_, _ = d.Exec(`DELETE FROM assets WHERE id=$1 OR url=$2`, rootAssetID, serviceURL)
 		})
 
@@ -42,7 +42,7 @@ VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, seco
 		var preparedHosts []string
 		deleteDone := make(chan error, 1)
 		go func() {
-			_, deleteErr := deleter.DeleteTaskCascadePrepared(first.ID, true, false, false, func(p TaskDeletePreparation) error {
+			_, deleteErr := NewTaskStoreWithDB(deleter).DeleteTaskCascadePrepared(first.ID, true, false, false, func(p TaskDeletePreparation) error {
 				preparedHosts = append([]string(nil), p.TrafficHosts...)
 				return nil
 			})
@@ -74,8 +74,8 @@ VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, seco
 		first, second, host, rootAssetID := createTaskDeleteRaceFixture(t, d)
 		serviceURL := "https://" + host + "/late-owner"
 		t.Cleanup(func() {
-			_ = d.DeleteTask(first.ID)
-			_ = d.DeleteTask(second.ID)
+			_ = NewTaskStoreWithDB(d).DeleteTask(first.ID)
+			_ = NewTaskStoreWithDB(d).DeleteTask(second.ID)
 			_, _ = d.Exec(`DELETE FROM assets WHERE id=$1 OR url=$2`, rootAssetID, serviceURL)
 		})
 
@@ -84,7 +84,7 @@ VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, seco
 		releasePrepare := make(chan struct{})
 		deleteDone := make(chan error, 1)
 		go func() {
-			_, deleteErr := deleter.DeleteTaskCascadePrepared(first.ID, true, false, false, func(p TaskDeletePreparation) error {
+			_, deleteErr := NewTaskStoreWithDB(deleter).DeleteTaskCascadePrepared(first.ID, true, false, false, func(p TaskDeletePreparation) error {
 				prepared <- p
 				<-releasePrepare
 				return nil
@@ -133,20 +133,20 @@ VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, seco
 func createTaskDeleteRaceFixture(t *testing.T, d *DB) (first, second *Task, host string, rootAssetID int64) {
 	t.Helper()
 	var err error
-	first, err = d.CreateTask("delete race owner", "delete safely", nil, 0, 0)
+	first, err = NewTaskStoreWithDB(d).CreateTask("delete race owner", "delete safely", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err = d.CreateTask("delete race sharer", "preserve shared host", nil, 0, 0)
+	second, err = NewTaskStoreWithDB(d).CreateTask("delete race sharer", "preserve shared host", nil, 0, 0)
 	if err != nil {
-		_ = d.DeleteTask(first.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(first.ID)
 		t.Fatal(err)
 	}
 	host = fmt.Sprintf("task-delete-race-%d.example.test", first.ID)
 	rootAssetID, err = d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: host, TaskID: first.ID})
 	if err != nil {
-		_ = d.DeleteTask(first.ID)
-		_ = d.DeleteTask(second.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(first.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(second.ID)
 		t.Fatal(err)
 	}
 	return first, second, host, rootAssetID
@@ -168,7 +168,7 @@ func openTaskDeleteTestDB(t *testing.T, dsn string) (*DB, int) {
 	if err := sqlDB.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	return &DB{sqlDB}, pid
+	return &DB{DB: sqlDB}, pid
 }
 
 func waitForTaskDeleteBlock(observer *DB, pid int, done <-chan error) error {

@@ -12,16 +12,16 @@ func TestTaskQueuePreservesBootstrapAndFIFOPosition(t *testing.T) {
 	}
 	defer d.Close()
 
-	task, err := d.CreateTask("queue metadata", "keep first-run mode", nil, 0, 0)
+	task, err := NewTaskStoreWithDB(d).CreateTask("queue metadata", "keep first-run mode", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.DeleteTask(task.ID)
+	defer NewTaskStoreWithDB(d).DeleteTask(task.ID)
 
-	if err := d.Enqueue(task.ID, "bootstrap"); err != nil {
+	if err := NewTaskStoreWithDB(d).Enqueue(task.ID, "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
-	first, err := d.GetTask(task.ID)
+	first, err := NewTaskStoreWithDB(d).GetTask(task.ID)
 	if err != nil || first == nil || first.QueuedAt == nil {
 		t.Fatalf("first enqueue: task=%+v err=%v", first, err)
 	}
@@ -29,10 +29,10 @@ func TestTaskQueuePreservesBootstrapAndFIFOPosition(t *testing.T) {
 	// A follow-up/rerun can try to admit an already queued task as resume. The
 	// original bootstrap mode and FIFO timestamp must remain authoritative.
 	time.Sleep(time.Millisecond)
-	if err := d.Enqueue(task.ID, "resume"); err != nil {
+	if err := NewTaskStoreWithDB(d).Enqueue(task.ID, "resume"); err != nil {
 		t.Fatal(err)
 	}
-	second, err := d.GetTask(task.ID)
+	second, err := NewTaskStoreWithDB(d).GetTask(task.ID)
 	if err != nil || second == nil {
 		t.Fatalf("second enqueue: task=%+v err=%v", second, err)
 	}
@@ -45,18 +45,18 @@ func TestTaskQueuePreservesBootstrapAndFIFOPosition(t *testing.T) {
 
 	// Pausing a queued task removes it from the queue but keeps its required
 	// startup mode. A later requeue receives a new tail position.
-	if err := d.Dequeue(task.ID, false); err != nil {
+	if err := NewTaskStoreWithDB(d).Dequeue(task.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	paused, err := d.GetTask(task.ID)
+	paused, err := NewTaskStoreWithDB(d).GetTask(task.ID)
 	if err != nil || paused == nil || paused.Queued || paused.QueueMode != "bootstrap" {
 		t.Fatalf("paused queue metadata: task=%+v err=%v", paused, err)
 	}
 	time.Sleep(time.Millisecond)
-	if err := d.Enqueue(task.ID, "bootstrap"); err != nil {
+	if err := NewTaskStoreWithDB(d).Enqueue(task.ID, "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
-	requeued, err := d.GetTask(task.ID)
+	requeued, err := NewTaskStoreWithDB(d).GetTask(task.ID)
 	if err != nil || requeued == nil || requeued.QueuedAt == nil {
 		t.Fatalf("requeue: task=%+v err=%v", requeued, err)
 	}

@@ -132,7 +132,7 @@ func TestTaskArchiveDatabaseRoundTrip(t *testing.T) {
 	if err := d.EnsureLLMUsageTable(); err != nil {
 		t.Fatal(err)
 	}
-	task, err := d.CreateTaskWithOptions("archive database roundtrip", "restore exact graph", TaskCreateOptions{Name: "cold task"})
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("archive database roundtrip", "restore exact graph", TaskCreateOptions{Name: "cold task"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,11 +159,11 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 		_, _ = d.Exec(`DELETE FROM skill_usage WHERE task_id=$1 OR exploration_id=$2`, task.ID, task.ExplorationID)
 		_, _ = d.Exec(`DELETE FROM tool_usage WHERE task_id=$1 OR exploration_id=$2`, task.ID, task.ExplorationID)
 		_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID)
-		_ = d.DeleteTask(task.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
 		_, _ = d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, llmProfileID)
 		_, _ = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
 	}()
-	if err := d.SetPaused(task.ID, true); err != nil {
+	if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: fmt.Sprintf("archive-%d.example", task.ID), TaskID: task.ID})
@@ -225,7 +225,7 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if err := d.CompleteTaskArchive(archive.ID, snapshot, "/tmp/test-task.tar.zst", "abc", 100, 50); err != nil {
 		t.Fatal(err)
 	}
-	if live, err := d.GetTask(task.ID); err != nil || live != nil {
+	if live, err := NewTaskStoreWithDB(d).GetTask(task.ID); err != nil || live != nil {
 		t.Fatalf("archived task must be hidden, got %+v, %v", live, err)
 	}
 	var nodes, assets, usage int
@@ -278,7 +278,7 @@ VALUES($1,$2,0,'quota_exhausted','balance exhausted',$3,$4,$3)`, task.ID, llmPro
 	if !warningFound {
 		t.Fatalf("missing deleted company warning: %v", warnings)
 	}
-	live, err := d.GetTask(task.ID)
+	live, err := NewTaskStoreWithDB(d).GetTask(task.ID)
 	if err != nil || live == nil {
 		t.Fatalf("restored task = %+v, %v", live, err)
 	}
@@ -338,21 +338,21 @@ func TestTaskArchiveBlockersIgnoreQueuedDependents(t *testing.T) {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
 	defer d.Close()
-	source, err := d.CreateTaskWithOptions("archive blocker source", "source", TaskCreateOptions{})
+	source, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("archive blocker source", "source", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	dependent, err := d.CreateTaskWithOptions("archive blocker dependent", "dependent", TaskCreateOptions{
+	dependent, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("archive blocker dependent", "dependent", TaskCreateOptions{
 		SourceTaskIDs: []int64{source.ID},
 	})
 	if err != nil {
-		_ = d.DeleteTask(source.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
 		t.Fatal(err)
 	}
 	defer func() {
 		_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id IN ($1,$2)`, source.ID, dependent.ID)
-		_ = d.DeleteTask(dependent.ID)
-		_ = d.DeleteTask(source.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(dependent.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
 	}()
 
 	blockers, err := d.TaskArchiveBlockers()
@@ -362,7 +362,7 @@ func TestTaskArchiveBlockersIgnoreQueuedDependents(t *testing.T) {
 	if blockers[source.ID] != dependent.ID {
 		t.Fatalf("source blocker=%d, want dependent %d", blockers[source.ID], dependent.ID)
 	}
-	if err := d.SetPaused(dependent.ID, true); err != nil {
+	if err := NewTaskStoreWithDB(d).SetPaused(dependent.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.QueueTaskArchive(dependent.ID); err != nil {
@@ -383,15 +383,15 @@ func TestRecoverInterruptedArchiveRequiresManualRetry(t *testing.T) {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
 	defer d.Close()
-	task, err := d.CreateTaskWithOptions("interrupted archive", "must not restart automatically", TaskCreateOptions{})
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("interrupted archive", "must not restart automatically", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
 		_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID)
-		_ = d.DeleteTask(task.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
 	}()
-	if err := d.SetPaused(task.ID, true); err != nil {
+	if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	queued, err := d.QueueTaskArchive(task.ID)

@@ -231,7 +231,7 @@ FOR EACH ROW WHEN (OLD.id = %d) EXECUTE FUNCTION %s()`, triggerName, taskID, fun
 	if err == nil || !strings.Contains(err.Error(), "forced task delete failure") {
 		t.Fatalf("delete err=%v, want injected PostgreSQL failure", err)
 	}
-	if got, err := m.pg.GetTask(taskID); err != nil || got == nil {
+	if got, err := m.taskStore.GetTask(taskID); err != nil || got == nil {
 		t.Fatalf("task row was lost after failed delete: task=%+v err=%v", got, err)
 	}
 	assertPathExists(t, filepath.Join(dataDir, "tasks", task.ID))

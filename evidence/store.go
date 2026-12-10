@@ -4,7 +4,6 @@ package evidence
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,13 +20,14 @@ import (
 )
 
 type Store struct {
-	DB      *db.DB
-	Traffic *traffic.Traffic
-	Dir     string
+	DB       *db.DB
+	Traffic  *traffic.Traffic
+	Dir      string
+	metadata db.EvidenceStore
 }
 
 func New(pg *db.DB, tr *traffic.Traffic, dir string) *Store {
-	return &Store{DB: pg, Traffic: tr, Dir: dir}
+	return &Store{DB: pg, Traffic: tr, Dir: dir, metadata: db.NewEvidenceStoreWithDB(pg)}
 }
 
 func hashPath(dir, hash string) (string, error) {
@@ -118,22 +118,21 @@ func (s *Store) writeBody(r io.Reader, expectedLength int64, expectedHash string
 // StageFindingsExport freezes bindings/report versions and makes private body
 // copies before the HTTP response is started. The caller owns and removes dest.
 func (s *Store) StageFindingsExport(ctx context.Context, findings []*db.DBFinding, dest string, copyBodies bool) error {
-	return s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
+	ids := make([]int64, len(findings))
+	for i, finding := range findings {
+		ids[i] = finding.ID
+	}
+	return s.metadata.WithExport(ctx, ids, func(exports []db.FindingEvidenceExport) error {
 		var snapshots []db.TrafficEvidenceSnapshot
-		for _, f := range findings {
-			list, err := db.FindingTrafficTx(tx, f.ID)
-			if err != nil {
-				return err
-			}
-			f.TrafficBindings = list.Bindings
-			f.TrafficCount = len(list.Bindings)
-			f.EvidenceVersion = list.Version
-			f.ReportEvidenceVersion = list.ReportVersion
-			if err = tx.QueryRow(`SELECT report FROM findings WHERE id=$1`, f.ID).Scan(&f.Report); err != nil {
-				return err
-			}
-			for _, b := range list.Bindings {
-				snapshots = append(snapshots, b.Snapshot)
+		for i, item := range exports {
+			finding := findings[i]
+			finding.Report = item.Report
+			finding.TrafficBindings = item.Traffic.Bindings
+			finding.TrafficCount = len(item.Traffic.Bindings)
+			finding.EvidenceVersion = item.Traffic.Version
+			finding.ReportEvidenceVersion = item.Traffic.ReportVersion
+			for _, binding := range item.Traffic.Bindings {
+				snapshots = append(snapshots, binding.Snapshot)
 			}
 		}
 		if copyBodies {
@@ -179,52 +178,16 @@ func (s *Store) prepare(ctx context.Context, refs []db.TrafficRef) ([]db.Prepare
 	return out, err
 }
 
-func (s *Store) Record(ctx context.Context, in db.RecordFindingInput, refs []db.TrafficRef) (out *db.RecordedFinding, err error) {
-	err = s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		if err := db.LockTaskEvidenceTx(tx, in.TaskID); err != nil {
-			return err
-		}
-		prepared, err := s.prepare(ctx, refs)
-		if err != nil {
-			return err
-		}
-		out, err = db.RecordFindingTx(ctx, tx, in, prepared)
-		return err
-	})
-	return
+func (s *Store) Record(ctx context.Context, in db.RecordFindingInput, refs []db.TrafficRef) (*db.RecordedFinding, error) {
+	return s.metadata.Record(ctx, in, func() ([]db.PreparedTrafficEvidence, error) { return s.prepare(ctx, refs) })
 }
 
-func (s *Store) Bind(ctx context.Context, findingID int64, refs []db.TrafficRef) (out *db.FindingTraffic, err error) {
-	err = s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		if err := db.LockFindingEvidenceTx(tx, findingID, nil); err != nil {
-			return err
-		}
-		prepared, err := s.prepare(ctx, refs)
-		if err != nil {
-			return err
-		}
-		if err = db.AddFindingTrafficTx(tx, findingID, prepared); err != nil {
-			return err
-		}
-		out, err = db.FindingTrafficTx(tx, findingID)
-		return err
-	})
-	return
+func (s *Store) Bind(ctx context.Context, findingID int64, refs []db.TrafficRef) (*db.FindingTraffic, error) {
+	return s.metadata.Bind(ctx, findingID, func() ([]db.PreparedTrafficEvidence, error) { return s.prepare(ctx, refs) })
 }
 
 func (s *Store) WithBinding(ctx context.Context, findingID, bindingID int64, fn func(db.FindingTrafficBinding) error) error {
-	return s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		list, err := db.FindingTrafficTx(tx, findingID)
-		if err != nil {
-			return err
-		}
-		for _, b := range list.Bindings {
-			if b.ID == bindingID {
-				return fn(b)
-			}
-		}
-		return db.ErrEvidenceNotFound
-	})
+	return s.metadata.WithBinding(ctx, findingID, bindingID, fn)
 }
 
 // Binding resolves one binding's metadata under the evidence lock and releases
@@ -265,7 +228,7 @@ func (s *Store) OpenBody(snapshot db.TrafficEvidenceSnapshot, side string) (*os.
 // CopySnapshots is used by both report downloads and portable task archives.
 // The destination owns real copies, never links into either disposable store.
 func (s *Store) CopySnapshots(ctx context.Context, snapshots []db.TrafficEvidenceSnapshot, dest string) error {
-	return s.DB.WithEvidenceTx(ctx, func(*sql.Tx) error { return s.copySnapshots(snapshots, dest) })
+	return s.metadata.WithLock(ctx, func() error { return s.copySnapshots(snapshots, dest) })
 }
 
 func (s *Store) copySnapshots(snapshots []db.TrafficEvidenceSnapshot, dest string) error {
@@ -314,7 +277,7 @@ func (s *Store) InstallSnapshots(ctx context.Context, snapshots []db.TrafficEvid
 // WithInstalledSnapshots pins installed bodies until the metadata restore finishes.
 // The callback must not acquire another evidence advisory lock.
 func (s *Store) WithInstalledSnapshots(ctx context.Context, snapshots []db.TrafficEvidenceSnapshot, source string, restore func() error) error {
-	return s.DB.WithEvidenceTx(ctx, func(*sql.Tx) error {
+	return s.metadata.WithLock(ctx, func() error {
 		for _, v := range snapshots {
 			if v.ID != db.TrafficSnapshotID(v) {
 				return errors.New("归档证据快照元数据哈希不匹配")
@@ -345,33 +308,7 @@ func (s *Store) WithInstalledSnapshots(ctx context.Context, snapshots []db.Traff
 }
 
 func (s *Store) Collect(ctx context.Context, now time.Time) error {
-	return s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE traffic_evidence_snapshots s SET unreferenced_at=$1
-WHERE unreferenced_at IS NULL AND NOT EXISTS(SELECT 1 FROM finding_traffic_bindings b WHERE b.snapshot_id=s.id)`, now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`DELETE FROM traffic_evidence_snapshots s WHERE unreferenced_at<$1
-AND NOT EXISTS(SELECT 1 FROM finding_traffic_bindings b WHERE b.snapshot_id=s.id)`, now.Add(-24*time.Hour)); err != nil {
-			return err
-		}
-		rows, err := tx.Query(`SELECT req_hash FROM traffic_evidence_snapshots UNION SELECT resp_hash FROM traffic_evidence_snapshots`)
-		if err != nil {
-			return err
-		}
-		refs := map[string]bool{}
-		for rows.Next() {
-			var hash string
-			if err := rows.Scan(&hash); err != nil {
-				rows.Close()
-				return err
-			}
-			refs[hash] = true
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
+	return s.metadata.Collect(ctx, now, func(refs map[string]bool) error {
 		for _, root := range []string{filepath.Join(s.Dir, "blobs"), filepath.Join(s.Dir, ".staging")} {
 			err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 				if os.IsNotExist(err) {

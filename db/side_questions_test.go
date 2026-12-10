@@ -331,13 +331,13 @@ func TestSideTaskArchiveVersions(t *testing.T) {
 			if err := d.EnsureLLMUsageTable(); err != nil {
 				t.Fatal(err)
 			}
-			task, err := d.CreateTask("btw archive", "restore context", nil, 0, 0)
+			task, err := NewTaskStoreWithDB(d).CreateTask("btw archive", "restore context", nil, 0, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer func() {
 				_, _ = d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID)
-				_ = d.DeleteTask(task.ID)
+				_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
 			}()
 			iid, err := d.Exploration(task.ExplorationID).AddNode(KindIntent, map[string]any{"summary": "worker"}, 1, "paused", "planner", nil)
 			if err != nil {
@@ -369,7 +369,7 @@ func TestSideTaskArchiveVersions(t *testing.T) {
 				}
 				snapshots = append(snapshots, s)
 			}
-			if err := d.SetPaused(task.ID, true); err != nil {
+			if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 				t.Fatal(err)
 			}
 			job, err := d.QueueTaskArchive(task.ID)

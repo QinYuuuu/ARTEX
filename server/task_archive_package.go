@@ -353,7 +353,7 @@ func recoverTaskArchiveRestoreStages(dataDir string, pg *pgdb.DB) error {
 		}
 		restored, err := pg.IsTaskArchiveRestored(journal.ArchiveID)
 		if errors.Is(err, pgdb.ErrTaskArchiveNotFound) && journal.TaskID > 0 {
-			task, taskErr := pg.GetTask(journal.TaskID)
+			task, taskErr := pgdb.NewTaskStoreWithDB(pg).GetTask(journal.TaskID)
 			if taskErr != nil {
 				errs = append(errs, taskErr)
 				continue

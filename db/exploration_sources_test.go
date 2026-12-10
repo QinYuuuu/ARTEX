@@ -95,26 +95,26 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 	}
 	defer d.Close()
 
-	grand, err := d.CreateTask("grand source", "grand goal", nil, 0, 0)
+	grand, err := NewTaskStoreWithDB(d).CreateTask("grand source", "grand goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := d.CreateTaskWithOptions("direct source", "source goal", TaskCreateOptions{
+	source, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("direct source", "source goal", TaskCreateOptions{
 		SourceTaskIDs: []int64{grand.ID},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := d.CreateTaskWithOptions("current", "current goal", TaskCreateOptions{
+	current, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("current", "current goal", TaskCreateOptions{
 		SourceTaskIDs: []int64{source.ID},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = d.DeleteTask(current.ID)
-		_ = d.DeleteTask(source.ID)
-		_ = d.DeleteTask(grand.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(current.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(grand.ID)
 	})
 
 	grandStore := d.Exploration(grand.ExplorationID)
@@ -317,15 +317,15 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 	}
 	defer d.Close()
 
-	grand, err := d.CreateTask("grand assets", "grand goal", nil, 0, 0)
+	grand, err := NewTaskStoreWithDB(d).CreateTask("grand assets", "grand goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := d.CreateTaskWithOptions("source assets", "source goal", TaskCreateOptions{SourceTaskIDs: []int64{grand.ID}})
+	source, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("source assets", "source goal", TaskCreateOptions{SourceTaskIDs: []int64{grand.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := d.CreateTaskWithOptions("current assets", "current goal", TaskCreateOptions{SourceTaskIDs: []int64{source.ID}})
+	current, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("current assets", "current goal", TaskCreateOptions{SourceTaskIDs: []int64{source.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,9 +351,9 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = d.DeleteTask(current.ID)
-		_ = d.DeleteTask(source.ID)
-		_ = d.DeleteTask(grand.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(current.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(grand.ID)
 		_, _ = assets.DeleteByIDs([]int64{sourceTestedID, sourceUntestedID, sourceAnchoredOnlyID, grandID})
 	})
 	if _, err := assets.AddAgentScope(source.ID, "root_domain", sourceTestedDomain, "test", "agent"); err != nil {

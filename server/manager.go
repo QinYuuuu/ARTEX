@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -216,12 +217,14 @@ type DeleteTaskResult struct {
 // Manager owns the PostgreSQL data source (asset graph + every task's exploration
 // graph + config) and the in-memory set of task handles.
 type Manager struct {
-	dir         string
-	pg          *pgdb.DB
-	assets      *pgdb.AssetStore
-	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
-	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
-	interceptor *intercept.Interceptor // user-configured tool-call interception rules
+	dir            string
+	pg             *pgdb.DB
+	assets         *pgdb.AssetStore
+	taskCategories pgdb.TaskCategoryStore
+	taskStore      pgdb.TaskStore
+	traffic        *traffic.Traffic       // process-wide recording proxy (may be nil)
+	enrich         *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
+	interceptor    *intercept.Interceptor // user-configured tool-call interception rules
 
 	companyMu sync.Mutex // serializes task/company-scope commits with live handle registration
 	// taskStateMu preserves commit order between PostgreSQL lifecycle writes and
@@ -373,7 +376,15 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if err := pg.EnsureLLMUsageTable(); err != nil {
 		log.Printf("[llmusage] create table: %v", err)
 	}
-	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg)}
+	m := &Manager{
+		dir:            dir,
+		pg:             pg,
+		assets:         pg.Assets(),
+		taskCategories: pgdb.NewTaskCategoryStoreWithDB(pg),
+		taskStore:      pgdb.NewTaskStoreWithDB(pg),
+		tasks:          map[string]*Task{},
+		interceptor:    intercept.New(pg),
+	}
 	if proxyAddr != "" {
 		tr, err := traffic.Open(filepath.Join(dir, "traffic"), proxyAddr)
 		if err != nil {
@@ -383,7 +394,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 				if taskID <= 0 {
 					return false, errors.New("归档流量暂存日志缺少任务 ID")
 				}
-				task, taskErr := pg.GetTask(taskID)
+				task, taskErr := m.taskStore.GetTask(taskID)
 				if taskErr != nil {
 					return false, taskErr
 				}
@@ -859,7 +870,7 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	if err != nil || id <= 0 {
 		return nil, nil
 	}
-	updated, err := m.pg.UpdateTask(id, patch)
+	updated, err := m.taskStore.UpdateTask(id, patch)
 	if err != nil || updated == nil {
 		return nil, err
 	}
@@ -893,7 +904,7 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 		m.companyMu.Lock()
 		defer m.companyMu.Unlock()
 	}
-	pt, err := m.pg.CreateTaskWithOptions(description, goal, opts)
+	pt, err := m.taskStore.CreateTaskWithOptions(description, goal, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -905,12 +916,22 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 	return t, nil
 }
 
+// ListTaskCategories returns every category with its live task count.
+func (m *Manager) ListTaskCategories(ctx context.Context) ([]*pgdb.TaskCategory, error) {
+	return m.taskCategories.List(ctx)
+}
+
+// CreateTaskCategory creates a category from a user-supplied display name.
+func (m *Manager) CreateTaskCategory(ctx context.Context, name string) (*pgdb.TaskCategory, error) {
+	return m.taskCategories.Create(ctx, name)
+}
+
 // RenameTaskCategory persists a category name and refreshes every live task DTO
 // that references it. taskStateMu keeps this ordered with task reassignment.
-func (m *Manager) RenameTaskCategory(id int64, name string) (*pgdb.TaskCategory, error) {
+func (m *Manager) RenameTaskCategory(ctx context.Context, id int64, name string) (*pgdb.TaskCategory, error) {
 	m.taskStateMu.Lock()
 	defer m.taskStateMu.Unlock()
-	category, err := m.pg.RenameTaskCategory(id, name)
+	category, err := m.taskCategories.Rename(ctx, id, name)
 	if err != nil {
 		return nil, err
 	}
@@ -927,10 +948,10 @@ func (m *Manager) RenameTaskCategory(id int64, name string) (*pgdb.TaskCategory,
 }
 
 // DeleteTaskCategory moves all affected live tasks to the uncategorized bucket.
-func (m *Manager) DeleteTaskCategory(id int64) (bool, error) {
+func (m *Manager) DeleteTaskCategory(ctx context.Context, id int64) (bool, error) {
 	m.taskStateMu.Lock()
 	defer m.taskStateMu.Unlock()
-	deleted, err := m.pg.DeleteTaskCategory(id)
+	deleted, err := m.taskCategories.Delete(ctx, id)
 	if err != nil || !deleted {
 		return deleted, err
 	}
@@ -948,14 +969,14 @@ func (m *Manager) DeleteTaskCategory(id int64) (bool, error) {
 }
 
 // SetTaskCategory updates one live task without interrupting its runtime.
-func (m *Manager) SetTaskCategory(taskID string, categoryID *int64) (*pgdb.TaskCategory, error) {
+func (m *Manager) SetTaskCategory(ctx context.Context, taskID string, categoryID *int64) (*pgdb.TaskCategory, error) {
 	m.taskStateMu.Lock()
 	defer m.taskStateMu.Unlock()
 	id, err := strconv.ParseInt(taskID, 10, 64)
 	if err != nil || id <= 0 {
 		return nil, pgdb.ErrTaskCategoryTaskNotFound
 	}
-	category, err := m.pg.SetTaskCategory(id, categoryID)
+	category, err := m.taskCategories.SetTask(ctx, id, categoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -978,7 +999,7 @@ func (m *Manager) SetTaskCategory(taskID string, categoryID *int64) (*pgdb.TaskC
 // database write and the in-memory refresh share taskStateMu, so a concurrent
 // single-task update cannot interleave and leave a live DTO stale. The returned
 // set holds the ids that were actually moved; callers report the rest as gone.
-func (m *Manager) SetTasksCategory(taskIDs []string, categoryID *int64) (map[string]bool, *pgdb.TaskCategory, error) {
+func (m *Manager) SetTasksCategory(ctx context.Context, taskIDs []string, categoryID *int64) (map[string]bool, *pgdb.TaskCategory, error) {
 	m.taskStateMu.Lock()
 	defer m.taskStateMu.Unlock()
 	numeric := make([]int64, 0, len(taskIDs))
@@ -989,7 +1010,7 @@ func (m *Manager) SetTasksCategory(taskIDs []string, categoryID *int64) (map[str
 		}
 		numeric = append(numeric, id)
 	}
-	updatedIDs, category, err := m.pg.SetTasksCategory(numeric, categoryID)
+	updatedIDs, category, err := m.taskCategories.SetTasks(ctx, numeric, categoryID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1052,10 +1073,10 @@ func (m *Manager) ReplaceTaskLLMProfiles(id string, profileIDs []int64, activePr
 	if err != nil {
 		return 0, err
 	}
-	if err := m.pg.ReplaceTaskLLMProfiles(n, profileIDs, activeProfileID); err != nil {
+	if err := m.taskStore.ReplaceTaskLLMProfiles(n, profileIDs, activeProfileID); err != nil {
 		return 0, err
 	}
-	pt, err := m.pg.GetTask(n)
+	pt, err := m.taskStore.GetTask(n)
 	if err != nil || pt == nil {
 		return 0, err
 	}
@@ -1083,7 +1104,7 @@ func (m *Manager) ReplaceTaskLLMProfiles(id string, profileIDs []int64, activePr
 
 // LoadExisting rebuilds in-memory task handles from the PG task registry.
 func (m *Manager) LoadExisting() []*Task {
-	pts, err := m.pg.ListTasks()
+	pts, err := m.taskStore.ListTasks()
 	if err != nil {
 		log.Printf("[manager] reload: %v", err)
 		return nil
@@ -1125,7 +1146,7 @@ func (m *Manager) SetTaskPaused(id string, paused bool) error {
 	if err != nil {
 		return err
 	}
-	if err := m.pg.SetPaused(n, paused); err != nil {
+	if err := m.taskStore.SetPaused(n, paused); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1161,37 +1182,7 @@ func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued b
 		mode = ""
 	}
 
-	var queuedAt, completedAt, firstRunAt, deadlineAt sql.NullTime
-	var committedMode string
-	err = m.pg.QueryRow(`UPDATE tasks
-	SET status=$2,
-	    completed_at=CASE
-	        WHEN $2 IN ('done','failed','timeout') THEN COALESCE(completed_at, now())
-	        ELSE NULL
-	    END,
-	    paused=false,
-	    queued=$3,
-	    queued_at=CASE
-	        WHEN NOT $3 THEN NULL
-	        WHEN $5 AND queued THEN COALESCE(queued_at, now())
-	        ELSE now()
-	    END,
-	    queue_mode=CASE
-	        WHEN NOT $3 THEN ''
-	        WHEN ($5 AND queued AND queue_mode='bootstrap') OR $4='bootstrap' THEN 'bootstrap'
-	        ELSE 'resume'
-	    END,
-	    first_run_at=CASE
-	        WHEN $6='timeout' AND $2 NOT IN ('done','failed','timeout') THEN NULL
-	        ELSE first_run_at
-	    END,
-	    deadline_at=CASE
-	        WHEN $6='timeout' AND $2 NOT IN ('done','failed','timeout') THEN NULL
-	        ELSE deadline_at
-	    END
-	WHERE id=$1 AND deleted_at IS NULL AND status=$6
-	RETURNING queued_at, queue_mode, completed_at, first_run_at, deadline_at`, n, status, queued, mode, preservePosition, expectedStatus).
-		Scan(&queuedAt, &committedMode, &completedAt, &firstRunAt, &deadlineAt)
+	committed, err := m.taskStore.ApplyTaskAdmission(n, status, queued, mode, preservePosition, expectedStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("task %s lifecycle changed before admission (expected status %q)", id, expectedStatus)
 	}
@@ -1205,22 +1196,22 @@ func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued b
 			state.Status = status
 			state.Paused = false
 			state.Queued = queued
-			state.QueueMode = committedMode
+			state.QueueMode = committed.QueueMode
 			state.QueuedAt = 0
-			if queuedAt.Valid {
-				state.QueuedAt = queuedAt.Time.UnixNano()
+			if committed.QueuedAt != nil {
+				state.QueuedAt = committed.QueuedAt.UnixNano()
 			}
 			state.CompletedAt = 0
-			if completedAt.Valid {
-				state.CompletedAt = completedAt.Time.Unix()
+			if committed.CompletedAt != nil {
+				state.CompletedAt = committed.CompletedAt.Unix()
 			}
 			state.FirstRunAt = 0
-			if firstRunAt.Valid {
-				state.FirstRunAt = firstRunAt.Time.Unix()
+			if committed.FirstRunAt != nil {
+				state.FirstRunAt = committed.FirstRunAt.Unix()
 			}
 			state.DeadlineAt = 0
-			if deadlineAt.Valid {
-				state.DeadlineAt = deadlineAt.Time.Unix()
+			if committed.DeadlineAt != nil {
+				state.DeadlineAt = committed.DeadlineAt.Unix()
 			}
 		})
 	}
@@ -1239,12 +1230,7 @@ func (m *Manager) ApplyTaskPause(id string) error {
 	if err != nil {
 		return err
 	}
-	var mode string
-	err = m.pg.QueryRow(`UPDATE tasks
-		SET paused=true, queued=false, queued_at=NULL
-		WHERE id=$1 AND deleted_at IS NULL AND paused=false
-		  AND status NOT IN ('done','failed','timeout')
-		RETURNING COALESCE(queue_mode,'')`, n).Scan(&mode)
+	mode, err := m.taskStore.ApplyTaskPause(n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("task %s is unavailable for pause", id)
 	}
@@ -1275,17 +1261,7 @@ func (m *Manager) EnqueueTask(id, mode string) error {
 	if mode != "bootstrap" && mode != "resume" {
 		return fmt.Errorf("invalid queue mode %q", mode)
 	}
-	var queuedAt time.Time
-	var committedMode string
-	err = m.pg.QueryRow(`UPDATE tasks
-		SET queued=true,
-		    queued_at=CASE WHEN queued THEN COALESCE(queued_at, now()) ELSE now() END,
-		    queue_mode=CASE
-		        WHEN queue_mode='bootstrap' OR $2='bootstrap' THEN 'bootstrap'
-		        ELSE 'resume'
-		    END
-		WHERE id=$1 AND deleted_at IS NULL
-		RETURNING queued_at, queue_mode`, n, mode).Scan(&queuedAt, &committedMode)
+	queuedAt, committedMode, err := m.taskStore.EnqueueTask(n, mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("task %s is unavailable for enqueue", id)
 	}
@@ -1313,7 +1289,7 @@ func (m *Manager) DequeueTask(id string, clearMode bool) error {
 	if err != nil {
 		return err
 	}
-	if err := m.pg.Dequeue(n, clearMode); err != nil {
+	if err := m.taskStore.Dequeue(n, clearMode); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1355,7 +1331,7 @@ func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
 		timeout = t.TimeoutSeconds
 	}
 	m.mu.RUnlock()
-	dl, err := m.pg.StampFirstRun(n, timeout)
+	dl, err := m.taskStore.StampFirstRun(n, timeout)
 	if err != nil {
 		return 0, err
 	}
@@ -1386,7 +1362,7 @@ func (m *Manager) SetTaskStatusGuarded(id, status string) (won bool, err error) 
 	if err != nil {
 		return false, err
 	}
-	won, err = m.pg.SetTerminalStatusGuarded(n, status)
+	won, err = m.taskStore.SetTerminalStatusGuarded(n, status)
 	if err != nil || !won {
 		return won, err
 	}
@@ -1412,7 +1388,7 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 	if err != nil {
 		return err
 	}
-	if err := m.pg.SetStatus(n, status); err != nil {
+	if err := m.taskStore.SetStatus(n, status); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1445,7 +1421,7 @@ func (m *Manager) DeleteTask(id string, opts DeleteTaskOptions) (DeleteTaskResul
 	if err != nil {
 		return result, err
 	}
-	registered, err := m.pg.GetTask(n)
+	registered, err := m.taskStore.GetTask(n)
 	if err != nil {
 		return result, err
 	}
@@ -1479,7 +1455,7 @@ func (m *Manager) DeleteTask(id string, opts DeleteTaskOptions) (DeleteTaskResul
 		}
 	}
 
-	dbResult, err := m.pg.DeleteTaskCascadePrepared(
+	dbResult, err := m.taskStore.DeleteTaskCascadePrepared(
 		n, opts.DeleteAssets, opts.DeleteFindings, opts.DeleteLLMRecords, prepare,
 	)
 	if err != nil {

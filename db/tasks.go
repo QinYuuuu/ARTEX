@@ -131,7 +131,10 @@ func normalizeHeartbeat(sec int) int {
 	return sec
 }
 
-func (d *DB) CreateTask(description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (*Task, error) {
+func (d *taskStoreImpl) CreateTask(description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (*Task, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
 	var ids []int64
 	if llmProfileID != nil {
 		ids = []int64{*llmProfileID}
@@ -160,7 +163,7 @@ type TaskCreateOptions struct {
 
 // CreateTaskWithOptions creates an exploration, task, direct source relations,
 // and the ordered task LLM chain in one transaction.
-func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOptions) (*Task, error) {
+func (d *taskStoreImpl) CreateTaskWithOptions(description, goal string, opts TaskCreateOptions) (*Task, error) {
 	if len(opts.SourceTaskIDs) > MaxTaskSourceCount {
 		return nil, fmt.Errorf("too many source tasks: got %d, maximum is %d", len(opts.SourceTaskIDs), MaxTaskSourceCount)
 	}
@@ -169,7 +172,10 @@ func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOpti
 		return nil, err
 	}
 	opts.CompanyIDs = companyIDs
-	tx, err := d.Begin()
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
+	tx, err := d.db.Begin()
 	if err != nil {
 		return nil, err
 	}
@@ -356,15 +362,21 @@ func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 }
 
 // SetParentRef records a task's parent task id (编排 agent spawn_task 关联).
-func (d *DB) SetParentRef(id int64, parentRef string) error {
-	_, err := d.Exec(`UPDATE tasks SET parent_ref=NULLIF($2,'') WHERE id=$1`, id, parentRef)
+func (d *taskStoreImpl) SetParentRef(id int64, parentRef string) error {
+	if d.db == nil {
+		return ErrDBUninitialized
+	}
+	_, err := d.db.Exec(`UPDATE tasks SET parent_ref=NULLIF($2,'') WHERE id=$1`, id, parentRef)
 	return err
 }
 
 // ListTasks returns alive tasks with pinned tasks first, then newest ids.
-func (d *DB) ListTasks() ([]*Task, error) {
+func (d *taskStoreImpl) ListTasks() ([]*Task, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
 	// id 是 BIGSERIAL，同一时刻创建的任务也有稳定且唯一的顺序。
-	rows, err := d.Query(`SELECT ` + taskCols + ` FROM tasks WHERE deleted_at IS NULL
+	rows, err := d.db.Query(`SELECT ` + taskCols + ` FROM tasks WHERE deleted_at IS NULL
 ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, id DESC`)
 	if err != nil {
 		return nil, err
@@ -396,8 +408,11 @@ type TaskPatch struct {
 
 // UpdateTask applies a partial task name/pin mutation and returns the updated row.
 // Re-pinning an already pinned task preserves its original position.
-func (d *DB) UpdateTask(id int64, patch TaskPatch) (*Task, error) {
-	task, err := scanTask(d.QueryRow(`UPDATE tasks SET
+func (d *taskStoreImpl) UpdateTask(id int64, patch TaskPatch) (*Task, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
+	task, err := scanTask(d.db.QueryRow(`UPDATE tasks SET
 	name = CASE WHEN $2::boolean THEN $3 ELSE name END,
 	pinned_at = CASE
 		WHEN $4::boolean IS NULL THEN pinned_at
@@ -416,8 +431,11 @@ RETURNING `+taskCols, id, patch.Name != nil, patch.Name, patch.Pinned))
 }
 
 // GetTask returns one alive task (nil if not found/deleted).
-func (d *DB) GetTask(id int64) (*Task, error) {
-	t, err := scanTask(d.QueryRow(`SELECT `+taskCols+` FROM tasks WHERE id=$1 AND deleted_at IS NULL`, id))
+func (d *taskStoreImpl) GetTask(id int64) (*Task, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
+	t, err := scanTask(d.db.QueryRow(`SELECT `+taskCols+` FROM tasks WHERE id=$1 AND deleted_at IS NULL`, id))
 	if err != nil {
 		if err.Error() == "sql: no rows in result set" {
 			return nil, nil
@@ -431,18 +449,24 @@ func (d *DB) GetTask(id int64) (*Task, error) {
 }
 
 // SetPaused persists a task's paused flag.
-func (d *DB) SetPaused(id int64, paused bool) error {
-	_, err := d.Exec(`UPDATE tasks SET paused=$1 WHERE id=$2`, paused, id)
+func (d *taskStoreImpl) SetPaused(id int64, paused bool) error {
+	if d.db == nil {
+		return ErrDBUninitialized
+	}
+	_, err := d.db.Exec(`UPDATE tasks SET paused=$1 WHERE id=$2`, paused, id)
 	return err
 }
 
 // Enqueue places a task at the tail of the persistent admission queue. Repeating
 // the operation while it is already queued keeps its original FIFO position.
-func (d *DB) Enqueue(id int64, mode string) error {
+func (d *taskStoreImpl) Enqueue(id int64, mode string) error {
+	if d.db == nil {
+		return ErrDBUninitialized
+	}
 	if mode != "bootstrap" && mode != "resume" {
 		return fmt.Errorf("invalid queue mode %q", mode)
 	}
-	_, err := d.Exec(`UPDATE tasks
+	_, err := d.db.Exec(`UPDATE tasks
 SET queued=true,
     queued_at=CASE WHEN queued THEN COALESCE(queued_at, now()) ELSE now() END,
     queue_mode=CASE
@@ -455,8 +479,11 @@ WHERE id=$1`, id, mode)
 
 // Dequeue removes the concurrency hold. clearMode is false when a user pauses a
 // queued task, preserving whether its next admission must bootstrap or resume.
-func (d *DB) Dequeue(id int64, clearMode bool) error {
-	_, err := d.Exec(`UPDATE tasks
+func (d *taskStoreImpl) Dequeue(id int64, clearMode bool) error {
+	if d.db == nil {
+		return ErrDBUninitialized
+	}
+	_, err := d.db.Exec(`UPDATE tasks
 SET queued=false,
     queued_at=NULL,
     queue_mode=CASE WHEN $2 THEN '' ELSE queue_mode END
@@ -466,7 +493,10 @@ WHERE id=$1`, id, clearMode)
 
 // SetQueued is the compatibility helper used by older callers and tests. New
 // scheduling code should use Enqueue/Dequeue so FIFO metadata is explicit.
-func (d *DB) SetQueued(id int64, queued bool) error {
+func (d *taskStoreImpl) SetQueued(id int64, queued bool) error {
+	if d.db == nil {
+		return ErrDBUninitialized
+	}
 	if queued {
 		return d.Enqueue(id, "bootstrap")
 	}
@@ -477,8 +507,11 @@ func (d *DB) SetQueued(id int64, queued bool) error {
 // (done/failed/timeout) stamps completed_at once (COALESCE keeps the first stamp
 // stable); moving back to a non-terminal state clears it, so a re-run has no stale
 // finish time.
-func (d *DB) SetStatus(id int64, status string) error {
-	_, err := d.Exec(`
+func (d *taskStoreImpl) SetStatus(id int64, status string) error {
+	if d.db == nil {
+		return ErrDBUninitialized
+	}
+	_, err := d.db.Exec(`
 UPDATE tasks
    SET status = $1,
        completed_at = CASE WHEN $1 IN ('done','failed','timeout') THEN COALESCE(completed_at, now()) ELSE NULL END
@@ -490,8 +523,11 @@ UPDATE tasks
 // terminal, so a completed↔timeout race resolves to the first writer (won=true).
 // Returns won=false (no error) when another terminal status already stuck — the
 // caller then leaves it alone. Non-terminal transitions / re-run still use SetStatus.
-func (d *DB) SetTerminalStatusGuarded(id int64, status string) (won bool, err error) {
-	res, err := d.Exec(`
+func (d *taskStoreImpl) SetTerminalStatusGuarded(id int64, status string) (won bool, err error) {
+	if d.db == nil {
+		return false, ErrDBUninitialized
+	}
+	res, err := d.db.Exec(`
 UPDATE tasks
    SET status = $1,
        completed_at = COALESCE(completed_at, now())
@@ -507,9 +543,12 @@ UPDATE tasks
 // deadline (= now + timeoutSeconds). Idempotent: only stamps when first_run_at is
 // still NULL, so restarts / re-entries keep the original clock. timeoutSeconds<=0
 // leaves deadline_at NULL (不限时). Returns the resulting deadline (nil = 不限/未变).
-func (d *DB) StampFirstRun(id int64, timeoutSeconds int) (*time.Time, error) {
+func (d *taskStoreImpl) StampFirstRun(id int64, timeoutSeconds int) (*time.Time, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
 	var deadline *time.Time
-	err := d.QueryRow(`
+	err := d.db.QueryRow(`
 UPDATE tasks
    SET first_run_at = COALESCE(first_run_at, now()),
        deadline_at  = CASE
@@ -523,7 +562,10 @@ UPDATE tasks
 
 // DeleteTask preserves the historical behavior: remove the task and its
 // exploration subgraph while retaining global assets.
-func (d *DB) DeleteTask(id int64) error {
+func (d *taskStoreImpl) DeleteTask(id int64) error {
+	if d.db == nil {
+		return ErrDBUninitialized
+	}
 	_, err := d.DeleteTaskCascade(id, false, false)
 	return err
 }
@@ -533,7 +575,10 @@ func (d *DB) DeleteTask(id int64) error {
 // assets owned only by this task are deleted in the same transaction; shared
 // assets are retained and only have this task id detached. deleteLLMRecords is
 // optional to preserve callers of the original two-option API.
-func (d *DB) DeleteTaskCascade(id int64, deleteAssets, deleteFindings bool, deleteLLMRecords ...bool) (TaskDeleteResult, error) {
+func (d *taskStoreImpl) DeleteTaskCascade(id int64, deleteAssets, deleteFindings bool, deleteLLMRecords ...bool) (TaskDeleteResult, error) {
+	if d.db == nil {
+		return TaskDeleteResult{}, ErrDBUninitialized
+	}
 	deleteRecords := len(deleteLLMRecords) > 0 && deleteLLMRecords[0]
 	return d.DeleteTaskCascadePrepared(id, deleteAssets, deleteFindings, deleteRecords, nil)
 }
@@ -547,13 +592,16 @@ func (d *DB) DeleteTaskCascade(id int64, deleteAssets, deleteFindings bool, dele
 // prepare must only stage reversible work. Any returned error or later database
 // error rolls PostgreSQL back; the caller remains responsible for rolling back
 // external work that its callback staged successfully.
-func (d *DB) DeleteTaskCascadePrepared(
+func (d *taskStoreImpl) DeleteTaskCascadePrepared(
 	id int64,
 	deleteAssets, deleteFindings, deleteLLMRecords bool,
 	prepare func(TaskDeletePreparation) error,
 ) (TaskDeleteResult, error) {
+	if d.db == nil {
+		return TaskDeleteResult{}, ErrDBUninitialized
+	}
 	var result TaskDeleteResult
-	tx, err := d.Begin()
+	tx, err := d.db.Begin()
 	if err != nil {
 		return result, err
 	}

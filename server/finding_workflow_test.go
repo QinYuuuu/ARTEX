@@ -154,8 +154,8 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		t.Fatal(err)
 	}
 	childID, _ := strconv.ParseInt(child.ID, 10, 64)
-	childRow, _ := pg.GetTask(childID)
-	t.Cleanup(func() { pg.DeleteTask(childRow.ID) })
+	childRow, _ := db.NewTaskStoreWithDB(pg).GetTask(childID)
+	t.Cleanup(func() { db.NewTaskStoreWithDB(pg).DeleteTask(childRow.ID) })
 	childCtx := agent.WithRunInfo(ctx, agent.RunInfo{TaskID: childRow.ID})
 	workflowCall(t, childCtx, bind, input, true)
 	workflowCall(t, childCtx, s.toolGetFindingTraffic(), map[string]any{"finding_id": recorded.FindingID}, false)
