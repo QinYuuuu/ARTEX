@@ -10,13 +10,13 @@ import (
 )
 
 // testSetup opens a DB and returns both stores. Skips if no PG.
-func testSetup(t *testing.T) (*DB, *AssetStore, *CompanyStore) {
+func testSetup(t *testing.T) (*DB, AssetStore, *CompanyStore) {
 	t.Helper()
 	d, err := Open(testDSN(t))
 	if err != nil {
 		t.Skipf("postgres unavailable (%v)", err)
 	}
-	return d, d.Assets(), d.Companies()
+	return d, NewAssetStoreWithDB(d), d.Companies()
 }
 
 // deleteAsset removes one v2 asset by id.
@@ -1045,7 +1045,7 @@ func TestQueryDSLInScopeMembership(t *testing.T) {
 		{src.ID, "root_domain", srcRoot, ""},
 		{task.ID, "ip", "", "198.51.100.0/24"},
 	} {
-		if err := assets.upsertTaskScope(TaskScope{TaskID: sc.tid, Kind: sc.kind, Domain: sc.dom, Net: sc.net}); err != nil {
+		if _, err := NewTaskScopeStoreWithDB(d).Upsert(t.Context(), TaskScope{TaskID: sc.tid, Kind: sc.kind, Domain: sc.dom, Net: sc.net}); err != nil {
 			t.Fatalf("seed scope: %v", err)
 		}
 	}

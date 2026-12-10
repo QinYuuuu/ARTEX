@@ -6,6 +6,10 @@
 
 任务注册表已拆为 `db.TaskStore` 接口与私有 `taskStoreImpl`，定义集中于 `db/tasks.go`，通过 `NewTaskStoreWithDB` 借用连接。接口仅保留业务使用的 17 个方法，来源任务 ID 和公司 ID 查询作为私有方法；测试使用实际业务入口，不再保留仅供测试使用的兼容接口。任务查询和更新通过 Bun 模型映射，列表保持批量加载；创建、状态更新、模型链和删除统一通过 Bun 执行，事务复用 `DB.RunInTx`，回调内统一使用 `op.Core`，保留事务边界与锁顺序，共用 PostgreSQL 连接池。Manager 原有的准入、暂停和入队 SQL 也归 Store，Manager 继续负责业务校验、锁和提交后的内存同步。不涉及物理分库或数据迁移，分类、模板、归档和资产持久化保持各自边界。
 
+任务创建的来源关联、企业关联、模型链和拦截规则插入函数统一位于 `db/tasks.go`，级联删除位于 `db/task_delete.go`。TaskStore 负责事务编排，内部函数接收当前事务执行器，保留锁顺序、企业资产触发器执行顺序和删除准备回调的位置。`db/task_scope.go` 集中定义 `TaskScope` 模型、`TaskScopeStore` 接口与私有 `taskScopeStoreImpl`，通过 `NewTaskScopeStore` / `NewTaskScopeStoreWithDB` 借用连接，负责范围记录的幂等插入、列表、直接来源列表和按任务删除；任务创建时的企业范围批量插入也由该实现承接。AssetStore 原有范围入口、输入归一化及事务适配集中于 `db/asset_scope.go`，范围读写转交此 Store；覆盖度及未测资产查询位于 `db/task_coverage.go`，覆盖图数据组装位于 `db/task_coverage_graph.go`，直接来源上下文查询继续保留在 `db/task_assets_context.go`。此轮仅按文件职责拆分，范围输入处理仍由 AssetStore 承接，尚未迁入业务组件。内部查询兼容 Bun 事务及旧资产写入使用的 `*sql.Tx`，不另开事务。任务创建辅助函数、范围 Store 的读写和级联资产删除使用 Bun 查询构造器，保留集合操作及事务锁语义；表锁和其他尚未迁移的资产查询仍保留原生 SQL。
+
+资产持久化采用 `db.AssetStore` 接口与私有 `assetStoreImpl`，接口、实现结构及构造函数集中于 `db/assets.go`，各职责文件的方法统一由私有实现承接。`NewAssetStore` / `NewAssetStoreWithDB` 借用共享或指定连接，既有 `DB.Assets()` 也返回接口；Manager、agent、enrich 和 server 调用方持有接口，不依赖实现类型。现有公开方法保持可用，事务内部的资产写入和范围写入继续复用同一个 `*sql.Tx`，锁顺序、SQL 和表结构保持不变。
+
 任务模板通过 `db.TaskTemplateStore` 接口与私有 `taskTemplateStoreImpl` 管理，定义和实现集中于 `db/task_templates.go`，测试对应 `db/task_templates_test.go`。`NewTaskTemplateStore` / `NewTaskTemplateStoreWithDB` 借用连接，Manager 持有模板 Store，模板接口通过 Store 完成读写。继续使用 `task_templates` 表，通过 Bun 模型与查询构造器完成 CRUD，保留名称唯一性、字段校验和原子 PATCH 行为；PATCH 仅更新显式提供的列，JSONB 规则由 Bun 编解码。模板 Store 测试使用 `db_test` 包及 `common/tests.InitTestDB(t)`，由 testcontainers 创建独立 PostgreSQL 并初始化 schema，不调用 `testDSN` 或读取业务数据库配置；连接层测试使用不初始化业务表的 `InitRawTestDB(t)`。
 
 ARTEX 的后端采用 `api → component → builder` 三层结构：API 层处理请求和响应，Component 层承载业务规则，Builder 层封装数据库及外部依赖。各层构造函数内部创建下一层对象，不通过公开构造参数注入 Store 或客户端。进程启动、共享资源初始化和关闭由 `cmd/artex` 负责，共享资源由所属包以单例管理。

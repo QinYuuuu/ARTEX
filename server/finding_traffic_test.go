@@ -280,7 +280,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if err = s.m.SetTaskPaused(strconv.FormatInt(tid, 10), true); err != nil {
 		t.Fatal(err)
 	}
-	job, err := s.m.pg.QueueTaskArchive(tid)
+	job, err := s.m.taskArchives.QueueTaskArchive(tid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatal("shared body deleted", err)
 	}
-	if _, err = s.m.pg.QueueTaskArchiveRestore(job.ID); err != nil {
+	if _, err = s.m.taskArchives.QueueTaskArchiveRestore(job.ID); err != nil {
 		t.Fatal(err)
 	}
 	// Force a database error after validated body installation; then retry normally.
@@ -325,7 +325,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if _, err = s.m.pg.Exec(`DROP FUNCTION fail_evidence_restore_test() CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.m.pg.QueueTaskArchiveRestore(job.ID); err != nil {
+	if _, err = s.m.taskArchives.QueueTaskArchiveRestore(job.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.runOneTaskArchiveJob(); err != nil {

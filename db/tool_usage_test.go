@@ -31,7 +31,7 @@ func TestToolUsageLedger(t *testing.T) {
 		}
 	}
 
-	counts, err := d.ToolUsageCounts()
+	counts, err := NewStatisticsStoreWithDB(d).ToolUsageCounts()
 	if err != nil {
 		t.Fatal(err)
 	}

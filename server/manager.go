@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/statistics"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
@@ -219,9 +221,11 @@ type DeleteTaskResult struct {
 type Manager struct {
 	dir            string
 	pg             *pgdb.DB
-	assets         *pgdb.AssetStore
+	assets         pgdb.AssetStore
 	taskCategories pgdb.TaskCategoryStore
 	taskStore      pgdb.TaskStore
+	statistics     component.Statistics
+	taskArchives   pgdb.TaskArchiveStore
 	taskTemplates  pgdb.TaskTemplateStore
 	traffic        *traffic.Traffic       // process-wide recording proxy (may be nil)
 	enrich         *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
@@ -383,10 +387,12 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		assets:         pg.Assets(),
 		taskCategories: pgdb.NewTaskCategoryStoreWithDB(pg),
 		taskStore:      pgdb.NewTaskStoreWithDB(pg),
+		taskArchives:   pgdb.NewTaskArchiveStoreWithDB(pg),
 		taskTemplates:  pgdb.NewTaskTemplateStoreWithDB(pg),
 		tasks:          map[string]*Task{},
 		interceptor:    intercept.New(pg),
 	}
+	m.statistics = statistics.New(pgdb.NewStatisticsStoreWithDB(pg), m.taskArchives)
 	if proxyAddr != "" {
 		tr, err := traffic.Open(filepath.Join(dir, "traffic"), proxyAddr)
 		if err != nil {
@@ -746,7 +752,7 @@ func (m *Manager) HostTools() []actool.CoreTool {
 	return m.traffic.Tools()
 }
 
-func (m *Manager) Assets() *pgdb.AssetStore  { return m.assets }
+func (m *Manager) Assets() pgdb.AssetStore   { return m.assets }
 func (m *Manager) PG() *pgdb.DB              { return m.pg }
 func (m *Manager) Traffic() *traffic.Traffic { return m.traffic }
 

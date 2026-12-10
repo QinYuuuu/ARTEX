@@ -90,7 +90,7 @@ func normalizeTaskAssetSource(source, summary string) (string, string, error) {
 
 // SetTaskAssetSource improves the generic trigger-created provenance for one
 // existing task association. It never creates or deletes an asset.
-func (s *AssetStore) SetTaskAssetSource(taskID, assetID int64, source, summary string, sourceNodeID *int64) error {
+func (s *assetStoreImpl) SetTaskAssetSource(taskID, assetID int64, source, summary string, sourceNodeID *int64) error {
 	if taskID <= 0 || assetID <= 0 {
 		return fmt.Errorf("%w: task and asset ids must be positive", ErrTaskAssetInvalid)
 	}
@@ -130,7 +130,7 @@ SET source=EXCLUDED.source,
 // RegisterTaskAssetScopes accepts the same structured scope rules as enterprise
 // assets. The entire request is atomic: invalid input or any storage failure
 // leaves both global assets and task scope unchanged.
-func (s *AssetStore) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) (TaskAssetScopeMutation, error) {
+func (s *assetStoreImpl) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) (TaskAssetScopeMutation, error) {
 	mutation := TaskAssetScopeMutation{Requested: len(inputs)}
 	if taskID <= 0 {
 		return mutation, fmt.Errorf("%w: task id must be positive", ErrTaskAssetInvalid)
@@ -169,7 +169,7 @@ func (s *AssetStore) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) 
 		return mutation, ErrTaskAssetTaskNotFound
 	}
 
-	scoped := &AssetStore{db: s.db, company: s.company, tx: tx}
+	scoped := &assetStoreImpl{db: s.db, company: s.company, tx: tx}
 	for _, rule := range parsed {
 		taskScope := TaskScope{
 			TaskID: taskID,
@@ -252,7 +252,7 @@ func (s *AssetStore) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) 
 
 // AttachAssetsToTask associates existing global assets with one live task and
 // records an operator-authored source summary. Global asset rows are retained.
-func (s *AssetStore) AttachAssetsToTask(taskID int64, assetIDs []int64, sourceSummary string) (TaskAssetMutation, error) {
+func (s *assetStoreImpl) AttachAssetsToTask(taskID int64, assetIDs []int64, sourceSummary string) (TaskAssetMutation, error) {
 	var mutation TaskAssetMutation
 	assetIDs, err := normalizeTaskAssetIDs(assetIDs)
 	if err != nil {
@@ -313,7 +313,7 @@ SET source='manual', source_summary=EXCLUDED.source_summary, source_node_id=NULL
 
 // DetachAssetFromTask removes only the task association. The global asset and
 // exploration anchors remain available for historical blackboard auditing.
-func (s *AssetStore) DetachAssetFromTask(taskID, assetID int64) (bool, error) {
+func (s *assetStoreImpl) DetachAssetFromTask(taskID, assetID int64) (bool, error) {
 	if taskID <= 0 || assetID <= 0 {
 		return false, fmt.Errorf("%w: task and asset ids must be positive", ErrTaskAssetInvalid)
 	}
@@ -331,7 +331,7 @@ RETURNING id`, taskID, assetID).Scan(&detachedID)
 	return detachedID == assetID, nil
 }
 
-func (s *AssetStore) hydrateTaskAssetSources(taskID int64, assets []*Asset) error {
+func (s *assetStoreImpl) hydrateTaskAssetSources(taskID int64, assets []*Asset) error {
 	if len(assets) == 0 {
 		return nil
 	}
@@ -371,7 +371,7 @@ WHERE task_id=$1 AND asset_id=ANY($2::bigint[])`, taskID, ids)
 // IntentAssets returns all local worker targets plus immutable targets from the
 // task's direct sources. Inherited non-terminal intents remain hidden, matching
 // the existing source-aware session contract.
-func (s *AssetStore) IntentAssets(taskID int64) ([]IntentAsset, error) {
+func (s *assetStoreImpl) IntentAssets(taskID int64) ([]IntentAsset, error) {
 	rows, err := s.db.Query(`
 WITH context AS (
     SELECT task.id AS task_id, task.exploration_id, false AS inherited

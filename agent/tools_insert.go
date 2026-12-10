@@ -70,7 +70,7 @@ func assetInputLabel(item assetInputItem) string {
 
 // SetAssetStore wires the asset store and company store onto this ToolSet
 // so the insert_assets, add_company_scope, and list_assets tools are active.
-func (t *ToolSet) SetAssetStore(as *db.AssetStore, cs *db.CompanyStore) {
+func (t *ToolSet) SetAssetStore(as db.AssetStore, cs *db.CompanyStore) {
 	t.as = as
 	t.cs = cs
 }

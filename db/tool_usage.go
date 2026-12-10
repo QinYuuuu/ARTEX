@@ -24,8 +24,11 @@ VALUES ($1, NULLIF($2,''), $3, $4, $5, NULLIF($6,''))`,
 
 // ToolUsageCounts returns invocation totals keyed by catalog tool key. Entries
 // without calls are absent; API callers merge the result into the tools catalog.
-func (d *DB) ToolUsageCounts() (map[string]int, error) {
-	rows, err := d.Query(`
+func (d *statisticsStoreImpl) ToolUsageCounts() (map[string]int, error) {
+	if err := d.initialized(); err != nil {
+		return nil, err
+	}
+	rows, err := d.db.Query(`
 SELECT tool_key, COUNT(*)
 FROM tool_usage
 GROUP BY tool_key`)
@@ -44,15 +47,6 @@ GROUP BY tool_key`)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	archived, err := d.archivedTaskAggregates()
-	if err != nil {
-		return nil, err
-	}
-	for _, aggregate := range archived {
-		for key, calls := range aggregate.Tools {
-			out[key] += calls
-		}
 	}
 	return out, nil
 }

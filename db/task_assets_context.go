@@ -88,39 +88,10 @@ target AS (
   JOIN context_tasks ctx ON ctx.task_id=ts.task_id
 )`
 
-// ListTaskScopeWithSources returns the current task's scope followed by the
-// scopes of its direct source tasks. TaskScope.TaskID preserves provenance.
-func (s *AssetStore) ListTaskScopeWithSources(taskID int64) ([]TaskScope, error) {
-	rows, err := s.db.Query(`WITH `+directTaskContextCTE+`
-SELECT ts.id, ts.task_id, ts.kind, COALESCE(ts.company_id,0), COALESCE(c.name,''), COALESCE(ts.domain,''),
-       COALESCE(ts.net::text,''), COALESCE(ts.value,''), ts.source, COALESCE(ts.reason,'')
-FROM task_scope ts
-JOIN context_tasks ctx ON ctx.task_id=ts.task_id
-LEFT JOIN companies c ON c.id=ts.company_id
-ORDER BY CASE WHEN ts.task_id=$1 THEN 0 ELSE 1 END, ts.id`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []TaskScope{}
-	for rows.Next() {
-		var scope TaskScope
-		var companyID int64
-		if err := rows.Scan(&scope.ID, &scope.TaskID, &scope.Kind, &companyID, &scope.CompanyName, &scope.Domain, &scope.Net, &scope.Value, &scope.Source, &scope.Reason); err != nil {
-			return nil, err
-		}
-		if companyID > 0 {
-			scope.CompanyID = &companyID
-		}
-		out = append(out, scope)
-	}
-	return out, rows.Err()
-}
-
 // TaskCoverageWithSources computes one coverage view over the union of the
 // current task and its direct sources: source scopes and anchored assets extend
 // the denominator, while fact anchors count as tested. No row is copied.
-func (s *AssetStore) TaskCoverageWithSources(taskID int64) (*Coverage, error) {
+func (s *assetStoreImpl) TaskCoverageWithSources(taskID int64) (*Coverage, error) {
 	cov := &Coverage{ByType: []CoverageByType{}}
 	_ = s.db.QueryRow(`WITH `+directTaskContextCTE+`
 SELECT count(*) FROM task_scope ts JOIN context_tasks ctx ON ctx.task_id=ts.task_id`, taskID).Scan(&cov.ScopeRows)
@@ -153,7 +124,7 @@ FROM target GROUP BY target.type ORDER BY target.type`, taskID)
 
 // ListUntestedAssetsWithSources is the direct-source-aware backlog query used
 // by inherited tasks. Source fact anchors remove assets from the backlog.
-func (s *AssetStore) ListUntestedAssetsWithSources(taskID int64, typ string, limit, offset int) ([]CoverageAsset, int, error) {
+func (s *assetStoreImpl) ListUntestedAssetsWithSources(taskID int64, typ string, limit, offset int) ([]CoverageAsset, int, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -198,7 +169,7 @@ ORDER BY target.id LIMIT $`+limitPosition+` OFFSET $`+offsetPosition, pageArgs..
 // source. Traffic remains global and is not copied. This read helper must not be
 // used for destructive task cleanup; HostsByTask intentionally retains that
 // narrower, task-owned behavior.
-func (s *AssetStore) HostsByTaskWithSources(taskID int64) ([]string, error) {
+func (s *assetStoreImpl) HostsByTaskWithSources(taskID int64) ([]string, error) {
 	rows, err := s.db.Query(`WITH `+directTaskContextCTE+`,
 context_assets AS (
   SELECT DISTINCT a.id

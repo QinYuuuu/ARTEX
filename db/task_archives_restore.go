@@ -15,7 +15,7 @@ import (
 // CompleteTaskArchive performs the hot-store compaction only after the external
 // package has been fully written and checksummed. The task/exploration rows remain
 // as minimal ID stubs; all heavyweight task-owned rows move into the package.
-func (d *DB) CompleteTaskArchive(
+func (d *taskArchiveStoreImpl) CompleteTaskArchive(
 	archiveID int64,
 	snapshot *TaskArchiveSnapshot,
 	archivePath, sha256 string,
@@ -32,7 +32,10 @@ func (d *DB) CompleteTaskArchive(
 	if err != nil {
 		return err
 	}
-	tx, err := d.Begin()
+	if err := d.initialized(); err != nil {
+		return err
+	}
+	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
@@ -140,13 +143,13 @@ WHERE id=$1`, archiveID, ArchiveReady, archivePath, sha256, originalSize, compre
 // RestoreTaskArchive restores PostgreSQL rows from a verified manifest. It is
 // idempotent for accounting/traffic retry scenarios and returns non-fatal
 // warnings for global objects that intentionally are not recreated.
-func (d *DB) RestoreTaskArchive(archiveID int64, snapshot *TaskArchiveSnapshot, remainingTimeoutSeconds int64) ([]string, error) {
+func (d *taskArchiveStoreImpl) RestoreTaskArchive(archiveID int64, snapshot *TaskArchiveSnapshot, remainingTimeoutSeconds int64) ([]string, error) {
 	return d.restoreTaskArchive(archiveID, snapshot, remainingTimeoutSeconds, nil)
 }
 
 // RestoreTaskArchiveWithLLMRecords restores a v2 package whose heavyweight LLM
 // record history is stored as a sequence of JSON objects outside manifest.json.
-func (d *DB) RestoreTaskArchiveWithLLMRecords(
+func (d *taskArchiveStoreImpl) RestoreTaskArchiveWithLLMRecords(
 	archiveID int64,
 	snapshot *TaskArchiveSnapshot,
 	remainingTimeoutSeconds int64,
@@ -158,7 +161,7 @@ func (d *DB) RestoreTaskArchiveWithLLMRecords(
 	return d.restoreTaskArchive(archiveID, snapshot, remainingTimeoutSeconds, llmRecords)
 }
 
-func (d *DB) restoreTaskArchive(
+func (d *taskArchiveStoreImpl) restoreTaskArchive(
 	archiveID int64,
 	snapshot *TaskArchiveSnapshot,
 	remainingTimeoutSeconds int64,
@@ -176,7 +179,10 @@ func (d *DB) restoreTaskArchive(
 	if streamedLLMRecords != "" && llmRecords == nil {
 		return nil, fmt.Errorf("%w: streamed LLM records are missing", ErrTaskArchiveFormatMismatch)
 	}
-	tx, err := d.Begin()
+	if err := d.initialized(); err != nil {
+		return nil, err
+	}
+	tx, err := d.db.Begin()
 	if err != nil {
 		return nil, err
 	}
@@ -719,8 +725,11 @@ func nilIfEmptyString(value string) any {
 
 // CompleteTaskArchiveRestore removes compact metadata after every external
 // component has been verified and the package has been consumed.
-func (d *DB) CompleteTaskArchiveRestore(archiveID int64) error {
-	res, err := d.Exec(`DELETE FROM task_archives archive USING tasks task
+func (d *taskArchiveStoreImpl) CompleteTaskArchiveRestore(archiveID int64) error {
+	if err := d.initialized(); err != nil {
+		return err
+	}
+	res, err := d.db.Exec(`DELETE FROM task_archives archive USING tasks task
 WHERE archive.id=$1 AND archive.task_id=task.id AND task.deleted_at IS NULL AND task.archived_at IS NULL`, archiveID)
 	if err != nil {
 		return err
@@ -734,8 +743,11 @@ WHERE archive.id=$1 AND archive.task_id=task.id AND task.deleted_at IS NULL AND 
 
 // DeleteTaskArchiveStub permanently removes the cold task after its package has
 // been staged for deletion. Dependency protection is rechecked transactionally.
-func (d *DB) DeleteTaskArchiveStub(archiveID int64) error {
-	tx, err := d.Begin()
+func (d *taskArchiveStoreImpl) DeleteTaskArchiveStub(archiveID int64) error {
+	if err := d.initialized(); err != nil {
+		return err
+	}
+	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
@@ -768,26 +780,4 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 		return err
 	}
 	return tx.Commit()
-}
-
-// ArchivedAggregateStats returns compact summaries used by global dashboards so
-// cold data does not disappear from historical totals.
-func (d *DB) ArchivedAggregateStats() ([]json.RawMessage, error) {
-	rows, err := d.Query(`SELECT archive.aggregate_stats
-FROM task_archives archive
-JOIN tasks task ON task.id=archive.task_id
-WHERE task.archived_at IS NOT NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []json.RawMessage
-	for rows.Next() {
-		var raw json.RawMessage
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		out = append(out, raw)
-	}
-	return out, rows.Err()
 }

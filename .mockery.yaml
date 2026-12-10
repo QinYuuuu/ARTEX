@@ -15,6 +15,11 @@ packages:
           pkgname: mock_component
           structname: MockSkillSync
           filename: skill_sync.go
+      Statistics:
+        config:
+          pkgname: mock_component
+          structname: MockStatistics
+          filename: statistics.go
       Release:
         config:
           pkgname: mock_component
@@ -27,3 +32,45 @@ packages:
           pkgname: mock_updateclient
           structname: MockClient
           filename: client.go
+  github.com/Autumn-27/artex/db:
+    interfaces:
+      AssetStore:
+        config:
+          pkgname: mock_db
+          structname: MockAssetStore
+          filename: asset_store.go
+      EvidenceStore:
+        config:
+          pkgname: mock_db
+          structname: MockEvidenceStore
+          filename: evidence_store.go
+      TaskStore:
+        config:
+          pkgname: mock_db
+          structname: MockTaskStore
+          filename: task_store.go
+      TaskCategoryStore:
+        config:
+          pkgname: mock_db
+          structname: MockTaskCategoryStore
+          filename: task_category_store.go
+      TaskTemplateStore:
+        config:
+          pkgname: mock_db
+          structname: MockTaskTemplateStore
+          filename: task_template_store.go
+      TaskScopeStore:
+        config:
+          pkgname: mock_db
+          structname: MockTaskScopeStore
+          filename: task_scope_store.go
+      TaskArchiveStore:
+        config:
+          pkgname: mock_db
+          structname: MockTaskArchiveStore
+          filename: task_archive_store.go
+      StatisticsStore:
+        config:
+          pkgname: mock_db
+          structname: MockStatisticsStore
+          filename: statistics_store.go

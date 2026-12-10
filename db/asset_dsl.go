@@ -480,7 +480,7 @@ func ValidateDSL(dsl string) error {
 // CountDSL returns the total number of assets matching a DSL expression (and optional
 // type), for server-side pagination — same WHERE as QueryDSL, without LIMIT/OFFSET.
 // taskID > 0 scopes the count to assets attached to that task.
-func (s *AssetStore) CountDSL(dsl, typ string, taskID int64) (int, error) {
+func (s *assetStoreImpl) CountDSL(dsl, typ string, taskID int64) (int, error) {
 	node, err := ParseDSL(dsl)
 	if err != nil {
 		return 0, err
@@ -506,7 +506,7 @@ func (s *AssetStore) CountDSL(dsl, typ string, taskID int64) (int, error) {
 // typ is an optional asset type filter applied independently of the DSL expression.
 // taskID > 0 scopes results to assets attached to that task and hydrates each
 // row's per-task source metadata (as QueryByTask does).
-func (s *AssetStore) QueryDSL(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error) {
+func (s *assetStoreImpl) QueryDSL(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -556,7 +556,7 @@ func (s *AssetStore) QueryDSL(dsl, typ string, taskID int64, limit, offset int) 
 // instead of the whole shared库. taskID<=0 (non-task contexts: Auto / pentest / chat)
 // has no scope to honor and falls back to the plain global QueryDSL. Rows carry the
 // same per-task source metadata as QueryByTask.
-func (s *AssetStore) QueryDSLInScope(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error) {
+func (s *assetStoreImpl) QueryDSLInScope(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error) {
 	if taskID <= 0 {
 		return s.QueryDSL(dsl, typ, 0, limit, offset)
 	}
@@ -604,7 +604,7 @@ func (s *AssetStore) QueryDSLInScope(dsl, typ string, taskID int64, limit, offse
 // direct source tasks') declared scope, so an agent cannot reach out-of-scope
 // assets by id. taskID<=0 (non-task contexts) falls back to the global GetByIDs.
 // Out-of-scope ids are silently dropped from the result (not an error).
-func (s *AssetStore) GetByIDsInScope(taskID int64, ids []int64) ([]*Asset, error) {
+func (s *assetStoreImpl) GetByIDsInScope(taskID int64, ids []int64) ([]*Asset, error) {
 	if taskID <= 0 {
 		return s.GetByIDs(ids)
 	}

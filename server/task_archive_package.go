@@ -319,7 +319,7 @@ func (s *taskArchiveRestoreFiles) commit() error {
 // restore. If PostgreSQL committed, installed files are authoritative and only
 // the extraction directory is stale. Otherwise all completed renames are moved
 // back so the persistent restore job can retry from a clean destination.
-func recoverTaskArchiveRestoreStages(dataDir string, pg *pgdb.DB) error {
+func recoverTaskArchiveRestoreStages(dataDir string, archives pgdb.TaskArchiveStore, tasks pgdb.TaskStore) error {
 	parent := filepath.Join(taskArchiveRoot(dataDir), ".restore")
 	entries, err := os.ReadDir(parent)
 	if os.IsNotExist(err) {
@@ -351,9 +351,9 @@ func recoverTaskArchiveRestoreStages(dataDir string, pg *pgdb.DB) error {
 			errs = append(errs, err)
 			continue
 		}
-		restored, err := pg.IsTaskArchiveRestored(journal.ArchiveID)
+		restored, err := archives.IsTaskArchiveRestored(journal.ArchiveID)
 		if errors.Is(err, pgdb.ErrTaskArchiveNotFound) && journal.TaskID > 0 {
-			task, taskErr := pgdb.NewTaskStoreWithDB(pg).GetTask(journal.TaskID)
+			task, taskErr := tasks.GetTask(journal.TaskID)
 			if taskErr != nil {
 				errs = append(errs, taskErr)
 				continue
@@ -386,7 +386,7 @@ func recoverTaskArchiveRestoreStages(dataDir string, pg *pgdb.DB) error {
 // recoverTaskArchiveStages resolves file renames left by an interrupted archive.
 // A committed cold task already has a verified package, so stale staging can be
 // discarded; otherwise files are moved back before the persistent job retries.
-func recoverTaskArchiveStages(dataDir string, pg *pgdb.DB) error {
+func recoverTaskArchiveStages(dataDir string, archives pgdb.TaskArchiveStore) error {
 	parent := filepath.Join(taskArchiveRoot(dataDir), ".staging")
 	entries, err := os.ReadDir(parent)
 	if os.IsNotExist(err) {
@@ -423,7 +423,7 @@ func recoverTaskArchiveStages(dataDir string, pg *pgdb.DB) error {
 			errs = append(errs, err)
 			continue
 		}
-		archive, getErr := pg.GetTaskArchive(journal.ArchiveID)
+		archive, getErr := archives.GetTaskArchive(journal.ArchiveID)
 		if getErr != nil {
 			errs = append(errs, getErr)
 			continue
@@ -445,7 +445,7 @@ func recoverTaskArchiveStages(dataDir string, pg *pgdb.DB) error {
 	return errors.Join(errs...)
 }
 
-func recoverTaskArchiveDeletePackages(dataDir string, pg *pgdb.DB) error {
+func recoverTaskArchiveDeletePackages(dataDir string, archives pgdb.TaskArchiveStore) error {
 	root := taskArchiveRoot(dataDir)
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
@@ -470,7 +470,7 @@ func recoverTaskArchiveDeletePackages(dataDir string, pg *pgdb.DB) error {
 		}
 		staged := filepath.Join(root, name)
 		original := filepath.Join(root, name[:marker])
-		archive, err := pg.GetTaskArchive(archiveID)
+		archive, err := archives.GetTaskArchive(archiveID)
 		if err != nil {
 			errs = append(errs, err)
 			continue

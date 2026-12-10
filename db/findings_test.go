@@ -140,7 +140,7 @@ func TestFindingsPageAndStats(t *testing.T) {
 
 	// Stats: whole-table, so assert our contribution is reflected (>=) and the
 	// marker vulnclass is present.
-	st, err := d.FindingStats()
+	st, err := NewStatisticsStoreWithDB(d).FindingStats()
 	if err != nil {
 		t.Fatal(err)
 	}
