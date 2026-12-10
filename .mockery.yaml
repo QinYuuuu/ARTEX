@@ -10,6 +10,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      Exploration:
+        config:
+          pkgname: mock_component
+          structname: MockExploration
+          filename: exploration.go
       Intercept:
         config:
           pkgname: mock_component
@@ -139,6 +144,21 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      FindingStore:
+        config:
+          pkgname: mock_db
+          structname: MockFindingStore
+          filename: finding_store.go
+      FindingRetestStore:
+        config:
+          pkgname: mock_db
+          structname: MockFindingRetestStore
+          filename: finding_retest_store.go
+      ExplorationQueryStore:
+        config:
+          pkgname: mock_db
+          structname: MockExplorationQueryStore
+          filename: exploration_query_store.go
       InterceptStore:
         config:
           pkgname: mock_db

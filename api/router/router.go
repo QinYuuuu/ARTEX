@@ -10,6 +10,7 @@ import (
 	"github.com/Autumn-27/artex/api/handler/chat"
 	"github.com/Autumn-27/artex/api/handler/company"
 	"github.com/Autumn-27/artex/api/handler/conversation"
+	"github.com/Autumn-27/artex/api/handler/exploration"
 	"github.com/Autumn-27/artex/api/handler/intercept"
 	"github.com/Autumn-27/artex/api/handler/llm"
 	"github.com/Autumn-27/artex/api/handler/logs"
@@ -32,6 +33,10 @@ import (
 // It does not initialize resources or start background work. As business slices
 // migrate, construct their handlers here and remove their legacy adapter fields.
 func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
+	explorationHandler, err := exploration.New(cfg, workDir)
+	if err != nil {
+		return nil, err
+	}
 	authHandler, err := auth.New(cfg, key)
 	if err != nil {
 		return nil, err
@@ -124,6 +129,7 @@ func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Hand
 	registerToolRoutes(mux, tools)
 	registerLLMRoutes(mux, models)
 	registerStatisticsRoutes(mux, statisticsHandler)
+	registerExplorationRoutes(mux, explorationHandler)
 
 	return newLegacy(mux, key, h), nil
 }
@@ -194,32 +200,7 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/rerun", h.RerunIntent)    // 重跑单条 blocked/exhausted/stopped 意图
 	mux.HandleFunc("POST /api/tasks/{id}/intents/rerun-blocked", h.RerunBlocked) // 批量重跑本任务全部 blocked 意图
 	mux.HandleFunc("POST /api/active", h.SetActive)
-
-	mux.HandleFunc("GET /api/exploration/frontier", h.Frontier)
-	mux.HandleFunc("GET /api/exploration/findings", h.Findings)
-	mux.HandleFunc("GET /api/exploration/findings/groups", h.FindingGroups)
-	mux.HandleFunc("GET /api/exploration/findings/asset-tree", h.FindingAssetTree)
-	mux.HandleFunc("GET /api/exploration/findings/stats", h.FindingStats)
-	mux.HandleFunc("GET /api/exploration/findings/export", h.FindingsExport)
-	registerFindingTraffic(mux, h)
-	mux.HandleFunc("GET /api/exploration/findings/{id}", h.GetFinding)
-	mux.HandleFunc("GET /api/exploration/findings/{id}/lineage", h.FindingLineage)
-	mux.HandleFunc("POST /api/exploration/findings/{id}/deepen", h.DeepenFinding)
-	mux.HandleFunc("GET /api/exploration/findings/{id}/retests", h.ListFindingRetests)
-	mux.HandleFunc("GET /api/exploration/findings/retests/active", h.ListActiveFindingRetests)
-	mux.HandleFunc("POST /api/exploration/findings/{id}/retests", h.StartFindingRetest)
-	mux.HandleFunc("PATCH /api/exploration/findings/{id}", h.PatchFinding)
-	mux.HandleFunc("DELETE /api/exploration/findings/{id}", h.DeleteFinding)
-	mux.HandleFunc("GET /api/exploration/intents", h.Intents)
-	mux.HandleFunc("GET /api/exploration/graph", h.ExplorationGraph)
-	mux.HandleFunc("GET /api/exploration/nodes", h.ExplorationNodes)
-	mux.HandleFunc("GET /api/exploration/activity", h.Activity)
-	mux.HandleFunc("GET /api/exploration/activity/history", h.ActivityHistory)
-	mux.HandleFunc("GET /api/exploration/main-sessions", h.MainSessions)
 	mux.HandleFunc("POST /api/exploration/main-session/new", h.NewMainSession)
-	mux.HandleFunc("GET /api/exploration/activity/stream", h.StreamActivity)
-	mux.HandleFunc("GET /api/exploration/activity/{seq}", h.ActivityDetail)
-	mux.HandleFunc("GET /api/exploration/tokens", h.TokenStats)
 	mux.HandleFunc("GET /api/tokens/daily", h.TokenDailyStats)
 	mux.HandleFunc("GET /api/tokens/conversations", h.ConversationTokens)
 

@@ -1,0 +1,179 @@
+package exploration
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
+	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+)
+
+func testService(t *testing.T, store db.ExplorationQueryStore) *service {
+	return &service{runtime: legacy.Bindings{ResolveTaskFunc: func(id string) (dto.ExplorationTask, bool) {
+		return dto.ExplorationTask{ID: "1", ExplorationID: 2}, true
+	}}, store: func(id int64) db.ExplorationQueryStore { require.EqualValues(t, 2, id); return store }}
+}
+
+func TestGraphHidesLiveSourceNodesAndDanglingEdges(t *testing.T) {
+	local, source := mockdb.NewMockExplorationQueryStore(t), mockdb.NewMockExplorationQueryStore(t)
+	local.EXPECT().Nodes(2000).Return([]*db.Node{{ID: 1, Kind: db.KindIntent, State: "running"}}, nil).Once()
+	local.EXPECT().Edges(5000).Return([]db.Edge{}, nil).Once()
+	local.EXPECT().Sources().Return([]db.ExplorationQuerySource{{TaskID: 7, Store: source}}, nil).Once()
+	source.EXPECT().Nodes(2000).Return([]*db.Node{{ID: 2, Kind: db.KindIntent, State: "running"}, {ID: 3, Kind: db.KindIntent, State: "done"}, {ID: 4, Kind: db.KindFact, State: "confirmed"}}, nil).Once()
+	source.EXPECT().Edges(5000).Return([]db.Edge{{From: 2, To: 4}, {From: 3, To: 4, Rel: "yields"}}, nil).Once()
+	out, err := testService(t, local).Graph(t.Context(), "active")
+	require.NoError(t, err)
+	require.Len(t, out.Nodes, 3)
+	require.Equal(t, "1", out.Nodes[0].ID)
+	require.False(t, out.Nodes[0].Inherited)
+	require.True(t, out.Nodes[1].Inherited)
+	require.Equal(t, "7", out.Nodes[1].SourceTaskID)
+	require.Equal(t, []dto.ExplorationEdge{{Src: "3", Dst: "4", Rel: "yields"}}, out.Edges)
+}
+
+func TestIntentsMergeAndContinuePastLiveSourcePage(t *testing.T) {
+	local, source := mockdb.NewMockExplorationQueryStore(t), mockdb.NewMockExplorationQueryStore(t)
+	local.EXPECT().ListByKindPage(db.KindIntent, int64(0), 2).Return([]*db.Node{{ID: 7}, {ID: 3}}, false, nil).Once()
+	local.EXPECT().Sources().Return([]db.ExplorationQuerySource{{TaskID: 9, Store: source}}, nil).Once()
+	source.EXPECT().ListByKindPage(db.KindIntent, int64(0), 300).Return([]*db.Node{{ID: 10, State: "running"}, {ID: 9, State: "open"}}, true, nil).Once()
+	source.EXPECT().ListByKindPage(db.KindIntent, int64(9), 300).Return([]*db.Node{{ID: 8, State: "done"}, {ID: 6, State: "stopped"}}, false, nil).Once()
+	out, err := testService(t, local).Intents(t.Context(), dto.ExplorationIntentQuery{Paged: true, Limit: 2})
+	require.NoError(t, err)
+	require.True(t, out.Paged)
+	require.True(t, out.HasMore)
+	require.Equal(t, "8", out.Items[0].ID)
+	require.Equal(t, "7", out.Items[1].ID)
+	require.True(t, out.Items[0].Inherited)
+}
+
+func TestInheritedHistoryUsesLocalSnapshotAndTerminalRead(t *testing.T) {
+	local, source := mockdb.NewMockExplorationQueryStore(t), mockdb.NewMockExplorationQueryStore(t)
+	local.EXPECT().GetNodeWithSources(int64(11)).Return(&db.Node{ID: 11, Kind: db.KindIntent, State: "done", Inherited: true, SourceTaskID: 7}, nil).Once()
+	local.EXPECT().Sources().Return([]db.ExplorationQuerySource{{TaskID: 7, Store: source}}, nil).Once()
+	local.EXPECT().ActivityMaxID().Return(int64(99), nil).Once()
+	source.EXPECT().ActivityPageForTerminalIntent(int64(11), int64(20), 500).Return([]db.Activity{{ID: 10, CreatedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}, true, nil).Once()
+	out, err := testService(t, local).History(t.Context(), dto.ExplorationHistoryQuery{Session: "intent:11", Before: 20, Limit: 900})
+	require.NoError(t, err)
+	require.EqualValues(t, 99, out.SnapshotCursor)
+	require.EqualValues(t, 10, out.EarliestCursor)
+	require.True(t, out.HasMore)
+	require.Equal(t, "7", out.Items[0].SourceTaskID)
+	require.True(t, out.Items[0].Inherited)
+	require.Equal(t, "2026-01-01T00:00:00Z", out.Items[0].TS)
+}
+
+func TestHistoryRejectsLiveSourceAndResolvesCurrentMain(t *testing.T) {
+	local := mockdb.NewMockExplorationQueryStore(t)
+	s := testService(t, local)
+	local.EXPECT().GetNodeWithSources(int64(11)).Return(&db.Node{ID: 11, Kind: db.KindIntent, State: "running", Inherited: true, SourceTaskID: 7}, nil).Once()
+	_, err := s.History(t.Context(), dto.ExplorationHistoryQuery{Session: "intent:11"})
+	require.ErrorContains(t, err, "session not found")
+	_, err = s.History(t.Context(), dto.ExplorationHistoryQuery{Session: "main:-1"})
+	require.ErrorContains(t, err, "bad session")
+	seg := 3
+	local.EXPECT().CurrentMainSeg().Return(seg, nil).Once()
+	local.EXPECT().ActivityMaxID().Return(int64(20), nil).Once()
+	local.EXPECT().ActivityPage(db.ActivitySessionFilter{Main: true, MainSeg: &seg}, int64(15), 200).Return([]db.Activity{}, false, nil).Once()
+	out, err := s.History(t.Context(), dto.ExplorationHistoryQuery{Session: "main", Before: 15, Limit: 200})
+	require.NoError(t, err)
+	require.NotNil(t, out.Items)
+	require.EqualValues(t, 15, out.EarliestCursor)
+}
+
+func TestNodesResolveNeighboursAndDegradeAnchorFailures(t *testing.T) {
+	store := mockdb.NewMockExplorationQueryStore(t)
+	store.EXPECT().NodesPage(db.NodeFilter{}, 1, 20).Return([]*db.Node{{ID: 1}}, 3, nil).Once()
+	store.EXPECT().EdgesTouching([]int64{1}).Return([]db.Edge{{From: 2, To: 1, Rel: "yields"}}, nil).Once()
+	store.EXPECT().NodesByIDs([]int64{2}).Return([]*db.Node{{ID: 2}}, nil).Once()
+	store.EXPECT().NodeAssets([]int64{1, 2}).Return(nil, errors.New("anchors unavailable")).Once()
+	out, err := testService(t, store).Nodes(t.Context(), dto.ExplorationNodeQuery{Page: 1, Size: 20})
+	require.NoError(t, err)
+	require.Equal(t, 3, out.Total)
+	require.Equal(t, "2", out.Refs["2"].ID)
+	require.NotNil(t, out.Assets)
+	require.Empty(t, *out.Assets)
+}
+
+func TestTokensUseWholeTaskTotal(t *testing.T) {
+	store := mockdb.NewMockExplorationQueryStore(t)
+	store.EXPECT().TokenStatsByWorker().Return([]db.TokenUsage{{Worker: "worker", InputTokens: 2}}, nil).Once()
+	store.EXPECT().TokenStatsBySession().Return([]db.SessionTokenUsage{{Session: "intent:2", InputTokens: 3}}, nil).Once()
+	store.EXPECT().TokenTotal().Return(db.TokenUsage{InputTokens: 7, CacheReadTokens: 4}, nil).Once()
+	out, err := testService(t, store).Tokens(t.Context(), "1")
+	require.NoError(t, err)
+	require.Equal(t, 7, out.Total.InputTokens)
+	require.Equal(t, 4, out.Total.CacheReadTokens)
+}
+
+func TestStreamSubscribesBeforeReplayDeduplicatesAndReleases(t *testing.T) {
+	store := mockdb.NewMockExplorationQueryStore(t)
+	s := testService(t, store)
+	id, other := int64(11), int64(12)
+	ch := make(chan db.Activity, 4)
+	ch <- db.Activity{ID: 500, NodeID: &id}
+	ch <- db.Activity{ID: 501, NodeID: &id}
+	ch <- db.Activity{ID: 502, NodeID: &other}
+	ch <- db.Activity{ID: 503, NodeID: &id}
+	close(ch)
+	subscribed, released := false, false
+	s.runtime = legacy.Bindings{SubscribeFunc: func(task string) (<-chan db.Activity, func()) {
+		require.Equal(t, "1", task)
+		subscribed = true
+		return ch, func() { released = true }
+	}}
+	rows := make([]db.Activity, 500)
+	for i := range rows {
+		rows[i] = db.Activity{ID: int64(i + 1), NodeID: &id}
+	}
+	store.EXPECT().ActivityList(&id, int64(0), 500).Run(func(*int64, int64, int) { require.True(t, subscribed) }).Return(rows, int64(500), nil).Once()
+	store.EXPECT().ActivityList(&id, int64(500), 500).Return([]db.Activity{{ID: 501, NodeID: &id}}, int64(501), nil).Once()
+	var ids []int64
+	flushes := 0
+	err := s.Stream(t.Context(), dto.ExplorationTask{ID: "1", ExplorationID: 2}, dto.ExplorationActivityQuery{Intent: &id}, func(a *dto.Activity) error {
+		if a == nil {
+			flushes++
+		} else {
+			ids = append(ids, a.Seq)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.True(t, released)
+	require.Len(t, ids, 502)
+	require.EqualValues(t, 503, ids[len(ids)-1])
+	require.Equal(t, 1, flushes)
+}
+
+func TestStreamReleasesOnFailureAndCancellation(t *testing.T) {
+	for _, mode := range []string{"replay", "write", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			store := mockdb.NewMockExplorationQueryStore(t)
+			s := testService(t, store)
+			released := false
+			s.runtime = legacy.Bindings{SubscribeFunc: func(string) (<-chan db.Activity, func()) { return make(chan db.Activity), func() { released = true } }}
+			failure := errors.New("failed")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if mode == "cancel" {
+				cancel()
+			} else if mode == "replay" {
+				store.EXPECT().ActivityList(mock.Anything, int64(0), 500).Return(nil, int64(0), failure).Once()
+			} else {
+				store.EXPECT().ActivityList(mock.Anything, int64(0), 500).Return([]db.Activity{{ID: 1}}, int64(1), nil).Once()
+			}
+			err := s.Stream(ctx, dto.ExplorationTask{ID: "1", ExplorationID: 2}, dto.ExplorationActivityQuery{}, func(*dto.Activity) error { return failure })
+			if mode == "cancel" {
+				require.ErrorIs(t, err, context.Canceled)
+			} else {
+				require.ErrorIs(t, err, failure)
+			}
+			require.True(t, released)
+		})
+	}
+}

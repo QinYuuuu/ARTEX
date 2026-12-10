@@ -15,6 +15,7 @@ import (
 	companycompat "github.com/Autumn-27/artex/internal/compat/company"
 	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
 	dbcompat "github.com/Autumn-27/artex/internal/compat/database"
+	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
 	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
@@ -94,30 +95,7 @@ func (s *Server) Handler() http.Handler {
 		RerunIntent:              s.rerunIntent,
 		RerunBlocked:             s.rerunBlocked,
 		SetActive:                s.setActive,
-		Frontier:                 s.frontier,
-		Findings:                 s.findings,
-		FindingGroups:            s.findingGroups,
-		FindingAssetTree:         s.findingAssetTree,
-		FindingStats:             s.findingStats,
-		FindingsExport:           s.findingsExport,
-		GetFinding:               s.getFinding,
-		FindingLineage:           s.findingLineage,
-		DeepenFinding:            s.deepenFinding,
-		ListFindingRetests:       s.listFindingRetests,
-		ListActiveFindingRetests: s.listActiveFindingRetests,
-		StartFindingRetest:       s.startFindingRetest,
-		PatchFinding:             s.patchFinding,
-		DeleteFinding:            s.deleteFinding,
-		Intents:                  s.intents,
-		ExplorationGraph:         s.explorationGraph,
-		ExplorationNodes:         s.explorationNodes,
-		Activity:                 s.activity,
-		ActivityHistory:          s.activityHistory,
-		MainSessions:             s.mainSessions,
 		NewMainSession:           s.newMainSession,
-		StreamActivity:           s.streamActivity,
-		ActivityDetail:           s.activityDetail,
-		TokenStats:               s.tokenStats,
 		TokenDailyStats:          s.tokenDailyStats,
 		ConversationTokens:       s.conversationTokens,
 		GetAudit:                 s.getAudit,
@@ -149,11 +127,6 @@ func (s *Server) Handler() http.Handler {
 		AssetInterceptUpdateRule: s.assetInterceptUpdateRule,
 		AssetInterceptDeleteRule: s.assetInterceptDeleteRule,
 		AssetInterceptToggleRule: s.assetInterceptToggleRule,
-		GetFindingTraffic:        s.getFindingTraffic,
-		BindFindingTraffic:       s.bindFindingTraffic,
-		EditFindingTraffic:       s.editFindingTraffic,
-		GetFindingTrafficDetail:  s.getFindingTrafficDetail,
-		GetFindingTrafficBody:    s.getFindingTrafficBody,
 		WebUI:                    s.webuiHandler(),
 	})
 	if err != nil {
@@ -215,6 +188,13 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseDB)
+		releaseExploration, err := explorationcompat.Register(&cfg, s.explorationRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseExploration)
+
 		state := &interceptruntime.State{}
 		if s.m != nil {
 			if s.m.interceptState == nil {
