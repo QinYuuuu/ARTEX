@@ -1,0 +1,200 @@
+package conversation
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
+	legacy "github.com/Autumn-27/artex/internal/compat/conversation"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+)
+
+func TestCreateValidationAndDefaults(t *testing.T) {
+	for _, tt := range []struct {
+		name, key, title string
+		profile          *int64
+		agent            bool
+		want             string
+	}{
+		{name: "empty key", key: " ", want: "agent_key 不能为空"},
+		{name: "long key", key: strings.Repeat("会", 121), want: "agent_key 最多 120 个字符"},
+		{name: "unknown agent", key: "missing", want: "agent 不存在"},
+		{name: "bad profile", key: "auto", agent: true, profile: new(int64), want: "指定的 LLM 配置不存在或未设置 API Key"},
+		{name: "long title", key: "auto", agent: true, title: strings.Repeat("会", 201), want: "标题最多 200 个字符"},
+		{name: "default", key: " auto ", agent: true, title: " \n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := mocks.NewMockConversationStore(t)
+			s := &service{store: m, runtime: legacy.Bindings{ProfileReadyFunc: func(int64) bool { return false }}}
+			if tt.key == "missing" {
+				m.On("GetAgentByKey", "missing").Return(nil, nil).Once()
+			} else if tt.agent {
+				m.On("GetAgentByKey", "auto").Return(&db.Agent{}, nil).Once()
+			}
+			if tt.want == "" {
+				m.On("CreateConversation", "auto", "新对话", (*int64)(nil)).Return(&db.Conversation{ID: 5, Title: "新对话"}, nil).Once()
+			}
+			c, err := s.Create(t.Context(), dto.ConversationCreate{AgentKey: tt.key, Title: tt.title, LLMProfileID: tt.profile})
+			if tt.want != "" {
+				require.EqualError(t, err, tt.want)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, int64(5), c.ID)
+			}
+		})
+	}
+}
+func TestRenamePinAndProfile(t *testing.T) {
+	m := mocks.NewMockConversationStore(t)
+	s := &service{store: m}
+	c := dto.Conversation{ID: 7}
+	_, err := s.Rename(t.Context(), c, dto.ConversationPatch{})
+	require.EqualError(t, err, "至少需要提供 title 或 pinned")
+	blank := " \n"
+	_, err = s.Rename(t.Context(), c, dto.ConversationPatch{Title: &blank})
+	require.EqualError(t, err, "标题不能为空")
+	long := strings.Repeat("会", 201)
+	_, err = s.Rename(t.Context(), c, dto.ConversationPatch{Title: &long})
+	require.EqualError(t, err, "标题最多 200 个字符")
+	title, pinned := " renamed ", false
+	normalized := "renamed"
+	m.On("UpdateConversation", int64(7), db.ConversationPatch{Title: &normalized, Pinned: &pinned}).Return(&db.Conversation{ID: 7, Title: normalized}, nil).Once()
+	got, err := s.Rename(t.Context(), c, dto.ConversationPatch{Title: &title, Pinned: &pinned})
+	require.NoError(t, err)
+	require.Equal(t, normalized, got.Title)
+	m.On("UpdateConversationProfile", int64(7), (*int64)(nil)).Return(nil).Once()
+	require.NoError(t, s.UpdateProfile(t.Context(), c, nil))
+}
+func TestDeleteBatchValidationOrderAndMissing(t *testing.T) {
+	m := mocks.NewMockConversationStore(t)
+	var events []string
+	s := &service{store: m, runtime: legacy.Bindings{
+		CancelFunc:     func(int64) bool { events = append(events, "cancel"); return true },
+		CancelSideFunc: func(int64) { events = append(events, "side") },
+	}}
+	for _, ids := range [][]int64{nil, {0}, {-1}} {
+		_, err := s.DeleteBatch(t.Context(), ids)
+		require.Error(t, err)
+	}
+	many := make([]int64, 101)
+	for i := range many {
+		many[i] = int64(i + 1)
+	}
+	_, err := s.DeleteBatch(t.Context(), many)
+	require.Error(t, err)
+	require.Empty(t, events)
+	m.On("DeleteConversations", []int64{7, 8}).Run(func(mock.Arguments) { require.Equal(t, []string{"cancel", "side", "cancel", "side"}, events) }).Return([]int64{7}, nil).Once()
+	got, err := s.DeleteBatch(t.Context(), []int64{7, 8, 7})
+	require.NoError(t, err)
+	require.Equal(t, []dto.ConversationDeleteItem{{ID: 7, OK: true}, {ID: 8, Error: "conversation not found"}}, got)
+	m.On("DeleteConversation", int64(9)).Run(func(mock.Arguments) { require.Len(t, events, 6) }).Return(errors.New("delete failed")).Once()
+	require.EqualError(t, s.Delete(t.Context(), dto.Conversation{ID: 9}), "delete failed")
+}
+func TestMessagesPaginationAndValues(t *testing.T) {
+	m := mocks.NewMockConversationStore(t)
+	c := dto.Conversation{ID: 7}
+	s := &service{store: m, runtime: legacy.Bindings{RunningFunc: func([]int64) map[int64]bool { return map[int64]bool{7: true} }}}
+	since := int64(12)
+	now := time.Date(2026, 1, 2, 3, 4, 5, 123, time.UTC)
+	zero := 0
+	m.On("ConvActivityList", int64(7), int64(12), 1000).Return([]db.Activity{{ID: 13, Kind: "result", CreatedAt: now, InputTokens: &zero}}, int64(13), nil).Once()
+	out, err := s.Messages(t.Context(), c, dto.ConversationMessageQuery{Since: &since, Before: 99, Limit: 2})
+	require.NoError(t, err)
+	require.Equal(t, int64(13), out.Cursor)
+	require.True(t, out.Running)
+	require.False(t, out.HasMore)
+	require.Equal(t, "2026-01-02T03:04:05Z", out.Items[0].TS)
+	require.Equal(t, &zero, out.Items[0].InputTokens)
+	m.On("ConvActivityPage", int64(7), int64(22), 3).Return([]db.Activity{{ID: 17}, {ID: 19}}, true, nil).Once()
+	out, err = s.Messages(t.Context(), c, dto.ConversationMessageQuery{Before: 22, Limit: 3})
+	require.NoError(t, err)
+	require.Equal(t, int64(19), out.Cursor)
+	require.True(t, out.HasMore)
+	m.On("ConvActivityPage", int64(7), int64(17), 3).Return([]db.Activity{}, false, nil).Once()
+	out, err = s.Messages(t.Context(), c, dto.ConversationMessageQuery{Before: 17, Limit: 3})
+	require.NoError(t, err)
+	require.Equal(t, int64(17), out.Cursor)
+	require.NotNil(t, out.Items)
+	require.Empty(t, out.Items)
+}
+func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
+	m := mocks.NewMockConversationStore(t)
+	var events []string
+	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
+	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
+	s := &service{store: m, runtime: legacy.Bindings{
+		PrepareMessageFunc: func(got dto.Conversation, msg string) (string, error) {
+			require.Equal(t, c, got)
+			require.Equal(t, "hello\nworld", msg)
+			events = append(events, "prepare")
+			return "expanded", nil
+		},
+		AcquireFunc: func(int64) bool { events = append(events, "acquire"); return true },
+		StartFunc: func(got dto.Conversation, msg string, a []dto.ChatAttachment, original string) {
+			require.Equal(t, c, got)
+			require.Equal(t, "expanded", msg)
+			require.Equal(t, atts, a)
+			require.Equal(t, "hello\nworld", original)
+			events = append(events, "start")
+		},
+	}}
+	m.On("AppendConvActivity", int64(7), mock.MatchedBy(func(a db.Activity) bool {
+		require.Equal(t, "hello", a.Summary)
+		require.Equal(t, "user", a.Kind)
+		require.Equal(t, "auto", a.Worker)
+		require.JSONEq(t, `{"text":"hello\nworld","attachments":[{"name":"x","path":"uploads/x","size":1}]}`, a.Detail)
+		return true
+	})).Run(func(mock.Arguments) { events = append(events, "append") }).Return(int64(0), errors.New("write failed")).Once()
+	m.On("RenameConversation", int64(7), "hello").Run(func(mock.Arguments) { events = append(events, "title") }).Return(errors.New("write failed")).Once()
+	m.On("TouchConversation", int64(7)).Run(func(mock.Arguments) { events = append(events, "touch") }).Return(nil).Once()
+	require.NoError(t, s.Send(t.Context(), c, dto.ChatInput{Message: " hello\nworld ", Attachments: atts}))
+	require.Equal(t, []string{"prepare", "acquire", "append", "title", "touch", "start"}, events)
+}
+func TestRejectedSendHasNoWrites(t *testing.T) {
+	for _, kind := range []string{"empty", "prepare", "busy"} {
+		t.Run(kind, func(t *testing.T) {
+			m := mocks.NewMockConversationStore(t)
+			s := &service{store: m, runtime: legacy.Bindings{
+				PrepareMessageFunc: func(dto.Conversation, string) (string, error) {
+					if kind == "prepare" {
+						return "", apperrors.New(apperrors.Invalid, "bad mention")
+					}
+					return "hello", nil
+				},
+				AcquireFunc: func(int64) bool { return false },
+			}}
+			msg := "hello"
+			if kind == "empty" {
+				msg = " "
+			}
+			err := s.Send(t.Context(), dto.Conversation{ID: 7}, dto.ChatInput{Message: msg})
+			require.Error(t, err)
+			if kind == "busy" {
+				var app *apperrors.Error
+				require.ErrorAs(t, err, &app)
+				require.Equal(t, apperrors.Conflict, app.Kind)
+			}
+		})
+	}
+}
+func TestListEmptyAndRuntimeSnapshot(t *testing.T) {
+	m := mocks.NewMockConversationStore(t)
+	s := &service{store: m, runtime: legacy.Bindings{RunningFunc: func(ids []int64) map[int64]bool { return map[int64]bool{2: true} }}}
+	m.On("ListConversations").Return([]*db.Conversation{}, nil).Once()
+	items, err := s.List(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, items)
+	require.Empty(t, items)
+	m.On("ListConversations").Return([]*db.Conversation{{ID: 1}, {ID: 2}}, nil).Once()
+	items, err = s.List(t.Context())
+	require.NoError(t, err)
+	require.False(t, items[0].Running)
+	require.True(t, items[1].Running)
+	require.Error(t, (&service{}).Ready(t.Context()))
+}

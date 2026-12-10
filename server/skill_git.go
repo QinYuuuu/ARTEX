@@ -3,15 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"net/http"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component/skillsync"
+	skillcomponent "github.com/Autumn-27/artex/component/skill"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-const managedSkillMessage = "当前 Skill 由 Git 仓库管理；bot 请用 get_skill_git_source 读取版本，再通过 push_skill_changes 提交修改。页面内容只读，Agent 可见性仍可单独配置"
+const managedSkillMessage = skillcomponent.ManagedMessage
 
 func (s *Server) skillRoot() string {
 	if s.skillSync != nil {
@@ -22,38 +20,6 @@ func (s *Server) skillRoot() string {
 
 func (s *Server) managedSkills() bool {
 	return s.skillSync != nil && s.skillSync.Status().Managed
-}
-
-func (s *Server) allowSkillWrite(w http.ResponseWriter) bool {
-	if s.managedSkills() {
-		writeErr(w, http.StatusConflict, managedSkillMessage)
-		return false
-	}
-	return true
-}
-
-func (s *Server) skillGitStatus(w http.ResponseWriter, r *http.Request) {
-	if s.skillSync == nil {
-		writeErr(w, 503, "Skill Git 同步未初始化")
-		return
-	}
-	writeJSON(w, 200, s.skillSync.Status())
-}
-
-func (s *Server) skillGitSync(w http.ResponseWriter, r *http.Request) {
-	if s.skillSync == nil {
-		writeErr(w, 503, "Skill Git 同步未初始化")
-		return
-	}
-	if err := s.skillSync.Start(s.ctx); err != nil {
-		status := http.StatusBadRequest
-		if errors.Is(err, skillsync.ErrBusy) {
-			status = http.StatusConflict
-		}
-		writeErr(w, status, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusAccepted, s.skillSync.Status())
 }
 
 func (s *Server) toolGetSkillGitSource() actool.CoreTool {
@@ -117,3 +83,6 @@ func (s *Server) toolPushSkillChanges() actool.CoreTool {
 			return jsonResult(out)
 		})
 }
+
+func validSkillName(name string) bool           { return skillcomponent.ValidName(name) }
+func skillRelPath(file string) (string, string) { return skillcomponent.RelativePath(file) }

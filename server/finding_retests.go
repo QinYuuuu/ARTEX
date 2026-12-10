@@ -71,7 +71,7 @@ func (s *Server) startFindingRetest(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Notes string `json:"notes"`
 	}
-	if !decodeConversationRequest(w, r, &req) {
+	if !decodeFindingRetestRequest(w, r, &req) {
 		return
 	}
 	req.Notes = strings.TrimSpace(req.Notes)
@@ -245,4 +245,18 @@ func (s *Server) finishRetest(id int64, status, reason string) {
 		// Surface failure to the conversation runner rather than inventing a result.
 		log.Printf("[retest %d] finish: %v", id, err)
 	}
+}
+
+func decodeFindingRetestRequest(w http.ResponseWriter, r *http.Request, value any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := decode(r, value); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "请求正文过大")
+		} else {
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return false
+	}
+	return true
 }

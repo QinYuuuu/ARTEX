@@ -15,11 +15,12 @@ import (
 
 	"github.com/Autumn-27/artex/builder/gitclient"
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 )
 
-var ErrBusy = errors.New("Skill Git 同步正在进行")
+var ErrBusy = apperrors.ErrSkillSyncBusy
 
 type service struct {
 	git        gitclient.Client

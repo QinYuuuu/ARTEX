@@ -1012,8 +1012,7 @@ ON CONFLICT (agent_id,skill_name) DO UPDATE SET enabled=true`, agentID, skillNam
 
 // DeleteSkillVisibility removes all visibility rows for a skill (called on skill delete).
 func (d *DB) DeleteSkillVisibility(skillName string) error {
-	_, err := d.Exec(`DELETE FROM agent_skill_visibility WHERE skill_name=$1`, skillName)
-	return err
+	return d.Skills().DeleteSkillVisibility(context.Background(), skillName)
 }
 
 // ---------- Visibility (agent × mcp) ----------

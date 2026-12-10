@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 	"time"
@@ -149,28 +150,7 @@ type SkillCall struct {
 
 // RecentSkillCalls returns the most recent invocations of one skill, newest first.
 func (d *DB) RecentSkillCalls(skill string, limit int) ([]SkillCall, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	rows, err := d.Query(`
-SELECT ts, COALESCE(agent_key,''), COALESCE(task_id,0), COALESCE(session_id,''), args_len
-FROM skill_usage
-WHERE skill = $1 AND found
-ORDER BY ts DESC
-LIMIT $2`, skill, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []SkillCall{}
-	for rows.Next() {
-		var c SkillCall
-		if err := rows.Scan(&c.TS, &c.AgentKey, &c.TaskID, &c.SessionID, &c.ArgsLen); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return d.Skills().RecentSkillCalls(context.Background(), skill, limit)
 }
 
 // SkillCallsByTask counts a task's skill loads, most-used first. Powers a per-task

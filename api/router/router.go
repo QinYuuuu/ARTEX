@@ -5,7 +5,9 @@ import (
 	"net/http"
 
 	"github.com/Autumn-27/artex/api/handler/chat"
+	"github.com/Autumn-27/artex/api/handler/conversation"
 	"github.com/Autumn-27/artex/api/handler/siderequest"
+	"github.com/Autumn-27/artex/api/handler/skill"
 	"github.com/Autumn-27/artex/api/middleware"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
@@ -23,9 +25,19 @@ func NewLegacy(cfg *config.Config, h legacyhttp.Handlers) (http.Handler, error) 
 	if err != nil {
 		return nil, err
 	}
+	conversations, err := conversation.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	skills, err := skill.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
 	registerSideRoutes(mux, side)
 	registerChatRoutes(mux, chatHandler)
+	registerConversationRoutes(mux, conversations)
+	registerSkillRoutes(mux, skills)
 
 	return newLegacy(mux, h), nil
 }
@@ -195,18 +207,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	// --- 管理后台 API (PostgreSQL 数据源; 新版数据库与管理后台方案) ---
 	mux.HandleFunc("DELETE /api/tasks/{id}", h.PgDeleteTask)
 	// Agents
-	// conversations (chat page)
-	mux.HandleFunc("GET /api/conversations", h.PgListConversations)
-	mux.HandleFunc("POST /api/conversations", h.PgCreateConversation)
-	mux.HandleFunc("POST /api/conversations/delete/batch", h.PgDeleteConversationsBatch)
-	mux.HandleFunc("PATCH /api/conversations/{id}", h.PgRenameConversation)
-	mux.HandleFunc("PATCH /api/conversations/{id}/profile", h.PgUpdateConversation)
-	mux.HandleFunc("DELETE /api/conversations/{id}", h.PgDeleteConversation)
-	mux.HandleFunc("GET /api/conversations/{id}/messages", h.PgConversationMessages)
-	mux.HandleFunc("POST /api/conversations/{id}/messages", h.PgSendConversationMessage)
-	mux.HandleFunc("POST /api/conversations/{id}/stop", h.PgStopConversation)
-	mux.HandleFunc("GET /api/conversations/{id}/messages/{seq}", h.PgConversationMsgDetail)
-
 	mux.HandleFunc("GET /api/agents", h.PgListAgents)
 	mux.HandleFunc("POST /api/agents", h.PgCreateAgent)
 	mux.HandleFunc("GET /api/agents/{key}", h.PgGetAgent)
@@ -249,22 +249,6 @@ func newLegacy(mux *http.ServeMux, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("GET /api/sync/scopesentry/projects", h.SyncSSProjects)
 	mux.HandleFunc("GET /api/sync/scopesentry/tasks", h.SyncSSTasks)
 	mux.HandleFunc("POST /api/sync/scopesentry/sync", h.SyncSSRun)
-	// Skill CRUD (文件系统)
-	mux.HandleFunc("GET /api/skills/git-source", h.SkillGitStatus)
-	mux.HandleFunc("POST /api/skills/git-source/sync", h.SkillGitSync)
-	mux.HandleFunc("GET /api/skills", h.FsListSkills)
-	mux.HandleFunc("POST /api/skills", h.FsCreateSkill)
-	mux.HandleFunc("POST /api/skills/upload", h.FsUploadSkill)
-	mux.HandleFunc("DELETE /api/skills/{name}", h.FsDeleteSkill)
-	mux.HandleFunc("GET /api/skills/missing", h.FsMissingSkills)   // 未命中(想调但不存在)的 skill 名
-	mux.HandleFunc("GET /api/skills/{name}/usage", h.FsSkillUsage) // 单个 skill 的最近调用
-	mux.HandleFunc("PUT /api/skills/{name}/meta", h.FsUpdateSkillMeta)
-	mux.HandleFunc("POST /api/skills/{name}/dirs", h.FsCreateDir)
-	mux.HandleFunc("GET /api/skills/{name}/files", h.FsListFiles)
-	// {file...} captures path segments including slashes (e.g. scripts/extract.py)
-	mux.HandleFunc("GET /api/skills/{name}/files/{file...}", h.FsReadFile)
-	mux.HandleFunc("PUT /api/skills/{name}/files/{file...}", h.FsWriteFile)
-	mux.HandleFunc("DELETE /api/skills/{name}/files/{file...}", h.FsDeletePath)
 	// MCP 资源侧可见性（更具体的 skill 路由会优先匹配）
 	mux.HandleFunc("GET /api/visibility/{kind}/{id}", h.PgResourceVisibility)
 	mux.HandleFunc("POST /api/visibility/toggle", h.PgToggleVisibility)

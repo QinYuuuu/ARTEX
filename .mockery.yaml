@@ -10,6 +10,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      Conversation:
+        config:
+          pkgname: mock_component
+          structname: MockConversation
+          filename: conversation.go
       Chat:
         config:
           pkgname: mock_component
@@ -20,11 +25,21 @@ packages:
           pkgname: mock_component
           structname: MockChatMentions
           filename: chat_mentions.go
+      Skill:
+        config:
+          pkgname: mock_component
+          structname: MockSkill
+          filename: skill.go
       SkillSync:
         config:
           pkgname: mock_component
           structname: MockSkillSync
           filename: skill_sync.go
+      SkillStatistics:
+        config:
+          pkgname: mock_component
+          structname: MockSkillStatistics
+          filename: skill_statistics.go
       Statistics:
         config:
           pkgname: mock_component
@@ -54,6 +69,16 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      SkillStore:
+        config:
+          pkgname: mock_db
+          structname: MockSkillStore
+          filename: skill_store.go
+      ConversationStore:
+        config:
+          pkgname: mock_db
+          structname: MockConversationStore
+          filename: conversation_store.go
       ChatMentionStore:
         config:
           pkgname: mock_db
@@ -106,3 +131,10 @@ packages:
           pkgname: mock_io
           structname: MockWriter
           filename: writer.go
+  github.com/Autumn-27/artex/builder/file/skills:
+    interfaces:
+      Store:
+        config:
+          pkgname: mock_skills
+          structname: MockStore
+          filename: store.go

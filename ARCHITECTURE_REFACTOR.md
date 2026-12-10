@@ -239,6 +239,10 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 业务用例暂留 `server/side_requests.go`，状态、锁与后台生命周期仍由原 Server 管理。启动组装 HTTP 入口时，Server 一次性向 `internal/compat/siderequest` 发布专用绑定；纯值 `Config.RuntimeID` 标识该运行实例，不写入配置文件，也不承载服务或函数。Component 构造函数内部获取这份已发布的用例，Handler 内部获取对应的 SSE 生命周期 context。重复构造不重新初始化共享状态或启动后台任务，未发布的实例会返回构造错误；Manager 关闭数据库前移除其绑定。不同实例互不覆盖，测试无需替换全局单例。后续迁移用例与运行模块时替换 Component 构造函数内部的兼容获取逻辑，并删除这份专用绑定；Handler 的配置式构造入口不再变化。
 
+会话聊天的 10 条 `/api/conversations` 路由已迁入 `api/handler/conversation`，Router 内部构造 Handler，Handler 内部构造 `component/conversation`。组件负责会话校验、批量删除编排、消息分页结果和发送前持久化，通过 `db.ConversationStore` 复用已有事务及查询，不变更 schema。公开类型位于 `common/dto`；原 HTTP 绑定已删除，旧测试入口只在 `_test.go` 中转发。
+
+会话执行器仍与任务聊天、触发队列共用 Server 的锁、运行标记和取消函数。`internal/compat/conversation` 仅发布状态快照、运行准入、取消、模型及引用解析、启动执行等窄操作，不保存第二份状态；运行绑定与数据库绑定一同注册和释放。完成聊天执行器迁移后删除该适配器；本次不迁移触发队列或修改调度规则。Store 沿用已初始化的数据库连接，后续统一数据库生命周期时替换组件内部的 `internal/compat/database` 获取入口。
+
 | 当前职责 | 目标归属 | 拆分要求 |
 | --- | --- | --- |
 | 路由和 HTTP 处理 | `api/router`、`api/handler` | 每个 Handler 内部创建需要的组件 |
