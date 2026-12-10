@@ -6,6 +6,28 @@ import (
 	"testing"
 )
 
+func TestReadSkillGitSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("ARTEX_CONFIG", path)
+	c, err := ReadSkillGitSource()
+	if err != nil || c.Enabled || c.Branch != "main" || c.IntervalSeconds != 300 {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"skill_git_source":{"enabled":true,"url":"http://localhost:8080/scanner/ARTEX-skills.git"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = ReadSkillGitSource()
+	if err != nil || !c.Enabled || c.URL == "" || c.Branch != "main" {
+		t.Fatalf("config: %+v %v", c, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"skill_git_source":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadSkillGitSource(); err == nil {
+		t.Fatal("invalid JSON silently ignored")
+	}
+}
+
 func TestPostgresDSNPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")

@@ -19,6 +19,9 @@ func (s *Server) platformTools() []actool.CoreTool {
 	return []actool.CoreTool{
 		s.toolCreateSkill(),
 		s.toolUpdateSkillFile(),
+		s.toolGetSkillGitSource(),
+		s.toolSyncSkillGitSource(),
+		s.toolPushSkillChanges(),
 		s.toolCreateCustomTool(),
 		s.toolUpdateCustomTool(),
 		s.toolCreateMCP(),
@@ -30,6 +33,7 @@ func (s *Server) platformTools() []actool.CoreTool {
 // platformToolKeys are the tool keys the Auto agent gets bound by default.
 var platformToolKeys = []string{
 	"create_skill", "update_skill_file",
+	"get_skill_git_source", "sync_skill_git_source", "push_skill_changes",
 	"create_custom_tool", "update_custom_tool",
 	"create_mcp", "update_mcp",
 	"delete_assets_by_host",
@@ -88,6 +92,9 @@ func (s *Server) toolCreateSkill() actool.CoreTool {
 		}, "name", "description"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Name, Description, Instructions string }
+			if s.managedSkills() {
+				return actool.Errorf(managedSkillMessage), nil
+			}
 			_ = json.Unmarshal(in, &a)
 			if !validSkillName(a.Name) {
 				return actool.Errorf("skill 名不合法(小写字母开头，仅字母/数字/连字符，≤64)"), nil
@@ -130,6 +137,9 @@ func (s *Server) toolUpdateSkillFile() actool.CoreTool {
 		}, "name", "content"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Name, File, Content string }
+			if s.managedSkills() {
+				return actool.Errorf(managedSkillMessage), nil
+			}
 			_ = json.Unmarshal(in, &a)
 			if !validSkillName(a.Name) {
 				return actool.Errorf("skill 名不合法"), nil

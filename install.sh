@@ -45,9 +45,14 @@ install_docker(){
   else
     info "沿用已存在的 .env"
   fi
-  info "拉取镜像并启动…"
-  docker compose pull || true
-  docker compose up -d
+  mkdir -p data/artex/config
+  if [ ! -f data/artex/config/config.json ]; then
+    cp config.example.json data/artex/config/config.json
+    chmod 600 data/artex/config/config.json
+  fi
+  info "Skill 来源配置：data/artex/config/config.json（默认从 GitHub 同步）"
+  info "构建镜像并启动…"
+  docker compose up --build -d
   ok "启动完成 → http://localhost:8787"
   info "查看日志：docker compose logs -f artex"
 }
@@ -84,6 +89,13 @@ install_local(){
     "password": "${DB_PASS}",
     "dbname": "${DB_NAME}",
     "sslmode": "${DB_SSL}"
+  },
+  "skill_git_source": {
+    "enabled": true,
+    "url": "https://github.com/QinYuuuu/ARTEX-skills.git",
+    "branch": "main",
+    "interval_seconds": 300,
+    "push_enabled": false
   }
 }
 JSON

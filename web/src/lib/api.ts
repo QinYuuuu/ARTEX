@@ -73,6 +73,7 @@ import type {
   PromptVersion,
   SessionTokenUsage,
   Settings,
+  SkillGitSourceStatus,
   Severity,
   SkillCall,
   SkillItem,
@@ -1138,6 +1139,9 @@ export const api = {
     }>("/sync/scopesentry/sync", body),
 
   // ---- skills (文件系统) ----
+  skillGitSource: () => get<SkillGitSourceStatus>("/skills/git-source"),
+  syncSkillGitSource: () => post<SkillGitSourceStatus>("/skills/git-source/sync", {}),
+  skillCollection: () => get<{ skills: SkillItem[]; read_only: boolean }>("/skills"),
   skills: () => get<{ skills: SkillItem[] }>("/skills").then((r) => arr(r.skills)),
   createSkill: (s: {
     name: string;

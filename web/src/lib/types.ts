@@ -908,6 +908,25 @@ export interface TrafficHost {
 }
 
 // ---- App settings (runtime toggles) ----
+export interface SkillGitSourceStatus {
+  config: {
+    enabled: boolean;
+    url: string;
+    branch: string;
+    interval_seconds: number;
+    token_env?: string;
+    push_enabled: boolean;
+    push_token_env?: string;
+  };
+  config_error?: string;
+  running: boolean;
+  managed: boolean;
+  current?: { url: string; branch: string; commit: string; directory: string };
+  last_attempt?: string;
+  last_success?: string;
+  last_error?: string;
+}
+
 export interface Settings {
   traffic_capture: boolean;
   agent_traffic_binding: boolean; // Agent 自动绑定流量证据，默认关闭；不影响人工绑定

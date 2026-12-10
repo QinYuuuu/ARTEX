@@ -2386,7 +2386,8 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/sync/scopesentry/sync") return { synced: {}, companies: null, warnings: null, errors: null };
 
   // ── skills ──
-  if (path === "/skills" && m === "GET") return { skills: D.skills };
+  if (path === "/skills" && m === "GET") return { skills: D.skills, read_only: false };
+  if (path === "/skills/git-source") return { config: { enabled: false, url: "", branch: "main", interval_seconds: 300, push_enabled: false }, running: false, managed: false };
   if (path === "/skills/missing") return { missing: D.missingSkills };
   if (seg[0] === "skills" && seg[2] === "usage") return { calls: D.skillCalls };
   if (path === "/skills" && m === "POST") return { name: String(b.name ?? "new-skill") };

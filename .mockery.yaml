@@ -1,0 +1,17 @@
+template: testify
+dir: '{{.ConfigDir}}/_mocks/{{.SrcPackagePath}}'
+packages:
+  github.com/Autumn-27/artex/builder/gitclient:
+    interfaces:
+      Client:
+        config:
+          pkgname: mock_gitclient
+          structname: MockClient
+          filename: client.go
+  github.com/Autumn-27/artex/component:
+    interfaces:
+      SkillSync:
+        config:
+          pkgname: mock_component
+          structname: MockSkillSync
+          filename: skill_sync.go

@@ -39,9 +39,8 @@ type Progress func(ph Phase, pct int, msg string)
 
 // Stage 下载指定 Release 的当前平台发布包，校验后把新二进制暂存为 artex.new。
 //
-// 走的是完整 zip 而不是裸二进制，理由有两个：现有 Release 的 SHA256SUMS 本来就
-// 只覆盖 zip，走 zip 不需要改 CI，也能兼容已经发布出去的历史版本；zip 里还带着
-// skills/，为将来同步内置 skill 留了口子。代价只是多下载 skills 那几百 KB。
+// 使用完整 zip 与 Release 的 SHA256SUMS 对应，并兼容历史发布包。
+// 这里只提取程序；Skill 由独立 Git 来源同步，不随程序更新覆盖。
 //
 // 函数返回即代表暂存完成，调用方随后优雅关闭并以 ExitRestart 退出。
 func Stage(ctx context.Context, c *http.Client, rel *Release, currentVersion string, prog Progress) error {
