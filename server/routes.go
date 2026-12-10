@@ -30,11 +30,7 @@ func (s *Server) Handler() http.Handler {
 	if err != nil {
 		panic(fmt.Errorf("initialize HTTP config: %w", err))
 	}
-	handler, err := router.NewLegacy(cfg, legacyhttp.Handlers{
-		AuthStatus:               s.authStatus,
-		AuthInit:                 s.authInit,
-		AuthLogin:                s.authLogin,
-		AuthChangePassword:       s.authChangePassword,
+	handler, err := router.NewLegacy(cfg, s.jwtKey, legacyhttp.Handlers{
 		Health:                   s.health,
 		Stats:                    s.stats,
 		GetLogs:                  s.getLogs,
@@ -202,7 +198,6 @@ func (s *Server) Handler() http.Handler {
 		EditFindingTraffic:       s.editFindingTraffic,
 		GetFindingTrafficDetail:  s.getFindingTrafficDetail,
 		GetFindingTrafficBody:    s.getFindingTrafficBody,
-		RequireAuth:              s.requireAuth,
 		WebUI:                    s.webuiHandler(),
 	})
 	if err != nil {

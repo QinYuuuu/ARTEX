@@ -22,6 +22,7 @@ import (
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 
 	"github.com/Autumn-27/artex/agent"
+	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	llmpool "github.com/Autumn-27/artex/builder/llm/pool"
 	llmrec "github.com/Autumn-27/artex/builder/llm/record"
 	"github.com/Autumn-27/artex/component"
@@ -54,7 +55,7 @@ type Server struct {
 
 	skillDir  string // root directory for skill subdirectories
 	skillSync component.SkillSync
-	jwtKey    []byte // HS256 signing key loaded from / generated into dataDir/jwt.key
+	jwtKey    []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
@@ -152,7 +153,7 @@ type triggeredRun struct {
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string) *Server {
-	key, err := loadOrCreateJWTKey(keyDir, dataDir)
+	key, err := authbuilder.LoadOrCreateKey(keyDir, dataDir)
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}

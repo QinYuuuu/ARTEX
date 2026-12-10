@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -22,7 +23,7 @@ func TestTaskTemplateHTTPCRUD(t *testing.T) {
 	defer m.Close()
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
 	h := s.Handler()
-	token, err := signJWT(s.jwtKey)
+	token, err := authbuilder.Sign(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestConversationPatchReturnsPinState(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.pg.DeleteConversation(conversation.ID) })
-	token, err := signJWT(s.jwtKey)
+	token, err := authbuilder.Sign(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -21,7 +22,7 @@ func TestMgmtAPI(t *testing.T) {
 	td := t.TempDir()
 	s := New(context.Background(), m, td, td, td)
 	h := s.Handler()
-	tok, err := signJWT(s.jwtKey)
+	tok, err := authbuilder.Sign(s.jwtKey)
 	if err != nil {
 		t.Fatalf("sign jwt: %v", err)
 	}

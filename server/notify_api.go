@@ -13,7 +13,7 @@ import (
 	"github.com/Autumn-27/artex/notify"
 )
 
-// 本文件是推送功能的 HTTP 接口。全部路由挂在 requireAuth 之后（见 Handler()），
+// 本文件是推送功能的 HTTP 接口。全部路由挂在 middleware.RequireAuth 之后（见 api/router），
 // 与其它管理接口一致。
 
 // notifyChannelDTO 是渠道的对外表述。

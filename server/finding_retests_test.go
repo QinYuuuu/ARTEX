@@ -243,7 +243,7 @@ func TestRetestStopsFailuresAndNoVerdict(t *testing.T) {
 					Retest db.FindingRetest `json:"retest"`
 				}
 				_ = json.Unmarshal(w.Body.Bytes(), &body)
-				stop := retestRequest(s.pgStopConversation, "POST", *body.Retest.ConversationID, `{}`)
+				stop := retestRequest(s.conversationHandlerForTest().Stop, "POST", *body.Retest.ConversationID, `{}`)
 				if stop.Code != 200 || !strings.Contains(stop.Body.String(), "stopping") {
 					t.Fatalf("immediate stop: %d %s", stop.Code, stop.Body)
 				}

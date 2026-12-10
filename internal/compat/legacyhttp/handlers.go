@@ -9,10 +9,6 @@ import "net/http"
 // Handlers holds bound legacy HTTP methods without exposing Server or Manager.
 // This is a migration adapter, not a dependency container for new handlers.
 type Handlers struct {
-	AuthStatus               http.HandlerFunc
-	AuthInit                 http.HandlerFunc
-	AuthLogin                http.HandlerFunc
-	AuthChangePassword       http.HandlerFunc
 	Health                   http.HandlerFunc
 	Stats                    http.HandlerFunc
 	GetLogs                  http.HandlerFunc
@@ -180,6 +176,5 @@ type Handlers struct {
 	EditFindingTraffic       http.HandlerFunc
 	GetFindingTrafficDetail  http.HandlerFunc
 	GetFindingTrafficBody    http.HandlerFunc
-	RequireAuth              func(http.Handler) http.Handler
 	WebUI                    http.Handler
 }
