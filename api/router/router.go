@@ -22,6 +22,7 @@ import (
 	"github.com/Autumn-27/artex/api/handler/statistics"
 	"github.com/Autumn-27/artex/api/handler/tool"
 	"github.com/Autumn-27/artex/api/handler/traffic"
+	"github.com/Autumn-27/artex/api/handler/update"
 	"github.com/Autumn-27/artex/api/handler/visibility"
 	"github.com/Autumn-27/artex/api/handler/workspace"
 	"github.com/Autumn-27/artex/api/middleware"
@@ -32,7 +33,7 @@ import (
 // NewLegacy assembles routes around the handlers still owned by server.
 // It does not initialize resources or start background work. As business slices
 // migrate, construct their handlers here and remove their legacy adapter fields.
-func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
+func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
 	explorationHandler, err := exploration.New(cfg, workDir)
 	if err != nil {
 		return nil, err
@@ -109,7 +110,12 @@ func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Hand
 	if err != nil {
 		return nil, err
 	}
+	updates, err := update.New(cfg, version)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
+	registerUpdateRoutes(mux, updates)
 	registerInterceptRoutes(mux, intercepts)
 	registerTrafficRoutes(mux, trafficHandler)
 	registerLogRoutes(mux, logHandler)
@@ -137,13 +143,6 @@ func NewLegacy(cfg *config.Config, workDir string, key []byte, h legacyhttp.Hand
 func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handler {
 	mux.HandleFunc("GET /api/health", h.Health)
 	mux.HandleFunc("GET /api/stats", h.Stats)
-
-	// 页面一键更新。走的是默认的 JWT 鉴权（middleware/auth.go 只放行 /api/auth/* 和
-	// /api/health），所以这几个改动程序自身的接口天然需要登录。
-	mux.HandleFunc("GET /api/update/check", h.UpdateCheck)
-	mux.HandleFunc("POST /api/update/apply", h.UpdateApply)
-	mux.HandleFunc("POST /api/update/rollback", h.UpdateRollback)
-	mux.HandleFunc("GET /api/update/stream", h.UpdateStream)
 
 	mux.HandleFunc("GET /api/tasks", h.ListTasks)
 	mux.HandleFunc("POST /api/tasks", h.CreateTask)
@@ -231,12 +230,6 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 	mux.HandleFunc("GET /api/agents/{key}/prompts", h.PgListPromptVersions)
 	mux.HandleFunc("GET /api/agents/{key}/variables", h.PgPromptVars)
 	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", h.PgPreviewPrompt)
-	// 资产拦截规则管理（全局黑名单：域名/IP/URL/CIDR）
-	mux.HandleFunc("GET /api/asset-intercept/rules", h.AssetInterceptListRules)
-	mux.HandleFunc("POST /api/asset-intercept/rules", h.AssetInterceptCreateRule)
-	mux.HandleFunc("PUT /api/asset-intercept/rules/{id}", h.AssetInterceptUpdateRule)
-	mux.HandleFunc("DELETE /api/asset-intercept/rules/{id}", h.AssetInterceptDeleteRule)
-	mux.HandleFunc("POST /api/asset-intercept/rules/{id}/toggle", h.AssetInterceptToggleRule)
 
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the

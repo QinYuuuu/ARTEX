@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/logruntime"
+	"github.com/Autumn-27/artex/internal/updateruntime"
 	"github.com/Autumn-27/artex/selfupdate"
 	"github.com/Autumn-27/artex/server"
 )
@@ -74,7 +76,6 @@ func run() int {
 	// the stores or bind a port — this may end with "exit and let the start script
 	// relaunch me", and there is no point paying for either first.
 	action, upState := selfupdate.Bootstrap()
-	server.SetBootUpdateState(upState)
 	if action == selfupdate.Restart {
 		return selfupdate.ExitRestart
 	}
@@ -101,6 +102,13 @@ func run() int {
 		log.Fatalf("open stores: %v", err)
 	}
 	defer mgr.Close()
+
+	// The updater owns its workers and is stopped before shared stores close.
+	// Its context is canceled after HTTP shutdown, independently of requests.
+	stopUpdates := updateruntime.Start(context.Background(), dto.UpdateBootState{
+		Detail: upState.Detail, RolledBack: upState.RolledBack,
+	})
+	defer stopUpdates()
 
 	// Surviving this long means a freshly swapped-in build actually works, so drop
 	// the upgrade marker and stop counting attempts. Until it fires, every boot
@@ -133,7 +141,7 @@ func run() int {
 	code := 0
 	select {
 	case <-ctx.Done():
-	case <-server.RestartRequested():
+	case <-updateruntime.RestartRequested():
 		code = selfupdate.ExitRestart
 		shutdown(agent.AbortShutdown)
 	}

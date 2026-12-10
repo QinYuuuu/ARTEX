@@ -49,6 +49,16 @@ type Release interface {
 	Check(context.Context, dto.UpdateCheckInput, bool) dto.UpdateCheckResult
 }
 
+// Update exposes update operations and stream values without runtime handles.
+type Update interface {
+	Check(context.Context, bool) dto.UpdateCheckResult
+	Apply(context.Context) (dto.UpdateApplyResult, error)
+	Rollback(context.Context) error
+	OpenStream() dto.UpdateStream
+	Next(context.Context, uint64) (dto.UpdateProgress, error)
+	CloseStream(uint64)
+}
+
 // Statistics combines live and archived data for global reports.
 type Statistics interface {
 	UsageByProfile() ([]db.ProfileUsage, error)
@@ -266,6 +276,16 @@ type Traffic interface {
 	OpenBlob(context.Context, string) (dto.TrafficBlob, error)
 	ReadBlob(context.Context, uint64) ([]byte, error)
 	CloseBlob(uint64)
+}
+
+// AssetIntercept manages the global asset blocklist independently of tool approvals.
+type AssetIntercept interface {
+	Ready(context.Context) error
+	ListRules(context.Context) ([]dto.AssetInterceptRule, error)
+	CreateRule(context.Context, dto.AssetInterceptRuleInput) (dto.AssetInterceptRule, error)
+	UpdateRule(context.Context, int64, dto.AssetInterceptRuleInput) (dto.AssetInterceptRule, error)
+	DeleteRule(context.Context, int64) error
+	ToggleRule(context.Context, int64, bool) error
 }
 
 // Intercept manages approval rules, records and live configuration.

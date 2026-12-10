@@ -11,10 +11,6 @@ import "net/http"
 type Handlers struct {
 	Health                   http.HandlerFunc
 	Stats                    http.HandlerFunc
-	UpdateCheck              http.HandlerFunc
-	UpdateApply              http.HandlerFunc
-	UpdateRollback           http.HandlerFunc
-	UpdateStream             http.HandlerFunc
 	ListTasks                http.HandlerFunc
 	CreateTask               http.HandlerFunc
 	PgListTaskCategories     http.HandlerFunc
@@ -95,10 +91,5 @@ type Handlers struct {
 	PgListPromptVersions     http.HandlerFunc
 	PgPromptVars             http.HandlerFunc
 	PgPreviewPrompt          http.HandlerFunc
-	AssetInterceptListRules  http.HandlerFunc
-	AssetInterceptCreateRule http.HandlerFunc
-	AssetInterceptUpdateRule http.HandlerFunc
-	AssetInterceptDeleteRule http.HandlerFunc
-	AssetInterceptToggleRule http.HandlerFunc
 	WebUI                    http.Handler
 }
