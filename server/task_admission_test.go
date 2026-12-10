@@ -105,14 +105,14 @@ func TestAdmissionDoesNotOverwriteConcurrentTerminalStatus(t *testing.T) {
 	// snapshot but before the scheduler UPDATE. Direct DB use intentionally leaves
 	// the live handle stale at its old status for this deterministic interleaving.
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
-	if err := m.pg.SetStatus(taskID, "done"); err != nil {
+	if err := m.taskStore.SetStatus(taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	s := newAdmissionTestServer(m, nil)
 	if _, err := s.admitTask(task, "resume"); err == nil {
 		t.Fatal("stale admission overwrote a concurrent terminal transition")
 	}
-	stored, err := m.pg.GetTask(taskID)
+	stored, err := m.taskStore.GetTask(taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	if _, ok := s.engine.stamped.Load(task.ID); ok {
 		t.Fatal("timed-out task retained the old first-run stamp")
 	}
-	stored, err := m.pg.GetTask(mustTaskID(t, task.ID))
+	stored, err := m.taskStore.GetTask(mustTaskID(t, task.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -786,7 +786,7 @@ func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {
 	if !task.Paused || task.Queued || task.QueueMode != "bootstrap" || !s.engine.IsPaused(task.ID) {
 		t.Fatalf("tool pause did not persist/dequeue task: %+v enginePaused=%v", task, s.engine.IsPaused(task.ID))
 	}
-	stored, err := m.pg.GetTask(mustTaskID(t, task.ID))
+	stored, err := m.taskStore.GetTask(mustTaskID(t, task.ID))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,13 +59,13 @@ func TestGraphOverviewExpandsAssociatedCompanyScope(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = assets.DeleteByIDs([]int64{assetID}) })
 
-	task, err := d.CreateTaskWithOptions("company context", "read configured scope", db.TaskCreateOptions{
+	task, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("company context", "read configured scope", db.TaskCreateOptions{
 		CompanyIDs: []int64{companyID},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	t.Cleanup(func() { _ = db.NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 
 	tools := NewToolSet(d.Exploration(task.ExplorationID), "planner")
 	tools.SetTaskID(task.ID)
@@ -136,13 +136,13 @@ func TestGraphOverviewExpandsAssociatedCompanyScope(t *testing.T) {
 	}
 
 	coverageDisabled := false
-	disabledTask, err := d.CreateTaskWithOptions("company context without coverage", "still expose company assets", db.TaskCreateOptions{
+	disabledTask, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("company context without coverage", "still expose company assets", db.TaskCreateOptions{
 		CompanyIDs: []int64{companyID}, CoverageEnabled: &coverageDisabled,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.DeleteTask(disabledTask.ID) })
+	t.Cleanup(func() { _ = db.NewTaskStoreWithDB(d).DeleteTask(disabledTask.ID) })
 	disabledTools := NewToolSet(d.Exploration(disabledTask.ExplorationID), "planner")
 	disabledTools.SetTaskID(disabledTask.ID)
 	disabledTools.SetCoverageEnabled(false)
@@ -187,22 +187,22 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 	d := testDB(t)
 	defer d.Close()
 
-	grand, err := d.CreateTask("grand", "grand goal", nil, 0, 0)
+	grand, err := db.NewTaskStoreWithDB(d).CreateTask("grand", "grand goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := d.CreateTaskWithOptions("source", "source goal", db.TaskCreateOptions{SourceTaskIDs: []int64{grand.ID}})
+	source, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("source", "source goal", db.TaskCreateOptions{SourceTaskIDs: []int64{grand.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := d.CreateTaskWithOptions("current", "current goal", db.TaskCreateOptions{SourceTaskIDs: []int64{source.ID}})
+	current, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("current", "current goal", db.TaskCreateOptions{SourceTaskIDs: []int64{source.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = d.DeleteTask(current.ID)
-		_ = d.DeleteTask(source.ID)
-		_ = d.DeleteTask(grand.ID)
+		_ = db.NewTaskStoreWithDB(d).DeleteTask(current.ID)
+		_ = db.NewTaskStoreWithDB(d).DeleteTask(source.ID)
+		_ = db.NewTaskStoreWithDB(d).DeleteTask(grand.ID)
 	})
 
 	grandStore := d.Exploration(grand.ExplorationID)
@@ -371,11 +371,11 @@ func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 	d := testDB(t)
 	defer d.Close()
 
-	task, err := d.CreateTask("trace-cap", "goal", nil, 0, 0)
+	task, err := db.NewTaskStoreWithDB(d).CreateTask("trace-cap", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	t.Cleanup(func() { _ = db.NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 	store := d.Exploration(task.ExplorationID)
 	intent, err := store.AddIntent(map[string]any{"summary": "cap work"}, 1, nil, "planner")
 	if err != nil {

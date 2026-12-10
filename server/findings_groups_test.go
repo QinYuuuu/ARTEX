@@ -47,7 +47,7 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 	defer func() {
 		_, _ = m.pg.Exec(`DELETE FROM findings WHERE vulnclass=$1`, marker)
 		for _, taskID := range createdTaskIDs {
-			_ = m.pg.DeleteTask(taskID)
+			_ = m.taskStore.DeleteTask(taskID)
 		}
 	}()
 
@@ -163,7 +163,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
-	defer m.pg.DeleteTask(taskID)
+	defer m.taskStore.DeleteTask(taskID)
 	findingID, err := m.pg.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +241,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 
 	// The retained finding can no longer be deepened after its task and node are
 	// deleted; this must be a conflict rather than silently creating orphan work.
-	if err := m.pg.DeleteTask(taskID); err != nil {
+	if err := m.taskStore.DeleteTask(taskID); err != nil {
 		t.Fatal(err)
 	}
 	req = httptest.NewRequest(http.MethodPost, "/api/exploration/findings/1/deepen", bytes.NewBufferString(`{"description":"retry"}`))

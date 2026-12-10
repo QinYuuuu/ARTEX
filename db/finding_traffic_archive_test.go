@@ -28,16 +28,19 @@ func TestFindingTrafficLegacyArchiveDefaults(t *testing.T) {
 	}
 	for _, version := range []int{1, 2} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
-			task, err := d.CreateTask("legacy archive evidence defaults", "fixture", nil, 0, 0)
+			task, err := NewTaskStoreWithDB(d).CreateTask("legacy archive evidence defaults", "fixture", nil, 0, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID); d.DeleteTask(task.ID) }()
+			defer func() {
+				d.Exec(`DELETE FROM task_archives WHERE task_id=$1`, task.ID)
+				NewTaskStoreWithDB(d).DeleteTask(task.ID)
+			}()
 			f, err := d.Exploration(task.ExplorationID).RecordFinding(t.Context(), RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, Summary: "legacy", Severity: "low"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = d.SetPaused(task.ID, true); err != nil {
+			if err = NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
 				t.Fatal(err)
 			}
 			archive, err := d.QueueTaskArchive(task.ID)

@@ -113,7 +113,7 @@ func (s *Server) abortTaskDelete(taskID string) {
 	defer s.concMu.Unlock()
 	keepPaused := true
 	if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && s.m != nil && s.m.pg != nil {
-		if persisted, getErr := s.m.pg.GetTask(id); getErr == nil && persisted != nil {
+		if persisted, getErr := s.m.taskStore.GetTask(id); getErr == nil && persisted != nil {
 			keepPaused = persisted.Paused || persisted.Queued
 		} else if task, ok := s.m.Task(taskID); ok {
 			state := task.lifecycleSnapshot()
@@ -1922,7 +1922,7 @@ func (s *Server) pgDeleteProfile(w http.ResponseWriter, r *http.Request) {
 func (s *Server) restoreTasksAfterProfileDelete(pg *db.DB) {
 	for _, task := range s.m.List() {
 		if taskID, err := strconv.ParseInt(task.ID, 10, 64); err == nil {
-			if pt, err := pg.GetTask(taskID); err == nil && pt != nil {
+			if pt, err := db.NewTaskStoreWithDB(pg).GetTask(taskID); err == nil && pt != nil {
 				s.syncTaskLLMState(pt)
 				// Deleting the active entry may advance the task to a ready successor,
 				// or clear the explicit chain and restore its Agent/global fallback.

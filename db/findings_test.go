@@ -19,11 +19,11 @@ func TestDeleteFinding(t *testing.T) {
 	}
 	defer d.Close()
 
-	tk, err := d.CreateTask("删除漏洞测试", "目标", nil, 0, 0)
+	tk, err := NewTaskStoreWithDB(d).CreateTask("删除漏洞测试", "目标", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.DeleteTask(tk.ID)
+	defer NewTaskStoreWithDB(d).DeleteTask(tk.ID)
 
 	// seed a finding node in the task's exploration graph, then a findings row on it
 	es := d.Exploration(tk.ExplorationID)
@@ -275,16 +275,16 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	cleanupFindings := func() { _, _ = d.Exec(`DELETE FROM findings WHERE vulnclass=$1`, vc) }
 	defer cleanupFindings()
 
-	taskA, err := d.CreateTask("group A", "goal", nil, 0, 0)
+	taskA, err := NewTaskStoreWithDB(d).CreateTask("group A", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.DeleteTask(taskA.ID)
-	taskB, err := d.CreateTask("group B", "goal", nil, 0, 0)
+	defer NewTaskStoreWithDB(d).DeleteTask(taskA.ID)
+	taskB, err := NewTaskStoreWithDB(d).CreateTask("group B", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.DeleteTask(taskB.ID)
+	defer NewTaskStoreWithDB(d).DeleteTask(taskB.ID)
 
 	seed := []struct {
 		taskID   int64
@@ -315,7 +315,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	}
 	// Retained findings from deleted tasks join the same bucket as findings that
 	// were created without any task.
-	if err := d.DeleteTask(taskB.ID); err != nil {
+	if err := NewTaskStoreWithDB(d).DeleteTask(taskB.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -352,7 +352,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 		}
 		return nil
 	}
-	if err := d.SetPaused(taskA.ID, true); err != nil {
+	if err := NewTaskStoreWithDB(d).SetPaused(taskA.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	groups, _, _, err = d.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
@@ -362,10 +362,10 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	if group := groupForTask(groups, taskA.ID); group == nil || group.TaskStatus != "paused" {
 		t.Fatalf("paused task group status mismatch: %+v", groups)
 	}
-	if err := d.SetPaused(taskA.ID, false); err != nil {
+	if err := NewTaskStoreWithDB(d).SetPaused(taskA.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Enqueue(taskA.ID, "resume"); err != nil {
+	if err := NewTaskStoreWithDB(d).Enqueue(taskA.ID, "resume"); err != nil {
 		t.Fatal(err)
 	}
 	groups, _, _, err = d.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
@@ -375,7 +375,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	if group := groupForTask(groups, taskA.ID); group == nil || group.TaskStatus != "queued" {
 		t.Fatalf("queued task group status mismatch: %+v", groups)
 	}
-	if err := d.SetStatus(taskA.ID, "done"); err != nil {
+	if err := NewTaskStoreWithDB(d).SetStatus(taskA.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	groups, _, _, err = d.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
@@ -415,11 +415,11 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	}
 	defer d.Close()
 
-	task, err := d.CreateTask("finding follow-up", "goal", nil, 0, 0)
+	task, err := NewTaskStoreWithDB(d).CreateTask("finding follow-up", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.DeleteTask(task.ID)
+	defer NewTaskStoreWithDB(d).DeleteTask(task.ID)
 	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{
 		Domain: fmt.Sprintf("follow-up-%d.example.test", time.Now().UnixNano()),
 		TaskID: task.ID,

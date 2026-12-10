@@ -62,7 +62,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		}
 	})
 	t.Run("task sessions and result pairing", func(t *testing.T) {
-		task, err := d.CreateTask("navigation", "fixture", nil, 0, 600)
+		task, err := NewTaskStoreWithDB(d).CreateTask("navigation", "fixture", nil, 0, 600)
 		if err != nil {
 			t.Fatal(err)
 		}

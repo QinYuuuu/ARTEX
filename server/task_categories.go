@@ -54,12 +54,8 @@ func writeTaskCategoryError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *Server) pgListTaskCategories(w http.ResponseWriter, _ *http.Request) {
-	pg := s.pg(w)
-	if pg == nil {
-		return
-	}
-	categories, err := pg.ListTaskCategories()
+func (s *Server) pgListTaskCategories(w http.ResponseWriter, r *http.Request) {
+	categories, err := s.m.ListTaskCategories(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -68,15 +64,11 @@ func (s *Server) pgListTaskCategories(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) pgCreateTaskCategory(w http.ResponseWriter, r *http.Request) {
-	pg := s.pg(w)
-	if pg == nil {
-		return
-	}
 	request, ok := decodeTaskCategoryRequest(w, r)
 	if !ok {
 		return
 	}
-	category, err := pg.CreateTaskCategory(*request.Name)
+	category, err := s.m.CreateTaskCategory(r.Context(), *request.Name)
 	if err != nil {
 		writeTaskCategoryError(w, err)
 		return
@@ -94,7 +86,7 @@ func (s *Server) pgRenameTaskCategory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	category, err := s.m.RenameTaskCategory(id, *request.Name)
+	category, err := s.m.RenameTaskCategory(r.Context(), id, *request.Name)
 	if err != nil {
 		writeTaskCategoryError(w, err)
 		return
@@ -108,7 +100,7 @@ func (s *Server) pgDeleteTaskCategory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad task category id")
 		return
 	}
-	deleted, err := s.m.DeleteTaskCategory(id)
+	deleted, err := s.m.DeleteTaskCategory(r.Context(), id)
 	if err != nil {
 		writeTaskCategoryError(w, err)
 		return
@@ -158,7 +150,7 @@ func (s *Server) updateTaskCategory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := s.m.SetTaskCategory(taskID, categoryID); err != nil {
+	if _, err := s.m.SetTaskCategory(r.Context(), taskID, categoryID); err != nil {
 		writeTaskCategoryError(w, err)
 		return
 	}
@@ -220,7 +212,7 @@ func (s *Server) updateTasksCategoryBatch(w http.ResponseWriter, r *http.Request
 	}
 	var category *db.TaskCategory
 	if len(pending) > 0 {
-		updated, moved, err := s.m.SetTasksCategory(pending, categoryID)
+		updated, moved, err := s.m.SetTasksCategory(r.Context(), pending, categoryID)
 		if err != nil {
 			writeTaskCategoryError(w, err)
 			return

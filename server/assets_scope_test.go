@@ -105,7 +105,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	if dto := taskDTO(task, "created"); len(dto.CompanyIDs) != 0 {
 		t.Fatalf("live task DTO retained deleted company: %+v", dto.CompanyIDs)
 	}
-	persisted, err := m.pg.GetTask(mustTaskID(t, task.ID))
+	persisted, err := m.taskStore.GetTask(mustTaskID(t, task.ID))
 	if err != nil {
 		t.Fatal(err)
 	}

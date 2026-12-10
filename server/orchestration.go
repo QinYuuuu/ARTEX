@@ -317,7 +317,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			if a.ParentRef != "" {
 				t.ParentRef = a.ParentRef
 				if id, e := strconv.ParseInt(t.ID, 10, 64); e == nil {
-					_ = s.m.PG().SetParentRef(id, a.ParentRef)
+					_ = s.m.taskStore.SetParentRef(id, a.ParentRef)
 				}
 			}
 			// 共享的建后流程,与 HTTP 建任务(server.go createTask)复用同一段 launchTask:

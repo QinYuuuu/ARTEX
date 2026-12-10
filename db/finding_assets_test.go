@@ -55,11 +55,11 @@ func TestBuildFindingAssetTree(t *testing.T) {
 	}
 	defer d.Close()
 
-	tk, err := d.CreateTask("资产树测试", "目标", nil, 0, 0)
+	tk, err := NewTaskStoreWithDB(d).CreateTask("资产树测试", "目标", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.DeleteTask(tk.ID)
+	defer NewTaskStoreWithDB(d).DeleteTask(tk.ID)
 
 	const root = "tree-test.example"
 	const sub = "api.tree-test.example"
@@ -161,11 +161,11 @@ func TestFindingAssetScopeFilter(t *testing.T) {
 	}
 	defer d.Close()
 
-	tk, err := d.CreateTask("资产筛选测试", "目标", nil, 0, 0)
+	tk, err := NewTaskStoreWithDB(d).CreateTask("资产筛选测试", "目标", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.DeleteTask(tk.ID)
+	defer NewTaskStoreWithDB(d).DeleteTask(tk.ID)
 
 	const root = "scope-test.example"
 	const sub = "api.scope-test.example"

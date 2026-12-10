@@ -29,7 +29,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 		_ = d.DeleteProfile(first)
 		t.Fatal(err)
 	}
-	task, err := d.CreateTaskWithOptions("LLM lock order", "verify concurrent mutation locks", TaskCreateOptions{
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("LLM lock order", "verify concurrent mutation locks", TaskCreateOptions{
 		LLMProfileIDs: []int64{first, second},
 	})
 	if err != nil {
@@ -38,7 +38,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = d.DeleteTask(task.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
 		_ = d.DeleteProfile(first)
 		_ = d.DeleteProfile(second)
 	})
@@ -55,7 +55,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 	}
 	replaceDone := make(chan error, 1)
 	go func() {
-		replaceDone <- replaceDB.ReplaceTaskLLMProfiles(task.ID, []int64{second, first}, second)
+		replaceDone <- NewTaskStoreWithDB(replaceDB).ReplaceTaskLLMProfiles(task.ID, []int64{second, first}, second)
 	}()
 	if err := waitForBackendBlock(d, replacePID, replaceDone); err != nil {
 		replaceBlocker.Rollback()
@@ -95,7 +95,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 		t.Fatalf("delete profile: %v", err)
 	}
 
-	got, err := d.GetTask(task.ID)
+	got, err := NewTaskStoreWithDB(d).GetTask(task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,13 +412,13 @@ func TestDeleteProfileRetriesReferenceCommittedAfterInitialScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := d.CreateTask("late profile reference", "exercise delete retry", nil, 0, 0)
+	task, err := NewTaskStoreWithDB(d).CreateTask("late profile reference", "exercise delete retry", nil, 0, 0)
 	if err != nil {
 		_ = d.DeleteProfile(profileID)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = d.DeleteTask(task.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(task.ID)
 		_ = d.DeleteProfile(profileID)
 	})
 
@@ -454,7 +454,7 @@ VALUES ($1,$2,0)`, task.ID, profileID); err != nil {
 		t.Fatalf("delete profile after late reference: %v", err)
 	}
 
-	got, err := d.GetTask(task.ID)
+	got, err := NewTaskStoreWithDB(d).GetTask(task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +479,7 @@ func openSingleConnectionTestDB(t *testing.T, dsn string) (*DB, int) {
 	if err := sqlDB.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	return &DB{sqlDB}, pid
+	return &DB{DB: sqlDB}, pid
 }
 
 func waitForBackendBlock(observer *DB, pid int, done <-chan error) error {

@@ -163,7 +163,7 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 			t.Fatalf("task transcript should be deleted (%s), stat err=%v", path, err)
 		}
 	}
-	if got, _ := m.pg.GetTask(nid); got != nil {
+	if got, _ := m.taskStore.GetTask(nid); got != nil {
 		t.Fatalf("task should be deleted from PG")
 	}
 	if finding, err := m.pg.GetFinding(findingID); err != nil || finding != nil {

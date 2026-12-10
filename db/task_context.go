@@ -41,7 +41,7 @@ type TaskLLMTransition struct {
 	Stale bool
 }
 
-func (d *DB) hydrateTaskContext(t *Task) error {
+func (d *taskStoreImpl) hydrateTaskContext(t *Task) error {
 	if t == nil {
 		return nil
 	}
@@ -115,7 +115,7 @@ type taskBatchContext struct {
 // hydrateTasksContext loads every task's LLM chain, source tasks, and company
 // scopes with three bulk queries. ListTasks used to issue these queries once per
 // task, making startup and task-list hydration grow as 3N+1 database round trips.
-func (d *DB) hydrateTasksContext(tasks []*Task) error {
+func (d *taskStoreImpl) hydrateTasksContext(tasks []*Task) error {
 	if len(tasks) == 0 {
 		return nil
 	}
@@ -135,7 +135,7 @@ func (d *DB) hydrateTasksContext(tasks []*Task) error {
 		return nil
 	}
 
-	rows, err := d.Query(`
+	rows, err := d.db.Query(`
 SELECT t.id, t.llm_profile_id, t.active_llm_profile_id, t.llm_chain_revision,
        p.profile_id, p.position, p.status, COALESCE(p.last_error,''), p.exhausted_at
 FROM tasks t
@@ -190,7 +190,7 @@ ORDER BY t.id, p.position NULLS LAST`, ids)
 	}
 	rows.Close()
 
-	rows, err = d.Query(`
+	rows, err = d.db.Query(`
 SELECT task_id, source_task_id
 FROM task_relations
 WHERE task_id=ANY($1::bigint[])
@@ -214,7 +214,7 @@ ORDER BY task_id, created_at, source_task_id`, ids)
 	}
 	rows.Close()
 
-	rows, err = d.Query(`
+	rows, err = d.db.Query(`
 SELECT task_id, company_id
 FROM task_scope
 WHERE task_id=ANY($1::bigint[]) AND kind='company' AND company_id IS NOT NULL
@@ -257,8 +257,8 @@ ORDER BY task_id, id`, ids)
 // chain in one statement. Runtime chain edits commit atomically, and one SQL
 // statement gives hydration one matching snapshot instead of a transient mix of
 // an old task cursor and a newly replaced chain (or vice versa).
-func (d *DB) taskLLMContext(taskID int64) (*int64, *int64, int64, []TaskLLMProfile, error) {
-	rows, err := d.Query(`
+func (d *taskStoreImpl) taskLLMContext(taskID int64) (*int64, *int64, int64, []TaskLLMProfile, error) {
+	rows, err := d.db.Query(`
 SELECT t.llm_profile_id, t.active_llm_profile_id, t.llm_chain_revision,
        p.profile_id, p.position, p.status, COALESCE(p.last_error,''), p.exhausted_at
 FROM tasks t
@@ -320,8 +320,11 @@ ORDER BY p.position NULLS LAST`, taskID)
 	return legacyProfileID, activeProfileID, revision, chain, nil
 }
 
-func (d *DB) TaskSourceIDs(taskID int64) ([]int64, error) {
-	rows, err := d.Query(`SELECT source_task_id FROM task_relations WHERE task_id=$1 ORDER BY created_at, source_task_id`, taskID)
+func (d *taskStoreImpl) TaskSourceIDs(taskID int64) ([]int64, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
+	rows, err := d.db.Query(`SELECT source_task_id FROM task_relations WHERE task_id=$1 ORDER BY created_at, source_task_id`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -339,8 +342,11 @@ func (d *DB) TaskSourceIDs(taskID int64) ([]int64, error) {
 
 // TaskCompanyIDs returns the companies whose asset scopes are available to the
 // task. The task_scope rows remain the single source of truth.
-func (d *DB) TaskCompanyIDs(taskID int64) ([]int64, error) {
-	rows, err := d.Query(`
+func (d *taskStoreImpl) TaskCompanyIDs(taskID int64) ([]int64, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
+	rows, err := d.db.Query(`
 SELECT company_id FROM task_scope
 WHERE task_id=$1 AND kind='company' AND company_id IS NOT NULL
 ORDER BY id`, taskID)
@@ -359,8 +365,11 @@ ORDER BY id`, taskID)
 	return out, rows.Err()
 }
 
-func (d *DB) TaskSources(taskID int64) ([]TaskSource, error) {
-	rows, err := d.Query(`
+func (d *taskStoreImpl) TaskSources(taskID int64) ([]TaskSource, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
+	rows, err := d.db.Query(`
 SELECT t.id, t.exploration_id, t.description, t.goal, t.status
 FROM task_relations r
 JOIN tasks t ON t.id=r.source_task_id AND t.deleted_at IS NULL
@@ -381,8 +390,11 @@ ORDER BY r.created_at, r.source_task_id`, taskID)
 	return out, rows.Err()
 }
 
-func (d *DB) TaskLLMProfiles(taskID int64) ([]TaskLLMProfile, error) {
-	rows, err := d.Query(`SELECT profile_id, position, status, COALESCE(last_error,''), exhausted_at
+func (d *taskStoreImpl) TaskLLMProfiles(taskID int64) ([]TaskLLMProfile, error) {
+	if d.db == nil {
+		return nil, ErrDBUninitialized
+	}
+	rows, err := d.db.Query(`SELECT profile_id, position, status, COALESCE(last_error,''), exhausted_at
 FROM task_llm_profiles WHERE task_id=$1 ORDER BY position`, taskID)
 	if err != nil {
 		return nil, err
@@ -404,8 +416,11 @@ FROM task_llm_profiles WHERE task_id=$1 ORDER BY position`, taskID)
 // agent-binding/global fallback behavior.
 // 终态(done/failed/timeout)任务同样允许改链:任务结束后主 Agent 对话仍会走这条链,
 // 链上模型不可用时必须能换,否则已完成任务就再也没法交互了。
-func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProfileID int64) error {
-	tx, err := d.Begin()
+func (d *taskStoreImpl) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProfileID int64) error {
+	if d.db == nil {
+		return ErrDBUninitialized
+	}
+	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
@@ -455,19 +470,25 @@ WHERE id=$1`, taskID, active); err != nil {
 // MarkTaskLLMProfileQuotaExhausted advances the shared task cursor once. A late
 // in-flight error from an older profile records that entry as exhausted but does
 // not advance past the profile another call already selected.
-func (d *DB) MarkTaskLLMProfileQuotaExhausted(taskID, profileID int64, reason string) (TaskLLMTransition, error) {
+func (d *taskStoreImpl) MarkTaskLLMProfileQuotaExhausted(taskID, profileID int64, reason string) (TaskLLMTransition, error) {
+	if d.db == nil {
+		return TaskLLMTransition{}, ErrDBUninitialized
+	}
 	return d.markTaskLLMProfileQuotaExhausted(taskID, profileID, 0, false, reason)
 }
 
 // MarkTaskLLMProfileQuotaExhaustedAtRevision applies a provider failure only
 // when it belongs to the chain snapshot used to start that call.
-func (d *DB) MarkTaskLLMProfileQuotaExhaustedAtRevision(taskID, profileID, revision int64, reason string) (TaskLLMTransition, error) {
+func (d *taskStoreImpl) MarkTaskLLMProfileQuotaExhaustedAtRevision(taskID, profileID, revision int64, reason string) (TaskLLMTransition, error) {
+	if d.db == nil {
+		return TaskLLMTransition{}, ErrDBUninitialized
+	}
 	return d.markTaskLLMProfileQuotaExhausted(taskID, profileID, revision, true, reason)
 }
 
-func (d *DB) markTaskLLMProfileQuotaExhausted(taskID, profileID, revision int64, checkRevision bool, reason string) (TaskLLMTransition, error) {
+func (d *taskStoreImpl) markTaskLLMProfileQuotaExhausted(taskID, profileID, revision int64, checkRevision bool, reason string) (TaskLLMTransition, error) {
 	var out TaskLLMTransition
-	tx, err := d.Begin()
+	tx, err := d.db.Begin()
 	if err != nil {
 		return out, err
 	}

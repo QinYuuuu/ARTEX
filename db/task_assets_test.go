@@ -14,11 +14,11 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 	}
 	defer d.Close()
 
-	task, err := d.CreateTask("manual scope registration", "goal", nil, 0, 0)
+	task, err := NewTaskStoreWithDB(d).CreateTask("manual scope registration", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 	suffix := time.Now().UnixNano()
 	domain := fmt.Sprintf("manual-scope-%d.example.test", suffix)
 	ip := fmt.Sprintf("203.0.%d.%d", (suffix/250)%250, suffix%250+1)
@@ -93,11 +93,11 @@ func TestTaskAssetAttachDetachPreservesGlobalAssetAndAnchors(t *testing.T) {
 	}
 	defer d.Close()
 
-	task, err := d.CreateTask("asset editing", "goal", nil, 0, 0)
+	task, err := NewTaskStoreWithDB(d).CreateTask("asset editing", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	t.Cleanup(func() { _ = NewTaskStoreWithDB(d).DeleteTask(task.ID) })
 	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: fmt.Sprintf("manual-%d.example.test", time.Now().UnixNano())})
 	if err != nil {
 		t.Fatal(err)
@@ -146,15 +146,18 @@ func TestIntentAssetsIncludesDirectSourceProvenance(t *testing.T) {
 	}
 	defer d.Close()
 
-	source, err := d.CreateTask("source assets", "goal", nil, 0, 0)
+	source, err := NewTaskStoreWithDB(d).CreateTask("source assets", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, err := d.CreateTaskWithOptions("current assets", "goal", TaskCreateOptions{SourceTaskIDs: []int64{source.ID}})
+	current, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("current assets", "goal", TaskCreateOptions{SourceTaskIDs: []int64{source.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = d.DeleteTask(current.ID); _ = d.DeleteTask(source.ID) })
+	t.Cleanup(func() {
+		_ = NewTaskStoreWithDB(d).DeleteTask(current.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(source.ID)
+	})
 
 	assetID, err := d.Assets().UpsertHTTPService(UpsertHTTPServiceReq{
 		URL: fmt.Sprintf("https://intent-%d.example.test", time.Now().UnixNano()), TaskID: source.ID,

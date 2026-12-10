@@ -14,34 +14,34 @@ func TestTaskPinOrderingAndRename(t *testing.T) {
 	defer d.Close()
 
 	suffix := time.Now().UnixNano()
-	first, err := d.CreateTask(fmt.Sprintf("task-pin-first-%d", suffix), "goal", nil, 0, 0)
+	first, err := NewTaskStoreWithDB(d).CreateTask(fmt.Sprintf("task-pin-first-%d", suffix), "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := d.CreateTask(fmt.Sprintf("task-pin-second-%d", suffix), "goal", nil, 0, 0)
+	second, err := NewTaskStoreWithDB(d).CreateTask(fmt.Sprintf("task-pin-second-%d", suffix), "goal", nil, 0, 0)
 	if err != nil {
-		_ = d.DeleteTask(first.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(first.ID)
 		t.Fatal(err)
 	}
 	defer func() {
-		_ = d.DeleteTask(first.ID)
-		_ = d.DeleteTask(second.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(first.ID)
+		_ = NewTaskStoreWithDB(d).DeleteTask(second.ID)
 	}()
 
 	pinned := true
-	first, err = d.UpdateTask(first.ID, TaskPatch{Pinned: &pinned})
+	first, err = NewTaskStoreWithDB(d).UpdateTask(first.ID, TaskPatch{Pinned: &pinned})
 	if err != nil || first == nil || !first.Pinned || first.PinnedAt == nil {
 		t.Fatalf("pin first = %+v, %v", first, err)
 	}
 	firstPinnedAt := *first.PinnedAt
 	time.Sleep(5 * time.Millisecond)
-	second, err = d.UpdateTask(second.ID, TaskPatch{Pinned: &pinned})
+	second, err = NewTaskStoreWithDB(d).UpdateTask(second.ID, TaskPatch{Pinned: &pinned})
 	if err != nil || second == nil || !second.Pinned || second.PinnedAt == nil {
 		t.Fatalf("pin second = %+v, %v", second, err)
 	}
 
 	name := "renamed pinned task"
-	first, err = d.UpdateTask(first.ID, TaskPatch{Name: &name, Pinned: &pinned})
+	first, err = NewTaskStoreWithDB(d).UpdateTask(first.ID, TaskPatch{Name: &name, Pinned: &pinned})
 	if err != nil || first == nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestTaskPinOrderingAndRename(t *testing.T) {
 		t.Fatalf("repeat pin should preserve pin time: %+v (want %v)", first, firstPinnedAt)
 	}
 
-	tasks, err := d.ListTasks()
+	tasks, err := NewTaskStoreWithDB(d).ListTasks()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestTaskPinOrderingAndRename(t *testing.T) {
 	}
 
 	pinned = false
-	first, err = d.UpdateTask(first.ID, TaskPatch{Pinned: &pinned})
+	first, err = NewTaskStoreWithDB(d).UpdateTask(first.ID, TaskPatch{Pinned: &pinned})
 	if err != nil || first == nil || first.Pinned || first.PinnedAt != nil {
 		t.Fatalf("unpin first = %+v, %v", first, err)
 	}

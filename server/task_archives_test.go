@@ -27,7 +27,7 @@ func TestTaskArchiveAPIQueueListAndLimits(t *testing.T) {
 	}
 	defer func() {
 		_, _ = m.pg.Exec(`DELETE FROM task_archives WHERE task_id=$1`, taskID)
-		_ = m.pg.DeleteTask(taskID)
+		_ = m.taskStore.DeleteTask(taskID)
 	}()
 
 	// Start with an already-cancelled context so the background archive worker
@@ -54,7 +54,7 @@ func TestTaskArchiveAPIQueueListAndLimits(t *testing.T) {
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("running archive status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
-	if err := m.pg.SetPaused(taskID, true); err != nil {
+	if err := m.taskStore.SetPaused(taskID, true); err != nil {
 		t.Fatal(err)
 	}
 	recorder = request(http.MethodPost, "/api/tasks/"+task.ID+"/archive", "{}")
