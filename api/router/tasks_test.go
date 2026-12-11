@@ -49,14 +49,19 @@ func taskAPI(t *testing.T, pg *db.DB, runtime taskscompat.Bindings) (http.Handle
 
 func emptyTaskRuntime() taskscompat.Bindings {
 	return taskscompat.Bindings{
-		ActiveIDFunc:         func() string { return "" },
-		ListFunc:             func() []dto.Task { return nil },
-		GetFunc:              func(string) *dto.Task { return nil },
-		LastActivityFunc:     func(string) int64 { return 0 },
-		UpdateMetadataFunc:   func(string, dto.TaskMetadataPatch) (*dto.Task, error) { panic("unexpected write") },
-		ValidateProfilesFunc: func([]int64) error { return nil },
-		TaskExistsFunc:       func(string) bool { return false },
-		CreateTaskFunc:       func(context.Context, dto.TaskCreate) (dto.Task, error) { panic("unexpected write") },
+		ActiveIDFunc:          func() string { return "" },
+		SetActiveFunc:         func(string) bool { return false },
+		TaskQueuedFunc:        func(string) (bool, bool) { return false, false },
+		RunTaskFunc:           func(string) { panic("unexpected run") },
+		ResolveReportTaskFunc: func(string) (dto.TaskReportSource, bool) { return dto.TaskReportSource{}, false },
+		ResolveAuditTaskFunc:  func(string) (taskscompat.AuditTask, bool) { return nil, false },
+		ListFunc:              func() []dto.Task { return nil },
+		GetFunc:               func(string) *dto.Task { return nil },
+		LastActivityFunc:      func(string) int64 { return 0 },
+		UpdateMetadataFunc:    func(string, dto.TaskMetadataPatch) (*dto.Task, error) { panic("unexpected write") },
+		ValidateProfilesFunc:  func([]int64) error { return nil },
+		TaskExistsFunc:        func(string) bool { return false },
+		CreateTaskFunc:        func(context.Context, dto.TaskCreate) (dto.Task, error) { panic("unexpected write") },
 		DeleteTaskFunc: func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 			panic("unexpected write")
 		},
@@ -104,6 +109,11 @@ func TestTaskRoutesWithoutDatabase(t *testing.T) {
 		status             int
 	}{
 		{"GET", "/api/tasks", "", 200}, {"GET", "/api/tasks/7", "", 404}, {"PATCH", "/api/tasks/7", "{", 404},
+		{"POST", "/api/active", `{"id":"7"}`, 404}, {"POST", "/api/active", "{", 400},
+		{"GET", "/api/report", "", 404}, {"GET", "/api/report?task=active", "", 404},
+		{"GET", "/api/report?task=missing", "", 404},
+		{"GET", "/api/audit", "", 200}, {"GET", "/api/audit?task=active", "", 200},
+		{"GET", "/api/audit?task=missing", "", 200},
 	} {
 		require.Equal(t, 401, visibilityRequest(api, "", tc.method, tc.path, tc.body).Code)
 		w := visibilityRequest(api, token, tc.method, tc.path, tc.body)
@@ -112,6 +122,122 @@ func TestTaskRoutesWithoutDatabase(t *testing.T) {
 		require.Equal(t, 405, visibilityRequest(api, token, "TRACE", tc.path, "").Code)
 	}
 	require.JSONEq(t, `{"tasks":[],"active":""}`, visibilityRequest(api, token, "GET", "/api/tasks", "").Body.String())
+}
+
+func TestActiveTaskRoute(t *testing.T) {
+	runtime := emptyTaskRuntime()
+	active := "previous"
+	runtime.ActiveIDFunc = func() string { return active }
+	runtime.SetActiveFunc = func(id string) bool {
+		if id != "7" {
+			return false
+		}
+		active = id
+		return true
+	}
+	runtime.TaskQueuedFunc = func(id string) (bool, bool) {
+		require.Equal(t, "7", id)
+		return true, true
+	}
+	api, token := taskAPI(t, nil, runtime)
+	require.Equal(t, 401, visibilityRequest(api, "", "POST", "/api/active", `{"id":"7"}`).Code)
+	require.Equal(t, "previous", active)
+	w := visibilityRequest(api, token, "POST", "/api/active", `{"id":"7"}`)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.JSONEq(t, `{"active":"7"}`, w.Body.String())
+	require.JSONEq(t, `{"tasks":[],"active":"7"}`, visibilityRequest(api, token, "GET", "/api/tasks", "").Body.String())
+}
+
+type auditRouteTask struct{ snapshot dto.TaskAudit }
+
+func (t auditRouteTask) Audit() []dto.TaskAuditEntry  { return t.snapshot.Entries }
+func (t auditRouteTask) Attributions() map[string]int { return t.snapshot.Attributions }
+
+func TestTaskAuditRoute(t *testing.T) {
+	runtime := emptyTaskRuntime()
+	runtime.ResolveAuditTaskFunc = func(id string) (taskscompat.AuditTask, bool) {
+		switch id {
+		case "", "active", "7":
+			return auditRouteTask{snapshot: dto.TaskAudit{
+				Entries:      []dto.TaskAuditEntry{{TS: 1700000000, Tool: "Read", Action: "allow"}},
+				Attributions: map[string]int{"ok": 1},
+			}}, true
+		case "8":
+			return auditRouteTask{snapshot: dto.TaskAudit{Entries: []dto.TaskAuditEntry{}, Attributions: map[string]int{}}}, true
+		default:
+			return nil, false
+		}
+	}
+	api, token := taskAPI(t, nil, runtime)
+	for _, tc := range []struct{ query, body string }{
+		{"", `{"entries":[{"ts":1700000000,"tool":"Read","action":"allow"}],"attributions":{"ok":1}}`},
+		{"?task=active", `{"entries":[{"ts":1700000000,"tool":"Read","action":"allow"}],"attributions":{"ok":1}}`},
+		{"?task=7", `{"entries":[{"ts":1700000000,"tool":"Read","action":"allow"}],"attributions":{"ok":1}}`},
+		{"?task=8", `{"entries":[],"attributions":{}}`},
+		{"?task=missing", `[]`},
+		{"?task=%207%20", `[]`},
+	} {
+		path := "/api/audit" + tc.query
+		require.Equal(t, 401, visibilityRequest(api, "", "GET", path, "").Code)
+		w := visibilityRequest(api, token, "GET", path, "")
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+		require.JSONEq(t, tc.body, w.Body.String())
+		require.Equal(t, 405, visibilityRequest(api, token, "POST", path, "").Code)
+	}
+}
+
+func TestTaskReportRoutePostgres(t *testing.T) {
+	pg := tests.InitTestDB(t)
+	tasks := db.NewTaskStoreWithDB(pg)
+	first, err := tasks.CreateTaskWithOptions("report first", "first goal", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	second, err := tasks.CreateTaskWithOptions("report second", "second goal", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	firstStore := db.NewExplorationStoreWithDB(pg, first.ExplorationID)
+	_, err = firstStore.AddNode(db.KindFinding, map[string]any{"name": "first finding", "severity": "high"}, 0, "confirmed", "human", nil)
+	require.NoError(t, err)
+	_, err = firstStore.AddNode(db.KindFact, map[string]any{"name": "excluded fact"}, 0, "confirmed", "human", nil)
+	require.NoError(t, err)
+	_, err = db.NewExplorationStoreWithDB(pg, second.ExplorationID).AddNode(db.KindFinding, map[string]any{"name": "second finding", "severity": "low"}, 0, "confirmed", "human", nil)
+	require.NoError(t, err)
+	_, err = db.NewAssetStoreWithDB(pg).UpsertRootDomain(db.UpsertRootDomainReq{Domain: "report.example", TaskID: second.ID})
+	require.NoError(t, err)
+	firstID, secondID := strconv.FormatInt(first.ID, 10), strconv.FormatInt(second.ID, 10)
+	runtime := emptyTaskRuntime()
+	runtime.ResolveReportTaskFunc = func(id string) (dto.TaskReportSource, bool) {
+		var task *db.Task
+		switch id {
+		case "", "active", firstID:
+			task = first
+		case secondID:
+			task = second
+		default:
+			return dto.TaskReportSource{}, false
+		}
+		return dto.TaskReportSource{Description: task.Description, Goal: task.Goal, ExplorationID: task.ExplorationID}, true
+	}
+	api, token := taskAPI(t, pg, runtime)
+	for _, query := range []string{"", "?task=active", "?task=" + firstID, "?task=" + secondID} {
+		w := visibilityRequest(api, token, "GET", "/api/report"+query, "")
+		require.Equal(t, 200, w.Code, w.Body.String())
+		require.Equal(t, "text/markdown; charset=utf-8", w.Header().Get("Content-Type"))
+		require.Contains(t, w.Body.String(), "确认发现：**1** 个")
+		require.Contains(t, w.Body.String(), "root_domain 1", "asset counts retain their global scope")
+		require.NotContains(t, w.Body.String(), "excluded fact")
+		if query == "?task="+secondID {
+			require.Contains(t, w.Body.String(), "report second")
+			require.Contains(t, w.Body.String(), "second finding")
+			require.NotContains(t, w.Body.String(), "first finding")
+		} else {
+			require.Contains(t, w.Body.String(), "report first")
+			require.Contains(t, w.Body.String(), "first finding")
+			require.NotContains(t, w.Body.String(), "second finding")
+		}
+	}
+	w := visibilityRequest(api, token, "GET", "/api/report?task=missing", "")
+	require.Equal(t, 404, w.Code)
+	require.JSONEq(t, `{"error":"no active task"}`, w.Body.String())
 }
 
 func TestTaskCategoryRoutesPostgres(t *testing.T) {

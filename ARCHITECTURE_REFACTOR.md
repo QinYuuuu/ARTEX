@@ -6,7 +6,19 @@
 
 `GET /api/health`、`GET /api/stats` 已统一迁入 `api/router/status.go` → `api/handler/status` → `component/status`。组件复用现有资产、探索和流量 Store，负责统计汇总与引擎状态判断；公开值类型位于 `common/dto/status.go`。`internal/compat/status` 仅转发原任务/引擎所有者的只读观察，单次查询绑定已解析任务，绑定随 Manager 释放。保留健康检查免登录、版本字段、统计鉴权、默认活跃任务与显式任务选择、404、查询失败降级、字段省略与 null 及秒级心跳；旧 Server HTTP 方法及 legacyhttp 字段已删除。Handler/Component 使用 mock 测试，路由测试验证鉴权与协议，运行时绑定测试覆盖重复注册与释放。
 
-任务相关路由定义统一集中在 `api/router/tasks.go`，涵盖任务管理、分类、模板、归档、任务聊天、任务拦截，以及迁移期的活跃任务、审计和报告入口。按 Handler 保留分组注册函数，其他业务的路由入口转调相应任务注册函数，HTTP 路径和处理器不变。任务侧问路由保留在 `api/router/side_questions.go`。任务、分类、模板、归档及任务聊天的路由测试集中于 `api/router/tasks_test.go`。
+`POST /api/gc` 已归入 `api/router/status.go` 和 `api/handler/status/gc.go`，保持鉴权及固定 `200 {"removed":0}` 的占位行为。当前没有清理业务，不新增组件方法或后台任务。旧 Server 方法及 `legacyhttp.Gc` 字段已删除。路由测试覆盖鉴权、方法限制和响应。
+
+静态页面服务已迁入 `api/webui`，普通构建保留开发提示，`embedui` 构建从 `api/webui/dist` 嵌入资源并保留文件、目录页面、HTML 页面和 SPA 回退顺序。`api/router.New` 内部创建前端 Handler，`internal/compat/legacyhttp` 和旧 `server/webui_*.go` 已删除；`Server.Handler` 仅调用 Router，`httpConfig` 继续管理尚未完成迁移的资源绑定。`build.sh`、安装／更新脚本、Docker、Release、README 和忽略文件统一使用新产物路径。静态响应和鉴权边界测试覆盖两种构建变体。
+
+已清理无调用的 `Manager.Enrich` / `DequeueTask`、仅旧测试使用的 `SetTaskPaused` / `Engine.SetAgentResolver`，测试改用现行暂停／模型解析入口；Server 中的 Task／Goal／Constraint／Activity DTO 别名已收敛为 `common/dto` 类型，仍被调用的值转换函数和运行时适配保留。
+
+任务相关路由定义统一集中在 `api/router/tasks.go`，涵盖任务管理、分类、模板、归档、任务聊天、任务拦截、活跃任务、报告和审计入口。按 Handler 保留分组注册函数，其他业务的路由入口转调相应任务注册函数，HTTP 路径不变。任务侧问路由保留在 `api/router/side_questions.go`。任务、分类、模板、归档及任务聊天的路由测试集中于 `api/router/tasks_test.go`。
+
+`POST /api/active` 已迁入 `api/handler/tasks/active.go` → `component/tasks/active.go`。Handler 保留原 JSON 解码、响应和状态码；组件负责先切换活跃任务、再判断排队状态并请求运行。`internal/compat/tasks` 仅转发选择、排队状态读取和运行操作，Manager 继续持有活跃 ID、注册表及其锁，Engine 使用应用生命周期 context。排队任务仅切换选择，等待原调度器准入；旧 Server HTTP 方法及 `legacyhttp.SetActive` 字段已删除。协议、组件及路由测试覆盖精确 ID、400/404、鉴权、选择顺序和排队任务不启动。
+
+`GET /api/report` 已迁入 `api/handler/tasks/report.go` → `component/tasks/report.go`。兼容层仅转发原任务解析并返回 `dto.TaskReportSource` 值快照；组件使用共享数据库上的 ExplorationStore / AssetStore 查询并复用现有 Markdown 渲染器。保留缺省／`active` 任务选择、精确 ID、找不到任务时的 `404 no active task`、仅当前探索的最多 1000 条 finding、六类全局资产每类最多 100000 条计数、查询失败尽力生成及 `text/markdown; charset=utf-8` 响应。旧 Server HTTP 方法及 `legacyhttp.GetReport` 字段已删除；协议和组件单测覆盖响应与失败降级，隔离 PostgreSQL 路由测试覆盖发现范围、排除 fact 和全局资产计数，运行时测试覆盖共享选择及值快照。
+
+`GET /api/audit` 已迁入 `api/handler/tasks/audit.go` → `component/tasks/audit.go`。组件通过 `internal/compat/tasks.AuditTask` 读取绑定到同一任务的审计快照并组装 `dto.TaskAudit`；兼容层只转发任务解析、Guard 读取和条目值类型转换，记录、归因计数及锁继续由 Guard 唯一持有。保留缺省／`active` 及精确 ID 选择、缺失任务时 `200 []`、存在但无记录时 `{"entries":[],"attributions":{}}`、条目顺序、秒级时间戳、可选 reason/command 字段及先读取 entries 再读取 attributions 的顺序。旧 Server HTTP 方法及 `legacyhttp.GetAudit` 字段已删除；测试覆盖协议、鉴权、共享任务选择、快照隔离和空结果，无需数据库。
 
 `GET /api/tasks`、`GET /api/tasks/{id}`、`PATCH /api/tasks/{id}` 三条任务查询与展示元数据路由已迁入 `api/router/tasks.go` → `api/handler/tasks` → `component/tasks`。`component.Tasks` 负责名称校验、列表聚合及归档阻塞标记；公开值类型位于 `common/dto/tasks.go`，统计通过 `db.TaskStore.TaskListMetricsAll` 复用原有批量查询，归档依赖复用 `db.TaskArchiveStore`。`internal/compat/tasks` 仅转发既有任务快照、心跳和元数据写入；注册表、状态推导和锁仍由原所有者维护，绑定随 Manager 释放。元数据更新继续由既有原子入口在锁内完成数据库提交后发布内存状态；未新增状态副本或后台任务。保留精确 ID 查找、列表排序、统计失败降级、空数组与 null、时间单位、404 优先于正文解码、16 KiB 正文限制及名称/置顶部分更新语义。旧 HTTP 实现与 legacyhttp 字段已删除。Handler/Component 单测使用 mock，路由持久化测试使用隔离 PostgreSQL，运行时测试覆盖资源解绑及提交失败不发布内存。
 

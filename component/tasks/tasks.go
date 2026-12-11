@@ -20,11 +20,12 @@ import (
 const maxTaskNameRunes = 200
 
 type service struct {
-	tasks    db.TaskStore
-	archives db.TaskArchiveStore
-	runtime  legacy.Runtime
-	pg       *db.DB
-	assets   db.AssetStore
+	tasks        db.TaskStore
+	archives     db.TaskArchiveStore
+	runtime      legacy.Runtime
+	pg           *db.DB
+	assets       db.AssetStore
+	explorations func(int64) db.ExplorationStore
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
@@ -41,11 +42,12 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		assets = db.NewAssetStoreWithDB(pg)
 	}
 	return &service{
-		tasks:    db.NewTaskStoreWithDB(pg),
-		archives: db.NewTaskArchiveStoreWithDB(pg),
-		runtime:  runtime,
-		pg:       pg,
-		assets:   assets,
+		tasks:        db.NewTaskStoreWithDB(pg),
+		archives:     db.NewTaskArchiveStoreWithDB(pg),
+		runtime:      runtime,
+		pg:           pg,
+		assets:       assets,
+		explorations: func(id int64) db.ExplorationStore { return db.NewExplorationStoreWithDB(pg, id) },
 	}, nil
 }
 

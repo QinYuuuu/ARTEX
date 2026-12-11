@@ -10,7 +10,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	legacydb "github.com/Autumn-27/artex/internal/compat/database"
-	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
 	statuscompat "github.com/Autumn-27/artex/internal/compat/status"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/traffic"
@@ -44,8 +43,7 @@ func TestStatusRoutesAndAuthentication(t *testing.T) {
 	key := []byte("status-route-test-key")
 	token, err := authbuilder.Sign(key)
 	require.NoError(t, err)
-	noop := func(http.ResponseWriter, *http.Request) {}
-	root := newLegacy(mux, key, legacyhttp.Handlers{SetActive: noop, GetAudit: noop, Gc: noop, GetReport: noop, WebUI: http.NotFoundHandler()})
+	root := newRoot(mux, key)
 	for _, tc := range []struct {
 		method, path string
 		auth         bool
@@ -59,6 +57,9 @@ func TestStatusRoutesAndAuthentication(t *testing.T) {
 		{"GET", "/api/stats?task=missing", true, 404, `{"error":"task not found"}`},
 		{"POST", "/api/health", false, 405, ""},
 		{"POST", "/api/stats", true, 405, ""},
+		{"POST", "/api/gc", false, 401, `{"error":"未授权"}`},
+		{"POST", "/api/gc", true, 200, `{"removed":0}`},
+		{"GET", "/api/gc", true, 405, ""},
 	} {
 		t.Run(tc.method+tc.path+tc.body, func(t *testing.T) {
 			r := httptest.NewRequest(tc.method, tc.path, nil)
@@ -69,6 +70,7 @@ func TestStatusRoutesAndAuthentication(t *testing.T) {
 			root.ServeHTTP(w, r)
 			require.Equal(t, tc.code, w.Code)
 			if tc.body != "" {
+				require.Equal(t, "application/json", w.Header().Get("Content-Type"))
 				require.JSONEq(t, tc.body, w.Body.String())
 			}
 		})

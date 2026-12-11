@@ -4,7 +4,7 @@
 **/node_modules
 web/.next
 web/out
-server/webui/dist
+api/webui/dist
 /dist
 web/*.tsbuildinfo
 .env

@@ -94,6 +94,9 @@ type Status interface {
 // Tasks provides task management: queries, display metadata, creation,
 // deletion, categories, execution control, planning, assets and LLM chains.
 type Tasks interface {
+	SetActive(context.Context, string) error
+	Report(context.Context, string) (string, error)
+	Audit(context.Context, string) *dto.TaskAudit
 	List(context.Context) (dto.TaskList, error)
 	Get(context.Context, string) (*dto.Task, error)
 	CheckExists(context.Context, string) error

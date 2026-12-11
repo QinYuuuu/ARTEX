@@ -407,6 +407,65 @@ func (_c *MockTasks_AttachAssets_Call) RunAndReturn(run func(context1 context.Co
 	return _c
 }
 
+// Audit provides a mock function for the type MockTasks
+func (_mock *MockTasks) Audit(context1 context.Context, s string) *dto.TaskAudit {
+	ret := _mock.Called(context1, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Audit")
+	}
+
+	var r0 *dto.TaskAudit
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *dto.TaskAudit); ok {
+		r0 = returnFunc(context1, s)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*dto.TaskAudit)
+		}
+	}
+	return r0
+}
+
+// MockTasks_Audit_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Audit'
+type MockTasks_Audit_Call struct {
+	*mock.Call
+}
+
+// Audit is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+func (_e *MockTasks_Expecter) Audit(context1 any, s any) *MockTasks_Audit_Call {
+	return &MockTasks_Audit_Call{Call: _e.mock.On("Audit", context1, s)}
+}
+
+func (_c *MockTasks_Audit_Call) Run(run func(context1 context.Context, s string)) *MockTasks_Audit_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTasks_Audit_Call) Return(taskAudit *dto.TaskAudit) *MockTasks_Audit_Call {
+	_c.Call.Return(taskAudit)
+	return _c
+}
+
+func (_c *MockTasks_Audit_Call) RunAndReturn(run func(context1 context.Context, s string) *dto.TaskAudit) *MockTasks_Audit_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CheckExists provides a mock function for the type MockTasks
 func (_mock *MockTasks) CheckExists(context1 context.Context, s string) error {
 	ret := _mock.Called(context1, s)
@@ -2174,6 +2233,72 @@ func (_c *MockTasks_PrepareGoal_Call) RunAndReturn(run func(context1 context.Con
 	return _c
 }
 
+// Report provides a mock function for the type MockTasks
+func (_mock *MockTasks) Report(context1 context.Context, s string) (string, error) {
+	ret := _mock.Called(context1, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Report")
+	}
+
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (string, error)); ok {
+		return returnFunc(context1, s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) string); ok {
+		r0 = returnFunc(context1, s)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(context1, s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTasks_Report_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Report'
+type MockTasks_Report_Call struct {
+	*mock.Call
+}
+
+// Report is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+func (_e *MockTasks_Expecter) Report(context1 any, s any) *MockTasks_Report_Call {
+	return &MockTasks_Report_Call{Call: _e.mock.On("Report", context1, s)}
+}
+
+func (_c *MockTasks_Report_Call) Run(run func(context1 context.Context, s string)) *MockTasks_Report_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTasks_Report_Call) Return(s1 string, err error) *MockTasks_Report_Call {
+	_c.Call.Return(s1, err)
+	return _c
+}
+
+func (_c *MockTasks_Report_Call) RunAndReturn(run func(context1 context.Context, s string) (string, error)) *MockTasks_Report_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RerunBlocked provides a mock function for the type MockTasks
 func (_mock *MockTasks) RerunBlocked(context1 context.Context, s string) (dto.IntentRerunResult, error) {
 	ret := _mock.Called(context1, s)
@@ -2386,6 +2511,63 @@ func (_c *MockTasks_SendWorkerMessage_Call) Return(workerMessageResult dto.Worke
 }
 
 func (_c *MockTasks_SendWorkerMessage_Call) RunAndReturn(run func(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput) (dto.WorkerMessageResult, error)) *MockTasks_SendWorkerMessage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetActive provides a mock function for the type MockTasks
+func (_mock *MockTasks) SetActive(context1 context.Context, s string) error {
+	ret := _mock.Called(context1, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetActive")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) error); ok {
+		r0 = returnFunc(context1, s)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTasks_SetActive_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetActive'
+type MockTasks_SetActive_Call struct {
+	*mock.Call
+}
+
+// SetActive is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+func (_e *MockTasks_Expecter) SetActive(context1 any, s any) *MockTasks_SetActive_Call {
+	return &MockTasks_SetActive_Call{Call: _e.mock.On("SetActive", context1, s)}
+}
+
+func (_c *MockTasks_SetActive_Call) Run(run func(context1 context.Context, s string)) *MockTasks_SetActive_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTasks_SetActive_Call) Return(err error) *MockTasks_SetActive_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTasks_SetActive_Call) RunAndReturn(run func(context1 context.Context, s string) error) *MockTasks_SetActive_Call {
 	_c.Call.Return(run)
 	return _c
 }

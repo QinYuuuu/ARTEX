@@ -6,9 +6,13 @@ import "net/http"
 type StatusHandler interface {
 	Health(http.ResponseWriter, *http.Request)
 	Stats(http.ResponseWriter, *http.Request)
+	GC(http.ResponseWriter, *http.Request)
 }
 
 type TasksHandler interface {
+	SetActive(http.ResponseWriter, *http.Request)
+	GetReport(http.ResponseWriter, *http.Request)
+	GetAudit(http.ResponseWriter, *http.Request)
 	List(http.ResponseWriter, *http.Request)
 	Get(http.ResponseWriter, *http.Request)
 	UpdateMetadata(http.ResponseWriter, *http.Request)

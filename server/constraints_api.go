@@ -3,6 +3,7 @@ package server
 import (
 	"strconv"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -26,10 +27,10 @@ func (s *Server) constraintInjectWorker() bool {
 }
 
 // constraintDTOs converts db rows to the frontend shape.
-func constraintDTOs(in []db.Constraint) []ConstraintDTO {
-	out := make([]ConstraintDTO, 0, len(in))
+func constraintDTOs(in []db.Constraint) []dto.Constraint {
+	out := make([]dto.Constraint, 0, len(in))
 	for _, c := range in {
-		out = append(out, ConstraintDTO{
+		out = append(out, dto.Constraint{
 			ID:     strconv.FormatInt(c.ID, 10),
 			Kind:   c.Kind,
 			Text:   c.Text,

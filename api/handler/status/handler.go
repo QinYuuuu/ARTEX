@@ -1,4 +1,4 @@
-// Package status implements the service health and statistics HTTP protocol.
+// Package status implements service health, statistics and maintenance HTTP endpoints.
 package status
 
 import (

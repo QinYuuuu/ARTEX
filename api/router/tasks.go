@@ -8,6 +8,9 @@ import (
 )
 
 func registerTaskRoutes(mux *http.ServeMux, h handler.TasksHandler) {
+	mux.HandleFunc("POST /api/active", h.SetActive)
+	mux.HandleFunc("GET /api/report", h.GetReport)
+	mux.HandleFunc("GET /api/audit", h.GetAudit)
 	mux.HandleFunc("GET /api/tasks", h.List)
 	mux.HandleFunc("POST /api/tasks", h.Create)
 	mux.HandleFunc("POST /api/tasks/category/batch", h.UpdateCategoryBatch)
