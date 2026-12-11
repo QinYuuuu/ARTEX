@@ -4,6 +4,12 @@ import "github.com/Autumn-27/artex/internal/taskruntime"
 
 func (t *Task) TaskID() string { return t.ID }
 
+func (t *Task) UpdateCompanyIDs(update func([]int64) []int64) {
+	t.updateLifecycle(func(state *taskLifecycleState) {
+		state.CompanyIDs = update(state.CompanyIDs)
+	})
+}
+
 // The registry owns membership and publication locks. This adapter keeps the
 // legacy Task payload private to server until its value/handle split is complete.
 func (m *Manager) taskRegistry() *taskruntime.Registry {

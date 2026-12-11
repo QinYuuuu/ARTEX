@@ -7,7 +7,7 @@ import (
 	"time"
 
 	companyhandler "github.com/Autumn-27/artex/api/handler/company"
-	legacy "github.com/Autumn-27/artex/internal/compat/company"
+	"github.com/Autumn-27/artex/internal/taskruntime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +21,7 @@ func TestCompanyPublicationOrderedAcrossManagers(t *testing.T) {
 	t.Cleanup(unblock)
 	first, second := make(chan error, 1), make(chan error, 1)
 	go func() {
-		_, err := a.commitCompanyDeletion(7, func() (int64, error) {
+		_, err := a.taskRegistry().CommitCompanyDeletion(7, func() (int64, error) {
 			close(entered)
 			<-finish
 			return 0, nil
@@ -32,7 +32,7 @@ func TestCompanyPublicationOrderedAcrossManagers(t *testing.T) {
 	observed := make(chan []int64, 1)
 	go func() {
 		close(starting)
-		_, err := b.commitCompanyDeletion(8, func() (int64, error) {
+		_, err := b.taskRegistry().CommitCompanyDeletion(8, func() (int64, error) {
 			observed <- task.lifecycleSnapshot().CompanyIDs
 			return 0, nil
 		})
@@ -55,10 +55,10 @@ func TestCompanyDeletionPublishesOnlyAfterCommit(t *testing.T) {
 	task := &Task{CompanyIDs: []int64{7, 8, 7}}
 	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"1": task}, "")}
 	failure := errors.New("commit failed")
-	_, err := m.commitCompanyDeletion(7, func() (int64, error) { return 0, failure })
+	_, err := m.taskRegistry().CommitCompanyDeletion(7, func() (int64, error) { return 0, failure })
 	require.ErrorIs(t, err, failure)
 	require.Equal(t, []int64{7, 8, 7}, task.lifecycleSnapshot().CompanyIDs)
-	n, err := m.commitCompanyDeletion(7, func() (int64, error) {
+	n, err := m.taskRegistry().CommitCompanyDeletion(7, func() (int64, error) {
 		// The company lock must span both the commit and the following sweep.
 		require.Equal(t, []int64{7, 8, 7}, task.lifecycleSnapshot().CompanyIDs)
 		return 3, nil
@@ -78,13 +78,14 @@ func TestCompanyRuntimeLifecycle(t *testing.T) {
 		_, err := companyhandler.New(cfg)
 		require.NoError(t, err)
 	}
-	runtime, err := legacy.Get(cfg)
+	runtime, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	_, err = runtime.CommitDeletion(7, func() (int64, error) { return 0, nil })
+	require.Same(t, s.m.taskRegistry(), runtime)
+	_, err = runtime.CommitCompanyDeletion(7, func() (int64, error) { return 0, nil })
 	require.NoError(t, err)
 	require.Equal(t, []int64{8}, s.m.ResolveTask("1").lifecycleSnapshot().CompanyIDs)
 	require.Len(t, s.m.resourceReleases, 1)
 	require.NoError(t, s.m.Close())
-	_, err = legacy.Get(cfg)
+	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }

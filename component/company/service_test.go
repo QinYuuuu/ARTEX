@@ -9,7 +9,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/company"
 	"github.com/stretchr/testify/require"
 )
 
@@ -127,7 +126,7 @@ func TestDeleteUsesRuntimeCriticalSection(t *testing.T) {
 		store := mocks.NewMockCompanyStore(t)
 		inside := false
 		published := false
-		s := &service{store: store, runtime: legacy.Bindings{CommitDeletionFunc: func(id int64, commit func() (int64, error)) (int64, error) {
+		s := &service{store: store, runtime: companyRuntimeFunc(func(id int64, commit func() (int64, error)) (int64, error) {
 			require.EqualValues(t, 7, id)
 			inside = true
 			n, err := commit()
@@ -136,7 +135,7 @@ func TestDeleteUsesRuntimeCriticalSection(t *testing.T) {
 				published = true
 			}
 			return n, err
-		}}}
+		})}
 		store.EXPECT().DeleteCompanyWithAssets(int64(7), true).RunAndReturn(func(int64, bool) (int64, error) { require.True(t, inside); return 3, failure }).Once()
 		n, err := s.Delete(t.Context(), 7, true)
 		require.Equal(t, failure == nil, published)
@@ -165,4 +164,10 @@ func TestUnavailable(t *testing.T) {
 	_, err = s.Delete(t.Context(), 1, true)
 	requireKind(t, err, apperrors.Unavailable)
 	requireKind(t, s.Reattribute(t.Context()), apperrors.Unavailable)
+}
+
+type companyRuntimeFunc func(int64, func() (int64, error)) (int64, error)
+
+func (f companyRuntimeFunc) CommitCompanyDeletion(id int64, commit func() (int64, error)) (int64, error) {
+	return f(id, commit)
 }

@@ -19,7 +19,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/skill"
+	"github.com/Autumn-27/artex/internal/skillsyncruntime"
 )
 
 const ManagedMessage = "当前 Skill 由 Git 仓库管理；bot 请用 get_skill_git_source 读取版本，再通过 push_skill_changes 提交修改。页面内容只读，Agent 可见性仍可单独配置"
@@ -27,13 +27,13 @@ const ManagedMessage = "当前 Skill 由 Git 仓库管理；bot 请用 get_skill
 type service struct {
 	files      skillfiles.Store
 	store      db.SkillStore
-	runtime    legacy.Runtime
+	runtime    component.SkillSource
 	statistics db.StatisticsStore
 	archives   db.TaskArchiveStore
 }
 
 func New(cfg *config.Config) (component.Skill, error) {
-	runtime, err := legacy.Get(cfg)
+	runtime, err := skillsyncruntime.Get(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create skill component: %w", err)
 	}

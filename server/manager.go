@@ -842,30 +842,6 @@ func (m *Manager) SetTasksCategory(ctx context.Context, taskIDs []string, catego
 	return updated, category, nil
 }
 
-// commitCompanyDeletion serializes the commit and live-state publication with
-// task creation. A failed commit must never change live task associations.
-func (m *Manager) commitCompanyDeletion(id int64, commit func() (int64, error)) (int64, error) {
-	defer m.taskRegistry().LockCompanyChange()()
-	assetsDeleted, err := commit()
-	if err != nil {
-		return 0, err
-	}
-	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
-		for _, task := range taskHandles(tasks.List()) {
-			task.updateLifecycle(func(state *taskLifecycleState) {
-				companyIDs := make([]int64, 0, len(state.CompanyIDs))
-				for _, companyID := range state.CompanyIDs {
-					if companyID != id {
-						companyIDs = append(companyIDs, companyID)
-					}
-				}
-				state.CompanyIDs = companyIDs
-			})
-		}
-	})
-	return assetsDeleted, nil
-}
-
 // ReplaceTaskLLMProfiles resets a task's ordered provider chain and mirrors the
 // committed state onto the live task handle. Terminal tasks are editable too —
 // their 主 Agent 对话 keeps running on the chain after the task finishes.

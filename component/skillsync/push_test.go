@@ -28,7 +28,7 @@ func TestPushChangesMainAndConflicts(t *testing.T) {
 	remote := httptest.NewServer(handler)
 	defer remote.Close()
 	c := &sourceConfig{value: config.SkillGitSource{URL: remote.URL + "/remote.git", Branch: "main", IntervalSeconds: 60, PushEnabled: true}}
-	s, err := New(t.TempDir(), c.load)
+	s, err := newWithConfig(t.TempDir(), c.load)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestTwoInstancesPushMainConcurrently(t *testing.T) {
 	out := make(chan outcome, 2)
 	baseCommit := runGit(t, work, "rev-parse", "HEAD")
 	for _, body := range []string{"Instance one.", "Instance two."} {
-		s, err := New(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil })
+		s, err := newWithConfig(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestPushConfigChangesAndWriteToken(t *testing.T) {
 	defer remote.Close()
 	c := config.SkillGitSource{URL: remote.URL + "/remote.git", Branch: "main", IntervalSeconds: 60, PushEnabled: true, PushTokenEnv: "ARTEX_TEST_PUSH_TOKEN"}
 	var loads int
-	s, err := New(t.TempDir(), func() (config.SkillGitSource, error) {
+	s, err := newWithConfig(t.TempDir(), func() (config.SkillGitSource, error) {
 		loads++
 		v := c
 		if loads > 1 {
@@ -198,7 +198,7 @@ func TestPushConfigChangesAndWriteToken(t *testing.T) {
 	}
 	// With stable configuration the same write credential authenticates the
 	// receive-pack request, not just the read/clone requests above.
-	stable, err := New(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil })
+	stable, err := newWithConfig(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestValidateChanges(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	c := config.SkillGitSource{URL: "https://example.invalid/repo.git", Branch: "main", IntervalSeconds: 60, PushEnabled: true}
-	s, err := New(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil })
+	s, err := newWithConfig(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

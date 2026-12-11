@@ -7,16 +7,13 @@ import (
 
 	"github.com/Autumn-27/artex/api/handler/company"
 	"github.com/Autumn-27/artex/config"
-	legacy "github.com/Autumn-27/artex/internal/compat/company"
+	"github.com/Autumn-27/artex/internal/taskruntime"
 	"github.com/stretchr/testify/require"
 )
 
 func TestCompanyRoutesWithoutDatabase(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacy.Register(cfg, legacy.Bindings{CommitDeletionFunc: func(int64, func() (int64, error)) (int64, error) {
-		t.Fatal("unavailable database must not mutate runtime")
-		return 0, nil
-	}})
+	release, err := taskruntime.Bind(cfg, &taskruntime.Registry{})
 	require.NoError(t, err)
 	t.Cleanup(release)
 	for range 2 {

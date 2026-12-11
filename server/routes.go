@@ -6,18 +6,15 @@ import (
 	"net/http"
 
 	"github.com/Autumn-27/artex/api/router"
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
 	agentscompat "github.com/Autumn-27/artex/internal/compat/agents"
 	chatcompat "github.com/Autumn-27/artex/internal/compat/chat"
-	companycompat "github.com/Autumn-27/artex/internal/compat/company"
 	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
 	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
 	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
-	skillcompat "github.com/Autumn-27/artex/internal/compat/skill"
 	statuscompat "github.com/Autumn-27/artex/internal/compat/status"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	categorycompat "github.com/Autumn-27/artex/internal/compat/taskcategory"
@@ -27,6 +24,8 @@ import (
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
+	"github.com/Autumn-27/artex/internal/skillsyncruntime"
+	"github.com/Autumn-27/artex/internal/taskruntime"
 	"github.com/google/uuid"
 )
 
@@ -160,16 +159,12 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			}
 			s.m.interceptor = policy
 		}
-		releaseCompanies, err := companycompat.Register(&cfg, companycompat.Bindings{
-			CommitDeletionFunc: func(id int64, commit func() (int64, error)) (int64, error) {
-				return s.m.commitCompanyDeletion(id, commit)
-			},
-		})
+		releaseRegistry, err := taskruntime.Bind(&cfg, s.m.taskRegistry())
 		if err != nil {
 			s.apiErr = err
 			return
 		}
-		releases = append(releases, releaseCompanies)
+		releases = append(releases, releaseRegistry)
 
 		releaseChat, err := chatcompat.Register(&cfg, chatcompat.Bindings{
 			PrepareTask:   s.prepareChat,
@@ -191,16 +186,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseConversations)
-		releaseSkills, err := skillcompat.Register(&cfg, skillcompat.Bindings{
-			RootFunc: s.skillRoot,
-			StatusFunc: func() (dto.SkillSyncStatus, bool) {
-				if s.skillSync == nil {
-					return dto.SkillSyncStatus{}, false
-				}
-				return s.skillSync.Status(), true
-			},
-			StartFunc: func() error { return s.skillSync.Start(ctx) },
-		})
+		releaseSkills, err := skillsyncruntime.Bind(&cfg, ctx, s.skillSync)
 		if err != nil {
 			s.apiErr = err
 			return

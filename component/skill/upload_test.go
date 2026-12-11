@@ -13,7 +13,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
-	legacy "github.com/Autumn-27/artex/internal/compat/skill"
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -112,7 +111,7 @@ const (
 // uploadZip preserves the existing archive regression cases at the use-case boundary.
 func uploadZip(t *testing.T, skillDir string, filename string, data []byte) (dto.SkillInstalled, error) {
 	t.Helper()
-	service := &service{files: skillfiles.New(&config.Config{SkillDir: skillDir}), runtime: legacy.Bindings{
+	service := &service{files: skillfiles.New(&config.Config{SkillDir: skillDir}), runtime: skillSourceStub{
 		RootFunc:   func() string { return skillDir },
 		StatusFunc: func() (dto.SkillSyncStatus, bool) { return dto.SkillSyncStatus{}, false },
 	}}

@@ -106,10 +106,11 @@ func (s *service) PushChanges(ctx context.Context, change dto.SkillChangeSet) (r
 	if err = validateChanges(change); err != nil {
 		return result, err
 	}
-	if !s.pushMu.TryLock() {
-		return result, ErrBusy
+	release, err := s.state.BeginPush()
+	if err != nil {
+		return result, err
 	}
-	defer s.pushMu.Unlock()
+	defer release()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if err = ctx.Err(); err != nil {
