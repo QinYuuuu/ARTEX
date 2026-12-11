@@ -3,11 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 // TestTaskCategoryBatchRoute pins the contract of the batch move endpoint: it is
@@ -22,9 +23,12 @@ func TestTaskCategoryBatchRoute(t *testing.T) {
 	defer m.Close()
 
 	td := t.TempDir()
-	s := New(context.Background(), m, td, td, td)
+	s, serverErr := New(context.Background(), m, td, make([]byte, 32))
+	if serverErr != nil {
+		t.Fatal(serverErr)
+	}
 	h := s.Handler()
-	token, err := authbuilder.Sign(s.jwtKey)
+	token, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatalf("sign jwt: %v", err)
 	}

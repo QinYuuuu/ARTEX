@@ -3,15 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log"
 	"path/filepath"
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/builder/mcpclient"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/mcpruntime"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/skill"
 	actool "github.com/Autumn-27/norma/tool"
@@ -74,44 +73,30 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		// OR skill-gated (named in a visible skill's mcps field). Directly-visible
 		// and NOT gated → global (unlocked from session start). Skill-gated →
 		// deferred until that skill is invoked (regardless of direct visibility).
-		var closers []io.Closer
-		serverTools := map[string][]string{} // server name → its tool names
+		serverTools := map[string][]string{}
 		var allNames, globalNames []string
 		globalSet := map[string]bool{}
-		{
-			mcpIDs, _ := pg.AgentVisible(a.ID, "mcp")
-			want := idSet(mcpIDs)
-			all, _ := pg.ListMCP()
-			for _, m := range all {
-				if !m.Enabled {
-					continue
-				}
-				directVisible := want[m.ID]
-				skillGated := gated[m.Name]
-				if !directVisible && !skillGated {
-					continue // neither directly visible nor referenced by a visible skill
-				}
-				cl, err := mcpclient.NewFactory().Connect(ctx, dto.MCPServer(*m))
-				if err != nil {
-					log.Printf("[mcp] %s 连接失败: %v", m.Name, err)
-					continue
-				}
-				closers = append(closers, cl)
-				ts, err := cl.Tools(ctx)
-				if err != nil {
-					log.Printf("[mcp] %s tools/list 失败: %v", m.Name, err)
-					continue
-				}
-				for _, t := range ts {
-					extra = append(extra, t)
-					allNames = append(allNames, t.Name())
-					serverTools[m.Name] = append(serverTools[m.Name], t.Name())
-					if directVisible && !skillGated {
-						// directly visible and not gated → available from session start
-						globalNames = append(globalNames, t.Name())
-						globalSet[t.Name()] = true
-					}
-					// skill-gated tools stay out of globalNames; unlocked via unlockSkill()
+		mcpIDs, _ := pg.AgentVisible(a.ID, "mcp")
+		want := idSet(mcpIDs)
+		all, _ := pg.ListMCP()
+		var selected []dto.MCPServer
+		direct := map[int64]bool{}
+		for _, m := range all {
+			if !m.Enabled || (!want[m.ID] && !gated[m.Name]) {
+				continue
+			}
+			selected = append(selected, dto.MCPServer(*m))
+			direct[m.ID] = want[m.ID] && !gated[m.Name]
+		}
+		session := mcpruntime.Open(ctx, selected)
+		for _, m := range session.Servers() {
+			for _, t := range m.Tools {
+				extra = append(extra, t)
+				allNames = append(allNames, t.Name())
+				serverTools[m.Name] = append(serverTools[m.Name], t.Name())
+				if direct[m.ID] {
+					globalNames = append(globalNames, t.Name())
+					globalSet[t.Name()] = true
 				}
 			}
 		}
@@ -172,18 +157,13 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			}
 		}
 
-		cleanup := func() {
-			for _, c := range closers {
-				_ = c.Close()
-			}
-		}
 		def := agent.DeferredInfo{
 			Deferred:    allNames,
 			GlobalNames: globalNames,
 			Unlock:      unlock,
 			UnlockSkill: unlockSkill,
 		}
-		return extra, def, cleanup
+		return extra, def, session.Close
 	}
 }
 

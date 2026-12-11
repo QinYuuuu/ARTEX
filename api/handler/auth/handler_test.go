@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/stretchr/testify/mock"
@@ -128,7 +128,7 @@ func TestLoginProtocol(t *testing.T) {
 }
 
 func TestChangePasswordAuthenticationAndDecoding(t *testing.T) {
-	token, err := authbuilder.Sign(testKey)
+	token, err := jwtbuilder.Sign(testKey)
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name, token, body string

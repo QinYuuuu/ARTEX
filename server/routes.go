@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/Autumn-27/artex/api/router"
-	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
@@ -26,8 +25,8 @@ import (
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
-	"github.com/Autumn-27/artex/traffic"
 	"github.com/google/uuid"
 )
 
@@ -139,7 +138,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseState)
-		models := &llmclient.ReviewModels{}
+		models := &llmruntime.ReviewModels{}
 		if s.m != nil {
 			if s.m.interceptModels == nil {
 				s.m.interceptModels = models
@@ -147,7 +146,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 				models = s.m.interceptModels
 			}
 		}
-		releaseModels, err := llmclient.BindReviewModels(&cfg, models)
+		releaseModels, err := llmruntime.BindReviewModels(&cfg, models)
 		if err != nil {
 			s.apiErr = err
 			return
@@ -232,20 +231,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseSettings)
-		releaseTraffic, err := trafficcompat.Register(&cfg, trafficcompat.Bindings{
-			SourceFunc: func() *traffic.Traffic {
-				if s.m == nil {
-					return nil
-				}
-				return s.m.Traffic()
-			},
-			StateFunc: func() dto.TrafficState {
-				if s.m == nil {
-					return dto.TrafficState{}
-				}
-				return dto.TrafficState{Enabled: s.m.TrafficEnabled(), Proxy: s.m.ProxyAddr()}
-			},
-		})
+		releaseTraffic, err := trafficcompat.Register(&cfg, s.m.trafficBindings())
 		if err != nil {
 			s.apiErr = err
 			return

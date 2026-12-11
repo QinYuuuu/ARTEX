@@ -16,10 +16,10 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/artex/traffic"
 )
 
@@ -34,7 +34,7 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTask("traffic evidence API", "local evidence", nil, 0, 0)
+	task, err := createTestTask(m, "traffic evidence API", "local evidence", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +45,14 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s, serverErr := New(ctx, m, t.TempDir(), make([]byte, 32))
+	if serverErr != nil {
+		t.Fatal(serverErr)
+	}
 	// The archive test below replaces the cancelled service context. Wait for
 	// all startup workers, including snapshot persistence, before reusing it.
 	m.cron.Stop()
-	token, err := authbuilder.Sign(s.jwtKey)
+	token, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +270,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	tid := *finding.TaskID
-	sharedTask, err := s.m.CreateTask("shared evidence", "fixture", nil, 0, 0)
+	sharedTask, err := createTestTask(s.m, "shared evidence", "fixture", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

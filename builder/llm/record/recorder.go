@@ -11,32 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
 
-type taskIDContextKey struct{}
 type workerContextKey struct{}
-
-// WithTaskID attaches the owning task registry id to an LLM call. Session ids
-// are based on exploration ids, which are not interchangeable with task ids.
-func WithTaskID(ctx context.Context, taskID string) context.Context {
-	taskID = strings.TrimSpace(taskID)
-	if taskID == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, taskIDContextKey{}, taskID)
-}
-
-// TaskIDFrom returns the explicit task registry id attached by the task runtime.
-func TaskIDFrom(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	taskID, _ := ctx.Value(taskIDContextKey{}).(string)
-	return strings.TrimSpace(taskID)
-}
 
 // WithWorker overrides the agent-lane ("worker") label for an LLM call. The lane
 // is normally parsed from the transcript session id (exp<N>-<role>); calls made
@@ -128,7 +109,7 @@ func (r *Recorder) Stream(ctx context.Context, req llm.CompletionRequest) iter.S
 		worker = ov
 	}
 	expID := db.ParseExpID(parsedID)
-	taskID := TaskIDFrom(ctx)
+	taskID := llmcontext.TaskIDFrom(ctx)
 	if taskID == "" {
 		// Backward compatibility for non-task callers. For task calls, the task
 		// runtime always supplies the registry id explicitly.
@@ -228,7 +209,7 @@ func (r *Recorder) Complete(ctx context.Context, req llm.CompletionRequest) (llm
 		worker = ov
 	}
 	expID := db.ParseExpID(parsedID)
-	taskID := TaskIDFrom(ctx)
+	taskID := llmcontext.TaskIDFrom(ctx)
 	if taskID == "" {
 		taskID = parsedID
 	}

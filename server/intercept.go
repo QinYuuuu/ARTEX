@@ -1,14 +1,8 @@
 package server
 
 import (
-	"github.com/Autumn-27/norma/llm"
-
-	llmclient "github.com/Autumn-27/artex/builder/llm/client"
-	"github.com/Autumn-27/artex/component/intercept"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
-	"github.com/google/uuid"
+	"github.com/Autumn-27/norma/llm"
 )
 
 // chatGuard returns a guard wired with the manager's interceptor, used for chat
@@ -24,31 +18,4 @@ func (s *Server) wireInterceptModels() {
 		provider, _, ok := s.providerForProfile(id)
 		return provider, ok
 	})
-}
-
-// initIntercept publishes resources once while Manager still owns their lifecycle.
-func (m *Manager) initIntercept() error {
-	cfg := &config.Config{RuntimeID: uuid.NewString()}
-	state := &interceptruntime.State{}
-	releaseState, err := interceptruntime.Bind(cfg, state)
-	if err != nil {
-		return err
-	}
-	models := &llmclient.ReviewModels{}
-	releaseModels, err := llmclient.BindReviewModels(cfg, models)
-	if err != nil {
-		releaseState()
-		return err
-	}
-	service, err := intercept.New(cfg)
-	if err != nil {
-		releaseModels()
-		releaseState()
-		return err
-	}
-	m.interceptModels = models
-	m.interceptState = state
-	m.interceptor = service
-	m.releaseIntercept = func() { releaseModels(); releaseState() }
-	return nil
 }

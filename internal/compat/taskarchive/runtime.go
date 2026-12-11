@@ -3,6 +3,7 @@
 package taskarchive
 
 import (
+	"context"
 	"errors"
 	"sync"
 
@@ -14,7 +15,24 @@ type Runtime interface {
 	NotifyWorker()
 }
 
+// WorkerRuntime exposes only runtime barriers and publication. Archive business
+// rules, persistence and file operations belong to component/taskarchive.
+type WorkerRuntime interface {
+	Runtime
+	BeginArchive(string) bool
+	AbortArchive(string)
+	DrainArchive(context.Context, string) error
+	ForgetTask(string, int64)
+	LoadRestoredTask(int64)
+}
+
 type Bindings struct {
+	BeginArchiveFunc     func(string) bool
+	AbortArchiveFunc     func(string)
+	DrainArchiveFunc     func(context.Context, string) error
+	ForgetTaskFunc       func(string, int64)
+	LoadRestoredTaskFunc func(int64)
+
 	TaskSourcesFunc  func(string) []int64
 	NotifyWorkerFunc func()
 }
@@ -47,4 +65,23 @@ func Get(cfg *config.Config) (Runtime, error) {
 		return nil, errors.New("task archive runtime is not initialized")
 	}
 	return *value.(*Bindings), nil
+}
+
+func (b Bindings) BeginArchive(id string) bool { return b.BeginArchiveFunc(id) }
+func (b Bindings) AbortArchive(id string)      { b.AbortArchiveFunc(id) }
+func (b Bindings) DrainArchive(ctx context.Context, id string) error {
+	return b.DrainArchiveFunc(ctx, id)
+}
+func (b Bindings) ForgetTask(id string, n int64) { b.ForgetTaskFunc(id, n) }
+func (b Bindings) LoadRestoredTask(id int64)     { b.LoadRestoredTaskFunc(id) }
+func GetWorker(cfg *config.Config) (WorkerRuntime, error) {
+	runtime, err := Get(cfg)
+	if err != nil {
+		return nil, err
+	}
+	b := runtime.(Bindings)
+	if b.BeginArchiveFunc == nil || b.AbortArchiveFunc == nil || b.DrainArchiveFunc == nil || b.ForgetTaskFunc == nil || b.LoadRestoredTaskFunc == nil {
+		return nil, errors.New("task archive worker bindings are incomplete")
+	}
+	return b, nil
 }

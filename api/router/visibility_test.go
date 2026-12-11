@@ -9,7 +9,7 @@ import (
 
 	visibilityhandler "github.com/Autumn-27/artex/api/handler/visibility"
 	"github.com/Autumn-27/artex/api/middleware"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
 	"github.com/stretchr/testify/require"
@@ -22,7 +22,7 @@ func visibilityAPI(t *testing.T, cfg *config.Config) (http.Handler, string) {
 	mux := http.NewServeMux()
 	registerVisibilityRoutes(mux, h)
 	key := []byte("visibility-test-signing-key")
-	token, err := authbuilder.Sign(key)
+	token, err := jwtbuilder.Sign(key)
 	require.NoError(t, err)
 	return middleware.CORS(middleware.RequireAuth(key, mux)), token
 }

@@ -156,15 +156,6 @@ func TestRunHTTPTool(t *testing.T) {
 	}
 }
 
-func TestDetectPython(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 unavailable")
-	}
-	if p := detectPython(); p == "" {
-		t.Fatal("detectPython returned empty despite python3 on PATH")
-	}
-}
-
 // The http tool must truncate an oversized response through norma's Capture, the
 // same valve every other tool uses — a session with no OutputDir falls back to a
 // head+tail cut, so a body far past the default cap comes back shortened.

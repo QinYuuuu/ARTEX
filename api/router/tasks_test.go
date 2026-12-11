@@ -16,7 +16,7 @@ import (
 	taskhandler "github.com/Autumn-27/artex/api/handler/tasks"
 	templatehandler "github.com/Autumn-27/artex/api/handler/tasktemplate"
 	"github.com/Autumn-27/artex/api/middleware"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
@@ -39,7 +39,7 @@ func taskAPI(t *testing.T, pg *db.DB, runtime taskscompat.Bindings) (http.Handle
 	mux := http.NewServeMux()
 	registerTaskRoutes(mux, h)
 	key := []byte("tasks-query-test-key")
-	token, err := authbuilder.Sign(key)
+	token, err := jwtbuilder.Sign(key)
 	require.NoError(t, err)
 	return middleware.CORS(middleware.RequireAuth(key, mux)), token
 }
@@ -415,7 +415,7 @@ func categoryAPI(t *testing.T, pg *db.DB) (http.Handler, string) {
 	mux := http.NewServeMux()
 	registerTaskCategoryRoutes(mux, h)
 	key := []byte("task-category-test-key")
-	token, err := authbuilder.Sign(key)
+	token, err := jwtbuilder.Sign(key)
 	require.NoError(t, err)
 	return middleware.CORS(middleware.RequireAuth(key, mux)), token
 }
@@ -508,7 +508,7 @@ func templateAPI(t *testing.T, pg *db.DB) (http.Handler, string) {
 	mux := http.NewServeMux()
 	registerTaskTemplateRoutes(mux, h)
 	key := []byte("task-template-test-key")
-	token, err := authbuilder.Sign(key)
+	token, err := jwtbuilder.Sign(key)
 	require.NoError(t, err)
 	return middleware.CORS(middleware.RequireAuth(key, mux)), token
 }
@@ -634,7 +634,7 @@ func taskArchiveAPI(t *testing.T, pg *db.DB, wakes *int) (http.Handler, string) 
 	mux := http.NewServeMux()
 	registerTaskArchiveRoutes(mux, h)
 	key := []byte("task-archive-test-key")
-	token, err := authbuilder.Sign(key)
+	token, err := jwtbuilder.Sign(key)
 	require.NoError(t, err)
 	return middleware.CORS(middleware.RequireAuth(key, mux)), token
 }

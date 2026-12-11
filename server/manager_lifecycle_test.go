@@ -9,11 +9,72 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/taskruntime"
 	"github.com/stretchr/testify/require"
 )
+
+func TestManagerCloseJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
+	m := &Manager{}
+	e := NewEngine(m)
+	rt := e.registerTaskRoutines(context.Background(), "1", 1)
+	require.NotNil(t, rt)
+	cleaning, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	runTaskRoutine(rt, func(ctx context.Context) {
+		<-ctx.Done()
+		if code, _, _, ok := agent.AbortReason(ctx); !ok || code != "shutdown" {
+			t.Errorf("task cancellation cause = %v", context.Cause(ctx))
+		}
+		close(cleaning)
+		<-release
+	})
+	userCtx, finish, ok := m.users.Begin(context.Background())
+	require.True(t, ok)
+	t.Cleanup(finish)
+	resourcesReleased := make(chan struct{})
+	m.resourceReleases = append(m.resourceReleases, func() { close(resourcesReleased) })
+	done := make(chan struct{})
+	go func() { _ = m.Close(); close(done) }()
+	select {
+	case <-cleaning:
+	case <-time.After(3 * time.Second):
+		t.Fatal("task was not canceled")
+	}
+	select {
+	case <-userCtx.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("business user was not canceled")
+	}
+	require.Nil(t, e.registerTaskRoutines(context.Background(), "2", 1), "shutdown must reject late task registration")
+	finish()
+	select {
+	case <-resourcesReleased:
+		t.Fatal("resources released before task cleanup")
+	default:
+	}
+	unblock()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close failed to join task routines")
+	}
+	select {
+	case <-resourcesReleased:
+	default:
+		t.Fatal("resources were not released")
+	}
+}
+
+func TestServerConstructionRejectsInvalidKey(t *testing.T) {
+	s, err := New(t.Context(), &Manager{}, t.TempDir(), []byte("short"))
+	require.Error(t, err)
+	require.Nil(t, s)
+}
 
 func TestManagerCloseWaitsWithoutHoldingResourceLock(t *testing.T) {
 	m := &Manager{}

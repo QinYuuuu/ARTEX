@@ -2,9 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -13,9 +10,8 @@ import (
 	"sync"
 	"time"
 
-	llmclient "github.com/Autumn-27/artex/builder/llm/client"
-
-	llmrec "github.com/Autumn-27/artex/builder/llm/record"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/sidequestion"
@@ -38,16 +34,6 @@ type sideQuestionState struct {
 	runs         map[string]sideRun
 	done         <-chan struct{}
 	outputTokens int
-}
-
-func sideModel(cfg llmclient.Config, id int64, name string) sidequestion.Model {
-	b, _ := json.Marshal([]any{cfg.Format, cfg.BaseURL, cfg.Model, cfg.ThinkingType, cfg.ReasoningEffort, cfg.Stream, cfg.MaxTokensField, cfg.SessionHeaderKey})
-	h := sha256.Sum256(b)
-	return sidequestion.Model{ProfileID: id, Name: name, Format: string(cfg.Format), Model: cfg.Model, Identity: hex.EncodeToString(h[:]), Streaming: cfg.Stream, WindowTokens: cfg.CompactionWindow()}
-}
-
-func bindSideProvider(p llm.Provider, cfg llmclient.Config, id int64, name string) llm.Provider {
-	return sidequestion.Bind(p, sideModel(cfg, id, name))
 }
 
 func (s *Server) initSideQuestions() {
@@ -174,12 +160,12 @@ func (s *Server) cancelWorkerSide(taskID string, expID, iid int64) {
 
 func (s *Server) sideProvider(model sidequestion.Model) (llm.Provider, error) {
 	var p llm.Provider
-	var cfg llmclient.Config
+	var cfg dto.ModelConfig
 	var ok bool
 	if model.ProfileID > 0 {
 		// Validate the persisted reference even if a previous provider is cached.
 		current, exists := s.loadProfileConfig(model.ProfileID)
-		if !exists || sideModel(current, model.ProfileID, model.Name).Identity != model.Identity {
+		if !exists || sidequestion.ModelForConfig(current, model.ProfileID, model.Name).Identity != model.Identity {
 			return nil, errors.New("模型配置已删除或变化，请先运行主 Agent 更新上下文")
 		}
 		p, cfg, ok = s.providerForProfile(model.ProfileID)
@@ -188,7 +174,7 @@ func (s *Server) sideProvider(model sidequestion.Model) (llm.Provider, error) {
 		p, cfg, ok = s.llmDirect, s.llmCfg, s.llmOn
 		s.cfgMu.Unlock()
 	}
-	if !ok || p == nil || sideModel(cfg, model.ProfileID, model.Name).Identity != model.Identity {
+	if !ok || p == nil || sidequestion.ModelForConfig(cfg, model.ProfileID, model.Name).Identity != model.Identity {
 		return nil, errors.New("模型配置已删除或变化，请先运行主 Agent 更新上下文")
 	}
 	return p, nil
@@ -206,11 +192,17 @@ func (s *Server) runSide(ctx context.Context, cancel context.CancelFunc, e sideq
 	}()
 	ctx = transcript.WithSessionID(ctx, fmt.Sprintf("exp%d-btw-%s", parent.ExplorationID, e.ID))
 	if parent.TaskID > 0 {
-		ctx = llmrec.WithTaskID(ctx, strconv.FormatInt(parent.TaskID, 10))
+		ctx = llmcontext.WithTaskID(ctx, strconv.FormatInt(parent.TaskID, 10))
 	}
 	// Deletions can race between request insertion and registration. Observe the
 	// persisted lifecycle even while a provider is blocked without emitting text.
+	watcherDone := make(chan struct{})
+	defer func() {
+		cancel()
+		<-watcherDone
+	}()
 	go func() {
+		defer close(watcherDone)
 		tick := time.NewTicker(500 * time.Millisecond)
 		defer tick.Stop()
 		for {

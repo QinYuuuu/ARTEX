@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 // TestMgmtAPI exercises the PostgreSQL-backed management API through the real mux.
@@ -20,9 +21,12 @@ func TestMgmtAPI(t *testing.T) {
 		t.Skip("postgres unavailable — skipping management API test")
 	}
 	td := t.TempDir()
-	s := New(context.Background(), m, td, td, td)
+	s, serverErr := New(context.Background(), m, td, make([]byte, 32))
+	if serverErr != nil {
+		t.Fatal(serverErr)
+	}
 	h := s.Handler()
-	tok, err := authbuilder.Sign(s.jwtKey)
+	tok, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatalf("sign jwt: %v", err)
 	}

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/builder/python"
+	toolcomponent "github.com/Autumn-27/artex/component/tool"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -34,16 +34,8 @@ var reToolKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 const settingPythonInterp = "python_interpreter"
 
-// detectPython finds a python interpreter absolute path (python3 preferred).
-func detectPython() string { return python.Detect() }
-
-// pythonInterpreter resolves the interpreter: user-set > stored auto-detect > live
-// detect. "" only when truly none found.
 func (s *Server) pythonInterpreter() string {
-	if v, ok, _ := s.m.pg.GetSetting(settingPythonInterp); ok && strings.TrimSpace(v) != "" {
-		return strings.TrimSpace(v)
-	}
-	return detectPython()
+	return toolcomponent.NewInterpreter().Resolve()
 }
 
 // ---------- exec 规格 ----------

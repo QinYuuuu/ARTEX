@@ -4,7 +4,7 @@ package auth
 import (
 	"context"
 	"fmt"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
@@ -66,7 +66,7 @@ func (s *service) CheckInitialization(ctx context.Context) error {
 	return nil
 }
 func (s *service) token() (dto.AuthToken, error) {
-	token, err := authbuilder.Sign(s.key)
+	token, err := jwtbuilder.Sign(s.key)
 	if err != nil {
 		return dto.AuthToken{}, fmt.Errorf("token 生成失败")
 	}

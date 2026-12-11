@@ -12,7 +12,7 @@ func (s *Server) settingsRuntime() legacy.Bindings {
 			m.mu.RLock()
 			defer m.mu.RUnlock()
 			return dto.SettingsState{
-				TrafficCapture: m.trafficOn, LLMRecord: m.llmRecOn,
+				TrafficCapture: m.trafficOn, LLMRecord: m.LLMRecordEnabled(),
 				WebSearchEnabled: m.webSearchOn, WebSearchBackend: m.webSearchBackend,
 				BraveKey: m.braveKey, TavilyKey: m.tavilyKey,
 				WebSearchProxy: m.webSearchProxy, GlobalProxy: m.globalProxy,
@@ -25,9 +25,7 @@ func (s *Server) settingsRuntime() legacy.Bindings {
 			s.m.syncBrowserMCPProxy()
 		},
 		PublishRecordingFunc: func(on bool) {
-			s.m.mu.Lock()
-			s.m.llmRecOn = on
-			s.m.mu.Unlock()
+			s.m.modelRuntime().SetRecordingEnabled(on)
 		},
 		PublishGlobalProxyFunc: func(proxy string) error {
 			s.m.mu.Lock()

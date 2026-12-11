@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -18,6 +17,8 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/api/httpbase"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
@@ -98,7 +99,7 @@ func run() int {
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, shutdown := shutdownContext(sigCtx)
+	ctx, shutdown := context.WithCancelCause(context.Background())
 	defer shutdown(agent.AbortShutdown)
 
 	if err := db.InitDB(); err != nil {
@@ -110,11 +111,11 @@ func run() int {
 			slog.Error("close database", "error", err)
 		}
 	}()
-	if err := db.MigrateDB(ctx); err != nil {
+	if err := db.MigrateDB(sigCtx); err != nil {
 		slog.Error("migrate database", "error", err)
 		return 1
 	}
-	if err := startup.RecoverInterruptedRetests(ctx); err != nil {
+	if err := startup.RecoverInterruptedRetests(sigCtx); err != nil {
 		slog.Error("recover exploration", "error", err)
 		return 1
 	}
@@ -142,49 +143,56 @@ func run() int {
 		skillDir = abs
 	}
 	log.Printf("[config] skill 目录: %s", skillDir)
-	srv := server.New(ctx, mgr, skillDir, *dataDir, config.BaseDir())
-	httpSrv := &http.Server{
+	key, err := jwtbuilder.LoadOrCreateKey(config.BaseDir(), *dataDir)
+	if err != nil {
+		slog.Error("load JWT key", "error", err)
+		return 1
+	}
+	srv, err := server.New(ctx, mgr, skillDir, key)
+	if err != nil {
+		slog.Error("initialize server", "error", err)
+		return 1
+	}
+	httpSrv := httpbase.NewGracefulServer(httpbase.GraceServerOpt{
 		Addr:              *addr,
-		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-	}
-
-	go func() {
-		log.Printf("ARTEX %s backend listening on %s (data=%s, workers=%d)", version, *addr, *dataDir, mgr.Workers())
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("serve: %v", err)
-		}
-	}()
-
-	// Two ways out: a signal (normal stop → exit 0, the start script stops looping)
-	// or a staged update / rollback (→ exit 75, the script relaunches us and the
-	// bootstrap above installs the new build).
-	code := 0
-	select {
-	case <-ctx.Done():
-	case <-updateruntime.RestartRequested():
-		code = selfupdate.ExitRestart
-		shutdown(agent.AbortShutdown)
-	}
-
-	log.Println("shutting down...")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = httpSrv.Shutdown(shutdownCtx)
-	return code
+		ShutdownTimeout:   5 * time.Second,
+	}, srv.Handler())
+	httpSrv.RegisterOnShutdown(func() { shutdown(agent.AbortShutdown) })
+	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, *addr, *dataDir, mgr.Workers())
+	return runHTTP(sigCtx, updateruntime.RestartRequested(), httpSrv)
 }
 
-// shutdownContext deliberately does not derive from signalCtx. If it did, the
-// parent's plain context.Canceled could win the race before AbortShutdown was
-// attached to the child, losing the diagnostic cause in every running Agent.
-func shutdownContext(signalCtx context.Context) (context.Context, context.CancelCauseFunc) {
-	ctx, shutdown := context.WithCancelCause(context.Background())
-	go func() {
-		select {
-		case <-signalCtx.Done():
-			shutdown(agent.AbortShutdown)
-		case <-ctx.Done():
+// runHTTP maps application stop requests onto the HTTP lifetime while preserving
+// the supervisor's normal-stop, failure and update-restart exit codes.
+func runHTTP(signalCtx context.Context, restart <-chan struct{}, srv *httpbase.GracefulServer) int {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() { served <- srv.Run(ctx) }()
+
+	code := 0
+	serveReturned := false
+	select {
+	case <-signalCtx.Done():
+	case <-restart:
+		code = selfupdate.ExitRestart
+	case err := <-served:
+		serveReturned = true
+		if err != nil {
+			slog.Error("serve HTTP", "error", err)
+			code = 1
 		}
-	}()
-	return ctx, shutdown
+	}
+
+	cancel()
+	if !serveReturned {
+		if err := <-served; err != nil {
+			slog.Error("stop HTTP", "error", err)
+			if code == 0 {
+				code = 1
+			}
+		}
+	}
+	return code
 }

@@ -143,6 +143,19 @@ type TaskArchive interface {
 	SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*dto.TaskArchiveSnapshot, error)
 }
 
+// TaskArchiveWorker owns archive, restore and deletion use cases. Its caller
+// owns scheduling and passes the application context to each invocation.
+type TaskArchiveWorker interface {
+	Recover() bool
+	RunOne(context.Context) error
+}
+
+// TaskDeletion coordinates staged file/traffic removal and the database commit.
+// Live task publication stays with the runtime owner after this operation.
+type TaskDeletion interface {
+	Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
+}
+
 // TaskArchives manages archive queries and queues work for the existing worker.
 type TaskArchives interface {
 	List(context.Context, dto.TaskArchiveQuery) (dto.TaskArchivePage, error)
@@ -271,6 +284,12 @@ type Tokens interface {
 type Statistics interface {
 	Commands(context.Context, dto.CommandFilter) (dto.CommandPage, error)
 	Tools(context.Context, dto.CommandFilter) ([]dto.ToolStat, error)
+}
+
+// PythonInterpreter resolves and seeds the configured script interpreter.
+type PythonInterpreter interface {
+	Resolve() string
+	Seed()
 }
 
 // Tool manages the editable catalog. Execution remains owned by the existing runtime.

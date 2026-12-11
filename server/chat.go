@@ -47,11 +47,23 @@ func (s *Server) sendChat(requestCtx context.Context, taskID string, req dto.Cha
 		s.chatMu.Unlock()
 		return dto.ChatResult{}, apperrors.New(apperrors.Conflict, "主 Agent 正在处理上一条消息，请稍候")
 	}
-	ctx, cancel := context.WithCancelCause(s.ctx)
+	runCtx, finish, admitted := s.m.users.Begin(s.ctx)
+	if !admitted {
+		s.chatMu.Unlock()
+		return dto.ChatResult{}, apperrors.New(apperrors.Unavailable, "server is stopping")
+	}
+	ctx, cancel := context.WithCancelCause(runCtx)
 	ctx = interceptruntime.WithReviewContext(ctx, "", dto.InterceptReviewBackground{Source: dto.InterceptBackgroundUserMessage, Text: req.Message})
 	s.chatBusy[t.ID] = true
 	s.chatCancel[t.ID] = cancel
 	s.chatMu.Unlock()
+	detached := false
+	defer func() {
+		if !detached {
+			s.finishTaskChat(t.ID, cancel)
+			finish()
+		}
+	}()
 
 	// The turn belongs to whichever main-agent segment the user is chatting in (any
 	// segment is interactive, like the top-level chat conversations). Stamp every
@@ -83,7 +95,9 @@ func (s *Server) sendChat(requestCtx context.Context, taskID string, req dto.Cha
 		// a page reload / proxy timeout cancelled it mid-run ("context canceled"). The
 		// steps + final answer stream back live via SSE (worker="mainagent"), so the
 		// handler returns immediately and the browser never needs to hold the request.
+		detached = true
 		go func() {
+			defer finish()
 			defer func() {
 				s.finishTaskChat(t.ID, cancel)
 			}()
@@ -111,7 +125,6 @@ func (s *Server) sendChat(requestCtx context.Context, taskID string, req dto.Cha
 	}
 	reply := s.fallbackChat(t, req.Message)
 	s.engine.emitActivity(t, db.Activity{Worker: "mainagent", Kind: "text", Summary: reply, MainSeg: segPtr})
-	s.finishTaskChat(t.ID, cancel)
 	return dto.ChatResult{Reply: reply, Mode: "rule"}, nil
 }
 

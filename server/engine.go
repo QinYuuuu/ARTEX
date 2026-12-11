@@ -147,8 +147,7 @@ type Engine struct {
 	// resolve returns a task's dedicated planner/worker (wired by the server as the
 	// authoritative task-router). nil,nil means this task is deliberately unavailable
 	// (for example an exhausted failover chain) — there is no global-pair fallback.
-	resolve              func(t *Task) (*agent.Planner, *agent.Worker)
-	resolveAuthoritative bool
+	resolve func(t *Task) (*agent.Planner, *agent.Worker)
 	// readiness reports whether a global LLM provider is configured — the signal behind
 	// Ready()/the llm_configured indicator. Wired once at startup; nil → not ready.
 	readiness func() bool
@@ -227,9 +226,28 @@ func (e *Engine) registerTaskRoutines(parent context.Context, taskID string, cou
 	defer e.runtimeMu.Unlock()
 	rt := e.runtimes[taskID]
 	if rt == nil {
+		finish := func() {}
+		if e.m != nil {
+			var ok bool
+			parent, finish, ok = e.m.users.Begin(parent)
+			if !ok {
+				return nil
+			}
+		}
 		ctx, cancel := context.WithCancel(parent)
 		rt = &taskRuntime{ctx: ctx, cancel: cancel}
 		e.runtimes[taskID] = rt
+		go func() {
+			<-ctx.Done()
+			// Synchronize with registration before waiting. Once ctx is canceled,
+			// the check below prevents any further WaitGroup additions.
+			e.runtimeMu.Lock()
+			e.runtimeMu.Unlock()
+			rt.wg.Wait()
+			finish()
+		}()
+	} else if rt.ctx.Err() != nil {
+		return nil
 	}
 	rt.wg.Add(count)
 	return rt
@@ -706,20 +724,16 @@ func (e *Engine) SetReadiness(fn func() bool) { e.readiness = fn }
 // fully exhausted chain cannot silently bypass its configured boundary.
 func (e *Engine) SetAuthoritativeAgentResolver(fn func(t *Task) (*agent.Planner, *agent.Worker)) {
 	e.resolve = fn
-	e.resolveAuthoritative = true
 }
 
 // snapshotFor returns the planner/worker a task should run on, from the task-router
 // resolver. nil,nil means the task is deliberately unavailable (e.g. an exhausted
 // failover chain); there is no global-pair fallback.
 func (e *Engine) snapshotFor(t *Task) (*agent.Planner, *agent.Worker) {
-	if e.resolve != nil {
-		p, w := e.resolve(t)
-		if (p != nil && w != nil) || e.resolveAuthoritative {
-			return p, w
-		}
+	if e.resolve == nil {
+		return nil, nil
 	}
-	return nil, nil
+	return e.resolve(t)
 }
 
 // Ready reports whether a global LLM provider is configured (via the readiness
@@ -753,6 +767,10 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	}
 	rt := e.registerTaskRoutines(ctx, t.ID, 1+workers)
 	e.deleteMu.RUnlock()
+	if rt == nil {
+		e.started.Delete(t.ID)
+		return
+	}
 	e.touch(t.ID)
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
 	for i := 0; i < workers; i++ {
@@ -1163,6 +1181,18 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 // task pause/delete/shutdown still stops it). Returns an error if the run could not
 // be started; the intent is left untouched in that case.
 func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64, requestID, message, agentMessage string) error {
+	// Keep the existing task context as the execution parent: a short-lived
+	// operation must not cancel the shared execution context when it finishes.
+	_, finish, ok := e.m.users.Begin(ctx)
+	if !ok {
+		return fmt.Errorf("server is stopping")
+	}
+	detached := false
+	defer func() {
+		if !detached {
+			finish()
+		}
+	}()
 	if !e.beginTaskOperation(t.ID) {
 		return fmt.Errorf("task is being deleted")
 	}
@@ -1198,7 +1228,9 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	uid := intentID
 	e.emitActivity(t, db.Activity{NodeID: &uid, Worker: "user", Kind: "user", Summary: message, Detail: message})
 	release = false // ownership of the admission passes to the goroutine
+	detached = true
 	go func() {
+		defer finish()
 		defer e.decInflight(t.ID)
 		e.runIntent(ctx, t, "chat", worker, node, requestID, agentMessage)
 	}()

@@ -2,7 +2,6 @@ package startup
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -10,26 +9,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
-
-func TestArchiveRecoveryRunsAllStepsAndGatesWorker(t *testing.T) {
-	for _, failed := range []string{"", "jobs", "staging", "restore", "deletes"} {
-		t.Run("failure_"+failed, func(t *testing.T) {
-			var calls []string
-			step := func(name string) func() error {
-				return func() error {
-					calls = append(calls, name)
-					if name == failed {
-						return errors.New("recovery failed")
-					}
-					return nil
-				}
-			}
-			ready := RecoverTaskArchives(step("jobs"), step("staging"), step("restore"), step("deletes"))
-			require.Equal(t, []string{"jobs", "staging", "restore", "deletes"}, calls)
-			require.Equal(t, failed == "" || failed == "jobs", ready)
-		})
-	}
-}
 
 func TestRecoveryRequiresPreparedDatabase(t *testing.T) {
 	require.Nil(t, db.GetDB())

@@ -286,7 +286,7 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 路由注册已提取到 `api/router`，包括旁问和流量证据子路由、API 与前端分流；CORS 位于 `api/middleware`。迁移期保留 `Server.Handler()` 入口，通过 `internal/compat/legacyhttp.Handlers` 将旧 HTTP 方法绑定给 `router.NewLegacy`，不向路由包暴露完整 Server / Manager。静态资源暂留原处，资源初始化和后台生命周期保持原样。后续按业务迁移时，由 Router 内部创建对应 Handler，并删除相应兼容字段；全部迁移后删除 `NewLegacy` 和兼容入口。新 Handler 不沿用这套临时注入方式。
 
-认证的四条 `/api/auth/` 路由已迁入 `api/handler/auth`，由 Router 构造 Handler，再由 Handler 构造 `component/auth`。组件通过 `db.AuthStore` 处理密码读取、首次初始化和修改；Store 复用 settings 的 Bun 查询与唯一键约束，不变更 schema。初始化保留读检查先于 JSON 解码的顺序，最终写入使用 `ON CONFLICT DO NOTHING`，读取失败仍返回 503。JWT 签发、校验和密钥文件迁移位于 `builder/auth`，token 提取与请求鉴权位于 `api/middleware`。签名密钥仍由现有启动入口加载一次，以纯值传入 Router、Handler 和 Component；重复构造不会读写密钥文件或新建连接池。原 Server 认证方法与兼容 Handler 字段已删除，HTTP 路径、错误消息、token 来源优先级和会话有效期保持不变。
+认证的四条 `/api/auth/` 路由已迁入 `api/handler/auth`，由 Router 构造 Handler，再由 Handler 构造 `component/auth`。组件通过 `db.AuthStore` 处理密码读取、首次初始化和修改；Store 复用 settings 的 Bun 查询与唯一键约束，不变更 schema。初始化保留读检查先于 JSON 解码的顺序，最终写入使用 `ON CONFLICT DO NOTHING`，读取失败仍返回 503。JWT 签发、校验和密钥文件迁移位于 `builder/jwt`，token 提取与请求鉴权位于 `api/middleware`。签名密钥仍由现有启动入口加载一次，以纯值传入 Router、Handler 和 Component；重复构造不会读写密钥文件或新建连接池。原 Server 认证方法与兼容 Handler 字段已删除，HTTP 路径、错误消息、token 来源优先级和会话有效期保持不变。
 
 旁问整组 HTTP 处理已提取到 `api/handler/siderequest`，Router 内部创建 Handler 并逐条注册路由。Handler 使用 `siderequest.New(cfg *config.Config)`，内部调用 `component/siderequest.New(cfg)`；两层构造函数均只接收配置，不注入 Component、context 或工厂。Handler 通过 `component.SideRequest` 调用用例，只负责路径与查询参数、32 KiB 请求体限制、JSON 和 SSE；共享纯值类型位于 `common/dto`，原 `sidequestion` 类型使用别名保持调用及存储格式兼容。
 

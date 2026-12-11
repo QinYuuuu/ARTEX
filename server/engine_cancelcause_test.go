@@ -203,11 +203,13 @@ func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
 }
 
 func TestBootstrapAdmissionClearsQueuedPauseBarrier(t *testing.T) {
-	e := NewEngine(nil)
+	m := &Manager{}
+	defer m.Close()
+	e := NewEngine(m)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	task := &Task{ID: "t1", notify: make(chan struct{}, 1)}
-	s := &Server{engine: e, ctx: ctx}
+	s := &Server{m: m, engine: e, ctx: ctx}
 	e.Pause(task.ID, agent.AbortPausedByUser)
 
 	s.startAdmittedTask(task, "bootstrap")

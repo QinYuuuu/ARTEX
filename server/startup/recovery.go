@@ -27,28 +27,3 @@ func RecoverSideRequests(ctx context.Context, pg *db.DB) {
 		slog.Warn("recover side requests", "error", err)
 	}
 }
-
-// RecoverTaskArchives preserves the existing best-effort job reset. All file
-// recovery steps run even if an earlier one fails; any file failure disables
-// the worker. File operations retain their domain-specific implementations.
-func RecoverTaskArchives(jobs, staging, restore, deletes func() error) bool {
-	if err := jobs(); err != nil {
-		slog.Warn("recover archive jobs", "error", err)
-	}
-	ready := true
-	for _, step := range []struct {
-		name string
-		run  func() error
-	}{
-		{"staging", staging}, {"restore", restore}, {"deletes", deletes},
-	} {
-		if err := step.run(); err != nil {
-			slog.Error("recover archive files", "step", step.name, "error", err)
-			ready = false
-		}
-	}
-	if !ready {
-		slog.Error("archive worker disabled: startup recovery incomplete")
-	}
-	return ready
-}

@@ -5,10 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 func TestConversationBatchDeleteReportsMissing(t *testing.T) {
@@ -17,7 +18,10 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	s, serverErr := New(context.Background(), m, t.TempDir(), make([]byte, 32))
+	if serverErr != nil {
+		t.Fatal(serverErr)
+	}
 	first, err := m.pg.CreateConversation("mainagent", "batch-http-first", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +35,7 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 		_ = m.pg.DeleteConversation(first.ID)
 		_ = m.pg.DeleteConversation(second.ID)
 	}()
-	token, err := authbuilder.Sign(s.jwtKey)
+	token, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
 	}

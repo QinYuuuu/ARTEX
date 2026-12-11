@@ -5,6 +5,7 @@ import (
 	"iter"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
@@ -28,14 +29,14 @@ func (completeProvider) Complete(context.Context, llm.CompletionRequest) (llm.Me
 }
 
 func TestTaskIDContextUsesExplicitRegistryID(t *testing.T) {
-	ctx := WithTaskID(context.Background(), " 42 ")
-	if got := TaskIDFrom(ctx); got != "42" {
-		t.Fatalf("TaskIDFrom()=%q want 42", got)
+	ctx := llmcontext.WithTaskID(context.Background(), " 42 ")
+	if got := llmcontext.TaskIDFrom(ctx); got != "42" {
+		t.Fatalf("llmcontext.TaskIDFrom()=%q want 42", got)
 	}
-	if got := TaskIDFrom(WithTaskID(ctx, "   ")); got != "42" {
+	if got := llmcontext.TaskIDFrom(llmcontext.WithTaskID(ctx, "   ")); got != "42" {
 		t.Fatalf("blank task id should preserve parent context, got %q", got)
 	}
-	if got := TaskIDFrom(nil); got != "" {
+	if got := llmcontext.TaskIDFrom(nil); got != "" {
 		t.Fatalf("nil context returned %q", got)
 	}
 }

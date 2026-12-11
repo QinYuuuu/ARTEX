@@ -16,13 +16,17 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	taskfiles "github.com/Autumn-27/artex/builder/file/task"
-	llmclient "github.com/Autumn-27/artex/builder/llm/client"
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	taskscomponent "github.com/Autumn-27/artex/component/tasks"
+	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
+	"github.com/Autumn-27/artex/internal/lifecycle"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/internal/taskruntime"
 	"github.com/Autumn-27/artex/server/cron"
 	"github.com/Autumn-27/artex/traffic"
@@ -222,31 +226,34 @@ type DeleteTaskResult struct {
 // Manager borrows the application database and task registry, and temporarily
 // owns legacy resources. Application workers are managed by cron.Manager.
 type Manager struct {
-	cron      cron.Manager
-	closeOnce sync.Once
+	resourceConfig *config.Config
+	models         *llmruntime.Runtime
+	modelsOnce     sync.Once
+	cron           cron.Manager
+	users          lifecycle.Group
+	closeOnce      sync.Once
 	// Protected by mu; released before the shared database is closed.
 	resourceReleases []func()
 	closed           bool
 
-	dir              string
-	pg               *pgdb.DB // borrowed; the application owns the pool's lifetime
-	assets           pgdb.AssetStore
-	taskCategories   pgdb.TaskCategoryStore
-	taskStore        pgdb.TaskStore
-	taskArchives     pgdb.TaskArchiveStore
-	traffic          *traffic.Traffic // process-wide recording proxy (may be nil)
-	enrich           *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
-	interceptModels  *llmclient.ReviewModels
-	interceptState   *interceptruntime.State
-	releaseIntercept func()
-	interceptor      component.InterceptPolicy // user-configured tool-call interception rules
+	dir                    string
+	pg                     *pgdb.DB // borrowed; the application owns the pool's lifetime
+	assets                 pgdb.AssetStore
+	taskCategories         pgdb.TaskCategoryStore
+	taskStore              pgdb.TaskStore
+	taskArchives           pgdb.TaskArchiveStore
+	traffic                *traffic.Traffic // process-wide recording proxy (may be nil)
+	enrich                 *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
+	interceptModels        *llmruntime.ReviewModels
+	interceptState         *interceptruntime.State
+	releaseRuntimeBindings func()
+	interceptor            component.InterceptPolicy // user-configured tool-call interception rules
 
 	taskRuntime     *taskruntime.Registry
 	taskRuntimeOnce sync.Once
 	// mu protects settings and resource bindings, not the task registry.
 	mu        sync.RWMutex
 	trafficOn bool // 流量捕获开关（默认关；settings.traffic_capture）
-	llmRecOn  bool // LLM 录制开关（默认关；settings.llm_record）
 	// 联网搜索开关与来源（默认关；settings.web_search_*）。brave-free 需要 braveKey；tavily 需要 tavilyKey。
 	// webSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关。
 	webSearchOn      bool
@@ -339,7 +346,11 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if pg == nil {
 		return nil, pgdb.ErrDBUninitialized
 	}
-	return newManager(dir, proxyAddr, pg, taskruntime.Get())
+	m, err := newManager(dir, proxyAddr, pg, taskruntime.Get())
+	if err == nil {
+		m.models = llmruntime.Get()
+	}
+	return m, err
 }
 
 func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Registry) (*Manager, error) {
@@ -364,7 +375,7 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 		taskArchives:   pgdb.NewTaskArchiveStoreWithDB(pg),
 		taskRuntime:    registry,
 	}
-	if err := m.initIntercept(); err != nil {
+	if err := m.initRuntimeBindings(); err != nil {
 		return nil, err
 	}
 	if proxyAddr != "" {
@@ -386,7 +397,7 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 			})
 			if err != nil {
 				_ = tr.Close()
-				m.releaseIntercept()
+				m.releaseRuntimeBindings()
 				return nil, fmt.Errorf("recover traffic delete staging: %w", err)
 			}
 		}
@@ -399,7 +410,6 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
 	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
 	// LLM 录制开关（默认关）。录制器每次调用时读取此标志。
-	m.llmRecOn = pg.GetBool(settingLLMRecord, false)
 	// Load persisted web-search config (default: off, ddgs).
 	m.webSearchOn = pg.GetBool(settingWebSearchOn, false)
 	if v, ok, _ := pg.GetSetting(settingWebSearchBackend); ok && v != "" {
@@ -445,11 +455,7 @@ func (m *Manager) TrafficEnabled() bool {
 // LLMRecordEnabled reports whether LLM request/response recording is on
 // (默认关；settings.llm_record). The recorder consults this per call, so the
 // toggle takes effect immediately without rebuilding agents.
-func (m *Manager) LLMRecordEnabled() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.llmRecOn
-}
+func (m *Manager) LLMRecordEnabled() bool { return m.modelRuntime().RecordingEnabled() }
 
 // NoaCompactionEnabled reports whether the experimental noa context-compression
 // mechanism is on (默认关；settings.noa_compaction). Read per agent run via the
@@ -662,13 +668,6 @@ func (m *Manager) ProxyCACert() string {
 	return m.traffic.CACertPath()
 }
 
-// GlobalProxy returns the configured global egress proxy URL (empty = direct).
-func (m *Manager) GlobalProxy() string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.globalProxy
-}
-
 func (m *Manager) Close() error {
 	m.closeOnce.Do(func() {
 		m.mu.Lock()
@@ -678,15 +677,20 @@ func (m *Manager) Close() error {
 		m.mu.Unlock()
 
 		// Workers may need Manager locks to finish. Never wait while holding mu.
+		m.users.Cancel(agent.AbortShutdown)
 		m.cron.Stop()
+		m.users.Wait()
+		if m.models != nil {
+			m.models.Close()
+		}
 		for _, release := range releases {
 			release()
 		}
 		if m.traffic != nil {
 			m.traffic.Close()
 		}
-		if m.releaseIntercept != nil {
-			m.releaseIntercept()
+		if m.releaseRuntimeBindings != nil {
+			m.releaseRuntimeBindings()
 		}
 	})
 	return nil
@@ -754,18 +758,6 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 		state.PinnedAt = unixOrZero(updated.PinnedAt)
 	})
 	return task, nil
-}
-
-// CreateTask creates a task + its exploration and makes it active.
-// timeoutSeconds is the task-level wall-clock budget (0 = 不限时).
-func (m *Manager) CreateTask(description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (*Task, error) {
-	var ids []int64
-	if llmProfileID != nil {
-		ids = []int64{*llmProfileID}
-	}
-	return m.CreateTaskWithOptions(description, goal, pgdb.TaskCreateOptions{
-		LLMProfileIDs: ids, TimeoutSeconds: timeoutSeconds, PlanHeartbeatSeconds: planHeartbeatSeconds,
-	})
 }
 
 func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.TaskCreateOptions) (*Task, error) {
@@ -1173,103 +1165,17 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 // staged while PostgreSQL excludes asset/anchor writers. Both are restored on a
 // database failure and purged only after its commit.
 func (m *Manager) DeleteTask(id string, opts DeleteTaskOptions) (DeleteTaskResult, error) {
-	result := DeleteTaskResult{Deleted: id}
-	n, err := strconv.ParseInt(id, 10, 64)
+	operation, err := taskscomponent.NewDeletion(m.resourceConfig, m.dir)
 	if err != nil {
-		return result, err
+		return DeleteTaskResult{Deleted: id}, err
 	}
-	registered, err := m.taskStore.GetTask(n)
-	if err != nil {
-		return result, err
+	out, err := operation.Delete(id, dto.TaskDeleteOptions(opts))
+	var committed *apperrors.TaskDeleteCommittedError
+	if err == nil || errors.As(err, &committed) {
+		numericID, _ := strconv.ParseInt(id, 10, 64)
+		m.forgetTask(id, numericID)
 	}
-	if registered == nil {
-		m.forgetTask(id, n)
-		return result, nil
-	}
-
-	var fileStage *taskfiles.DeleteStage
-	if opts.DeleteFiles {
-		fileStage, err = taskfiles.StageDelete(m.dir, id, registered.ExplorationID)
-		if err != nil {
-			return result, err
-		}
-		result.FilesDeleted = fileStage.Deleted()
-	}
-
-	var trafficStage *traffic.HostDeleteStage
-	var prepare func(pgdb.TaskDeletePreparation) error
-	if opts.DeleteTraffic && m.traffic != nil {
-		prepare = func(p pgdb.TaskDeletePreparation) error {
-			if len(p.TrafficHosts) == 0 {
-				return nil
-			}
-			trafficStage, err = m.traffic.StageDeleteHostsExact(p.TrafficHosts)
-			if err != nil {
-				return err
-			}
-			result.TrafficDeleted = trafficStage.Deleted()
-			return nil
-		}
-	}
-
-	dbResult, err := m.taskStore.DeleteTaskCascadePrepared(
-		n, opts.DeleteAssets, opts.DeleteFindings, opts.DeleteLLMRecords, prepare,
-	)
-	if err != nil {
-		return result, rollbackTaskDelete(err, trafficStage, fileStage)
-	}
-	result.AssetsDeleted = dbResult.AssetsDeleted
-	result.AssetsDetached = dbResult.AssetsDetached
-	result.FindingsDeleted = dbResult.FindingsDeleted
-	result.LLMRecordsDeleted = dbResult.LLMRecordsDeleted
-
-	// PostgreSQL is now authoritative: finalize the staged external deletion and
-	// forget the live task even if a final purge reports an error. Such errors are
-	// typed so the HTTP layer can still tear down the task runtime instead of
-	// incorrectly reviving a task whose database row is already gone.
-	var finalizeErrs []error
-	if trafficStage != nil {
-		if err := trafficStage.Commit(); err != nil {
-			finalizeErrs = append(finalizeErrs, fmt.Errorf("finalize traffic deletion: %w", err))
-		}
-	}
-	if fileStage != nil {
-		if err := fileStage.Commit(); err != nil {
-			finalizeErrs = append(finalizeErrs, fmt.Errorf("finalize task file deletion: %w", err))
-		}
-	}
-	m.forgetTask(id, n)
-	if err := errors.Join(finalizeErrs...); err != nil {
-		return result, &taskDeleteCommittedError{err: err}
-	}
-	return result, nil
-}
-
-// taskDeleteCommittedError means PostgreSQL deletion succeeded but purging one
-// of the recoverable staging directories failed. The task must stay deleted.
-type taskDeleteCommittedError struct{ err error }
-
-func (e *taskDeleteCommittedError) Error() string {
-	return "task deletion committed; external cleanup incomplete: " + e.err.Error()
-}
-
-func (e *taskDeleteCommittedError) Unwrap() error { return e.err }
-
-func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, fileStage *taskfiles.DeleteStage) error {
-	errs := []error{cause}
-	// Reverse the preparation order. Both restorations are attempted even if the
-	// first one fails, and errors.Join preserves the original PostgreSQL error.
-	if trafficStage != nil {
-		if err := trafficStage.Rollback(); err != nil {
-			errs = append(errs, fmt.Errorf("restore traffic after task delete failure: %w", err))
-		}
-	}
-	if fileStage != nil {
-		if err := fileStage.Rollback(); err != nil {
-			errs = append(errs, fmt.Errorf("restore task files after task delete failure: %w", err))
-		}
-	}
-	return errors.Join(errs...)
+	return DeleteTaskResult(out), err
 }
 
 func (m *Manager) forgetTask(id string, numericID int64) {

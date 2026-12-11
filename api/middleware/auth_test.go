@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,7 +27,7 @@ func TestTokenSourcePrecedence(t *testing.T) {
 
 func TestRequireAuth(t *testing.T) {
 	key := []byte("middleware-test-signing-key-32-bytes")
-	token, err := authbuilder.Sign(key)
+	token, err := jwtbuilder.Sign(key)
 	require.NoError(t, err)
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })
 	h := RequireAuth(key, next)

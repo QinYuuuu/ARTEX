@@ -31,12 +31,12 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 		}
 	}()
 
-	taskA, err := m.CreateTask("finding group A", "goal", nil, 0, 0)
+	taskA, err := createTestTask(m, "finding group A", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	createdTaskIDs = append(createdTaskIDs, mustTaskID(t, taskA.ID))
-	taskB, err := m.CreateTask("finding group B", "goal", nil, 0, 0)
+	taskB, err := createTestTask(m, "finding group B", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	}
 	defer m.Close()
 
-	task, err := m.CreateTask("deepen finding", "goal", nil, 0, 0)
+	task, err := createTestTask(m, "deepen finding", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	task, err := m.CreateTask("deepen rollback", "leave no orphan intent", nil, 0, 0)
+	task, err := createTestTask(m, "deepen rollback", "leave no orphan intent", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

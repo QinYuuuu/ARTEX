@@ -2,7 +2,7 @@ package middleware
 
 import (
 	"encoding/json"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"net/http"
 	"strings"
 )
@@ -21,7 +21,7 @@ func ExtractToken(r *http.Request) string {
 // Authenticated establishes the single administrator's identity for auth routes
 // that are exempt from RequireAuth, including change-password.
 func Authenticated(r *http.Request, key []byte) bool {
-	return authbuilder.Verify(ExtractToken(r), key)
+	return jwtbuilder.Verify(ExtractToken(r), key)
 }
 
 func RequireAuth(key []byte, next http.Handler) http.Handler {
@@ -35,7 +35,7 @@ func RequireAuth(key []byte, next http.Handler) http.Handler {
 		message := ""
 		if token == "" {
 			message = "未授权"
-		} else if !authbuilder.Verify(token, key) {
+		} else if !jwtbuilder.Verify(token, key) {
 			message = "token 无效或已过期"
 		}
 		if message != "" {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 func TestConversationPatchReturnsPinState(t *testing.T) {
@@ -19,13 +19,16 @@ func TestConversationPatchReturnsPinState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	s, serverErr := New(context.Background(), m, t.TempDir(), make([]byte, 32))
+	if serverErr != nil {
+		t.Fatal(serverErr)
+	}
 	conversation, err := m.pg.CreateConversation("mainagent", "pin through http", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.pg.DeleteConversation(conversation.ID) })
-	token, err := authbuilder.Sign(s.jwtKey)
+	token, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
 	}

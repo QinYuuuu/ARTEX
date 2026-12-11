@@ -1,5 +1,5 @@
-// Package auth provides JWT signing, verification and signing-key persistence.
-package auth
+// Package jwt provides JWT signing, verification and signing-key persistence.
+package jwt
 
 import (
 	"crypto/rand"

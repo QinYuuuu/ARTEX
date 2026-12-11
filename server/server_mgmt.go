@@ -79,7 +79,7 @@ func (s *Server) deleteTaskCore(ctx context.Context, id string, opts DeleteTaskO
 	}
 	result, err := s.m.DeleteTask(id, opts)
 	if err != nil {
-		var committed *taskDeleteCommittedError
+		var committed *apperrors.TaskDeleteCommittedError
 		if errors.As(err, &committed) {
 			// PostgreSQL is already gone. Complete runtime teardown and return the
 			// auditable counts together with the post-commit cleanup warning.
