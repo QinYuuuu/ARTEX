@@ -1,14 +1,17 @@
-package server
+package notify
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
-	"sync"
+	"log/slog"
 	"time"
 
+	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/notifyruntime"
 	"github.com/Autumn-27/artex/notify"
 )
 
@@ -26,9 +29,6 @@ const (
 )
 
 const (
-	// notifyTick 是投递引擎的轮询间隔。3 秒是该引擎实时性的上限，
-	// 也是「漏洞落库」到「消息到达 IM」之间的主要延迟来源。
-	notifyTick = 3 * time.Second
 	// notifyLease 是领取投递时的租约时长。必须显著大于单次投递的最坏耗时
 	// （notify 包的 HTTP 客户端超时 15 秒），否则会出现同一行被两个
 	// dispatcher 同时投递。
@@ -46,7 +46,7 @@ const (
 	//
 	// 这个上限由**租约时长**倒推：领取时给行打的是租约（notifyLease = 3 分钟），
 	// 若一轮里串行投递的条数多到最坏耗时超过租约，后几条还没发完租约就过期了。
-	// 单进程内无所谓（Run 是单个 goroutine 串行跑，tick 不会重入），但**两个
+	// 单进程内无所谓（cron 在单个 goroutine 中串行调用，tick 不会重入），但**两个
 	// 进程连同一个库**时，对端会把租约过期的行重新领走并重复发送，还会把
 	// attempts 双份递增、在原进程仍在投递时就判成失败。
 	//
@@ -68,67 +68,42 @@ var notifyBackoff = []time.Duration{
 	30 * time.Second,
 }
 
-// Notifier 是漏洞推送的投递引擎。
-//
-// 与 Scheduler 并列，作为独立 goroutine 运行（见 server.New）。刻意不复用
-// Scheduler 的 tick：推送的实时性要求（3 秒）与触发器的业务节奏不同，
-// 且两者的失败互不牵连——推送卡住不该影响 agent 触发。
-type Notifier struct {
-	s  *Server
-	pg *db.DB
-
-	// mu 保护 buckets。渠道数量少、竞争低，一把互斥锁足够，
-	// 不值得为它引入更细粒度的结构。
-	mu      sync.Mutex
-	buckets map[int64]*notifyBucket
+// delivery performs one round of notification work. It starts no workers.
+type delivery struct {
+	store db.NotificationDeliveryStore
+	state *notifyruntime.State
 }
 
-// notifyBucket 是单渠道的令牌桶。
-//
-// 用令牌桶而不是「每分钟计数后清零」的滑动窗口，是因为后者的边界效应很糟：
-// 在窗口末尾发满 20 条、下一瞬间再发 20 条，对平台来说是一秒内 40 条，
-// 会被限流；令牌桶以恒定速率补充，天然避免这种突发。
-type notifyBucket struct {
-	tokens   float64
-	lastFill time.Time
-}
+var _ component.NotificationDelivery = (*delivery)(nil)
 
-func newNotifier(s *Server) *Notifier {
-	return &Notifier{s: s, pg: s.m.pg, buckets: map[int64]*notifyBucket{}}
-}
-
-// Run 循环直到 ctx 结束。由 server.New 启动一次。
-func (n *Notifier) Run(ctx context.Context) {
-	if n.pg == nil {
-		return
+// NewDelivery borrows published storage and rate-limit state without starting a worker.
+func NewDelivery(cfg *config.Config) (component.NotificationDelivery, error) {
+	store := db.NewNotificationDeliveryStore()
+	if store == nil {
+		return nil, errors.New("notification database is not initialized")
 	}
-	t := time.NewTicker(notifyTick)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			n.step(ctx)
-		}
+	state, err := notifyruntime.Get(cfg)
+	if err != nil {
+		return nil, err
 	}
+	return &delivery{store: store, state: state}, nil
 }
 
-// step 跑一轮：先分派新事件，再投递到期的任务。
+// DeliverPending 跑一轮：先分派新事件，再投递到期的任务。
 //
 // 任何一步失败都只记日志、不中断循环——通知系统的故障绝不能升级成进程级问题。
 // 每个 tick 都是独立的，下一轮会自然重试。
-func (n *Notifier) step(ctx context.Context) {
+func (n *delivery) DeliverPending(ctx context.Context) {
 	if !n.enabled() {
 		return
 	}
-	if _, _, err := n.pg.FanOutPendingEvents(ctx, notifyFanOutPerTick); err != nil {
-		log.Printf("[notify] 分派事件失败: %v", err)
+	if _, _, err := n.store.FanOutPendingEvents(ctx, notifyFanOutPerTick); err != nil {
+		slog.Warn("分派通知事件失败", "error", err)
 		return
 	}
-	channels, err := n.pg.ListNotificationChannels(ctx)
+	channels, err := n.store.ListNotificationChannels(ctx)
 	if err != nil {
-		log.Printf("[notify] 读取渠道失败: %v", err)
+		slog.Warn("读取通知渠道失败", "error", err)
 		return
 	}
 	baseURL := n.publicBaseURL()
@@ -174,17 +149,17 @@ func (n *Notifier) step(ctx context.Context) {
 // 「近 30 分钟新增 1 个漏洞」，而 db.MaxDigestBatchSize 永不可达。
 //
 // 这个症状在端到端测试里不容易发现（现有用例都手动传一个够大的 limit 给
-// stepDigest，绕过了 step 里的额度计算），所以把决策收在这里由
+// stepDigest，绕过了 DeliverPending 里的额度计算），所以把决策收在这里由
 // TestDigestTickPlanDecouplesBatchSizeFromSendBudget 直接钉住。
 func digestTickPlan() (tokens, claimLimit int) {
 	return 1, db.MaxDigestBatchSize
 }
 
 // stepRealtime 领取并投递某渠道的实时任务，一条漏洞一条消息。
-func (n *Notifier) stepRealtime(ctx context.Context, ch *db.NotificationChannel, allow int, baseURL string) {
-	deliveries, err := n.pg.ClaimRealtimeDeliveries(ctx, ch.ID, allow, notifyLease)
+func (n *delivery) stepRealtime(ctx context.Context, ch *db.NotificationChannel, allow int, baseURL string) {
+	deliveries, err := n.store.ClaimRealtimeDeliveries(ctx, ch.ID, allow, notifyLease)
 	if err != nil {
-		log.Printf("[notify] 领取实时投递失败 channel=%d: %v", ch.ID, err)
+		slog.Warn("领取实时投递失败", "channel", ch.ID, "error", err)
 		return
 	}
 	if len(deliveries) == 0 {
@@ -192,14 +167,14 @@ func (n *Notifier) stepRealtime(ctx context.Context, ch *db.NotificationChannel,
 	}
 	channel, cfg, ok := n.adapt(ch)
 	if !ok {
-		_ = n.pg.FailDeliveries(ctx, deliveryIDs(deliveries), fmt.Sprintf("渠道类型 %q 未注册", ch.Kind))
+		_ = n.store.FailDeliveries(ctx, deliveryIDs(deliveries), fmt.Sprintf("渠道类型 %q 未注册", ch.Kind))
 		return
 	}
 	for _, dl := range deliveries {
 		msg, err := n.renderSingle(ctx, dl, baseURL)
 		if err != nil {
 			// 渲染失败是本地数据问题，重试不会变好。
-			_ = n.pg.FailDeliveries(ctx, []int64{dl.ID}, err.Error())
+			_ = n.store.FailDeliveries(ctx, []int64{dl.ID}, err.Error())
 			continue
 		}
 		n.send(ctx, channel, cfg, msg, []*db.NotificationDelivery{dl})
@@ -207,19 +182,19 @@ func (n *Notifier) stepRealtime(ctx context.Context, ch *db.NotificationChannel,
 }
 
 // stepDigest 在批次到期时把某渠道的待发投递聚合成一条消息发出。
-func (n *Notifier) stepDigest(ctx context.Context, ch *db.NotificationChannel, allow int, baseURL string) {
+func (n *delivery) stepDigest(ctx context.Context, ch *db.NotificationChannel, allow int, baseURL string) {
 	window := n.digestInterval()
-	due, err := n.pg.DigestBatchDue(ctx, ch.ID, window)
+	due, err := n.store.DigestBatchDue(ctx, ch.ID, window)
 	if err != nil {
-		log.Printf("[notify] 判断汇总批次失败 channel=%d: %v", ch.ID, err)
+		slog.Warn("判断汇总批次失败", "channel", ch.ID, "error", err)
 		return
 	}
 	if !due {
 		return
 	}
-	deliveries, err := n.pg.ClaimDigestBatch(ctx, ch.ID, allow, notifyLease)
+	deliveries, err := n.store.ClaimDigestBatch(ctx, ch.ID, allow, notifyLease)
 	if err != nil {
-		log.Printf("[notify] 领取汇总批次失败 channel=%d: %v", ch.ID, err)
+		slog.Warn("领取汇总批次失败", "channel", ch.ID, "error", err)
 		return
 	}
 	if len(deliveries) == 0 {
@@ -227,12 +202,12 @@ func (n *Notifier) stepDigest(ctx context.Context, ch *db.NotificationChannel, a
 	}
 	channel, cfg, ok := n.adapt(ch)
 	if !ok {
-		_ = n.pg.FailDeliveries(ctx, deliveryIDs(deliveries), fmt.Sprintf("渠道类型 %q 未注册", ch.Kind))
+		_ = n.store.FailDeliveries(ctx, deliveryIDs(deliveries), fmt.Sprintf("渠道类型 %q 未注册", ch.Kind))
 		return
 	}
 	msg, included, err := n.renderBatch(ctx, deliveries, baseURL, int(window.Minutes()))
 	if err != nil {
-		_ = n.pg.FailDeliveries(ctx, deliveryIDs(deliveries), err.Error())
+		_ = n.store.FailDeliveries(ctx, deliveryIDs(deliveries), err.Error())
 		return
 	}
 	// 快照坏掉、没能进消息的那些投递要显式判失败。不这么做的话它们会留在
@@ -240,10 +215,10 @@ func (n *Notifier) stepDigest(ctx context.Context, ch *db.NotificationChannel, a
 	// 之后的批量标记漏掉，永远停在 sending 直到租约过期被反复领取。
 	if skipped := excludeDeliveries(deliveries, included); len(skipped) > 0 {
 		reason := "事件快照无法解析，本条漏洞无法渲染成消息"
-		if fErr := n.pg.FailDeliveries(ctx, deliveryIDs(skipped), reason); fErr != nil {
-			log.Printf("[notify] 标记坏快照投递失败 channel=%s ids=%v: %v", ch.Kind, deliveryIDs(skipped), fErr)
+		if fErr := n.store.FailDeliveries(ctx, deliveryIDs(skipped), reason); fErr != nil {
+			slog.Warn("标记坏快照投递失败", "kind", ch.Kind, "ids", deliveryIDs(skipped), "error", fErr)
 		}
-		log.Printf("[notify] 跳过 %d 条快照无法解析的投递 channel=%d", len(skipped), ch.ID)
+		slog.Warn("跳过快照无法解析的投递", "count", len(skipped), "channel", ch.ID)
 	}
 	// 只把进了消息的那些交给 send：included[i] 与 msg.Items[i] 严格对应，
 	// send 依赖这个对应关系把「渠道回报装下了前 K 条」落到正确的投递行上。
@@ -258,7 +233,7 @@ func (n *Notifier) stepDigest(ctx context.Context, ch *db.NotificationChannel, a
 // 唯一的例外是**渠道长度上限导致的分段**：渠道回报实际只装下了前 K 条，
 // 那么第 K+1 条起必须留到下一批，而不是跟着一起被标记成功。否则被截掉的
 // 那些漏洞既不在消息里、也不在失败列表里，彻底消失。
-func (n *Notifier) send(ctx context.Context, channel notify.Channel, cfg map[string]any, msg notify.Message, deliveries []*db.NotificationDelivery) {
+func (n *delivery) send(ctx context.Context, channel notify.Channel, cfg map[string]any, msg notify.Message, deliveries []*db.NotificationDelivery) {
 	// 单次投递设上限，避免某个渠道卡住把这一轮剩余渠道全部拖住。
 	sendCtx, cancel := context.WithTimeout(ctx, notifySendTimeout)
 	defer cancel()
@@ -267,21 +242,20 @@ func (n *Notifier) send(ctx context.Context, channel notify.Channel, cfg map[str
 		if delivered > len(deliveries) {
 			// 渠道回报的条数不可能超过投递数；真发生了说明渲染层算错了，
 			// 按全部送达处理并把问题记下来，总好过把记录写乱。
-			log.Printf("[notify] 渠道回报送达条数 %d 超过投递数 %d channel=%s，按全部送达处理",
-				delivered, len(deliveries), channel.Kind())
+			slog.Warn("渠道回报送达条数超过投递数，按全部送达处理", "delivered", delivered, "count", len(deliveries), "kind", channel.Kind())
 			delivered = len(deliveries)
 		}
 		sent, rest := deliveries[:delivered], deliveries[delivered:]
-		if err := n.pg.MarkDeliveriesSent(ctx, deliveryIDs(sent)); err != nil {
-			log.Printf("[notify] 标记已送达失败 channel=%s ids=%v: %v", channel.Kind(), deliveryIDs(sent), err)
+		if err := n.store.MarkDeliveriesSent(ctx, deliveryIDs(sent)); err != nil {
+			slog.Warn("标记已送达失败", "kind", channel.Kind(), "ids", deliveryIDs(sent), "error", err)
 		}
 		if len(rest) > 0 {
 			// 本条消息已达渠道长度上限：剩下的立刻回队，由下一个 tick 续发。
 			// 用 DeferDeliveries 而非 RescheduleDeliveries —— 这不是失败，
 			// 不该消耗重试预算（领取时已经乐观 +1 了，那里会减回去）。
-			if err := n.pg.DeferDeliveries(ctx, deliveryIDs(rest),
+			if err := n.store.DeferDeliveries(ctx, deliveryIDs(rest),
 				fmt.Sprintf("本条消息已达渠道长度上限，仅送达前 %d 条，其余留待下一批", delivered)); err != nil {
-				log.Printf("[notify] 分段续发排队失败 channel=%s ids=%v: %v", channel.Kind(), deliveryIDs(rest), err)
+				slog.Warn("分段续发排队失败", "kind", channel.Kind(), "ids", deliveryIDs(rest), "error", err)
 			}
 		}
 		return
@@ -314,26 +288,25 @@ func (n *Notifier) send(ctx context.Context, channel notify.Channel, cfg map[str
 	}
 
 	if len(failIDs) > 0 {
-		if fErr := n.pg.FailDeliveries(ctx, failIDs, err.Error()); fErr != nil {
-			log.Printf("[notify] 标记失败状态出错 channel=%s ids=%v: %v", channel.Kind(), failIDs, fErr)
+		if fErr := n.store.FailDeliveries(ctx, failIDs, err.Error()); fErr != nil {
+			slog.Warn("标记失败状态出错", "kind", channel.Kind(), "ids", failIDs, "error", fErr)
 		}
 	}
 	if len(exhaustedIDs) > 0 {
 		reason := fmt.Sprintf("重试 %d 次后仍失败: %s", db.MaxNotifyAttempts, err)
-		if fErr := n.pg.FailDeliveries(ctx, exhaustedIDs, reason); fErr != nil {
-			log.Printf("[notify] 标记失败状态出错 channel=%s ids=%v: %v", channel.Kind(), exhaustedIDs, fErr)
+		if fErr := n.store.FailDeliveries(ctx, exhaustedIDs, reason); fErr != nil {
+			slog.Warn("标记失败状态出错", "kind", channel.Kind(), "ids", exhaustedIDs, "error", fErr)
 		}
 	}
 	// 按延迟分组重排：只有 3 档退避，分组数天然很小，不必为每条单独发一次
 	// UPDATE（那会让一个 500 条的批次产生 500 次往返）。
 	for delay, group := range byDelay {
-		if rErr := n.pg.RescheduleDeliveries(ctx, group, delay, err.Error()); rErr != nil {
-			log.Printf("[notify] 重排投递失败 channel=%s ids=%v: %v", channel.Kind(), group, rErr)
+		if rErr := n.store.RescheduleDeliveries(ctx, group, delay, err.Error()); rErr != nil {
+			slog.Warn("重排投递失败", "kind", channel.Kind(), "ids", group, "error", rErr)
 		}
 	}
 	if len(failIDs)+len(exhaustedIDs) > 0 {
-		log.Printf("[notify] 投递失败 channel=%d kind=%s 永久失败=%d 重试耗尽=%d 待重试=%d: %s",
-			deliveries[0].ChannelID, channel.Kind(), len(failIDs), len(exhaustedIDs), len(byDelay), err)
+		slog.Warn("通知投递失败", "channel", deliveries[0].ChannelID, "kind", channel.Kind(), "permanent", len(failIDs), "exhausted", len(exhaustedIDs), "retry_groups", len(byDelay), "error", err)
 	}
 }
 
@@ -355,7 +328,7 @@ func excludeDeliveries(all, keep []*db.NotificationDelivery) []*db.NotificationD
 
 // adapt 取渠道实现并解析其配置。
 // 返回 ok=false 表示类型未注册，投递应直接判失败而不是无限重试。
-func (n *Notifier) adapt(ch *db.NotificationChannel) (notify.Channel, map[string]any, bool) {
+func (n *delivery) adapt(ch *db.NotificationChannel) (notify.Channel, map[string]any, bool) {
 	channel, ok := notify.Get(ch.Kind)
 	if !ok {
 		return nil, nil, false
@@ -373,7 +346,7 @@ func (n *Notifier) adapt(ch *db.NotificationChannel) (notify.Channel, map[string
 }
 
 // renderSingle 渲染单条漏洞消息。
-func (n *Notifier) renderSingle(ctx context.Context, dl *db.NotificationDelivery, baseURL string) (notify.Message, error) {
+func (n *delivery) renderSingle(ctx context.Context, dl *db.NotificationDelivery, baseURL string) (notify.Message, error) {
 	snap, err := parseSnapshot(dl)
 	if err != nil {
 		return notify.Message{}, err
@@ -393,7 +366,7 @@ func (n *Notifier) renderSingle(ctx context.Context, dl *db.NotificationDelivery
 // 标记已送达。若这里跳过了坏快照却不把跳过的投递从 included 里剔除，
 // 下标就会错位——本该失败的坏条目会被标成已送达，而好条目被误判为未送达。
 // 坏掉的那些由调用方显式标记失败，见 stepDigest。
-func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.NotificationDelivery, baseURL string, windowMinutes int) (notify.Message, []*db.NotificationDelivery, error) {
+func (n *delivery) renderBatch(ctx context.Context, deliveries []*db.NotificationDelivery, baseURL string, windowMinutes int) (notify.Message, []*db.NotificationDelivery, error) {
 	items := make([]notify.Item, 0, len(deliveries))
 	included := make([]*db.NotificationDelivery, 0, len(deliveries))
 	for _, dl := range deliveries {
@@ -401,7 +374,7 @@ func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 		if err != nil {
 			// 坏快照不进消息，也不进 included——它的处置由调用方负责
 			// （显式标记失败，而不是混在「已送达」里蒙混过关）。
-			log.Printf("[notify] 汇总批次中跳过无法解析的快照 delivery=%d: %v", dl.ID, err)
+			slog.Warn("汇总批次中跳过无法解析的快照", "delivery", dl.ID, "error", err)
 			continue
 		}
 		item, err := n.itemFor(ctx, snap, baseURL)
@@ -423,12 +396,12 @@ func (n *Notifier) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 }
 
 // itemFor 把事件快照渲染成待推送条目，顺带解析资产名与详情回链。
-func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
-	assets, err := n.pg.NotificationAssetNames(ctx, snap.AssetIDs)
+func (n *delivery) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
+	assets, err := n.store.NotificationAssetNames(ctx, snap.AssetIDs)
 	if err != nil {
 		// 资产名解析失败不该阻止推送：读不到名字比收不到通知轻得多，
 		// 消息里少一行资产而已。
-		log.Printf("[notify] 解析资产名失败 finding=%d: %v", snap.FindingID, err)
+		slog.Warn("解析资产名失败", "finding", snap.FindingID, "error", err)
 	}
 	item := notify.Item{
 		FindingID:  snap.FindingID,
@@ -448,55 +421,25 @@ func (n *Notifier) itemFor(ctx context.Context, snap notify.Snapshot, baseURL st
 	return item, nil
 }
 
-// takeTokens 从渠道令牌桶里取走**最多 want 个**令牌，返回实际取到的数量。
-//
-// 一个令牌 = 一条消息（一次 HTTP 请求）。实时模式下调用方要几条就传几条；
-// 汇总模式下一整批漏洞只发一条消息，传 1。
-//
-// 桶容量为该渠道每分钟上限，按恒定速率补充。ratePerMin<=0 表示不限流，
-// 返回一个有限但足够大的值，防止单轮循环被无限积压拖住。
-//
-// want 这个上限是必需的：没有它就只能把桶整个抽空，而调用方自己还有每轮上限，
-// 多取的令牌既用不上、又在下次补充前凭空消失——攒下来的突发容量永远不可达，
-// 连「这一轮没有任何待发投递」都会照扣一笔。
-func (n *Notifier) takeTokens(channelID int64, ratePerMin, want int, now time.Time) int {
+// takeTokens applies the per-round unlimited budget before consuming shared tokens.
+func (n *delivery) takeTokens(channelID int64, ratePerMin, want int, now time.Time) int {
 	if want <= 0 {
 		return 0
 	}
 	if ratePerMin <= 0 {
 		return min(want, notifyUnlimitedBurstPerTick)
 	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	b := n.buckets[channelID]
-	if b == nil {
-		b = &notifyBucket{tokens: float64(ratePerMin), lastFill: now}
-		n.buckets[channelID] = b
-	}
-	// 按经过的真实时间补充，速率是 ratePerMin/60 每秒。
-	if elapsed := now.Sub(b.lastFill).Seconds(); elapsed > 0 {
-		b.tokens = minF(float64(ratePerMin), b.tokens+elapsed*float64(ratePerMin)/60)
-		b.lastFill = now
-	}
-	// 加一个极小 epsilon 再取整：令牌数是浮点累加出来的，分两次补满时
-	// 0.5 + 0.5 可能得到 0.9999999999，直接 int() 会被截成 0——
-	// 数学上已满的桶却取不出令牌。1e-9 远小于一个令牌，不会放过真正的欠额。
-	take := min(int(b.tokens+1e-9), want)
-	if take <= 0 {
-		return 0
-	}
-	b.tokens -= float64(take)
-	return take
+	return n.state.TakeTokens(channelID, ratePerMin, want, now)
 }
 
 // enabled 读取总开关。
-func (n *Notifier) enabled() bool {
-	return n.pg.GetBool(settingNotifyEnabled, true)
+func (n *delivery) enabled() bool {
+	return n.store.GetBool(settingNotifyEnabled, true)
 }
 
 // publicBaseURL 返回回链用的外部地址，去掉尾部斜杠。
-func (n *Notifier) publicBaseURL() string {
-	v, ok, err := n.pg.GetSetting(settingNotifyPublicBaseURL)
+func (n *delivery) publicBaseURL() string {
+	v, ok, err := n.store.GetSetting(settingNotifyPublicBaseURL)
 	if err != nil || !ok {
 		return ""
 	}
@@ -504,8 +447,8 @@ func (n *Notifier) publicBaseURL() string {
 }
 
 // digestInterval 返回汇总周期，非法或未配置时回落到默认值。
-func (n *Notifier) digestInterval() time.Duration {
-	v, ok, err := n.pg.GetSetting(settingNotifyDigestMinutes)
+func (n *delivery) digestInterval() time.Duration {
+	v, ok, err := n.store.GetSetting(settingNotifyDigestMinutes)
 	if err != nil || !ok {
 		return time.Duration(notifyDefaultDigestMinutes) * time.Minute
 	}
@@ -545,11 +488,4 @@ func trimTrailingSlash(s string) string {
 		s = s[:len(s)-1]
 	}
 	return s
-}
-
-func minF(a, b float64) float64 {
-	if a < b {
-		return a
-	}
-	return b
 }

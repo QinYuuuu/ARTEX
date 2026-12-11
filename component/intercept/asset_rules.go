@@ -11,7 +11,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type assetRules struct{ store db.AssetInterceptStore }
@@ -19,11 +18,7 @@ type assetRules struct{ store db.AssetInterceptStore }
 // NewAssetRules only borrows the initialized pool; it creates no approval engine,
 // model client or background work. Asset rules are read directly from storage.
 func NewAssetRules(cfg *config.Config) (component.AssetIntercept, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &assetRules{store: db.NewAssetInterceptStoreWithDB(pg)}, nil
+	return &assetRules{store: db.NewAssetInterceptStore()}, nil
 }
 
 func (s *assetRules) Ready(context.Context) error {

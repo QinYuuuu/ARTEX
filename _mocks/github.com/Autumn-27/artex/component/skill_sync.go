@@ -47,6 +47,46 @@ func (_m *MockSkillSync) EXPECT() *MockSkillSync_Expecter {
 	return &MockSkillSync_Expecter{mock: &_m.Mock}
 }
 
+// Poll provides a mock function for the type MockSkillSync
+func (_mock *MockSkillSync) Poll(context1 context.Context) {
+	_mock.Called(context1)
+	return
+}
+
+// MockSkillSync_Poll_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Poll'
+type MockSkillSync_Poll_Call struct {
+	*mock.Call
+}
+
+// Poll is a helper method to define mock.On call
+//   - context1 context.Context
+func (_e *MockSkillSync_Expecter) Poll(context1 any) *MockSkillSync_Poll_Call {
+	return &MockSkillSync_Poll_Call{Call: _e.mock.On("Poll", context1)}
+}
+
+func (_c *MockSkillSync_Poll_Call) Run(run func(context1 context.Context)) *MockSkillSync_Poll_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSkillSync_Poll_Call) Return() *MockSkillSync_Poll_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockSkillSync_Poll_Call) RunAndReturn(run func(context1 context.Context)) *MockSkillSync_Poll_Call {
+	_c.Run(run)
+	return _c
+}
+
 // PushChanges provides a mock function for the type MockSkillSync
 func (_mock *MockSkillSync) PushChanges(context1 context.Context, skillChangeSet dto.SkillChangeSet) (dto.SkillPushResult, error) {
 	ret := _mock.Called(context1, skillChangeSet)
@@ -157,46 +197,6 @@ func (_c *MockSkillSync_Root_Call) RunAndReturn(run func() string) *MockSkillSyn
 	return _c
 }
 
-// Run provides a mock function for the type MockSkillSync
-func (_mock *MockSkillSync) Run(context1 context.Context) {
-	_mock.Called(context1)
-	return
-}
-
-// MockSkillSync_Run_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Run'
-type MockSkillSync_Run_Call struct {
-	*mock.Call
-}
-
-// Run is a helper method to define mock.On call
-//   - context1 context.Context
-func (_e *MockSkillSync_Expecter) Run(context1 any) *MockSkillSync_Run_Call {
-	return &MockSkillSync_Run_Call{Call: _e.mock.On("Run", context1)}
-}
-
-func (_c *MockSkillSync_Run_Call) Run(run func(context1 context.Context)) *MockSkillSync_Run_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockSkillSync_Run_Call) Return() *MockSkillSync_Run_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockSkillSync_Run_Call) RunAndReturn(run func(context1 context.Context)) *MockSkillSync_Run_Call {
-	_c.Run(run)
-	return _c
-}
-
 // Start provides a mock function for the type MockSkillSync
 func (_mock *MockSkillSync) Start(context1 context.Context) error {
 	ret := _mock.Called(context1)
@@ -289,5 +289,38 @@ func (_c *MockSkillSync_Status_Call) Return(skillSyncStatus dto.SkillSyncStatus)
 
 func (_c *MockSkillSync_Status_Call) RunAndReturn(run func() dto.SkillSyncStatus) *MockSkillSync_Status_Call {
 	_c.Call.Return(run)
+	return _c
+}
+
+// Stop provides a mock function for the type MockSkillSync
+func (_mock *MockSkillSync) Stop() {
+	_mock.Called()
+	return
+}
+
+// MockSkillSync_Stop_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Stop'
+type MockSkillSync_Stop_Call struct {
+	*mock.Call
+}
+
+// Stop is a helper method to define mock.On call
+func (_e *MockSkillSync_Expecter) Stop() *MockSkillSync_Stop_Call {
+	return &MockSkillSync_Stop_Call{Call: _e.mock.On("Stop")}
+}
+
+func (_c *MockSkillSync_Stop_Call) Run(run func()) *MockSkillSync_Stop_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockSkillSync_Stop_Call) Return() *MockSkillSync_Stop_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockSkillSync_Stop_Call) RunAndReturn(run func()) *MockSkillSync_Stop_Call {
+	_c.Run(run)
 	return _c
 }

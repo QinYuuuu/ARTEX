@@ -7,15 +7,53 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	mock_gitclient "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/gitclient"
 	"github.com/Autumn-27/artex/builder/gitclient"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 var _ gitclient.Client = (*mock_gitclient.MockClient)(nil)
+
+func TestStopCancelsAndWaitsForActiveSync(t *testing.T) {
+	c := config.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", IntervalSeconds: 60}
+	client := mock_gitclient.NewMockClient(t)
+	client.EXPECT().ValidateRemoteURL(c.URL).Return(nil)
+	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	client.EXPECT().Run(mock.Anything, c.URL, "", "", mock.Anything).RunAndReturn(
+		func(ctx context.Context, _, _, _ string, _ ...string) (string, error) {
+			close(entered)
+			<-ctx.Done()
+			close(cancelled)
+			<-release
+			return "", ctx.Err()
+		}).Once()
+	s, err := NewWithGitClient(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
+	require.NoError(t, err)
+	require.NoError(t, s.Start(t.Context()))
+	<-entered
+	done := make(chan struct{})
+	go func() { s.Stop(); close(done) }()
+	<-cancelled
+	select {
+	case <-done:
+		t.Fatal("Stop returned while Git still held its workspace")
+	default:
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop did not join synchronization")
+	}
+	require.False(t, s.Status().Running)
+	require.ErrorIs(t, s.Start(t.Context()), context.Canceled)
+	s.Stop()
+}
 
 func TestSyncGitFailurePreservesSnapshot(t *testing.T) {
 	for _, stage := range []string{"ls-remote", "clone", "rev-parse", "ls-tree", "checkout"} {

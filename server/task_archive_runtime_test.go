@@ -9,7 +9,7 @@ import (
 )
 
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
-	s := &Server{m: &Manager{tasks: map[string]*Task{"2": {ID: "2", SourceTaskIDs: []int64{1}}}}, ctx: t.Context(), archiveWake: make(chan struct{}, 1)}
+	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{"2": {ID: "2", SourceTaskIDs: []int64{1}}}, "")}, ctx: t.Context(), archiveWake: make(chan struct{}, 1)}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })

@@ -6,7 +6,6 @@ import (
 	chathandler "github.com/Autumn-27/artex/api/handler/chat"
 	"github.com/Autumn-27/artex/db"
 	chatcompat "github.com/Autumn-27/artex/internal/compat/chat"
-	dbcompat "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,24 +19,21 @@ func chatHandlerForTest(t *testing.T, s *Server) *chathandler.Handler {
 	return h
 }
 
-func TestChatHandlerConfigReusesConnectionAndReleasesBinding(t *testing.T) {
-	// No connection is opened: construction only borrows the owner's handle.
-	pg := &db.DB{}
-	m := &Manager{pg: pg}
+func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing.T) {
+	require.Nil(t, db.GetDB())
+	m := &Manager{}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	s := &Server{m: m, ctx: t.Context()}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
-	got, err := dbcompat.Get(cfg)
-	require.NoError(t, err)
-	require.Same(t, pg, got)
 	for range 2 {
 		h, err := chathandler.New(cfg)
 		require.NoError(t, err)
 		require.NotNil(t, h)
 		require.NotNil(t, s.Handler())
 	}
-	require.Len(t, m.sideRequestReleases, 1)
+	require.Nil(t, db.GetDB(), "constructing handlers must not initialize a database")
+	require.Len(t, m.resourceReleases, 1)
 	require.NoError(t, m.Close())
 	_, err = chatcompat.Get(cfg)
 	require.ErrorContains(t, err, "not initialized")

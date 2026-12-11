@@ -17,6 +17,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
@@ -24,7 +25,7 @@ import (
 
 func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(string, string, string) *httptest.ResponseRecorder) {
 	t.Helper()
-	m, err := NewManager(t.TempDir(), "")
+	m, err := newTestManager(t, t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,10 +46,9 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
-	s.archiveWG.Wait()
 	// The archive test below replaces the cancelled service context. Wait for
-	// the side-question snapshot writer too before reusing this fixture.
-	<-s.side.done
+	// all startup workers, including snapshot persistence, before reusing it.
+	m.cron.Stop()
 	token, err := authbuilder.Sign(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
@@ -404,10 +404,10 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 	var joined strings.Builder
 	offset := int64(0)
 	for {
-		var preview evidencePreview
+		var preview dto.FindingEvidencePreview
 		err = s.evidenceStore().WithBinding(ctx, f.FindingID, list.Bindings[0].ID, func(b db.FindingTrafficBinding) error {
 			var e error
-			preview, e = readEvidencePreview(s.evidenceStore(), b.Snapshot, "response", offset, 8192)
+			preview, e = s.evidenceStore().Preview(b.Snapshot, "response", offset, 8192)
 			return e
 		})
 		if err != nil {

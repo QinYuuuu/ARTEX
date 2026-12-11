@@ -17,7 +17,7 @@ func TestChatUploadHTTPUsesExistingRuntimeAndFiles(t *testing.T) {
 	root := t.TempDir()
 	tmpDir := t.TempDir()
 	t.Setenv("TMPDIR", tmpDir)
-	m := &Manager{dir: root, tasks: map[string]*Task{"7": {ID: "7"}}}
+	m := &Manager{dir: root, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{m: m, engine: NewEngine(m)}
 	h := chatHandlerForTest(t, s)
 	var body bytes.Buffer

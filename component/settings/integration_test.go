@@ -9,13 +9,12 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSettingsPostgresRoundTrip(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	store := pg.Settings()
 	profile, err := store.ActiveProfile()
 	require.NoError(t, err)
@@ -70,9 +69,6 @@ func TestSettingsPostgresRoundTrip(t *testing.T) {
 
 	f := newFixture()
 	cfg := &config.Config{RuntimeID: t.Name()}
-	releaseDB, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(releaseDB)
 	releaseRuntime, err := legacy.Register(cfg, f.s.runtime.(legacy.Bindings))
 	require.NoError(t, err)
 	t.Cleanup(releaseRuntime)

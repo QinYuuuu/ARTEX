@@ -162,7 +162,11 @@ func NewAssetStoreWithDB(db *DB) AssetStore {
 
 // NewAssetStore borrows the initialized shared connection.
 func NewAssetStore() AssetStore {
-	return NewAssetStoreWithDB(GetDB())
+	pg := GetDB()
+	if pg == nil {
+		return nil
+	}
+	return NewAssetStoreWithDB(pg)
 }
 
 // Assets returns an asset store borrowing this connection.

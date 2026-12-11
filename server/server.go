@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/Autumn-27/artex/component/taskarchive"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -118,7 +120,6 @@ type Server struct {
 	// Cold task archives run through one persistent FIFO worker. The buffered wake
 	// channel coalesces enqueue bursts; the database remains the source of truth.
 	archiveWake chan struct{}
-	archiveWG   sync.WaitGroup
 	taskArchive component.TaskArchive
 	side        *sideQuestionState
 }
@@ -151,9 +152,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
-		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
+		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(ctx, m.pg, &m.cron),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
-	s.taskArchive = taskarchive.New(m.pg)
+	s.taskArchive = taskarchive.New()
 	s.initSideQuestions()
 	s.skillSync, err = skillsync.New(skillDir, config.ReadSkillGitSource)
 	if err != nil {
@@ -225,24 +226,28 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			return a.TaskTimeoutWrapupMaxTurns, true
 		}
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.skillRoot) // capture a skill snapshot for each run
-		go s.skillSync.Run(s.ctx)
+		s.m.cron.StartSkillSync(s.ctx, s.skillSync)
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
-		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
+		startup.SeedPrompts(m.pg)  // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
 		s.seedOrchestrationTools() // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		s.m.evidenceGC.Start(s.ctx, s.evidenceStore())
-		s.seedPythonInterpreter()     // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
-		go newScheduler(s).Run(s.ctx) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
+		s.m.cron.StartEvidenceGC(s.ctx, s.evidenceStore())
+		startup.SeedPythonInterpreter(m.pg) // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
+		scheduler := newScheduler(s)
+		s.m.cron.StartScheduler(s.ctx, scheduler.init, scheduler.tick) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
 		// 与触发器的业务节奏不同，且两者失败互不牵连——推送卡住不该影响 agent 触发。
-		go newNotifier(s).Run(s.ctx)
-		// Fill the tool cache for any enabled MCP that has none yet (notably the
-		// seeded browser MCP on first run). Async so it never blocks startup.
-		s.startMCPDiscovery()
-		s.startLogPersistence() // restore history and enable async persistence
+		if cfg, err := s.httpConfig(); err != nil {
+			slog.Warn("initialize background component configuration", "error", err)
+		} else {
+			s.m.cron.StartNotifier(s.ctx, cfg)
+			// Fill empty MCP tool caches asynchronously using the same resource identity.
+			s.m.cron.StartMCPDiscovery(s.ctx, cfg)
+		}
+		s.m.cron.StartLogPersistence(s.ctx, m.pg) // restore history and enable async persistence
 	}
 	// precedence: persisted DB config > env.
 	if cfg, ok := s.loadLLMConfig(); ok {
@@ -261,7 +266,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
 	}
 	s.restoreTaskRuntimes()
-	go s.reconcileConcurrency()
+	s.m.cron.StartInitialReconcile(s.ctx, s.reconcileConcurrency)
 	s.startTaskArchiveWorker()
 	s.wireInterceptModels() // 向裁判客户端开放已有的共享 Provider
 	return s

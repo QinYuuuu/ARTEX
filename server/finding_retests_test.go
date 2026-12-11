@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/norma/llm"
@@ -36,17 +37,10 @@ func (p retestProvider) Stream(context.Context, llm.CompletionRequest) iter.Seq2
 
 func newRetestServer(t *testing.T) (*Server, int64) {
 	t.Helper()
-	dsn, _, err := db.DSN()
-	if err != nil {
-		t.Skip("test postgres not configured")
-	}
-	pg, err := db.Open(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	pg := tests.InitSharedTestDB(t)
 	td := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{ctx: ctx, m: &Manager{pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, tasks: map[string]*Task{}},
+	s := &Server{ctx: ctx, m: &Manager{pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, taskRuntime: registryForTest(map[string]*Task{}, "")},
 		chatBusy: map[string]bool{}, chatCancel: map[string]context.CancelCauseFunc{}}
 	if err := s.seedFindingRetester(); err != nil {
 		t.Fatal(err)

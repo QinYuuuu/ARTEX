@@ -64,7 +64,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	row, err := m.taskStore.CreateTaskWithOptions("company deletion dto", "goal", db.TaskCreateOptions{CompanyIDs: []int64{companyID}})
 	require.NoError(t, err)
 	task := &Task{ID: i64s(row.ID), CompanyIDs: []int64{companyID}}
-	m.tasks[task.ID] = task
+	registerTaskForTest(m, task)
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", bytes.NewBufferString(`{}`))
 	req.SetPathValue("id", i64s(companyID))
@@ -205,13 +205,13 @@ func TestCompanyScopeSystemFailureIsHTTP500(t *testing.T) {
 
 func companyHTTPFixture(t *testing.T) (*Manager, *companyhandler.Handler) {
 	t.Helper()
-	pg := tests.InitTestDB(t)
-	m := &Manager{pg: pg, taskStore: db.NewTaskStoreWithDB(pg), tasks: make(map[string]*Task)}
+	pg := tests.InitSharedTestDB(t)
+	m := &Manager{pg: pg, taskStore: db.NewTaskStoreWithDB(pg), taskRuntime: registryForTest(make(map[string]*Task), "")}
 	s := &Server{m: m, ctx: t.Context()}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		for _, release := range m.sideRequestReleases {
+		for _, release := range m.resourceReleases {
 			release()
 		}
 	})

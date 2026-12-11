@@ -19,6 +19,9 @@ type chatMentionStore struct {
 	db *DB
 }
 
+// NewChatMentionStore borrows the initialized shared connection.
+func NewChatMentionStore() ChatMentionStore { return GetDB().ChatMentions() }
+
 // ChatMentions borrows this connection; it does not open or close its pool.
 func (d *DB) ChatMentions() ChatMentionStore { return &chatMentionStore{db: d} }
 

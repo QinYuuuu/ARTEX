@@ -15,7 +15,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/skill"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -126,9 +125,6 @@ func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
 func TestConstructorsReusePublishedRuntime(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name(), SkillDir: t.TempDir()}
-	releaseDB, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(releaseDB)
 	starts := 0
 	lifetime := t.Context()
 	release, err := legacy.Register(cfg, legacy.Bindings{

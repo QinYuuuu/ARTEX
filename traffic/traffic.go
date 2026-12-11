@@ -358,6 +358,10 @@ func (t *Traffic) CACertPath() string {
 // Start runs the proxy (blocking); run in a goroutine.
 func (t *Traffic) Start() error { return t.proxy.Start() }
 
+// StopProxy stops the listener while retaining the recording store for cleanup.
+// The application closes storage after all users have left.
+func (t *Traffic) StopProxy() error { return t.proxy.Close() }
+
 // Close waits for background tree reclamation to finish before closing the
 // index, so shutdown never leaves a goroutine unlinking files out from under a
 // removed data directory. Index-space reclamation is signalled to stop first:

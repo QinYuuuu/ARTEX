@@ -1,4 +1,4 @@
-package evidenceruntime
+package cron
 
 import (
 	"context"
@@ -17,10 +17,10 @@ func TestGCStopWaitsForActiveCollection(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ticks := make(chan time.Time, 1)
 	entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	g := &GC{cancel: cancel, done: make(chan struct{})}
+	g := &evidenceGC{cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(g.done)
-		run(ctx, collectFunc(func(ctx context.Context, _ time.Time) error {
+		runEvidenceGC(ctx, collectFunc(func(ctx context.Context, _ time.Time) error {
 			close(entered)
 			<-ctx.Done()
 			close(canceled)
@@ -48,7 +48,7 @@ func TestGCStopWaitsForActiveCollection(t *testing.T) {
 }
 
 func TestGCStartsOnlyOnceAndCannotRestartAfterStop(t *testing.T) {
-	var g GC
+	var g evidenceGC
 	collector := collectFunc(func(context.Context, time.Time) error { t.Error("unexpected early collection"); return nil })
 	g.Start(t.Context(), collector)
 	done := g.done
@@ -66,7 +66,7 @@ func TestGCStartsOnlyOnceAndCannotRestartAfterStop(t *testing.T) {
 	}
 	g.Start(t.Context(), collector)
 	require.Equal(t, done, g.done)
-	var closed GC
+	var closed evidenceGC
 	closed.Stop()
 	closed.Start(t.Context(), collector)
 	require.Nil(t, closed.done)

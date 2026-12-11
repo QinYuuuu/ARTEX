@@ -14,7 +14,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 )
 
@@ -26,10 +25,6 @@ type service struct {
 var _ component.Intercept = (*service)(nil)
 
 func New(cfg *config.Config) (component.Intercept, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	state, err := interceptruntime.Get(cfg)
 	if err != nil {
 		return nil, err
@@ -38,11 +33,8 @@ func New(cfg *config.Config) (component.Intercept, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &service{}
-	if pg != nil {
-		s.store = db.NewInterceptStoreWithDB(pg)
-	}
-	s.engine = &engine{store: s.store, settings: pg.Settings(), state: state, models: models}
+	s := &service{store: db.NewInterceptStore()}
+	s.engine = &engine{store: s.store, settings: db.NewSettingsStore(), state: state, models: models}
 	return s, nil
 }
 func (s *service) Ready(context.Context) error {

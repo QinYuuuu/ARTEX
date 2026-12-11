@@ -234,6 +234,11 @@ packages:
           pkgname: mock_db
           structname: MockLogStore
           filename: log_store.go
+      NotificationDeliveryStore:
+        config:
+          pkgname: mock_db
+          structname: MockNotificationDeliveryStore
+          filename: notification_delivery_store.go
       NotificationStore:
         config:
           pkgname: mock_db

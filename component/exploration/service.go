@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/Autumn-27/artex/internal/explorationruntime"
 )
@@ -33,10 +32,6 @@ type service struct {
 }
 
 func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, err
@@ -45,12 +40,12 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &service{findings: db.NewFindingStoreWithDB(pg), retests: db.NewFindingRetestStoreWithDB(pg), downloads: explorationruntime.Get(), evidence: evidence, runtime: runtime, store: func(id int64) db.ExplorationStore { return db.NewExplorationStoreWithDB(pg, id) }}
+	s := &service{findings: db.NewFindingStore(), retests: db.NewFindingRetestStore(), downloads: explorationruntime.Get(), evidence: evidence, runtime: runtime, store: db.NewExplorationStore}
 	s.bindingEvidence = func() (evidenceBinder, error) { return evidence, nil }
-	if pg != nil {
-		s.statistics = db.NewStatisticsStoreWithDB(pg)
-		s.archives = db.NewTaskArchiveStoreWithDB(pg)
-		s.assets = pg.Assets()
+	if s.findings != nil {
+		s.statistics = db.NewStatisticsStore()
+		s.archives = db.NewTaskArchiveStore()
+		s.assets = db.NewAssetStore()
 	}
 	return s, nil
 }

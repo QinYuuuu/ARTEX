@@ -15,6 +15,11 @@ type statisticsStoreImpl struct{ db *DB }
 
 var _ StatisticsStore = (*statisticsStoreImpl)(nil)
 
+// NewStatisticsStore borrows the initialized shared connection.
+func NewStatisticsStore() StatisticsStore {
+	return NewStatisticsStoreWithDB(GetDB())
+}
+
 // NewStatisticsStoreWithDB borrows the application's existing connection.
 func NewStatisticsStoreWithDB(db *DB) StatisticsStore { return &statisticsStoreImpl{db: db} }
 

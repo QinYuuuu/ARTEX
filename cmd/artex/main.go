@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,10 +20,13 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/logruntime"
 	"github.com/Autumn-27/artex/internal/updateruntime"
 	"github.com/Autumn-27/artex/selfupdate"
 	"github.com/Autumn-27/artex/server"
+	"github.com/Autumn-27/artex/server/cron"
+	"github.com/Autumn-27/artex/server/startup"
 )
 
 // version is the build version, injected at release time via
@@ -97,24 +101,41 @@ func run() int {
 	ctx, shutdown := shutdownContext(sigCtx)
 	defer shutdown(agent.AbortShutdown)
 
+	if err := db.InitDB(); err != nil {
+		slog.Error("initialize database", "error", err)
+		return 1
+	}
+	defer func() {
+		if err := db.CloseDB(); err != nil {
+			slog.Error("close database", "error", err)
+		}
+	}()
+	if err := db.MigrateDB(ctx); err != nil {
+		slog.Error("migrate database", "error", err)
+		return 1
+	}
+	if err := startup.RecoverInterruptedRetests(ctx); err != nil {
+		slog.Error("recover exploration", "error", err)
+		return 1
+	}
+
 	mgr, err := server.NewManager(*dataDir, *proxy)
 	if err != nil {
-		log.Fatalf("open stores: %v", err)
+		slog.Error("initialize manager", "error", err)
+		return 1
 	}
-	defer mgr.Close()
+	defer func() {
+		shutdown(agent.AbortShutdown)
+		if err := mgr.Close(); err != nil {
+			slog.Error("close manager", "error", err)
+		}
+	}()
 
-	// The updater owns its workers and is stopped before shared stores close.
-	// Its context is canceled after HTTP shutdown, independently of requests.
-	stopUpdates := updateruntime.Start(context.Background(), dto.UpdateBootState{
+	// Maintenance stops after HTTP shutdown and before shared stores close.
+	stopMaintenance := cron.StartMaintenance(context.Background(), dto.UpdateBootState{
 		Detail: upState.Detail, RolledBack: upState.RolledBack,
 	})
-	defer stopUpdates()
-
-	// Surviving this long means a freshly swapped-in build actually works, so drop
-	// the upgrade marker and stop counting attempts. Until it fires, every boot
-	// increments the count and a build that keeps dying gets rolled back.
-	settle := time.AfterFunc(selfupdate.SettleDelay, selfupdate.Settle)
-	defer settle.Stop()
+	defer stopMaintenance()
 
 	skillDir := config.SkillDir()
 	if abs, err := filepath.Abs(skillDir); err == nil {

@@ -12,9 +12,9 @@ import (
 
 // TestMgmtAPI exercises the PostgreSQL-backed management API through the real mux.
 func TestMgmtAPI(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := newTestManager(t, t.TempDir(), "")
 	if err != nil {
-		t.Skipf("database unavailable (%v) — skipping management API test", err)
+		t.Fatal(err)
 	}
 	if m.pg == nil {
 		t.Skip("postgres unavailable — skipping management API test")

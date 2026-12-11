@@ -624,7 +624,7 @@ func TestTaskLLMStreamStopsWhenChainExhausted(t *testing.T) {
 
 func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing.T) {
 	t.Setenv("ARTEX_PG_DSN", tests.StartPostgres(t).DSN)
-	m, err := NewManager(t.TempDir(), "")
+	m, err := newTestManager(t, t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

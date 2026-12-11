@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type service struct {
@@ -20,15 +19,10 @@ type service struct {
 var _ component.Tokens = (*service)(nil)
 
 func New(cfg *config.Config) (component.Tokens, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	s := &service{}
-	if pg != nil {
-		s.store = db.NewTokenStoreWithDB(pg)
-		s.live = db.NewStatisticsStoreWithDB(pg)
-		s.archives = db.NewTaskArchiveStoreWithDB(pg)
+	s := &service{store: db.NewTokenStore()}
+	if s.store != nil {
+		s.live = db.NewStatisticsStore()
+		s.archives = db.NewTaskArchiveStore()
 	}
 	return s, nil
 }

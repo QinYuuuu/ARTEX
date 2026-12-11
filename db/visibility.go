@@ -28,6 +28,9 @@ type visibilityStore struct{ db *DB }
 var _ VisibilityStore = (*visibilityStore)(nil)
 
 // Visibility borrows the initialized pool; it never opens or closes a connection.
+// NewVisibilityStore borrows the initialized shared connection.
+func NewVisibilityStore() VisibilityStore { return GetDB().Visibility() }
+
 func (d *DB) Visibility() VisibilityStore {
 	if d == nil {
 		return nil

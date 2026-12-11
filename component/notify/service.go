@@ -1,4 +1,4 @@
-// Package notify owns notification management use cases. Background delivery remains with its existing lifecycle owner.
+// Package notify owns notification management and delivery use cases. Cron owns background polling.
 package notify
 
 import (
@@ -14,7 +14,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/Autumn-27/artex/notify"
 )
 
@@ -23,11 +22,7 @@ type service struct{ store db.NotificationStore }
 var _ component.Notify = (*service)(nil)
 
 func New(cfg *config.Config) (component.Notify, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &service{store: db.NewNotificationStoreWithDB(pg)}, nil
+	return &service{store: db.NewNotificationStore()}, nil
 }
 
 func (s *service) Ready(context.Context) error {

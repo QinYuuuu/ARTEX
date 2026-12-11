@@ -183,7 +183,7 @@ func TestTaskArchiveStoreLifecycle(t *testing.T) {
 			job, err := store.QueueTaskArchive(task.ID)
 			require.NoError(t, err)
 			var stream bytes.Buffer
-			snapshot, err := New(d).SnapshotTaskArchiveWithLLMRecords(task.ID, &stream)
+			snapshot, err := (&service{store: store}).SnapshotTaskArchiveWithLLMRecords(task.ID, &stream)
 			require.NoError(t, err)
 			if mode == "inline" {
 				// Preserve coverage for restoring legacy manifests with inline records.
@@ -238,7 +238,7 @@ func TestTaskArchiveStoreLifecycle(t *testing.T) {
 			require.NoError(t, d.QueryRow(`SELECT count(*) FROM llm_records WHERE task_id=$1 AND raw_response='response'`, fmt.Sprint(task.ID)).Scan(&count))
 			require.Equal(t, 1, count)
 			var afterStream bytes.Buffer
-			after, err := New(d).SnapshotTaskArchiveWithLLMRecords(task.ID, &afterStream)
+			after, err := (&service{store: store}).SnapshotTaskArchiveWithLLMRecords(task.ID, &afterStream)
 			require.NoError(t, err)
 			if mode == "inline" {
 				inlineArchiveLLMRecords(t, after, &afterStream)

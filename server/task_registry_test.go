@@ -1,0 +1,49 @@
+package server
+
+import (
+	"testing"
+	"time"
+
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/db"
+	"github.com/stretchr/testify/require"
+)
+
+func TestManagersShareRegistryWithoutResettingSelection(t *testing.T) {
+	first := &Task{ID: "1"}
+	second := &Task{ID: "2", SourceTaskIDs: []int64{1}}
+	registry := registryForTest(map[string]*Task{"1": first, "2": second}, "1")
+	a, b := &Manager{taskRuntime: registry}, &Manager{taskRuntime: registry}
+	require.Same(t, first, b.ActiveTask())
+	require.True(t, b.SetActive("2"))
+	require.Same(t, second, a.ActiveTask())
+	require.False(t, a.SetActive("unknown"))
+	require.False(t, a.SetActive(""))
+	require.Same(t, second, b.ActiveTask())
+	a.forgetTask("1", 1)
+	require.Equal(t, []*Task{second}, b.List())
+	require.Empty(t, second.lifecycleSnapshot().SourceTaskIDs)
+	require.NoError(t, a.Close())
+	require.Same(t, second, b.ActiveTask(), "a borrower must not reset shared task state on close")
+	b.forgetTask("2", 2)
+	require.Nil(t, a.ActiveTask())
+	require.NotNil(t, a.List(), "empty task lists remain an empty slice")
+}
+
+func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
+	first := &Task{ID: "1", Name: "live"}
+	registry := registryForTest(map[string]*Task{"1": first}, "1")
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().ListTasks().Return([]*db.Task{
+		{ID: 1, Name: "stale persisted value"},
+		{ID: 2, Name: "newer", CreatedAt: time.Unix(100, 0)},
+	}, nil).Twice()
+	m := &Manager{taskRuntime: registry, taskStore: store, pg: &db.DB{}}
+	loaded := m.LoadExisting()
+	require.Len(t, loaded, 1)
+	require.Equal(t, "2", loaded[0].ID)
+	require.Same(t, first, m.ActiveTask())
+	require.Equal(t, "live", m.ResolveTask("1").lifecycleSnapshot().Name)
+	require.Empty(t, m.LoadExisting())
+	require.Same(t, loaded[0], m.ResolveTask("2"))
+}

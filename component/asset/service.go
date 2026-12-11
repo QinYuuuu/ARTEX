@@ -9,7 +9,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 const (
@@ -22,14 +21,7 @@ type service struct{ store db.AssetStore }
 var _ component.Asset = (*service)(nil)
 
 func New(cfg *config.Config) (component.Asset, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	s := &service{}
-	if pg != nil {
-		s.store = db.NewAssetStoreWithDB(pg)
-	}
+	s := &service{store: db.NewAssetStore()}
 	return s, nil
 }
 

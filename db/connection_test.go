@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -89,8 +90,20 @@ func TestSharedDBLifecycle(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, database.CloseDB()) })
 	require.Nil(t, database.GetDB())
 	require.NoError(t, database.CloseDB())
-	require.Error(t, database.InitDB(database.DBConfig{Dialect: database.DialectPostgres}))
+	require.ErrorIs(t, database.MigrateDB(t.Context()), database.ErrDBUninitialized)
+	t.Setenv("ARTEX_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	t.Setenv("ARTEX_PG_DSN", "")
+	require.ErrorContains(t, database.InitDB(), "database configuration")
 	require.Nil(t, database.GetDB(), "failed initialization must not publish a connection")
+	t.Setenv("ARTEX_PG_DSN", config.DSN)
+	require.NoError(t, database.InitDB())
+	require.Nil(t, database.GetDB(), "connection initialization must not publish an unmigrated database")
+	observer, err := database.NewDB(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, observer.Close()) })
+	var exists bool
+	require.NoError(t, observer.QueryRow("SELECT to_regclass('public.agents') IS NOT NULL").Scan(&exists))
+	require.False(t, exists, "InitDB must not apply schema or seeds")
 
 	const callers = 8
 	errorsCh := make(chan error, callers)
@@ -98,7 +111,11 @@ func TestSharedDBLifecycle(t *testing.T) {
 	var wg sync.WaitGroup
 	for range callers {
 		wg.Go(func() {
-			errorsCh <- database.InitDB(config)
+			if err := database.InitDB(); err != nil {
+				errorsCh <- err
+				return
+			}
+			errorsCh <- database.MigrateDB(t.Context())
 			connections <- database.GetDB()
 		})
 	}
@@ -115,14 +132,81 @@ func TestSharedDBLifecycle(t *testing.T) {
 	}
 	different := config
 	different.DSN += "&application_name=other"
-	require.ErrorIs(t, database.InitDB(different), database.ErrDBAlreadyInitialized)
+	t.Setenv("ARTEX_PG_DSN", different.DSN)
+	require.ErrorIs(t, database.InitDB(), database.ErrDBAlreadyInitialized)
+	t.Setenv("ARTEX_PG_DSN", config.DSN)
 	require.Same(t, shared, database.GetDB())
 	require.NoError(t, shared.BunDB.PingContext(t.Context()))
+	var builtins int
+	require.NoError(t, shared.QueryRow("SELECT count(*) FROM agents WHERE builtin").Scan(&builtins))
+	require.Positive(t, builtins, "the shared pool must include schema and seeds before publication")
+	for _, table := range []string{"llm_records", "llm_usage"} {
+		var exists bool
+		require.NoError(t, shared.QueryRow("SELECT to_regclass($1) IS NOT NULL", "public."+table).Scan(&exists))
+		require.True(t, exists, "startup must initialize %s", table)
+	}
 	require.NoError(t, database.CloseDB())
 	require.Nil(t, database.GetDB())
 	require.Error(t, shared.BunDB.PingContext(t.Context()))
-	require.NoError(t, database.InitDB(config))
+	require.NoError(t, database.InitDB())
+	require.Nil(t, database.GetDB())
+	require.NoError(t, database.MigrateDB(t.Context()))
 	require.NotSame(t, shared, database.GetDB())
+}
+
+func TestSharedDBSchemaFailureAllowsRetry(t *testing.T) {
+	config := tests.StartPostgres(t)
+	t.Cleanup(func() { require.NoError(t, database.CloseDB()) })
+	observer, err := database.NewDB(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, observer.Close()) })
+	_, err = observer.Exec("CREATE TABLE companies (id bigint PRIMARY KEY)")
+	require.NoError(t, err)
+	config.DSN += "&application_name=artex_shared_schema_failure"
+	t.Setenv("ARTEX_PG_DSN", config.DSN)
+	require.NoError(t, database.InitDB())
+	require.ErrorContains(t, database.MigrateDB(t.Context()), "apply schema")
+	require.Nil(t, database.GetDB(), "failed schema initialization must not publish a pool")
+	require.Eventually(t, func() bool {
+		var count int
+		err := observer.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", "artex_shared_schema_failure").Scan(&count)
+		return err == nil && count == 0
+	}, 5*time.Second, 10*time.Millisecond, "failed initialization must close its sessions")
+	_, err = observer.Exec("DROP TABLE companies CASCADE")
+	require.NoError(t, err)
+	require.NoError(t, database.InitDB())
+	require.NoError(t, database.MigrateDB(t.Context()))
+	require.NotNil(t, database.GetDB())
+	var builtins int
+	require.NoError(t, database.GetDB().QueryRow("SELECT count(*) FROM agents WHERE builtin").Scan(&builtins))
+	require.Positive(t, builtins)
+}
+
+func TestSharedDBCloseBeforeMigration(t *testing.T) {
+	config := tests.StartPostgres(t)
+	t.Cleanup(func() { require.NoError(t, database.CloseDB()) })
+	observer, err := database.NewDB(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, observer.Close()) })
+	config.DSN += "&application_name=artex_pending_migration"
+	t.Setenv("ARTEX_PG_DSN", config.DSN)
+	require.NoError(t, database.InitDB())
+	require.Nil(t, database.GetDB())
+	require.NoError(t, database.CloseDB())
+	require.Eventually(t, func() bool {
+		var count int
+		err := observer.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", "artex_pending_migration").Scan(&count)
+		return err == nil && count == 0
+	}, 5*time.Second, 10*time.Millisecond, "CloseDB must release even an unpublished connection")
+	require.ErrorIs(t, database.MigrateDB(t.Context()), database.ErrDBUninitialized)
+	require.NoError(t, database.InitDB())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, database.MigrateDB(ctx), context.Canceled)
+	require.Nil(t, database.GetDB())
+	require.NoError(t, database.InitDB())
+	require.NoError(t, database.MigrateDB(t.Context()))
+	require.NotNil(t, database.GetDB())
 }
 
 func TestDBSQLAndBunCompatibility(t *testing.T) {

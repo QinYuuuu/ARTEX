@@ -13,12 +13,11 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAssetSyncHTTPIntegration(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	var connected, closed, assetPages atomic.Int32
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-API-Key") != "fixture-key" {
@@ -89,10 +88,7 @@ func TestAssetSyncHTTPIntegration(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}))
 	defer endpoint.Close()
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
+	cfg := &config.Config{}
 	h, err := synchandler.New(cfg)
 	require.NoError(t, err)
 	_, err = synchandler.New(cfg)

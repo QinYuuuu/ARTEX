@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/taskcategory"
 )
 
@@ -24,15 +23,11 @@ type service struct {
 var _ component.TaskCategories = (*service)(nil)
 
 func New(cfg *config.Config) (component.TaskCategories, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: db.NewTaskCategoryStoreWithDB(pg), runtime: runtime}, nil
+	return &service{store: db.NewTaskCategoryStore(), runtime: runtime}, nil
 }
 
 func categoryDTO(row *db.TaskCategory) *dto.TaskCategory {

@@ -1,4 +1,5 @@
-package server
+// Package taskarchive owns task archive packages and journaled file operations.
+package taskarchive
 
 import (
 	"archive/tar"
@@ -9,7 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -44,7 +45,8 @@ type archiveRestoreJournal struct {
 	Moves     []restoredArchivePath `json:"moves"`
 }
 
-type taskArchiveFileStage struct {
+// FileStage tracks journaled moves out of hot storage until the caller commits or rolls back.
+type FileStage struct {
 	root    string
 	payload string
 	journal archiveStageJournal
@@ -56,7 +58,8 @@ type restoredArchivePath struct {
 	Destination string
 }
 
-type taskArchiveRestoreFiles struct {
+// RestoreFiles tracks installed files until the database restore commits.
+type RestoreFiles struct {
 	extracted string
 	moves     []restoredArchivePath
 	done      bool
@@ -82,17 +85,20 @@ func writeArchiveJournal(path string, value any) error {
 	return file.Close()
 }
 
-func taskArchiveRoot(dataDir string) string {
+// Root returns the managed task archive directory.
+func Root(dataDir string) string {
 	return filepath.Join(dataDir, "archives", "tasks")
 }
 
-func taskArchivePath(dataDir string, archiveID int64, taskID string) string {
-	return filepath.Join(taskArchiveRoot(dataDir), fmt.Sprintf("task-%s-%d.tar.zst", taskID, archiveID))
+// Path preserves the task archive package naming convention.
+func Path(dataDir string, archiveID int64, taskID string) string {
+	return filepath.Join(Root(dataDir), fmt.Sprintf("task-%s-%d.tar.zst", taskID, archiveID))
 }
 
-func stageTaskArchiveFiles(dataDir string, archiveID int64, taskID string, explorationID int64) (*taskArchiveFileStage, error) {
-	root := filepath.Join(taskArchiveRoot(dataDir), ".staging", strconv.FormatInt(archiveID, 10))
-	stage := &taskArchiveFileStage{root: root, payload: filepath.Join(root, "payload")}
+// StageFiles journals and moves task files into a payload directory.
+func StageFiles(dataDir string, archiveID int64, taskID string, explorationID int64) (*FileStage, error) {
+	root := filepath.Join(Root(dataDir), ".staging", strconv.FormatInt(archiveID, 10))
+	stage := &FileStage{root: root, payload: filepath.Join(root, "payload")}
 	journalPath := filepath.Join(root, "journal.json")
 	if raw, err := os.ReadFile(journalPath); err == nil {
 		if err := json.Unmarshal(raw, &stage.journal); err != nil {
@@ -106,7 +112,7 @@ func stageTaskArchiveFiles(dataDir string, archiveID int64, taskID string, explo
 			return nil, err
 		}
 		if err := stage.applyMoves(); err != nil {
-			_ = stage.rollback()
+			_ = stage.Rollback()
 			return nil, err
 		}
 		return stage, nil
@@ -143,11 +149,11 @@ func stageTaskArchiveFiles(dataDir string, archiveID int64, taskID string, explo
 	// roll back any prefix of the moves after an abrupt process termination.
 	stage.journal.Moves = targets
 	if err := writeArchiveJournal(journalPath, stage.journal); err != nil {
-		_ = stage.rollback()
+		_ = stage.Rollback()
 		return nil, err
 	}
 	if err := stage.applyMoves(); err != nil {
-		_ = stage.rollback()
+		_ = stage.Rollback()
 		return nil, err
 	}
 	return stage, nil
@@ -156,7 +162,7 @@ func stageTaskArchiveFiles(dataDir string, archiveID int64, taskID string, explo
 // applyMoves performs the renames recorded in the journal. Entries already sitting
 // in the payload are skipped, so an interrupted staging round can be resumed in
 // place without moving anything twice.
-func (s *taskArchiveFileStage) applyMoves() error {
+func (s *FileStage) applyMoves() error {
 	for _, move := range s.journal.Moves {
 		destination := filepath.Join(s.payload, move.Relative)
 		if _, err := os.Lstat(destination); err == nil {
@@ -182,7 +188,8 @@ func (s *taskArchiveFileStage) applyMoves() error {
 	return nil
 }
 
-func (s *taskArchiveFileStage) rollback() error {
+// Rollback restores staged files to their original paths.
+func (s *FileStage) Rollback() error {
 	if s == nil || s.done {
 		return nil
 	}
@@ -220,7 +227,8 @@ func (s *taskArchiveFileStage) rollback() error {
 	return errors.Join(errs...)
 }
 
-func (s *taskArchiveFileStage) commit() error {
+// Commit removes staging files after the package and database state are committed.
+func (s *FileStage) Commit() error {
 	if s == nil || s.done {
 		return nil
 	}
@@ -228,8 +236,9 @@ func (s *taskArchiveFileStage) commit() error {
 	return os.RemoveAll(s.root)
 }
 
-func installTaskArchiveFiles(dataDir, extractedDir, taskID string, archiveID int64) (*taskArchiveRestoreFiles, error) {
-	stage := &taskArchiveRestoreFiles{extracted: extractedDir}
+// InstallFiles journals and installs extracted task files before database restoration.
+func InstallFiles(dataDir, extractedDir, taskID string, archiveID int64) (*RestoreFiles, error) {
+	stage := &RestoreFiles{extracted: extractedDir}
 	numericTaskID, err := strconv.ParseInt(taskID, 10, 64)
 	if err != nil || numericTaskID <= 0 {
 		return nil, fmt.Errorf("invalid restore task id %q", taskID)
@@ -265,18 +274,19 @@ func installTaskArchiveFiles(dataDir, extractedDir, taskID string, archiveID int
 	}
 	for _, move := range sources {
 		if err := os.MkdirAll(filepath.Dir(move.Destination), 0o755); err != nil {
-			_ = stage.rollback()
+			_ = stage.Rollback()
 			return nil, err
 		}
 		if err := os.Rename(move.Source, move.Destination); err != nil {
-			_ = stage.rollback()
+			_ = stage.Rollback()
 			return nil, err
 		}
 	}
 	return stage, nil
 }
 
-func (s *taskArchiveRestoreFiles) rollback() error {
+// Rollback moves installed files back into the extraction directory.
+func (s *RestoreFiles) Rollback() error {
 	if s == nil || s.done {
 		return nil
 	}
@@ -308,7 +318,8 @@ func (s *taskArchiveRestoreFiles) rollback() error {
 	return errors.Join(errs...)
 }
 
-func (s *taskArchiveRestoreFiles) commit() error {
+// Commit removes the extraction directory after database restoration succeeds.
+func (s *RestoreFiles) Commit() error {
 	if s == nil || s.done {
 		return nil
 	}
@@ -316,12 +327,12 @@ func (s *taskArchiveRestoreFiles) commit() error {
 	return os.RemoveAll(s.extracted)
 }
 
-// recoverTaskArchiveRestoreStages resolves file installs left by an interrupted
+// RecoverRestoreStages resolves file installs left by an interrupted
 // restore. If PostgreSQL committed, installed files are authoritative and only
 // the extraction directory is stale. Otherwise all completed renames are moved
 // back so the persistent restore job can retry from a clean destination.
-func recoverTaskArchiveRestoreStages(dataDir string, archives pgdb.TaskArchiveStore, tasks pgdb.TaskStore) error {
-	parent := filepath.Join(taskArchiveRoot(dataDir), ".restore")
+func RecoverRestoreStages(dataDir string, archives pgdb.TaskArchiveStore, tasks pgdb.TaskStore) error {
+	parent := filepath.Join(Root(dataDir), ".restore")
 	entries, err := os.ReadDir(parent)
 	if os.IsNotExist(err) {
 		return nil
@@ -372,8 +383,8 @@ func recoverTaskArchiveRestoreStages(dataDir string, archives pgdb.TaskArchiveSt
 			}
 			continue
 		}
-		stage := &taskArchiveRestoreFiles{extracted: root, moves: journal.Moves}
-		if err := stage.rollback(); err != nil {
+		stage := &RestoreFiles{extracted: root, moves: journal.Moves}
+		if err := stage.Rollback(); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -384,11 +395,11 @@ func recoverTaskArchiveRestoreStages(dataDir string, archives pgdb.TaskArchiveSt
 	return errors.Join(errs...)
 }
 
-// recoverTaskArchiveStages resolves file renames left by an interrupted archive.
+// RecoverStages resolves file renames left by an interrupted archive.
 // A committed cold task already has a verified package, so stale staging can be
 // discarded; otherwise files are moved back before the persistent job retries.
-func recoverTaskArchiveStages(dataDir string, archives pgdb.TaskArchiveStore) error {
-	parent := filepath.Join(taskArchiveRoot(dataDir), ".staging")
+func RecoverStages(dataDir string, archives pgdb.TaskArchiveStore) error {
+	parent := filepath.Join(Root(dataDir), ".staging")
 	entries, err := os.ReadDir(parent)
 	if os.IsNotExist(err) {
 		return nil
@@ -435,8 +446,8 @@ func recoverTaskArchiveStages(dataDir string, archives pgdb.TaskArchiveStore) er
 			}
 			continue
 		}
-		stage := &taskArchiveFileStage{root: root, payload: filepath.Join(root, "payload"), journal: journal}
-		if err := stage.rollback(); err != nil {
+		stage := &FileStage{root: root, payload: filepath.Join(root, "payload"), journal: journal}
+		if err := stage.Rollback(); err != nil {
 			errs = append(errs, err)
 		}
 		if archive != nil && archive.ArchivePath != "" {
@@ -446,8 +457,9 @@ func recoverTaskArchiveStages(dataDir string, archives pgdb.TaskArchiveStore) er
 	return errors.Join(errs...)
 }
 
-func recoverTaskArchiveDeletePackages(dataDir string, archives pgdb.TaskArchiveStore) error {
-	root := taskArchiveRoot(dataDir)
+// RecoverDeletePackages resumes interrupted package deletions using persisted archive state.
+func RecoverDeletePackages(dataDir string, archives pgdb.TaskArchiveStore) error {
+	root := Root(dataDir)
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
 		return nil
@@ -500,7 +512,8 @@ func recoverTaskArchiveDeletePackages(dataDir string, archives pgdb.TaskArchiveS
 	return errors.Join(errs...)
 }
 
-func stageTaskArchivePackageDelete(archivePath string, archiveID int64) (string, bool, error) {
+// StagePackageDelete renames a package for deletion, allowing interrupted deletion to resume.
+func StagePackageDelete(archivePath string, archiveID int64) (string, bool, error) {
 	staged := archivePath + fmt.Sprintf(".deleting-%d", archiveID)
 	if _, err := os.Lstat(staged); err == nil {
 		if _, originalErr := os.Lstat(archivePath); originalErr == nil {
@@ -520,7 +533,8 @@ func stageTaskArchivePackageDelete(archivePath string, archiveID int64) (string,
 	return staged, false, nil
 }
 
-func writeTaskArchivePackage(path, payloadDir string, snapshot *dto.TaskArchiveSnapshot) (originalSize, compressedSize int64, checksum string, err error) {
+// WritePackage writes the existing archive format and returns sizes and SHA-256 checksum.
+func WritePackage(path, payloadDir string, snapshot *dto.TaskArchiveSnapshot) (originalSize, compressedSize int64, checksum string, err error) {
 	if snapshot == nil {
 		return 0, 0, "", errors.New("nil task archive snapshot")
 	}
@@ -582,7 +596,7 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *dto.TaskArchiveS
 			// 归档格式端到端只支持普通文件与目录（解包端对其它类型直接报错），
 			// 无法还原符号链接。跳过而非整包失败：不读取链接目标(lstat，不越出目录树)，
 			// 也不写入 symlink 条目；链接指向树内时目标文件本身仍会被单独遍历归档。
-			log.Printf("[task-archive] 跳过符号链接（归档不支持，不影响其它文件）：%s", current)
+			slog.Info("task archive skips symlink", "path", current)
 			return nil
 		}
 		header, err := tar.FileInfoHeader(info, "")
@@ -639,7 +653,8 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *dto.TaskArchiveS
 	return originalSize, compressedSize, checksum, nil
 }
 
-func extractTaskArchivePackage(path, expectedSHA, destination string) error {
+// ExtractPackage verifies and extracts a package within the destination directory.
+func ExtractPackage(path, expectedSHA, destination string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -713,3 +728,26 @@ func extractTaskArchivePackage(path, expectedSHA, destination string) error {
 	}
 	return nil
 }
+
+// ValidatePath checks that a package path lies within the managed archive directory.
+func ValidatePath(dataDir, candidate string) error {
+	if strings.TrimSpace(candidate) == "" {
+		return errors.New("归档包路径为空")
+	}
+	root, err := filepath.Abs(Root(dataDir))
+	if err != nil {
+		return err
+	}
+	path, err := filepath.Abs(candidate)
+	if err != nil {
+		return err
+	}
+	relative, err := filepath.Rel(root, path)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return errors.New("归档包路径不在受管目录内")
+	}
+	return nil
+}
+
+// PayloadDir is the staged payload directory used by database and evidence exporters.
+func (s *FileStage) PayloadDir() string { return s.payload }

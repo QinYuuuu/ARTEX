@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/tool"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -133,9 +132,6 @@ func TestToolErrorsAndReadiness(t *testing.T) {
 
 func TestToolConstructorUsesPublishedResources(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	releaseDB, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(releaseDB)
 	release, err := legacy.Register(cfg, legacy.Bindings{
 		DefaultsFunc: func(string) (dto.ToolDefaults, bool) {
 			t.Fatal("constructor queried defaults")

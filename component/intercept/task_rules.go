@@ -9,7 +9,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type taskAssetRules struct{ store db.AssetStore }
@@ -17,14 +16,7 @@ type taskAssetRules struct{ store db.AssetStore }
 // NewTaskAssetRules borrows the initialized pool; it creates no engine or
 // background work. Task-level rules live on db.AssetStore.
 func NewTaskAssetRules(cfg *config.Config) (component.TaskAssetRules, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	if pg == nil {
-		return &taskAssetRules{}, nil
-	}
-	return &taskAssetRules{store: db.NewAssetStoreWithDB(pg)}, nil
+	return &taskAssetRules{store: db.NewAssetStore()}, nil
 }
 
 func (s *taskAssetRules) Ready(context.Context) error {

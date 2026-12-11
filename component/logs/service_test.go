@@ -11,7 +11,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -78,10 +77,7 @@ func TestRuntimeValues(t *testing.T) {
 }
 
 func TestConstructionBorrowsSharedRuntime(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	defer release()
+	cfg := &config.Config{}
 	first, err := New(cfg)
 	require.NoError(t, err)
 	second, err := New(cfg)
@@ -89,6 +85,6 @@ func TestConstructionBorrowsSharedRuntime(t *testing.T) {
 	require.Same(t, first.(*service).runtime, second.(*service).runtime)
 	stream := first.OpenStream(t.Context(), 0)
 	second.CloseStream(stream.ID)
-	_, err = New(&config.Config{RuntimeID: "missing"})
-	require.Error(t, err)
+	_, err = New(&config.Config{RuntimeID: "unused"})
+	require.NoError(t, err)
 }

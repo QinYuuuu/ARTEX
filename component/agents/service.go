@@ -14,7 +14,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/agents"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type service struct {
@@ -26,15 +25,11 @@ var _ component.Agents = (*service)(nil)
 var reAgentKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 func New(cfg *config.Config) (component.Agents, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: db.NewAgentStoreWithDB(pg), runtime: runtime}, nil
+	return &service{store: db.NewAgentStore(), runtime: runtime}, nil
 }
 
 func (s *service) Ready(context.Context) error {

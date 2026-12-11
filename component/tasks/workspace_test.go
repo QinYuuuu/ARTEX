@@ -22,6 +22,31 @@ func workspaceRuntime(ready bool) *legacy.Bindings {
 	}
 }
 
+func TestAssetRefsUsesExplorationStore(t *testing.T) {
+	store := dbmock.NewMockExplorationStore(t)
+	s := &service{runtime: *workspaceRuntime(true), explorations: func(id int64) db.ExplorationStore {
+		require.Equal(t, int64(70), id)
+		return store
+	}}
+	store.EXPECT().AssetRefsWithSources(int64(9)).Return([]db.AssetRef{{
+		ID: 3, Kind: "fact", State: "open", Summary: "reference", Inherited: true, SourceTaskID: 5,
+	}}, nil).Once()
+	out, err := s.AssetRefs(t.Context(), "7", 9)
+	require.NoError(t, err)
+	require.Empty(t, out.Intents)
+	require.NotNil(t, out.Intents)
+	require.Equal(t, []dto.TaskAssetRef{{ID: 3, Kind: "fact", State: "open", Summary: "reference", Inherited: true, SourceTaskID: "5"}}, out.Facts)
+	require.Empty(t, out.Findings)
+	require.NotNil(t, out.Findings)
+
+	s.explorations = func(int64) db.ExplorationStore { return nil }
+	_, err = s.AssetRefs(t.Context(), "7", 9)
+	var unavailable *apperrors.Error
+	require.ErrorAs(t, err, &unavailable)
+	require.Equal(t, apperrors.Unavailable, unavailable.Kind)
+	require.EqualError(t, err, "管理后台数据源(PostgreSQL)未连接")
+}
+
 func TestCoverageDisabledAndReady(t *testing.T) {
 	store := dbmock.NewMockAssetStore(t)
 	s := &service{runtime: *workspaceRuntime(true), assets: store}

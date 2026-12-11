@@ -320,3 +320,54 @@ func (_c *MockFindingRetestStore_GetTool_Call) RunAndReturn(run func(s string) (
 	_c.Call.Return(run)
 	return _c
 }
+
+// RecoverInterruptedRetests provides a mock function for the type MockFindingRetestStore
+func (_mock *MockFindingRetestStore) RecoverInterruptedRetests(context1 context.Context) error {
+	ret := _mock.Called(context1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RecoverInterruptedRetests")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) error); ok {
+		r0 = returnFunc(context1)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockFindingRetestStore_RecoverInterruptedRetests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RecoverInterruptedRetests'
+type MockFindingRetestStore_RecoverInterruptedRetests_Call struct {
+	*mock.Call
+}
+
+// RecoverInterruptedRetests is a helper method to define mock.On call
+//   - context1 context.Context
+func (_e *MockFindingRetestStore_Expecter) RecoverInterruptedRetests(context1 any) *MockFindingRetestStore_RecoverInterruptedRetests_Call {
+	return &MockFindingRetestStore_RecoverInterruptedRetests_Call{Call: _e.mock.On("RecoverInterruptedRetests", context1)}
+}
+
+func (_c *MockFindingRetestStore_RecoverInterruptedRetests_Call) Run(run func(context1 context.Context)) *MockFindingRetestStore_RecoverInterruptedRetests_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingRetestStore_RecoverInterruptedRetests_Call) Return(err error) *MockFindingRetestStore_RecoverInterruptedRetests_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockFindingRetestStore_RecoverInterruptedRetests_Call) RunAndReturn(run func(context1 context.Context) error) *MockFindingRetestStore_RecoverInterruptedRetests_Call {
+	_c.Call.Return(run)
+	return _c
+}

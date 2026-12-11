@@ -91,7 +91,11 @@ var _ TaskTemplateStore = (*taskTemplateStoreImpl)(nil)
 
 // NewTaskTemplateStore borrows the initialized shared connection.
 func NewTaskTemplateStore() TaskTemplateStore {
-	return NewTaskTemplateStoreWithDB(GetDB())
+	pg := GetDB()
+	if pg == nil {
+		return nil
+	}
+	return NewTaskTemplateStoreWithDB(pg)
 }
 
 // NewTaskTemplateStoreWithDB borrows an independently owned connection without

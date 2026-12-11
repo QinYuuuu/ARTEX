@@ -14,7 +14,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/agents"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,10 +31,8 @@ func agentsAPI(t *testing.T, cfg *config.Config) (http.Handler, string) {
 
 func registerAgentsTestResources(t *testing.T, cfg *config.Config, pg *db.DB, refreshed *int) {
 	t.Helper()
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
-	release, err = legacy.Register(cfg, legacy.Bindings{InvalidateProfilesFunc: func() {}, RefreshAgentsFunc: func() { *refreshed++ }})
+	require.Equal(t, pg, db.GetDB(), "fixture must use the application database")
+	release, err := legacy.Register(cfg, legacy.Bindings{InvalidateProfilesFunc: func() {}, RefreshAgentsFunc: func() { *refreshed++ }})
 	require.NoError(t, err)
 	t.Cleanup(release)
 }
@@ -70,7 +67,7 @@ func TestAgentRoutesWithoutDatabase(t *testing.T) {
 }
 
 func TestAgentsHTTPPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	cfg := &config.Config{RuntimeID: t.Name()}
 	refreshes := 0
 	registerAgentsTestResources(t, cfg, pg, &refreshes)

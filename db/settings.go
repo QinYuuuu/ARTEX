@@ -20,6 +20,9 @@ type settingsStore struct{ db *DB }
 // ActiveProfile reads the credentials borrowed by the DeepSeek search check.
 func (s *settingsStore) ActiveProfile() (*LLMProfile, error) { return s.db.ActiveProfile() }
 
+// NewSettingsStore borrows the initialized shared connection.
+func NewSettingsStore() SettingsStore { return GetDB().Settings() }
+
 func (d *DB) Settings() SettingsStore {
 	if d == nil {
 		return nil

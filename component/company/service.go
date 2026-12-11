@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/company"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type service struct {
@@ -23,18 +22,11 @@ type service struct {
 var _ component.Company = (*service)(nil)
 
 func New(cfg *config.Config) (component.Company, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, err
 	}
-	s := &service{runtime: runtime}
-	if pg != nil {
-		s.store = db.NewCompanyStoreWithDB(pg)
-	}
+	s := &service{store: db.NewCompanyStore(), runtime: runtime}
 	return s, nil
 }
 

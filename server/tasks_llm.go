@@ -22,7 +22,7 @@ func (s *Server) replaceLLMBinding(_ context.Context, id string, ids []int64, ac
 	// live slot and postpones an unavailable task's pause/queue transition until
 	// the call returns; a nudge lets an idle running task resume promptly.
 	t.Notify()
-	go s.reconcileConcurrency()
+	s.m.cron.Reconcile(s.ctx, s.reconcileConcurrency)
 	llmState := t.llmStateSnapshot()
 	out := dto.TaskLLMUpdateResult{
 		ID:                 t.ID,

@@ -21,7 +21,6 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	categorycompat "github.com/Autumn-27/artex/internal/compat/taskcategory"
 	taskscompat "github.com/Autumn-27/artex/internal/compat/tasks"
@@ -30,11 +29,9 @@ import (
 
 func taskAPI(t *testing.T, pg *db.DB, runtime taskscompat.Bindings) (http.Handler, string) {
 	t.Helper()
+	require.Equal(t, pg, db.GetDB(), "fixture must use the application database")
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
-	release, err = taskscompat.Register(cfg, runtime)
+	release, err := taskscompat.Register(cfg, runtime)
 	require.NoError(t, err)
 	t.Cleanup(release)
 	h, err := taskhandler.New(cfg)
@@ -188,7 +185,7 @@ func TestTaskAuditRoute(t *testing.T) {
 }
 
 func TestTaskReportRoutePostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	tasks := db.NewTaskStoreWithDB(pg)
 	first, err := tasks.CreateTaskWithOptions("report first", "first goal", db.TaskCreateOptions{})
 	require.NoError(t, err)
@@ -241,7 +238,7 @@ func TestTaskReportRoutePostgres(t *testing.T) {
 }
 
 func TestTaskCategoryRoutesPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	tasks := db.NewTaskStoreWithDB(pg)
 	categories := db.NewTaskCategoryStoreWithDB(pg)
 	first, err := tasks.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
@@ -336,7 +333,7 @@ func taskCategoryDTOForTest(in *db.TaskCategory) *dto.TaskCategory {
 }
 
 func TestTaskQueryAndMetadataRoutesPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	store := db.NewTaskStoreWithDB(pg)
 	record, err := store.CreateTaskWithOptions("metadata fixture", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
@@ -408,11 +405,9 @@ func TestTaskQueryAndMetadataRoutesPostgres(t *testing.T) {
 
 func categoryAPI(t *testing.T, pg *db.DB) (http.Handler, string) {
 	t.Helper()
+	require.Equal(t, pg, db.GetDB(), "fixture must use the application database")
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
-	release, err = categorycompat.Register(cfg, categorycompat.Bindings{CommitChangeFunc: func(_ int64, commit func() (*dto.TaskCategory, error)) error { _, err := commit(); return err }})
+	release, err := categorycompat.Register(cfg, categorycompat.Bindings{CommitChangeFunc: func(_ int64, commit func() (*dto.TaskCategory, error)) error { _, err := commit(); return err }})
 	require.NoError(t, err)
 	t.Cleanup(release)
 	h, err := categoryhandler.New(cfg)
@@ -447,7 +442,7 @@ func TestTaskCategoryManagementWithoutDatabase(t *testing.T) {
 }
 
 func TestTaskCategoryManagementPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	api, token := categoryAPI(t, pg)
 	base := "/api/task-categories"
 	w := visibilityRequest(api, token, "GET", base, "")
@@ -499,12 +494,10 @@ func TestTaskCategoryManagementPostgres(t *testing.T) {
 
 func templateAPI(t *testing.T, pg *db.DB) (http.Handler, string) {
 	t.Helper()
-	cfg := &config.Config{RuntimeID: t.Name()}
+	require.Equal(t, pg, db.GetDB(), "fixture must use the application database")
+	cfg := &config.Config{}
 	_, err := templatehandler.New(cfg)
-	require.Error(t, err)
-	release, err := legacydb.Register(cfg, pg)
 	require.NoError(t, err)
-	t.Cleanup(release)
 	// Construction borrows the same initialized pool and creates no runtime.
 	for range 2 {
 		_, err = templatehandler.New(cfg)
@@ -535,7 +528,7 @@ func TestTaskTemplateRoutesUnavailable(t *testing.T) {
 }
 
 func TestTaskTemplateRoutesPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	api, token := templateAPI(t, pg)
 	base := "/api/task-templates"
 	do := func(method, path, body string, status int) *httptest.ResponseRecorder {
@@ -604,7 +597,7 @@ func TestTaskTemplateRoutesPostgres(t *testing.T) {
 }
 
 func TestTaskTemplateConcurrentPatchesPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	api, token := templateAPI(t, pg)
 	w := visibilityRequest(api, token, "POST", "/api/task-templates", `{"name":"concurrent","description":"initial","goal":"initial"}`)
 	require.Equal(t, 201, w.Code, w.Body.String())
@@ -631,11 +624,9 @@ func TestTaskTemplateConcurrentPatchesPostgres(t *testing.T) {
 
 func taskArchiveAPI(t *testing.T, pg *db.DB, wakes *int) (http.Handler, string) {
 	t.Helper()
+	require.Equal(t, pg, db.GetDB(), "fixture must use the application database")
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
-	release, err = archivecompat.Register(cfg, archivecompat.Bindings{TaskSourcesFunc: func(string) []int64 { return nil }, NotifyWorkerFunc: func() { *wakes++ }})
+	release, err := archivecompat.Register(cfg, archivecompat.Bindings{TaskSourcesFunc: func(string) []int64 { return nil }, NotifyWorkerFunc: func() { *wakes++ }})
 	require.NoError(t, err)
 	t.Cleanup(release)
 	h, err := archivehandler.New(cfg)
@@ -678,7 +669,7 @@ func TestTaskArchiveRoutesWithoutDatabase(t *testing.T) {
 }
 
 func TestTaskArchiveRoutesPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	wakes := 0
 	api, token := taskArchiveAPI(t, pg, &wakes)
 	call := func(method, path, body string, status int) string {

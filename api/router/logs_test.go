@@ -8,15 +8,11 @@ import (
 
 	"github.com/Autumn-27/artex/api/handler/logs"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
 func TestLogRoutesWithoutDatabase(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	defer release()
+	cfg := &config.Config{}
 	for range 2 {
 		h, err := logs.New(cfg)
 		require.NoError(t, err)
