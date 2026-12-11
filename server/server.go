@@ -124,7 +124,7 @@ func New(ctx context.Context, m *Manager, skillDir string, key []byte) (*Server,
 	if len(key) != 32 {
 		return nil, fmt.Errorf("JWT signing key must contain 32 bytes")
 	}
-	syncer, err := skillsync.New(skillDir, config.ReadSkillGitSource)
+	syncer, err := skillsync.New(skillDir)
 	if err != nil {
 		return nil, fmt.Errorf("initialize skill sync: %w", err)
 	}

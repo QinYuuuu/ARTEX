@@ -32,7 +32,7 @@ func TestStopCancelsAndWaitsForActiveSync(t *testing.T) {
 			<-release
 			return "", ctx.Err()
 		}).Once()
-	s, err := NewWithGitClient(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
+	s, err := newService(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
 	require.NoError(t, err)
 	require.NoError(t, s.Start(t.Context()))
 	<-entered
@@ -60,13 +60,13 @@ func TestSyncGitFailurePreservesSnapshot(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			c := config.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", TokenEnv: "READ_TOKEN", IntervalSeconds: 60}
 			client := mock_gitclient.NewMockClient(t)
-			created, err := NewWithGitClient(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
+			created, err := newService(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
 			if err != nil {
 				t.Fatal(err)
 			}
 			s := created.(*service)
 			old := &dto.SkillSnapshot{URL: c.URL, Branch: c.Branch, Commit: strings.Repeat("a", 40), Directory: "snapshot-old"}
-			s.status.Current = old
+			require.NoError(t, s.state.Publish(*old, nil))
 			failure := errors.New("Git unavailable")
 			head := strings.Repeat("b", 40)
 			commands := [][]string{
@@ -100,7 +100,7 @@ func TestSyncGitFailurePreservesSnapshot(t *testing.T) {
 			if err := s.sync(t.Context(), c); !errors.Is(err, failure) {
 				t.Fatalf("lost Git error: %v", err)
 			}
-			if s.status.Current != old {
+			if current := s.state.Snapshot().Current; current == nil || *current != *old {
 				t.Fatal("failed sync replaced current snapshot")
 			}
 			entries, err := os.ReadDir(s.cacheDir())
@@ -120,7 +120,7 @@ func TestPushGitFailurePreservesDraftAndUsesWriteToken(t *testing.T) {
 	client.EXPECT().ValidateRemoteURL(c.URL).Return(nil).Once()
 	failure := errors.New("push repository unavailable")
 	client.EXPECT().Run(mock.Anything, c.URL, c.PushTokenEnv, "", []string{"ls-remote", "--exit-code", "--heads", c.URL, "refs/heads/main"}).Return("", failure).Once()
-	s, err := NewWithGitClient(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
+	s, err := newService(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
 	if err != nil {
 		t.Fatal(err)
 	}

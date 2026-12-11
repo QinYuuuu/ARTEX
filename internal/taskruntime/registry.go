@@ -4,10 +4,13 @@ package taskruntime
 
 import "sync"
 
-// Handle identifies a live task. The legacy server retains its task payload
-// during migration; the registry does not interpret business fields.
+// Handle identifies a live task and exposes synchronized state publication.
+// The legacy server retains its task payload during migration.
 type Handle interface {
 	TaskID() string
+	// UpdateCompanyIDs runs update under the handle's state lock. The callback
+	// must not retain the input slice or re-enter the handle or registry.
+	UpdateCompanyIDs(update func([]int64) []int64)
 }
 
 type entries struct {

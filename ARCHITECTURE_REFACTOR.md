@@ -2,6 +2,8 @@
 
 状态：设计草案。日期：2026 年 12 月 10 日。
 
+技能 Git 同步完成一轮以旧依赖退出为验收标准的迁移：`component/skill` 不再经 `internal/compat/skill` 回调 Server，改为通过 `component.SkillSource` 访问 `internal/skillsyncruntime` 发布的同一个同步服务；旧兼容包及 Server 的三项转发回调已删除。`internal/skillsyncruntime.State` 唯一管理当前快照、同步状态、最近配置、同步／推送互斥锁、取消函数及完成通道；`component/skillsync` 保留配置与内容校验、Git 用例及文件提交，通过运行模块在检查点提交成功后发布快照。生产构造改为 `skillsync.New(root)`，Git 客户端与配置读取内部创建，测试替换入口收为包内私有函数。应用启动仍创建一份同步服务，Server 仅发布该实例，`server/cron` 唯一负责轮询并在退出时停止、等待；重复创建管理组件或 Handler 不重新恢复快照、不启动任务。手动同步继续使用应用 context，显式推送继续使用请求 context，保留同步与推送各自的互斥范围、超时、HTTP 状态码和磁盘格式。验证覆盖共享实例、独立应用、重复获取、失败不发布、快照值隔离、并发准入、取消等待，以及 Manager 关闭后绑定释放。
+
 `api/httpbase` 统一提供 JSON 响应编码与业务错误到 HTTP 状态码的映射。已迁移 Handler 的重复错误映射改为调用 `WriteError`，通过错误类别参数保留各接口既有映射范围，未识别错误仍返回 500；特殊成功状态码、正文限制、流式响应和错误消息保持原样。
 
 `GET /api/health`、`GET /api/stats` 已统一迁入 `api/router/status.go` → `api/handler/status` → `component/status`。组件复用现有资产、探索和流量 Store，负责统计汇总与引擎状态判断；公开值类型位于 `common/dto/status.go`。`internal/compat/status` 仅转发原任务/引擎所有者的只读观察，单次查询绑定已解析任务，绑定随 Manager 释放。保留健康检查免登录、版本字段、统计鉴权、默认活跃任务与显式任务选择、404、查询失败降级、字段省略与 null 及秒级心跳；旧 Server HTTP 方法及 legacyhttp 字段已删除。Handler/Component 使用 mock 测试，路由测试验证鉴权与协议，运行时绑定测试覆盖重复注册与释放。
@@ -44,7 +46,7 @@
 
 任务删除时的工作目录与 transcript 暂存、提交和回滚已迁至 `builder/file/task`；Manager 仅持有不暴露路径集合的删除句柄，维持文件暂存、流量准备、数据库提交、最终清理及失败逆序恢复的既有顺序。文件边界测试随实现迁移，跨数据库与流量回滚测试继续留在 Server。重复的资产 Store、MCP 连接／启动和证据预览转发已清除；通知和 MCP 后台入口复用同一配置身份。Manager 的资源释放列表统一命名为 `resourceReleases`，关闭标记为 `closed`，不再沿用仅描述旁路请求的字段名。
 
-内存任务注册表已迁入 `internal/taskruntime.Registry`，统一拥有任务索引、当前选中任务、注册表读写锁、状态提交顺序锁和企业关联变更顺序锁。生产 `NewManager` 借用 `taskruntime.Get()` 的进程级实例；重复获取不清空任务或改变选中项，测试使用独立 Registry，不替换共享实例。旧 `Task` 暂通过仅提供任务 ID 的 `Handle` 接口登记，`server/task_registry.go` 承接类型适配；运行模块不导入 server、Component、Store 或 HTTP。读写回调封装注册表的临界区，保留数据库提交后发布内存状态、批量分类更新、企业解绑、删除后的来源清理和选中项回退语义。Manager 的原 `mu` 只保护设置和资源绑定，不再保护任务集合。Task 内部业务字段与锁、通知通道，以及 Engine 的执行句柄和取消机制仍在原模块，后续单独拆分。
+内存任务注册表已迁入 `internal/taskruntime.Registry`，统一拥有任务索引、当前选中任务、注册表读写锁、状态提交顺序锁和企业关联变更顺序锁。生产 `NewManager` 借用 `taskruntime.Get()` 的进程级实例；重复获取不清空任务或改变选中项，测试使用独立 Registry，不替换共享实例。旧 `Task` 暂通过提供任务 ID 和企业关联字段同步更新的窄 `Handle` 接口登记，`server/task_registry.go` 仅承接类型与锁内字段更新适配；运行模块不导入 server、Component、Store 或 HTTP。读写回调封装注册表的临界区，保留数据库提交后发布内存状态、批量分类更新、企业解绑、删除后的来源清理和选中项回退语义。Manager 的原 `mu` 只保护设置和资源绑定，不再保护任务集合。Task 内部业务字段与锁、通知通道，以及 Engine 的执行句柄和取消机制仍在原模块，后续单独拆分。
 
 任务持久化已拆为 `db.TaskStore` 接口与私有 `taskStoreImpl`，定义集中于 `db/tasks.go`，通过 `NewTaskStoreWithDB` 借用连接。接口仅保留业务使用的 17 个方法，来源任务 ID 和公司 ID 查询作为私有方法；测试使用实际业务入口，不再保留仅供测试使用的兼容接口。任务查询和更新通过 Bun 模型映射，列表保持批量加载；创建、状态更新、模型链和删除统一通过 Bun 执行，事务复用 `DB.RunInTx`，回调内统一使用 `op.Core`，保留事务边界与锁顺序，共用 PostgreSQL 连接池。Manager 原有的准入、暂停和入队 SQL 也归 Store，Manager 暂保留业务校验和提交后的内存同步，通过 taskruntime 的顺序锁完成串行发布。不涉及物理分库或数据迁移，分类、模板、归档和资产持久化保持各自边界。
 
@@ -104,7 +106,7 @@ ARTEX 新代码统一采用以下约束：
 | `db` | 49 个文件，约 2 万行 | 连接、schema、SQL、业务规则和大量业务类型集中在同一包 |
 | `agent` | 28 个文件，约 7400 行 | 执行模块直接引用数据库等具体依赖 |
 | `traffic` | 3 个文件，约 2500 行 | 代理、SQLite、正文存储和归档共享包边界 |
-| `component/skillsync` | 已出现 `component.SkillSync` 和 Git 客户端注入 | 可以延续现有接口化方向 |
+| `component/skillsync` | Git 用例与快照校验，内部构造客户端 | 运行状态及同步生命周期已由 `internal/skillsyncruntime` 管理 |
 
 ### 2.1 Server 承担多个层次的职责
 
@@ -124,7 +126,7 @@ ARTEX 新代码统一采用以下约束：
 
 ### 2.4 接续工作区已有改动
 
-当前工作区已出现 [`builder/gitclient`](builder/gitclient/interface.go)、[`component.SkillSync`](component/interface.go)、[`skillsync.NewWithGitClient`](component/skillsync/service.go)、[`common/dto/skill_sync.go`](common/dto/skill_sync.go)、[`.mockery.yaml`](.mockery.yaml) 和根目录 `_mocks`。这些是重构起点，不代表所有模块已完成分层。跨层传递的数据结构统一放在 `common/dto`；生成代码继续放在 `_mocks`。
+当前工作区已出现 [`builder/gitclient`](builder/gitclient/interface.go)、[`component.SkillSync`](component/interface.go)、[`skillsync.New`](component/skillsync/service.go)、[`common/dto/skill_sync.go`](common/dto/skill_sync.go)、[`.mockery.yaml`](.mockery.yaml) 和根目录 `_mocks`。这些是重构起点，不代表所有模块已完成分层。跨层传递的数据结构统一放在 `common/dto`；生成代码继续放在 `_mocks`。
 
 ## 3 目标目录
 
@@ -265,7 +267,7 @@ Handler 负责请求大小限制、JSON 和路径参数解析、获取认证身�
 
 Store 负责 SQL、记录扫描、约束和持久化错误转换。基础设施错误以包装错误保留原因为日志提供信息；上层使用 `errors.Is` 或类型判断识别不存在、冲突、不可用等语义。
 
-Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.Client` 接口可以延续；现存 `NewWithGitClient` 属于历史注入入口，迁入该模块时收敛为内部构造，新模块不增加同类入口。文件或 SQLite 测试可使用真实临时目录；外部网络使用本地测试服务。
+Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.Client` 接口可以延续；技能同步的历史 `NewWithGitClient` 已收敛为包内私有测试入口，生产构造内部创建客户端，新模块不增加同类注入入口。文件或 SQLite 测试可使用真实临时目录；外部网络使用本地测试服务。
 
 ### 5.4 类型与接口归属
 
@@ -308,7 +310,7 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 `/api/companies` 的列表、创建、详情、删除、范围更新和重新归属六条路由已迁入 `api/handler/company`，由 `api/router/companies.go` 注册。`component.Company` 统一业务接口，`component/company` 负责名称校验、范围输入长度检查、结果 DTO 转换、错误分类和提交后的警告组装；`db.CompanyStore` 改为接口、私有实现及借用共享连接的构造函数，保留现有原子写入、归属查询和 advisory lock。范围分类、规范化及部分有效规则的存储处理仍复用既有 DB 实现，后续按调用方逐步迁移。兼容字符串／结构化范围输入的 JSON 解码按当前约定先放在 `common/dto.CompanyScopeInputs`，企业与任务资产登记共用。
 
-企业删除由组件调用 Store，并通过 `internal/compat/company` 借用 Manager 的窄临界区接口：持有原有企业锁，先提交数据库，再清理实时任务的企业关联。注册表和锁仍由原 Manager 唯一持有，兼容绑定随现有 HTTP runtime 生命周期释放。旧 Server 企业 HTTP 实现和路由绑定已删除；保留 2 MiB 创建／范围请求限制、删除可选正文、错误优先级、状态码、空数组与 `null`。协议及组件测试使用 mock，企业 Store 和 HTTP 集成测试使用隔离 PostgreSQL 容器，覆盖唯一约束、回滚、归属和并发锁。
+企业删除由组件调用 Store，通过 `internal/taskruntime.Registry.CommitCompanyDeletion` 持有注册表自身的企业关联锁，先提交数据库，再清理实时任务的企业关联；与任务创建共用同一临界区，提交失败不发布内存状态。`component/company` 通过应用身份获取已发布的同一个 Registry，不再经 Server / Manager 回调，`internal/compat/company` 和 `Manager.commitCompanyDeletion` 已删除。Server 只绑定现有 Registry，绑定随 Manager 释放；重复获取不清空任务，旧释放函数不能删除后来重新建立的绑定。Task 的窄适配仅在其原生命周期锁内更新企业 ID 字段，不承载删除编排。旧 Server 企业 HTTP 实现和路由绑定已删除；保留 2 MiB 创建／范围请求限制、删除可选正文、错误优先级、状态码、空数组与 `null`。协议及组件测试使用 mock，企业 Store 和 HTTP 集成测试使用隔离 PostgreSQL 容器，覆盖唯一约束、回滚、归属和并发锁。
 
 `/api/mcp` 的列表、保存、删除、缓存工具查询和刷新五条路由已迁入 `api/handler/mcp`，由 `api/router/mcp.go` 注册。`component.MCP` 使用 `common/dto` 值类型，`component/mcp` 负责保存后发现、手动刷新、启动补全和缓存编排。`db.MCPStore` 集中在 `db/mcp.go`，采用接口、私有实现和共享连接构造函数，以 Bun 构造器执行配置查询及事务；原 DB 方法只转发。缓存替换与删除可见性／服务记录分别保持原有原子事务，schema、缓存格式和数据库错误状态不变。
 

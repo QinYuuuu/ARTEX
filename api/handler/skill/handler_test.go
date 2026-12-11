@@ -15,7 +15,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
-	legacy "github.com/Autumn-27/artex/internal/compat/skill"
+	"github.com/Autumn-27/artex/internal/skillsyncruntime"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -127,11 +127,13 @@ func TestConstructorsReusePublishedRuntime(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name(), SkillDir: t.TempDir()}
 	starts := 0
 	lifetime := t.Context()
-	release, err := legacy.Register(cfg, legacy.Bindings{
-		RootFunc:   func() string { return "snapshot" },
-		StatusFunc: func() (dto.SkillSyncStatus, bool) { return dto.SkillSyncStatus{SkillRoot: "snapshot"}, true },
-		StartFunc:  func() error { starts++; require.NoError(t, lifetime.Err()); return nil },
-	})
+	syncer := mockcomponent.NewMockSkillSync(t)
+	syncer.EXPECT().Status().Return(dto.SkillSyncStatus{SkillRoot: "snapshot"})
+	syncer.EXPECT().Start(lifetime).Run(func(ctx context.Context) {
+		starts++
+		require.NoError(t, ctx.Err())
+	}).Return(nil).Once()
+	release, err := skillsyncruntime.Bind(cfg, lifetime, syncer)
 	require.NoError(t, err)
 	t.Cleanup(release)
 	first, err := New(cfg)

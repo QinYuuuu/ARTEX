@@ -11,13 +11,22 @@ import (
 	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	legacy "github.com/Autumn-27/artex/internal/compat/skill"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func runtimeFor(snapshot string, status dto.SkillSyncStatus) legacy.Bindings {
-	return legacy.Bindings{RootFunc: func() string { return snapshot }, StatusFunc: func() (dto.SkillSyncStatus, bool) { return status, true }}
+type skillSourceStub struct {
+	RootFunc   func() string
+	StatusFunc func() (dto.SkillSyncStatus, bool)
+	StartFunc  func() error
+}
+
+func (s skillSourceStub) Root() string                        { return s.RootFunc() }
+func (s skillSourceStub) Status() (dto.SkillSyncStatus, bool) { return s.StatusFunc() }
+func (s skillSourceStub) Start() error                        { return s.StartFunc() }
+
+func runtimeFor(snapshot string, status dto.SkillSyncStatus) skillSourceStub {
+	return skillSourceStub{RootFunc: func() string { return snapshot }, StatusFunc: func() (dto.SkillSyncStatus, bool) { return status, true }}
 }
 
 func requireKind(t *testing.T, err error, kind apperrors.Kind) {
@@ -126,7 +135,7 @@ func TestGitSyncErrorsAndRequestLifetime(t *testing.T) {
 			}
 		})
 	}
-	s := &service{runtime: legacy.Bindings{StatusFunc: func() (dto.SkillSyncStatus, bool) { return dto.SkillSyncStatus{}, false }}}
+	s := &service{runtime: skillSourceStub{StatusFunc: func() (dto.SkillSyncStatus, bool) { return dto.SkillSyncStatus{}, false }}}
 	_, err := s.GitStatus(t.Context())
 	requireKind(t, err, apperrors.Unavailable)
 }

@@ -10,7 +10,8 @@ import (
 
 type fixtureHandle string
 
-func (h fixtureHandle) TaskID() string { return string(h) }
+func (h fixtureHandle) TaskID() string                         { return string(h) }
+func (h fixtureHandle) UpdateCompanyIDs(func([]int64) []int64) {}
 
 func TestRegistryPublicationIsAtomic(t *testing.T) {
 	var r Registry

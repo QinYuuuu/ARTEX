@@ -23,6 +23,11 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
+// Tests supply configuration without changing the production constructor.
+func newWithConfig(root string, load func() (config.SkillGitSource, error)) (component.SkillSync, error) {
+	return newService(root, load, gitclient.NewClient())
+}
+
 func runGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-c", "user.name=Test", "-c", "user.email=test@example.invalid"}, args...)...)
@@ -104,7 +109,7 @@ func TestSyncWithoutBundledSkills(t *testing.T) {
 	defer remote.Close()
 	c := config.SkillGitSource{URL: remote.URL + "/remote.git", Branch: "main", IntervalSeconds: 60, Enabled: true}
 	root := filepath.Join(t.TempDir(), "skills") // No built-in files or directory.
-	s, err := New(root, func() (config.SkillGitSource, error) { return c, nil })
+	s, err := newWithConfig(root, func() (config.SkillGitSource, error) { return c, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +128,7 @@ func TestSyncWithoutBundledSkills(t *testing.T) {
 	}
 	// Restart while offline uses the persisted snapshot without contacting Git.
 	remote.Close()
-	restored, err := New(root, func() (config.SkillGitSource, error) { return c, nil })
+	restored, err := newWithConfig(root, func() (config.SkillGitSource, error) { return c, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +144,7 @@ func TestSyncSnapshotsLifecycle(t *testing.T) {
 	c := &sourceConfig{value: config.SkillGitSource{URL: remote.URL + "/remote.git", Branch: "main", IntervalSeconds: 60}}
 	root := t.TempDir()
 	put(t, filepath.Join(root, "local", "SKILL.md"), "original local skill")
-	s, err := New(root, c.load)
+	s, err := newWithConfig(root, c.load)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +184,7 @@ func TestSyncSnapshotsLifecycle(t *testing.T) {
 	if status = waitSync(t, s); status.LastError != "" || s.Root() != secondRoot {
 		t.Fatal("unchanged commit recreated snapshot")
 	}
-	restored, err := New(root, c.load)
+	restored, err := newWithConfig(root, c.load)
 	if err != nil || restored.Root() != secondRoot {
 		t.Fatalf("restore: %v", err)
 	}
@@ -223,7 +228,7 @@ func TestConcurrentSyncAndConfigChange(t *testing.T) {
 	defer released.Do(func() { close(release) })
 	c := &sourceConfig{value: config.SkillGitSource{URL: remote.URL + "/remote.git", Branch: "main", IntervalSeconds: 60}}
 	root := t.TempDir()
-	s, err := New(root, c.load)
+	s, err := newWithConfig(root, c.load)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +265,7 @@ func TestGitTokenAndCancellation(t *testing.T) {
 	}))
 	defer remote.Close()
 	c := config.SkillGitSource{URL: remote.URL + "/remote.git", Branch: "main", IntervalSeconds: 60, TokenEnv: "ARTEX_TEST_SKILL_TOKEN"}
-	s, err := New(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil })
+	s, err := newWithConfig(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +323,7 @@ func TestAutomaticPollingUsesConfigAndInterval(t *testing.T) {
 	remote := httptest.NewServer(handler)
 	defer remote.Close()
 	c := &sourceConfig{value: config.SkillGitSource{URL: remote.URL + "/remote.git", Branch: "main", IntervalSeconds: 60}}
-	created, err := New(t.TempDir(), c.load)
+	created, err := newWithConfig(t.TempDir(), c.load)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +376,7 @@ func TestURLCredentialsSyncPushAndRedaction(t *testing.T) {
 	t.Setenv("ARTEX_TEST_UNUSED_WRITE", "")
 	c := &sourceConfig{value: config.SkillGitSource{URL: u.String(), Branch: "main", IntervalSeconds: 60, PushEnabled: true, TokenEnv: "ARTEX_TEST_UNUSED_READ", PushTokenEnv: "ARTEX_TEST_UNUSED_WRITE"}}
 	root := t.TempDir()
-	s, err := New(root, c.load)
+	s, err := newWithConfig(root, c.load)
 	if err != nil {
 		t.Fatal(err)
 	}

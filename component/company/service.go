@@ -11,18 +11,22 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/company"
+	"github.com/Autumn-27/artex/internal/taskruntime"
 )
+
+type companyRuntime interface {
+	CommitCompanyDeletion(int64, func() (int64, error)) (int64, error)
+}
 
 type service struct {
 	store   db.CompanyStore
-	runtime legacy.Runtime
+	runtime companyRuntime
 }
 
 var _ component.Company = (*service)(nil)
 
 func New(cfg *config.Config) (component.Company, error) {
-	runtime, err := legacy.Get(cfg)
+	runtime, err := taskruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +166,7 @@ func (s *service) Delete(ctx context.Context, id int64, deleteAssets bool) (int6
 	if err := s.Ready(ctx); err != nil {
 		return 0, err
 	}
-	n, err := s.runtime.CommitDeletion(id, func() (int64, error) {
+	n, err := s.runtime.CommitCompanyDeletion(id, func() (int64, error) {
 		return s.store.DeleteCompanyWithAssets(id, deleteAssets)
 	})
 	return n, classify(err)
