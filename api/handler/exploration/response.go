@@ -1,39 +1,18 @@
 package exploration
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 
+	"github.com/Autumn-27/artex/api/httpbase"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	httpbase.WriteJSON(w, status, value)
 }
 
 func writeError(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	var app *apperrors.Error
-	if errors.As(err, &app) {
-		switch app.Kind {
-		case apperrors.Invalid:
-			status = http.StatusBadRequest
-		case apperrors.NotFound:
-			status = http.StatusNotFound
-		case apperrors.Conflict:
-			status = http.StatusConflict
-		case apperrors.Forbidden:
-			status = http.StatusForbidden
-		case apperrors.Unprocessable:
-			status = http.StatusUnprocessableEntity
-		case apperrors.Unavailable:
-			status = http.StatusServiceUnavailable
-		}
-	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	httpbase.WriteError(w, err, apperrors.Invalid, apperrors.NotFound, apperrors.Conflict, apperrors.Forbidden, apperrors.Unprocessable, apperrors.Unavailable)
 }
 
 func respond(w http.ResponseWriter, code int, value any, err error) {

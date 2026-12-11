@@ -35,8 +35,6 @@ func TestChatRoutes(t *testing.T) {
 		{"GET", "/api/chat/mentions?kind=asset&q=example", "mentions", "", "kind=asset&q=example"},
 		{"POST", "/api/chat?task=7", "send", "", "task=7"},
 		{"POST", "/api/chat/upload?scope=task&id=7", "upload", "", "scope=task&id=7"},
-		{"GET", "/api/tasks/007/chat/status", "status", "007", ""},
-		{"POST", "/api/tasks/7/chat/stop", "stop", "7", ""},
 	} {
 		t.Run(tt.path, func(t *testing.T) {
 			w := httptest.NewRecorder()

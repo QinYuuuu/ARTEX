@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/Autumn-27/artex/builder/store/findingevidence"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -95,11 +94,11 @@ func (s *service) EditFindingTraffic(ctx context.Context, in dto.FindingTrafficE
 func (s *service) FindingTrafficDetail(ctx context.Context, id, bid int64) (dto.FindingTrafficDetail, error) {
 	var out dto.FindingTrafficDetail
 	err := s.evidence.WithBinding(ctx, id, bid, func(b db.FindingTrafficBinding) error {
-		req, err := findingevidence.ReadPreview(s.evidence, b.Snapshot, "request", 0, 8192)
+		req, err := s.evidence.Preview(b.Snapshot, "request", 0, 8192)
 		if err != nil {
 			return err
 		}
-		resp, err := findingevidence.ReadPreview(s.evidence, b.Snapshot, "response", 0, 8192)
+		resp, err := s.evidence.Preview(b.Snapshot, "response", 0, 8192)
 		if err != nil {
 			return err
 		}
@@ -118,7 +117,7 @@ func (s *service) FindingTrafficBinding(ctx context.Context, id, bid int64) (dto
 }
 
 func (s *service) FindingTrafficPreview(ctx context.Context, snapshot dto.TrafficEvidenceSnapshot, side string, offset, length int64) (dto.FindingEvidencePreview, error) {
-	out, err := findingevidence.ReadPreview(s.evidence, db.TrafficEvidenceSnapshot(snapshot), side, offset, length)
+	out, err := s.evidence.Preview(db.TrafficEvidenceSnapshot(snapshot), side, offset, length)
 	return out, evidenceError(err)
 }
 
@@ -133,6 +132,7 @@ func (s *service) FindingTrafficDownload(ctx context.Context, binding dto.Findin
 }
 
 type evidenceStore interface {
+	Preview(db.TrafficEvidenceSnapshot, string, int64, int64) (dto.FindingEvidencePreview, error)
 	OpenBody(db.TrafficEvidenceSnapshot, string) (*os.File, int64, error)
 	StageFindingsExport(context.Context, []*db.DBFinding, string, bool) error
 	WithBinding(context.Context, int64, int64, func(db.FindingTrafficBinding) error) error

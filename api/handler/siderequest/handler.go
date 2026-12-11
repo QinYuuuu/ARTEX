@@ -4,11 +4,11 @@ package siderequest
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 
+	"github.com/Autumn-27/artex/api/httpbase"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
@@ -110,27 +110,9 @@ func (h *Handler) Cancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	httpbase.WriteJSON(w, status, value)
 }
 
 func writeError(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	var app *apperrors.Error
-	if errors.As(err, &app) {
-		switch app.Kind {
-		case apperrors.Invalid:
-			status = http.StatusBadRequest
-		case apperrors.NotFound:
-			status = http.StatusNotFound
-		case apperrors.Conflict:
-			status = http.StatusConflict
-		case apperrors.Unavailable:
-			status = http.StatusServiceUnavailable
-		case apperrors.RateLimited:
-			status = http.StatusTooManyRequests
-		}
-	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	httpbase.WriteError(w, err, apperrors.Invalid, apperrors.NotFound, apperrors.Conflict, apperrors.Unavailable, apperrors.RateLimited)
 }

@@ -3,6 +3,11 @@ package handler
 
 import "net/http"
 
+type StatusHandler interface {
+	Health(http.ResponseWriter, *http.Request)
+	Stats(http.ResponseWriter, *http.Request)
+}
+
 type TasksHandler interface {
 	List(http.ResponseWriter, *http.Request)
 	Get(http.ResponseWriter, *http.Request)
@@ -167,11 +172,17 @@ type LLMHandler interface {
 	TokenByModel(http.ResponseWriter, *http.Request)
 }
 
-// StatisticsHandler serves read-only command history and global usage reports.
+// TokensHandler serves global token consumption reports.
+type TokensHandler interface {
+	Daily(http.ResponseWriter, *http.Request)
+	Conversations(http.ResponseWriter, *http.Request)
+	Usage(http.ResponseWriter, *http.Request)
+}
+
+// StatisticsHandler serves read-only command history.
 type StatisticsHandler interface {
 	Commands(http.ResponseWriter, *http.Request)
 	Tools(http.ResponseWriter, *http.Request)
-	Usage(http.ResponseWriter, *http.Request)
 }
 
 // CompanyHandler serves company management and scope mutations.
@@ -263,4 +274,20 @@ type AgentsHandler interface {
 	PromptVersions(http.ResponseWriter, *http.Request)
 	PromptVars(http.ResponseWriter, *http.Request)
 	PreviewPrompt(http.ResponseWriter, *http.Request)
+}
+
+// TaskCategoryHandler serves task category management endpoints.
+type TaskCategoryHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Create(http.ResponseWriter, *http.Request)
+	Rename(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
+}
+
+// TaskTemplateHandler serves task preset management endpoints.
+type TaskTemplateHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Create(http.ResponseWriter, *http.Request)
+	Update(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
 }

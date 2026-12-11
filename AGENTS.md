@@ -21,7 +21,7 @@
 | `component/` | 组件接口统一放在 `interface.go`；根包不导入实现子包 |
 | `component/<业务>/` | 业务校验、权限规则、用例编排及业务结果组装 |
 | `db/` | PostgreSQL 连接、schema、持久化记录、Store 接口及私有实现 |
-| `builder/` | Git、模型协议、MCP、通知传输、配置文件等基础设施适配；`store/` 承接 SQLite 和文件存储 |
+| `builder/` | Git、模型协议、MCP、通知传输、配置文件等基础设施适配；`store/` 承接 SQLite 存储，`file/` 按业务封装文件操作 |
 | `internal/taskruntime/` 等运行模块 | 内存注册表、配套锁、运行状态和生命周期管理 |
 | `common/dto/` | 跨层共享的稳定请求、状态和结果值类型 |
 | `common/errors/`、`config/` | 按需建立的公共错误类别，以及启动配置结构与解析 |

@@ -18,10 +18,10 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/statistics"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/internal/evidenceruntime"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
@@ -220,6 +220,7 @@ type DeleteTaskResult struct {
 // Manager owns the PostgreSQL data source (asset graph + every task's exploration
 // graph + config) and the in-memory set of task handles.
 type Manager struct {
+	evidenceGC evidenceruntime.GC
 	// Protected by mu; released before the shared database is closed.
 	sideRequestReleases []func()
 	sideRequestsClosed  bool
@@ -230,9 +231,7 @@ type Manager struct {
 	assets           pgdb.AssetStore
 	taskCategories   pgdb.TaskCategoryStore
 	taskStore        pgdb.TaskStore
-	statistics       component.Statistics
 	taskArchives     pgdb.TaskArchiveStore
-	taskTemplates    pgdb.TaskTemplateStore
 	traffic          *traffic.Traffic // process-wide recording proxy (may be nil)
 	enrich           *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
 	interceptModels  *llmclient.ReviewModels
@@ -378,14 +377,12 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		taskCategories: pgdb.NewTaskCategoryStoreWithDB(pg),
 		taskStore:      pgdb.NewTaskStoreWithDB(pg),
 		taskArchives:   pgdb.NewTaskArchiveStoreWithDB(pg),
-		taskTemplates:  pgdb.NewTaskTemplateStoreWithDB(pg),
 		tasks:          map[string]*Task{},
 	}
 	if err := m.initIntercept(); err != nil {
 		_ = pg.Close()
 		return nil, err
 	}
-	m.statistics = statistics.New(pgdb.NewStatisticsStoreWithDB(pg), m.taskArchives)
 	if proxyAddr != "" {
 		tr, err := traffic.Open(filepath.Join(dir, "traffic"), proxyAddr)
 		if err != nil {
@@ -698,6 +695,7 @@ func (m *Manager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sideRequestsClosed = true
+	m.evidenceGC.Stop()
 	for _, release := range m.sideRequestReleases {
 		release()
 	}
@@ -809,58 +807,6 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 	m.active = t.ID
 	m.mu.Unlock()
 	return t, nil
-}
-
-// ListTaskCategories returns every category with its live task count.
-func (m *Manager) ListTaskCategories(ctx context.Context) ([]*pgdb.TaskCategory, error) {
-	return m.taskCategories.List(ctx)
-}
-
-// CreateTaskCategory creates a category from a user-supplied display name.
-func (m *Manager) CreateTaskCategory(ctx context.Context, name string) (*pgdb.TaskCategory, error) {
-	return m.taskCategories.Create(ctx, name)
-}
-
-// RenameTaskCategory persists a category name and refreshes every live task DTO
-// that references it. taskStateMu keeps this ordered with task reassignment.
-func (m *Manager) RenameTaskCategory(ctx context.Context, id int64, name string) (*pgdb.TaskCategory, error) {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
-	category, err := m.taskCategories.Rename(ctx, id, name)
-	if err != nil {
-		return nil, err
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, task := range m.tasks {
-		task.updateLifecycle(func(state *taskLifecycleState) {
-			if state.CategoryID != nil && *state.CategoryID == id {
-				state.CategoryName = category.Name
-			}
-		})
-	}
-	return category, nil
-}
-
-// DeleteTaskCategory moves all affected live tasks to the uncategorized bucket.
-func (m *Manager) DeleteTaskCategory(ctx context.Context, id int64) (bool, error) {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
-	deleted, err := m.taskCategories.Delete(ctx, id)
-	if err != nil || !deleted {
-		return deleted, err
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, task := range m.tasks {
-		task.updateLifecycle(func(state *taskLifecycleState) {
-			if state.CategoryID != nil && *state.CategoryID == id {
-				state.CategoryID = nil
-				state.CategoryName = ""
-			}
-		})
-	}
-	return true, nil
 }
 
 // SetTaskCategory updates one live task without interrupting its runtime.

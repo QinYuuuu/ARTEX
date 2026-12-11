@@ -227,19 +227,6 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 	}
 }
 
-func TestCanonicalTaskID(t *testing.T) {
-	for raw, want := range map[string]string{"42": "42", "00042": "42", "+42": "42"} {
-		if got, ok := canonicalTaskID(raw); !ok || got != want {
-			t.Fatalf("canonicalTaskID(%q)=(%q,%v), want (%q,true)", raw, got, ok, want)
-		}
-	}
-	for _, raw := range []string{"", "0", "-1", "abc", "42x"} {
-		if got, ok := canonicalTaskID(raw); ok {
-			t.Fatalf("canonicalTaskID(%q)=(%q,true), want invalid", raw, got)
-		}
-	}
-}
-
 func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
 	e := NewEngine(nil)
 	chatCtx, chatCancel := context.WithCancelCause(context.Background())

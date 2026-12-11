@@ -4,9 +4,9 @@ package component
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 )
 
 // Agents owns Agent management. Prepare preserves lookup and permission checks
@@ -85,11 +85,10 @@ type Update interface {
 	CloseStream(uint64)
 }
 
-// Statistics combines live and archived data for global reports.
-type Statistics interface {
-	UsageByProfile() ([]db.ProfileUsage, error)
-	UsageDaily(days int) ([]db.ProfileDayUsage, error)
-	FindingStats() (*db.FindingStats, error)
+// Status exposes service health and live global/task statistics.
+type Status interface {
+	Health(context.Context) dto.Health
+	Stats(context.Context, string) (dto.StatusStats, error)
 }
 
 // Tasks provides task management: queries, display metadata, creation,
@@ -257,11 +256,17 @@ type Skill interface {
 	DeletePath(context.Context, string, string) (string, error)
 }
 
-// StatisticsQuery exposes read-only history and global usage reports.
-type StatisticsQuery interface {
+// Tokens exposes task and conversation token consumption reports.
+type Tokens interface {
+	Daily(context.Context, int) ([]dto.DailyTokenBucket, error)
+	Conversations(context.Context) ([]dto.ConvTokenSummary, error)
+	Usage(context.Context, int) (dto.UsageReport, error)
+}
+
+// Statistics exposes read-only command history.
+type Statistics interface {
 	Commands(context.Context, dto.CommandFilter) (dto.CommandPage, error)
 	Tools(context.Context, dto.CommandFilter) ([]dto.ToolStat, error)
-	Usage(context.Context, int) (dto.UsageReport, error)
 }
 
 // Tool manages the editable catalog. Execution remains owned by the existing runtime.
@@ -460,4 +465,33 @@ type ExplorationFindings interface {
 type ExplorationFindingActions interface {
 	DeepenFinding(context.Context, dto.FindingDeepen) (dto.FindingDeepenResult, error)
 	StartFindingRetest(context.Context, dto.FindingRetestStart) (dto.FindingRetestStartResult, error)
+}
+
+// FindingEvidence coordinates recording, binding and portable evidence bodies.
+// Callbacks run under the evidence lock and must not acquire it again.
+// No transaction or persistent record escapes this interface.
+type FindingEvidence interface {
+	Record(context.Context, dto.RecordFindingInput, []dto.TrafficRef) (*dto.RecordedFinding, error)
+	Bind(context.Context, int64, []dto.TrafficRef) (*dto.FindingTraffic, error)
+	WithBinding(context.Context, int64, int64, func(dto.FindingTrafficBinding) error) error
+	CopySnapshots(context.Context, []dto.TrafficEvidenceSnapshot, string) error
+	WithInstalledSnapshots(context.Context, []dto.TrafficEvidenceSnapshot, string, func() error) error
+	Collect(context.Context, time.Time) error
+}
+
+// TaskCategories manages reusable task labels and their live task counts.
+type TaskCategories interface {
+	List(context.Context) ([]dto.TaskCategory, error)
+	Create(context.Context, string) (*dto.TaskCategory, error)
+	Rename(context.Context, int64, string) (*dto.TaskCategory, error)
+	Delete(context.Context, int64) error
+}
+
+// TaskTemplates manages reusable task presets without owning task runtime state.
+type TaskTemplates interface {
+	Ready(context.Context) error
+	List(context.Context) ([]dto.TaskTemplate, error)
+	Create(context.Context, dto.TaskTemplateInput) (*dto.TaskTemplate, error)
+	Update(context.Context, int64, dto.TaskTemplatePatch) (*dto.TaskTemplate, error)
+	Delete(context.Context, int64) error
 }

@@ -10,6 +10,16 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/component:
     interfaces:
+      TaskTemplates:
+        config:
+          pkgname: mock_component
+          structname: MockTaskTemplates
+          filename: task_templates.go
+      TaskCategories:
+        config:
+          pkgname: mock_component
+          structname: MockTaskCategories
+          filename: task_categories.go
       Agents:
         config:
           pkgname: mock_component
@@ -90,11 +100,16 @@ packages:
           pkgname: mock_component
           structname: MockAsset
           filename: asset.go
-      StatisticsQuery:
+      Tokens:
         config:
           pkgname: mock_component
-          structname: MockStatisticsQuery
-          filename: statistics_query.go
+          structname: MockTokens
+          filename: tokens.go
+      Status:
+        config:
+          pkgname: mock_component
+          structname: MockStatus
+          filename: status.go
       LLM:
         config:
           pkgname: mock_component
@@ -239,11 +254,16 @@ packages:
           pkgname: mock_db
           structname: MockSettingsStore
           filename: settings_store.go
-      CommandStore:
+      TokenStore:
         config:
           pkgname: mock_db
-          structname: MockCommandStore
-          filename: command_store.go
+          structname: MockTokenStore
+          filename: token_store.go
+      ActivityStore:
+        config:
+          pkgname: mock_db
+          structname: MockActivityStore
+          filename: activity_store.go
       LLMStore:
         config:
           pkgname: mock_db

@@ -21,8 +21,12 @@ import (
 	"github.com/Autumn-27/artex/api/handler/siderequest"
 	"github.com/Autumn-27/artex/api/handler/skill"
 	"github.com/Autumn-27/artex/api/handler/statistics"
+	"github.com/Autumn-27/artex/api/handler/status"
 	"github.com/Autumn-27/artex/api/handler/taskarchive"
+	"github.com/Autumn-27/artex/api/handler/taskcategory"
 	"github.com/Autumn-27/artex/api/handler/tasks"
+	"github.com/Autumn-27/artex/api/handler/tasktemplate"
+	"github.com/Autumn-27/artex/api/handler/tokens"
 	"github.com/Autumn-27/artex/api/handler/tool"
 	"github.com/Autumn-27/artex/api/handler/traffic"
 	"github.com/Autumn-27/artex/api/handler/update"
@@ -37,6 +41,10 @@ import (
 // It does not initialize resources or start background work. As business slices
 // migrate, construct their handlers here and remove their legacy adapter fields.
 func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
+	statusHandler, err := status.New(cfg, version)
+	if err != nil {
+		return nil, err
+	}
 	taskHandler, err := tasks.New(cfg)
 	if err != nil {
 		return nil, err
@@ -78,6 +86,10 @@ func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h
 		return nil, err
 	}
 	models, err := llm.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	tokenHandler, err := tokens.New(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +141,18 @@ func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h
 	if err != nil {
 		return nil, err
 	}
+	categories, err := taskcategory.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	templates, err := tasktemplate.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
+	registerStatusRoutes(mux, statusHandler)
+	registerTaskTemplateRoutes(mux, templates)
+	registerTaskCategoryRoutes(mux, categories)
 	registerTaskRoutes(mux, taskHandler)
 	registerTaskArchiveRoutes(mux, archives)
 	registerAgentRoutes(mux, agentHandler)
@@ -153,33 +176,17 @@ func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h
 	registerToolRoutes(mux, tools)
 	registerLLMRoutes(mux, models)
 	registerStatisticsRoutes(mux, statisticsHandler)
+	registerTokenRoutes(mux, tokenHandler)
 	registerExplorationRoutes(mux, explorationHandler)
 
 	return newLegacy(mux, key, h), nil
 }
 
 func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handler {
-	mux.HandleFunc("GET /api/health", h.Health)
-	mux.HandleFunc("GET /api/stats", h.Stats)
-
-	mux.HandleFunc("GET /api/task-categories", h.PgListTaskCategories)
-	mux.HandleFunc("POST /api/task-categories", h.PgCreateTaskCategory)
-	mux.HandleFunc("PATCH /api/task-categories/{id}", h.PgRenameTaskCategory)
-	mux.HandleFunc("DELETE /api/task-categories/{id}", h.PgDeleteTaskCategory)
-	mux.HandleFunc("GET /api/task-templates", h.PgListTaskTemplates)
-	mux.HandleFunc("POST /api/task-templates", h.PgCreateTaskTemplate)
-	mux.HandleFunc("PATCH /api/task-templates/{id}", h.PgUpdateTaskTemplate)
-	mux.HandleFunc("DELETE /api/task-templates/{id}", h.PgDeleteTaskTemplate)
-
 	mux.HandleFunc("POST /api/active", h.SetActive)
-	mux.HandleFunc("GET /api/tokens/daily", h.TokenDailyStats)
-	mux.HandleFunc("GET /api/tokens/conversations", h.ConversationTokens)
-
 	mux.HandleFunc("GET /api/audit", h.GetAudit)
-	mux.HandleFunc("POST /api/gc", h.Gc)
 	mux.HandleFunc("GET /api/report", h.GetReport)
-
-	// --- 管理后台 API (PostgreSQL 数据源; 新版数据库与管理后台方案) ---
+	mux.HandleFunc("POST /api/gc", h.Gc)
 
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the

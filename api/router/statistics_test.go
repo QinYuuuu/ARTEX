@@ -22,7 +22,6 @@ func TestStatisticsRoutesWithoutDatabase(t *testing.T) {
 	registerStatisticsRoutes(mux, h)
 	for _, tc := range []struct{ path, body string }{
 		{"/api/commands/stats", `{"stats":[]}`},
-		{"/api/tokens/usage", `{"by_profile":[],"daily":[]}`},
 	} {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))

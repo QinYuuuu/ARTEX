@@ -16,7 +16,7 @@ func TestReadStoresUseSharedDatabase(t *testing.T) {
 		($1,'tool_result','read','read-1','not found',true),
 		($1,'tool_use','list','list-1','{}',false)`, eid)
 		require.NoError(t, err)
-		store := d.Commands()
+		store := d.Activities()
 		rows, total, err := store.ListCommands(&eid, "read", -1, 0)
 		require.NoError(t, err)
 		require.Equal(t, 1, total)

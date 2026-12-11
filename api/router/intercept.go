@@ -18,7 +18,7 @@ func registerInterceptRoutes(mux *http.ServeMux, h *intercept.Handler) {
 	mux.HandleFunc("GET /api/intercept/history", h.History)
 	mux.HandleFunc("GET /api/intercept/history/{id}", h.Detail)
 	mux.HandleFunc("GET /api/intercept/history/{id}/execution", h.Execution)
-	mux.HandleFunc("GET /api/intercept/task/{taskID}", h.ListTaskItems)
+	registerTaskInterceptRoutes(mux, h)
 	mux.HandleFunc("GET /api/intercept/tool-config", h.GetToolConfig)
 	mux.HandleFunc("PUT /api/intercept/tool-config", h.SetToolConfig)
 	mux.HandleFunc("GET /api/intercept/judge", h.GetJudgeConfig)
@@ -30,9 +30,4 @@ func registerInterceptRoutes(mux *http.ServeMux, h *intercept.Handler) {
 	mux.HandleFunc("PUT /api/asset-intercept/rules/{id}", h.UpdateAssetRule)
 	mux.HandleFunc("DELETE /api/asset-intercept/rules/{id}", h.DeleteAssetRule)
 	mux.HandleFunc("POST /api/asset-intercept/rules/{id}/toggle", h.ToggleAssetRule)
-	mux.HandleFunc("GET /api/tasks/{id}/intercept-rules", h.TaskListRules)
-	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules", h.TaskCreateRule)
-	mux.HandleFunc("PUT /api/tasks/{id}/intercept-rules/{rid}", h.TaskUpdateRule)
-	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", h.TaskDeleteRule)
-	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", h.TaskToggleRule)
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -90,9 +89,11 @@ func TestFindingContextPermissionsAndTrafficSummaries(t *testing.T) {
 
 func TestFindingGroupsUseLiveStatusAndStatisticsIncludeArchives(t *testing.T) {
 	store := mockdb.NewMockFindingStore(t)
-	stats := mockcomponent.NewMockStatistics(t)
+	stats := mockdb.NewMockStatisticsStore(t)
+	archives := mockdb.NewMockTaskArchiveStore(t)
+	archives.EXPECT().ArchivedTaskAggregates().Return(nil, nil).Once()
 	id := int64(1)
-	s := &service{findings: store, statistics: stats, runtime: legacy.Bindings{TaskStatusFunc: func(task string) (string, bool) { require.Equal(t, "1", task); return "running", true }}}
+	s := &service{findings: store, statistics: stats, archives: archives, runtime: legacy.Bindings{TaskStatusFunc: func(task string) (string, bool) { require.Equal(t, "1", task); return "running", true }}}
 	store.EXPECT().ListFindingGroups(db.FindingFilter{}, 1, 10).Return([]db.FindingGroup{{TaskID: &id, TaskStatus: "paused"}, {TaskID: nil, TaskStatus: "deleted"}}, 2, 5, nil).Once()
 	out, err := s.FindingGroups(t.Context(), dto.FindingQuery{Page: -1, Limit: 0})
 	require.NoError(t, err)

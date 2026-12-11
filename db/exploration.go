@@ -129,46 +129,6 @@ type SessionTokenUsage struct {
 	CacheWriteTokens int    `json:"cache_write_tokens"`
 }
 
-// DailyTokenBucket is one day's global token aggregate across all tasks.
-type DailyTokenBucket struct {
-	Day             string `json:"day"` // "YYYY-MM-DD"
-	InputTokens     int    `json:"input_tokens"`
-	OutputTokens    int    `json:"output_tokens"`
-	CacheReadTokens int    `json:"cache_read_tokens"`
-}
-
-// TokenDailyAll aggregates token consumption by calendar day (UTC) for the
-// past `days` days across all explorations. Only kind='result' rows carry token
-// counts (the terminal per-run summary), so there is no double-counting.
-func (d *DB) TokenDailyAll(days int) ([]DailyTokenBucket, error) {
-	if days <= 0 {
-		days = 30
-	}
-	rows, err := d.Query(`
-		SELECT TO_CHAR(DATE_TRUNC('day', created_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS day,
-		       COALESCE(SUM(input_tokens), 0),
-		       COALESCE(SUM(output_tokens), 0),
-		       COALESCE(SUM(cache_read_tokens), 0)
-		FROM activity
-		WHERE kind = 'result'
-		  AND created_at >= NOW() - ($1 * INTERVAL '1 day')
-		GROUP BY day
-		ORDER BY day`, days)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []DailyTokenBucket
-	for rows.Next() {
-		var b DailyTokenBucket
-		if err := rows.Scan(&b.Day, &b.InputTokens, &b.OutputTokens, &b.CacheReadTokens); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
-}
-
 // ExplorationStore owns graph, activity, session and inherited-source persistence
 // for one exploration. Every handle borrows the same initialized database pool.
 type ExplorationStore interface {

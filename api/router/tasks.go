@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/Autumn-27/artex/api/handler"
+	"github.com/Autumn-27/artex/api/handler/intercept"
 )
 
 func registerTaskRoutes(mux *http.ServeMux, h handler.TasksHandler) {
@@ -39,4 +40,43 @@ func registerTaskRoutes(mux *http.ServeMux, h handler.TasksHandler) {
 	mux.HandleFunc("PUT /api/tasks/{id}/llm", h.UpdateLLM)
 	mux.HandleFunc("GET /api/tasks/{id}/llm/resolution", h.LLMResolution)
 	mux.HandleFunc("DELETE /api/tasks/{id}", h.Delete)
+}
+
+func registerTaskCategoryRoutes(mux *http.ServeMux, h handler.TaskCategoryHandler) {
+	mux.HandleFunc("GET /api/task-categories", h.List)
+	mux.HandleFunc("POST /api/task-categories", h.Create)
+	mux.HandleFunc("PATCH /api/task-categories/{id}", h.Rename)
+	mux.HandleFunc("DELETE /api/task-categories/{id}", h.Delete)
+}
+
+func registerTaskTemplateRoutes(mux *http.ServeMux, h handler.TaskTemplateHandler) {
+	mux.HandleFunc("GET /api/task-templates", h.List)
+	mux.HandleFunc("POST /api/task-templates", h.Create)
+	mux.HandleFunc("PATCH /api/task-templates/{id}", h.Update)
+	mux.HandleFunc("DELETE /api/task-templates/{id}", h.Delete)
+}
+
+func registerTaskArchiveRoutes(mux *http.ServeMux, h handler.TaskArchiveHandler) {
+	mux.HandleFunc("GET /api/task-archives", h.List)
+	mux.HandleFunc("GET /api/task-archives/{id}", h.Get)
+	mux.HandleFunc("POST /api/tasks/{id}/archive", h.Queue)
+	mux.HandleFunc("POST /api/tasks/archive/batch", h.QueueBatch)
+	mux.HandleFunc("POST /api/task-archives/{id}/restore", h.Restore)
+	mux.HandleFunc("POST /api/task-archives/restore/batch", h.RestoreBatch)
+	mux.HandleFunc("DELETE /api/task-archives/{id}", h.Delete)
+	mux.HandleFunc("POST /api/task-archives/delete/batch", h.DeleteBatch)
+}
+
+func registerTaskChatRoutes(mux *http.ServeMux, h handler.ChatHandler) {
+	mux.HandleFunc("GET /api/tasks/{id}/chat/status", h.Status)
+	mux.HandleFunc("POST /api/tasks/{id}/chat/stop", h.Stop)
+}
+
+func registerTaskInterceptRoutes(mux *http.ServeMux, h *intercept.Handler) {
+	mux.HandleFunc("GET /api/intercept/task/{taskID}", h.ListTaskItems)
+	mux.HandleFunc("GET /api/tasks/{id}/intercept-rules", h.TaskListRules)
+	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules", h.TaskCreateRule)
+	mux.HandleFunc("PUT /api/tasks/{id}/intercept-rules/{rid}", h.TaskUpdateRule)
+	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", h.TaskDeleteRule)
+	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", h.TaskToggleRule)
 }

@@ -234,3 +234,15 @@ type FindingTrafficDetail struct {
 	Request  FindingEvidencePreview `json:"request"`
 	Response FindingEvidencePreview `json:"response"`
 }
+
+// RecordFindingInput is the shared value input for recording a finding and its evidence.
+type RecordFindingInput struct {
+	TaskID, ExplorationID, IntentID                      int64
+	VulnClass, Name, Severity, Summary, Evidence, Worker string
+	AssetIDs                                             []int64
+}
+type RecordedFinding struct {
+	FindingID int64           `json:"finding_id,string"`
+	NodeID    int64           `json:"finding_node_id,string"`
+	Traffic   *FindingTraffic `json:"traffic"`
+}

@@ -5,7 +5,9 @@
 package mock_component
 
 import (
-	"github.com/Autumn-27/artex/db"
+	"context"
+
+	"github.com/Autumn-27/artex/common/dto"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -45,174 +47,136 @@ func (_m *MockStatistics) EXPECT() *MockStatistics_Expecter {
 	return &MockStatistics_Expecter{mock: &_m.Mock}
 }
 
-// FindingStats provides a mock function for the type MockStatistics
-func (_mock *MockStatistics) FindingStats() (*db.FindingStats, error) {
-	ret := _mock.Called()
+// Commands provides a mock function for the type MockStatistics
+func (_mock *MockStatistics) Commands(context1 context.Context, commandFilter dto.CommandFilter) (dto.CommandPage, error) {
+	ret := _mock.Called(context1, commandFilter)
 
 	if len(ret) == 0 {
-		panic("no return value specified for FindingStats")
+		panic("no return value specified for Commands")
 	}
 
-	var r0 *db.FindingStats
+	var r0 dto.CommandPage
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (*db.FindingStats, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.CommandFilter) (dto.CommandPage, error)); ok {
+		return returnFunc(context1, commandFilter)
 	}
-	if returnFunc, ok := ret.Get(0).(func() *db.FindingStats); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.CommandFilter) dto.CommandPage); ok {
+		r0 = returnFunc(context1, commandFilter)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.FindingStats)
-		}
+		r0 = ret.Get(0).(dto.CommandPage)
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.CommandFilter) error); ok {
+		r1 = returnFunc(context1, commandFilter)
 	} else {
 		r1 = ret.Error(1)
 	}
 	return r0, r1
 }
 
-// MockStatistics_FindingStats_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindingStats'
-type MockStatistics_FindingStats_Call struct {
+// MockStatistics_Commands_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Commands'
+type MockStatistics_Commands_Call struct {
 	*mock.Call
 }
 
-// FindingStats is a helper method to define mock.On call
-func (_e *MockStatistics_Expecter) FindingStats() *MockStatistics_FindingStats_Call {
-	return &MockStatistics_FindingStats_Call{Call: _e.mock.On("FindingStats")}
+// Commands is a helper method to define mock.On call
+//   - context1 context.Context
+//   - commandFilter dto.CommandFilter
+func (_e *MockStatistics_Expecter) Commands(context1 any, commandFilter any) *MockStatistics_Commands_Call {
+	return &MockStatistics_Commands_Call{Call: _e.mock.On("Commands", context1, commandFilter)}
 }
 
-func (_c *MockStatistics_FindingStats_Call) Run(run func()) *MockStatistics_FindingStats_Call {
+func (_c *MockStatistics_Commands_Call) Run(run func(context1 context.Context, commandFilter dto.CommandFilter)) *MockStatistics_Commands_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockStatistics_FindingStats_Call) Return(findingStats *db.FindingStats, err error) *MockStatistics_FindingStats_Call {
-	_c.Call.Return(findingStats, err)
-	return _c
-}
-
-func (_c *MockStatistics_FindingStats_Call) RunAndReturn(run func() (*db.FindingStats, error)) *MockStatistics_FindingStats_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// UsageByProfile provides a mock function for the type MockStatistics
-func (_mock *MockStatistics) UsageByProfile() ([]db.ProfileUsage, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for UsageByProfile")
-	}
-
-	var r0 []db.ProfileUsage
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() ([]db.ProfileUsage, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() []db.ProfileUsage); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.ProfileUsage)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockStatistics_UsageByProfile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UsageByProfile'
-type MockStatistics_UsageByProfile_Call struct {
-	*mock.Call
-}
-
-// UsageByProfile is a helper method to define mock.On call
-func (_e *MockStatistics_Expecter) UsageByProfile() *MockStatistics_UsageByProfile_Call {
-	return &MockStatistics_UsageByProfile_Call{Call: _e.mock.On("UsageByProfile")}
-}
-
-func (_c *MockStatistics_UsageByProfile_Call) Run(run func()) *MockStatistics_UsageByProfile_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockStatistics_UsageByProfile_Call) Return(profileUsages []db.ProfileUsage, err error) *MockStatistics_UsageByProfile_Call {
-	_c.Call.Return(profileUsages, err)
-	return _c
-}
-
-func (_c *MockStatistics_UsageByProfile_Call) RunAndReturn(run func() ([]db.ProfileUsage, error)) *MockStatistics_UsageByProfile_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// UsageDaily provides a mock function for the type MockStatistics
-func (_mock *MockStatistics) UsageDaily(days int) ([]db.ProfileDayUsage, error) {
-	ret := _mock.Called(days)
-
-	if len(ret) == 0 {
-		panic("no return value specified for UsageDaily")
-	}
-
-	var r0 []db.ProfileDayUsage
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int) ([]db.ProfileDayUsage, error)); ok {
-		return returnFunc(days)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int) []db.ProfileDayUsage); ok {
-		r0 = returnFunc(days)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.ProfileDayUsage)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int) error); ok {
-		r1 = returnFunc(days)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockStatistics_UsageDaily_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UsageDaily'
-type MockStatistics_UsageDaily_Call struct {
-	*mock.Call
-}
-
-// UsageDaily is a helper method to define mock.On call
-//   - days int
-func (_e *MockStatistics_Expecter) UsageDaily(days any) *MockStatistics_UsageDaily_Call {
-	return &MockStatistics_UsageDaily_Call{Call: _e.mock.On("UsageDaily", days)}
-}
-
-func (_c *MockStatistics_UsageDaily_Call) Run(run func(days int)) *MockStatistics_UsageDaily_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int
+		var arg0 context.Context
 		if args[0] != nil {
-			arg0 = args[0].(int)
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.CommandFilter
+		if args[1] != nil {
+			arg1 = args[1].(dto.CommandFilter)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
 }
 
-func (_c *MockStatistics_UsageDaily_Call) Return(profileDayUsages []db.ProfileDayUsage, err error) *MockStatistics_UsageDaily_Call {
-	_c.Call.Return(profileDayUsages, err)
+func (_c *MockStatistics_Commands_Call) Return(commandPage dto.CommandPage, err error) *MockStatistics_Commands_Call {
+	_c.Call.Return(commandPage, err)
 	return _c
 }
 
-func (_c *MockStatistics_UsageDaily_Call) RunAndReturn(run func(days int) ([]db.ProfileDayUsage, error)) *MockStatistics_UsageDaily_Call {
+func (_c *MockStatistics_Commands_Call) RunAndReturn(run func(context1 context.Context, commandFilter dto.CommandFilter) (dto.CommandPage, error)) *MockStatistics_Commands_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Tools provides a mock function for the type MockStatistics
+func (_mock *MockStatistics) Tools(context1 context.Context, commandFilter dto.CommandFilter) ([]dto.ToolStat, error) {
+	ret := _mock.Called(context1, commandFilter)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Tools")
+	}
+
+	var r0 []dto.ToolStat
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.CommandFilter) ([]dto.ToolStat, error)); ok {
+		return returnFunc(context1, commandFilter)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.CommandFilter) []dto.ToolStat); ok {
+		r0 = returnFunc(context1, commandFilter)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]dto.ToolStat)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.CommandFilter) error); ok {
+		r1 = returnFunc(context1, commandFilter)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockStatistics_Tools_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Tools'
+type MockStatistics_Tools_Call struct {
+	*mock.Call
+}
+
+// Tools is a helper method to define mock.On call
+//   - context1 context.Context
+//   - commandFilter dto.CommandFilter
+func (_e *MockStatistics_Expecter) Tools(context1 any, commandFilter any) *MockStatistics_Tools_Call {
+	return &MockStatistics_Tools_Call{Call: _e.mock.On("Tools", context1, commandFilter)}
+}
+
+func (_c *MockStatistics_Tools_Call) Run(run func(context1 context.Context, commandFilter dto.CommandFilter)) *MockStatistics_Tools_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.CommandFilter
+		if args[1] != nil {
+			arg1 = args[1].(dto.CommandFilter)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockStatistics_Tools_Call) Return(toolStats []dto.ToolStat, err error) *MockStatistics_Tools_Call {
+	_c.Call.Return(toolStats, err)
+	return _c
+}
+
+func (_c *MockStatistics_Tools_Call) RunAndReturn(run func(context1 context.Context, commandFilter dto.CommandFilter) ([]dto.ToolStat, error)) *MockStatistics_Tools_Call {
 	_c.Call.Return(run)
 	return _c
 }

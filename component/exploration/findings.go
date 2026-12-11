@@ -185,24 +185,6 @@ func (s *service) FindingAssetTree(ctx context.Context, in dto.FindingFilter) (*
 	return out, nil
 }
 
-func (s *service) FindingStats(ctx context.Context) (*dto.FindingStats, error) {
-	if err := s.FindingsReady(ctx); err != nil {
-		return nil, err
-	}
-	stats, err := s.statistics.FindingStats()
-	if err != nil || stats == nil {
-		return nil, err
-	}
-	out := &dto.FindingStats{Total: stats.Total, Pending: stats.Pending, Critical: stats.Critical, High: stats.High, Medium: stats.Medium, Low: stats.Low, VulnClasses: stats.VulnClasses}
-	if stats.Tasks != nil {
-		out.Tasks = make([]dto.FindingTaskOption, 0, len(stats.Tasks))
-	}
-	for _, task := range stats.Tasks {
-		out.Tasks = append(out.Tasks, dto.FindingTaskOption(task))
-	}
-	return out, nil
-}
-
 func findingProvenance(task dto.ExplorationTask, owner *int64) (string, bool, bool) {
 	if owner == nil {
 		return "", false, false

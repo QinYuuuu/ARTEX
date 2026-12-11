@@ -21,18 +21,6 @@ func rfc3339(t time.Time) string { return t.Format(time.RFC3339) }
 // TaskDTO is retained for server callers while routes migrate to common DTOs.
 type TaskDTO = dto.Task
 
-// TokenTotalDTO is a whole-task (all agents) token aggregate.
-type TokenTotalDTO = dto.ExplorationTokenTotal
-
-func tokenTotalDTO(u db.TokenUsage) TokenTotalDTO {
-	return TokenTotalDTO{
-		InputTokens:      u.InputTokens,
-		OutputTokens:     u.OutputTokens,
-		CacheReadTokens:  u.CacheReadTokens,
-		CacheWriteTokens: u.CacheWriteTokens,
-	}
-}
-
 func taskDTO(t *Task, status string) TaskDTO {
 	lifecycle := t.lifecycleSnapshot()
 	llmState := t.llmStateSnapshot()
