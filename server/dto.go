@@ -9,19 +9,13 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// DTO/serialization layer: each handler emits EXACTLY the frontend's spec shapes
-// (artex/web/src/lib/types.ts). These reshape db package structs so the
-// internal DB model never leaks over the API. The db structs and the frontend are
-// the canonical contracts; this file maps one onto the other.
+// Runtime bindings convert internal handles and records into shared value DTOs.
 
 func i64s(v int64) string { return strconv.FormatInt(v, 10) }
 
 func rfc3339(t time.Time) string { return t.Format(time.RFC3339) }
 
-// TaskDTO is retained for server callers while routes migrate to common DTOs.
-type TaskDTO = dto.Task
-
-func taskDTO(t *Task, status string) TaskDTO {
+func taskDTO(t *Task, status string) dto.Task {
 	lifecycle := t.lifecycleSnapshot()
 	llmState := t.llmStateSnapshot()
 	sourceIDs := make([]string, 0, len(lifecycle.SourceTaskIDs))
@@ -29,7 +23,7 @@ func taskDTO(t *Task, status string) TaskDTO {
 		sourceIDs = append(sourceIDs, i64s(id))
 	}
 	profileIDs := append(make([]int64, 0, len(llmState.ProfileIDs)), llmState.ProfileIDs...)
-	return TaskDTO{
+	return dto.Task{
 		ID:                 t.ID,
 		ExplorationID:      t.ExpID,
 		Name:               lifecycle.Name,
@@ -65,17 +59,13 @@ func completedRFC(unix int64) string {
 	return rfc3339(time.Unix(unix, 0))
 }
 
-// GoalDTO is a goal node with its payload unpacked into text/vulnclass — the shape
-// the 总览「目标管理」UI works with.
-type GoalDTO = dto.Goal
-
-func goalDTO(n *db.Node) GoalDTO {
+func goalDTO(n *db.Node) dto.Goal {
 	var p struct {
 		Text      string `json:"text"`
 		VulnClass string `json:"vulnclass"`
 	}
 	_ = json.Unmarshal(n.Payload, &p)
-	return GoalDTO{
+	return dto.Goal{
 		ID:        i64s(n.ID),
 		Text:      p.Text,
 		VulnClass: p.VulnClass,
@@ -85,27 +75,20 @@ func goalDTO(n *db.Node) GoalDTO {
 	}
 }
 
-func goalDTOs(in []*db.Node) []GoalDTO {
-	out := make([]GoalDTO, 0, len(in))
+func goalDTOs(in []*db.Node) []dto.Goal {
+	out := make([]dto.Goal, 0, len(in))
 	for _, n := range in {
 		out = append(out, goalDTO(n))
 	}
 	return out
 }
 
-// ConstraintDTO is one operation constraint (allow/deny) for the 总览「约束管理」UI.
-type ConstraintDTO = dto.Constraint
-
-// ---- Activity (frontend "Activity") ----
-
-type ActivityDTO = dto.Activity
-
-func activityDTO(a db.Activity) ActivityDTO {
+func activityDTO(a db.Activity) dto.Activity {
 	intent := ""
 	if a.NodeID != nil {
 		intent = i64s(*a.NodeID)
 	}
-	d := ActivityDTO{
+	d := dto.Activity{
 		Seq:              a.ID,
 		IntentID:         intent,
 		Worker:           a.Worker,

@@ -2,6 +2,9 @@ package server
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +41,63 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	require.NoError(t, s.m.Close())
 	_, err = legacy.Get(cfg)
 	require.ErrorContains(t, err, "not initialized")
+}
+
+func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
+	s := &Server{
+		m: &Manager{active: "7", tasks: map[string]*Task{
+			"7": {ID: "7", Status: "done"},
+			"8": {ID: "8", Queued: true},
+		}},
+		ctx: t.Context(), engine: NewEngine(nil),
+	}
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
+	h, err := taskhandler.New(cfg)
+	require.NoError(t, err)
+	r := httptest.NewRequest(http.MethodPost, "/api/active", strings.NewReader(`{"id":"8"}`))
+	w := httptest.NewRecorder()
+	h.SetActive(w, r)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	require.JSONEq(t, `{"active":"8"}`, w.Body.String())
+	require.Equal(t, "8", s.m.ActiveTask().ID)
+	require.True(t, s.m.ActiveTask().lifecycleSnapshot().Queued)
+	require.False(t, s.engine.Started("8"))
+	_, err = taskhandler.New(cfg)
+	require.NoError(t, err)
+	require.Equal(t, "8", s.m.ActiveTask().ID, "constructing another handler must preserve selection")
+}
+
+func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
+	pg := &db.DB{}
+	s := &Server{m: &Manager{active: "7", tasks: map[string]*Task{
+		"7": {ID: "7", Description: "first", Goal: "first goal", Store: pg.Exploration(70)},
+		"8": {ID: "8", Description: "second", Goal: "second goal", Store: pg.Exploration(80)},
+	}}}
+	runtime := s.tasksRuntime()
+	for _, id := range []string{"", "active", "7"} {
+		source, ok := runtime.ResolveReportTask(id)
+		require.True(t, ok)
+		require.Equal(t, dto.TaskReportSource{Description: "first", Goal: "first goal", ExplorationID: 70}, source)
+	}
+	first, ok := runtime.ResolveReportTask("active")
+	require.True(t, ok)
+	require.True(t, runtime.SetActive("8"))
+	second, ok := runtime.ResolveReportTask("")
+	require.True(t, ok)
+	require.Equal(t, "second", second.Description)
+	require.EqualValues(t, 80, second.ExplorationID)
+	require.Equal(t, "first", first.Description, "a report keeps the task selected when it began")
+	for _, id := range []string{"missing", " 7 ", "007"} {
+		_, ok := runtime.ResolveReportTask(id)
+		require.False(t, ok)
+	}
+	s.m.active = ""
+	_, ok = runtime.ResolveReportTask("active")
+	require.False(t, ok)
+	_, ok = runtime.ResolveReportTask("7")
+	require.True(t, ok, "explicit task selection does not require an active task")
 }
 
 func TestTasksMetadataCommitBeforePublication(t *testing.T) {

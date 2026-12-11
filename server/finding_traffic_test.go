@@ -17,6 +17,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
 )
@@ -251,6 +252,7 @@ func TestFindingTrafficAPIAndExport(t *testing.T) {
 }
 
 func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
+	t.Setenv("ARTEX_PG_DSN", tests.StartPostgres(t).DSN)
 	s, f, _ := trafficEvidenceServer(t)
 	ctx := context.Background()
 	s.ctx = ctx
@@ -278,7 +280,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if _, err = s.m.traffic.DeleteHost("evidence.local"); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.m.SetTaskPaused(strconv.FormatInt(tid, 10), true); err != nil {
+	if err = s.m.ApplyTaskPause(strconv.FormatInt(tid, 10)); err != nil {
 		t.Fatal(err)
 	}
 	job, err := s.m.taskArchives.QueueTaskArchive(tid)

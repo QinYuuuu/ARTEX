@@ -33,14 +33,12 @@ import (
 	"github.com/Autumn-27/artex/api/handler/visibility"
 	"github.com/Autumn-27/artex/api/handler/workspace"
 	"github.com/Autumn-27/artex/api/middleware"
+	"github.com/Autumn-27/artex/api/webui"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
 )
 
-// NewLegacy assembles routes around the handlers still owned by server.
-// It does not initialize resources or start background work. As business slices
-// migrate, construct their handlers here and remove their legacy adapter fields.
-func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
+// New constructs the API and frontend handlers using initialized shared resources.
+func New(cfg *config.Config, workDir string, version string, key []byte) (http.Handler, error) {
 	statusHandler, err := status.New(cfg, version)
 	if err != nil {
 		return nil, err
@@ -179,21 +177,16 @@ func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h
 	registerTokenRoutes(mux, tokenHandler)
 	registerExplorationRoutes(mux, explorationHandler)
 
-	return newLegacy(mux, key, h), nil
+	return newRoot(mux, key), nil
 }
 
-func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handler {
-	mux.HandleFunc("POST /api/active", h.SetActive)
-	mux.HandleFunc("GET /api/audit", h.GetAudit)
-	mux.HandleFunc("GET /api/report", h.GetReport)
-	mux.HandleFunc("POST /api/gc", h.Gc)
-
+func newRoot(mux *http.ServeMux, key []byte) http.Handler {
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the
 	// no-embed build the webui handler just 404s (run `next dev` separately).
 	api := middleware.CORS(middleware.RequireAuth(key, mux))
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
-	root.Handle("/", h.WebUI)
+	root.Handle("/", webui.New())
 	return root
 }

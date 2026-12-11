@@ -7,6 +7,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
 )
 
@@ -19,6 +20,33 @@ func (s *Server) tasksRuntime() legacy.Bindings {
 		return &out
 	}
 	return legacy.Bindings{
+		ResolveAuditTaskFunc: func(id string) (legacy.AuditTask, bool) {
+			t := s.m.ResolveTask(id)
+			if t == nil {
+				return nil, false
+			}
+			return taskAudit{guard: t.Guard}, true
+		},
+		ResolveReportTaskFunc: func(id string) (dto.TaskReportSource, bool) {
+			t := s.m.ResolveTask(id)
+			if t == nil {
+				return dto.TaskReportSource{}, false
+			}
+			return dto.TaskReportSource{Description: t.Description, Goal: t.Goal, ExplorationID: t.Store.ID()}, true
+		},
+		SetActiveFunc: s.m.SetActive,
+		TaskQueuedFunc: func(id string) (bool, bool) {
+			t, ok := s.m.Task(id)
+			if !ok {
+				return false, false
+			}
+			return t.lifecycleSnapshot().Queued, true
+		},
+		RunTaskFunc: func(id string) {
+			if t, ok := s.m.Task(id); ok {
+				s.engine.Run(s.ctx, t)
+			}
+		},
 		ActiveIDFunc: func() string {
 			if t := s.m.ActiveTask(); t != nil {
 				return t.ID
@@ -141,6 +169,22 @@ func (s *Server) tasksRuntime() legacy.Bindings {
 		ResolveLLMFunc:       s.resolveLLMBinding,
 	}
 }
+
+type taskAudit struct{ guard *guard.Guard }
+
+func (a taskAudit) Audit() []dto.TaskAuditEntry {
+	entries := a.guard.Audit()
+	out := make([]dto.TaskAuditEntry, len(entries))
+	for i, entry := range entries {
+		out[i] = dto.TaskAuditEntry{
+			TS: entry.TS, Tool: entry.Tool, Action: entry.Action,
+			Reason: entry.Reason, Command: entry.Command,
+		}
+	}
+	return out
+}
+
+func (a taskAudit) Attributions() map[string]int { return a.guard.Attributions() }
 
 func parseTaskIDStrings(in []string) []int64 {
 	if len(in) == 0 {

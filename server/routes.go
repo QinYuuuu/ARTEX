@@ -17,7 +17,6 @@ import (
 	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
 	dbcompat "github.com/Autumn-27/artex/internal/compat/database"
 	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
-	"github.com/Autumn-27/artex/internal/compat/legacyhttp"
 	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
@@ -34,19 +33,12 @@ import (
 )
 
 // Handler preserves the existing entry point while router owns all registration.
-// These bindings disappear one business slice at a time as handlers migrate.
 func (s *Server) Handler() http.Handler {
 	cfg, err := s.httpConfig()
 	if err != nil {
 		panic(fmt.Errorf("initialize HTTP config: %w", err))
 	}
-	handler, err := router.NewLegacy(cfg, s.m.dir, BuildVersion, s.jwtKey, legacyhttp.Handlers{
-		SetActive: s.setActive,
-		GetAudit:  s.getAudit,
-		Gc:        s.gc,
-		GetReport: s.getReport,
-		WebUI:     s.webuiHandler(),
-	})
+	handler, err := router.New(cfg, s.m.dir, BuildVersion, s.jwtKey)
 	if err != nil {
 		panic(fmt.Errorf("initialize router: %w", err))
 	}

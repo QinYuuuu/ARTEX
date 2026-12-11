@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -529,7 +530,7 @@ func TestEngineReadyForTaskOverride(t *testing.T) {
 	if e.Ready() {
 		t.Fatal("engine without a global provider must not be globally ready")
 	}
-	e.SetAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
+	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	})
 	if !e.ReadyFor(&Task{ID: "7"}) {
@@ -622,9 +623,10 @@ func TestTaskLLMStreamStopsWhenChainExhausted(t *testing.T) {
 }
 
 func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing.T) {
+	t.Setenv("ARTEX_PG_DSN", tests.StartPostgres(t).DSN)
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
+		t.Fatal(err)
 	}
 	defer m.Close()
 
@@ -667,8 +669,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if err := task.Store.SetIntentBlockedReason(intentID, db.IntentBlockedLLMQuota); err != nil {
 		t.Fatal(err)
 	}
-	task.Paused = true
-	if err := m.SetTaskPaused(task.ID, true); err != nil {
+	if err := m.ApplyTaskPause(task.ID); err != nil {
 		t.Fatal(err)
 	}
 

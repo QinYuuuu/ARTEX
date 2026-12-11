@@ -15,7 +15,7 @@
 #   ARTEX_PACKAGE_DIR=dist            Directory for release archives.
 #   ARTEX_COMPRESS=off                UPX mode: off, auto, or required.
 #   ARTEX_UPX_ARGS="--best --lzma"    Arguments passed to UPX.
-#   ARTEX_SKIP_FRONTEND=1             Reuse server/webui/dist (for CI artifact builds).
+#   ARTEX_SKIP_FRONTEND=1             Reuse api/webui/dist (for CI artifact builds).
 #   ARTEX_SKIP_NPM_CI=1               Skip npm ci while rebuilding the frontend.
 #   ARTEX_GOSUMDB=sum.golang.org      Go checksum database.
 set -euo pipefail
@@ -112,7 +112,7 @@ else
 fi
 
 if [ "${ARTEX_SKIP_FRONTEND:-0}" = "1" ]; then
-  [ -d server/webui/dist ] || die "ARTEX_SKIP_FRONTEND=1 但 server/webui/dist 不存在"
+  [ -d api/webui/dist ] || die "ARTEX_SKIP_FRONTEND=1 但 api/webui/dist 不存在"
 else
   command -v npm >/dev/null 2>&1 || die "未检测到 npm（前端静态构建需要 Node.js/npm）"
   command -v rsync >/dev/null 2>&1 || die "未检测到 rsync"
@@ -121,9 +121,9 @@ else
     (cd web && npm ci)
   fi
   (cd web && npm run build:static)
-  info "同步前端资源到 server/webui/dist"
-  mkdir -p server/webui/dist
-  rsync -a --delete web/out/ server/webui/dist/
+  info "同步前端资源到 api/webui/dist"
+  mkdir -p api/webui/dist
+  rsync -a --delete web/out/ api/webui/dist/
 fi
 
 compress_binary() {

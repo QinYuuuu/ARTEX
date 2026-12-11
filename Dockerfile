@@ -18,7 +18,7 @@ ENV GOPROXY=${GOPROXY}
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-COPY --from=frontend /src/web/out/ ./server/webui/dist/
+COPY --from=frontend /src/web/out/ ./api/webui/dist/
 # BuildKit 自动提供 TARGETARCH；经典 Docker builder 使用构建环境的架构。
 ARG TARGETARCH
 ARG ARTEX_BUILD_VERSION=dev

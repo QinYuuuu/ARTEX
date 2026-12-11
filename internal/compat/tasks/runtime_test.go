@@ -11,14 +11,19 @@ import (
 
 func bindings() Bindings {
 	return Bindings{
-		ActiveIDFunc:         func() string { return "7" },
-		ListFunc:             func() []dto.Task { return nil },
-		GetFunc:              func(string) *dto.Task { return nil },
-		LastActivityFunc:     func(string) int64 { return 0 },
-		UpdateMetadataFunc:   func(string, dto.TaskMetadataPatch) (*dto.Task, error) { return nil, nil },
-		ValidateProfilesFunc: func([]int64) error { return nil },
-		TaskExistsFunc:       func(string) bool { return false },
-		CreateTaskFunc:       func(context.Context, dto.TaskCreate) (dto.Task, error) { return dto.Task{}, nil },
+		ActiveIDFunc:          func() string { return "7" },
+		SetActiveFunc:         func(string) bool { return false },
+		TaskQueuedFunc:        func(string) (bool, bool) { return false, false },
+		RunTaskFunc:           func(string) {},
+		ResolveReportTaskFunc: func(string) (dto.TaskReportSource, bool) { return dto.TaskReportSource{}, false },
+		ResolveAuditTaskFunc:  func(string) (AuditTask, bool) { return nil, false },
+		ListFunc:              func() []dto.Task { return nil },
+		GetFunc:               func(string) *dto.Task { return nil },
+		LastActivityFunc:      func(string) int64 { return 0 },
+		UpdateMetadataFunc:    func(string, dto.TaskMetadataPatch) (*dto.Task, error) { return nil, nil },
+		ValidateProfilesFunc:  func([]int64) error { return nil },
+		TaskExistsFunc:        func(string) bool { return false },
+		CreateTaskFunc:        func(context.Context, dto.TaskCreate) (dto.Task, error) { return dto.Task{}, nil },
 		DeleteTaskFunc: func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 			return dto.TaskDeleteResult{}, nil
 		},

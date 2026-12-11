@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -296,9 +297,10 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 }
 
 func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
+	t.Setenv("ARTEX_PG_DSN", tests.StartPostgres(t).DSN)
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
+		t.Fatal(err)
 	}
 	defer m.Close()
 	defer restoreConcurrencySetting(t, m)()
@@ -319,7 +321,7 @@ func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
 	}()
 	s := newAdmissionTestServer(m, nil)
-	if err := m.SetTaskPaused(task.ID, true); err != nil {
+	if err := m.ApplyTaskPause(task.ID); err != nil {
 		t.Fatal(err)
 	}
 	s.engine.Pause(task.ID, agent.AbortPausedByUser)

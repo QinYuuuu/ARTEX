@@ -11,8 +11,21 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
+// AuditTask keeps the audit reader bound to one resolved task. Snapshots and
+// their locks remain owned by the existing guard.
+type AuditTask interface {
+	Audit() []dto.TaskAuditEntry
+	Attributions() map[string]int
+}
+
 type Runtime interface {
 	ActiveID() string
+	SetActive(string) bool
+	TaskQueued(string) (queued, exists bool)
+	// RunTask uses the runtime owner's application context, not a request context.
+	RunTask(string)
+	ResolveReportTask(string) (dto.TaskReportSource, bool)
+	ResolveAuditTask(string) (AuditTask, bool)
 	List() []dto.Task
 	Get(string) *dto.Task
 	LastActivity(string) int64
@@ -45,6 +58,11 @@ type Runtime interface {
 
 type Bindings struct {
 	ActiveIDFunc          func() string
+	SetActiveFunc         func(string) bool
+	TaskQueuedFunc        func(string) (bool, bool)
+	RunTaskFunc           func(string)
+	ResolveReportTaskFunc func(string) (dto.TaskReportSource, bool)
+	ResolveAuditTaskFunc  func(string) (AuditTask, bool)
 	ListFunc              func() []dto.Task
 	GetFunc               func(string) *dto.Task
 	LastActivityFunc      func(string) int64
@@ -76,6 +94,20 @@ type Bindings struct {
 }
 
 func (b Bindings) ActiveID() string { return b.ActiveIDFunc() }
+
+func (b Bindings) SetActive(id string) bool { return b.SetActiveFunc(id) }
+
+func (b Bindings) TaskQueued(id string) (bool, bool) { return b.TaskQueuedFunc(id) }
+
+func (b Bindings) RunTask(id string) { b.RunTaskFunc(id) }
+
+func (b Bindings) ResolveReportTask(id string) (dto.TaskReportSource, bool) {
+	return b.ResolveReportTaskFunc(id)
+}
+
+func (b Bindings) ResolveAuditTask(id string) (AuditTask, bool) {
+	return b.ResolveAuditTaskFunc(id)
+}
 
 func (b Bindings) List() []dto.Task { return b.ListFunc() }
 
@@ -175,7 +207,9 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task runtime ID is required")
 	}
-	if b.ActiveIDFunc == nil || b.ListFunc == nil || b.GetFunc == nil || b.LastActivityFunc == nil || b.UpdateMetadataFunc == nil ||
+	if b.ActiveIDFunc == nil || b.SetActiveFunc == nil || b.TaskQueuedFunc == nil || b.RunTaskFunc == nil ||
+		b.ResolveReportTaskFunc == nil || b.ResolveAuditTaskFunc == nil ||
+		b.ListFunc == nil || b.GetFunc == nil || b.LastActivityFunc == nil || b.UpdateMetadataFunc == nil ||
 		b.ValidateProfilesFunc == nil || b.TaskExistsFunc == nil || b.CreateTaskFunc == nil || b.DeleteTaskFunc == nil ||
 		b.SetTaskCategoryFunc == nil || b.SetTasksCategoryFunc == nil || b.BeginOperationFunc == nil ||
 		b.ControlTaskFunc == nil || b.ControlIntentFunc == nil || b.RerunIntentFunc == nil ||
