@@ -2,8 +2,6 @@ package server
 
 import (
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,40 +10,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
-
-func TestTaskArchiveRestoreHandlerWithMock(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		err    error
-		status int
-	}{
-		{"accepted", nil, http.StatusAccepted},
-		{"state conflict", db.ErrTaskArchiveState, http.StatusConflict},
-		{"not found", db.ErrTaskArchiveNotFound, http.StatusNotFound},
-		{"storage failure", errors.New("storage unavailable"), http.StatusInternalServerError},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			archives := mockdb.NewMockTaskArchiveStore(t)
-			var queued *db.TaskArchive
-			if tc.err == nil {
-				queued = &db.TaskArchive{ID: 11, State: db.RestoreQueued}
-			}
-			archives.EXPECT().QueueTaskArchiveRestore(int64(11)).Return(queued, tc.err).Once()
-			s := &Server{m: &Manager{taskArchives: archives}, archiveWake: make(chan struct{}, 1)}
-			req := httptest.NewRequest(http.MethodPost, "/api/task-archives/11/restore", nil)
-			req.SetPathValue("id", "11")
-			response := httptest.NewRecorder()
-			s.queueTaskArchiveRestore(response, req)
-			require.Equal(t, tc.status, response.Code, response.Body.String())
-			if tc.err == nil {
-				require.Len(t, s.archiveWake, 1, "accepted work must wake the worker")
-				require.Contains(t, response.Body.String(), `"state":"restore_queued"`)
-			} else {
-				require.Empty(t, s.archiveWake, "rejected work must not wake the worker")
-			}
-		})
-	}
-}
 
 func TestTaskArchiveWorkerClaimWithMock(t *testing.T) {
 	for _, claimErr := range []error{nil, errors.New("claim failed")} {

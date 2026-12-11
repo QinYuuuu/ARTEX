@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"net/http"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -98,26 +97,4 @@ func (s *Server) resolveTaskRoleLLM(t *Task, agentKey string) (taskLLMResolution
 		}, nil
 	}
 	return taskLLMResolution{Source: "global", Reason: "没有可用的 LLM 配置"}, nil
-}
-
-func (s *Server) taskLLMResolutionHandler(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.m.Task(r.PathValue("id"))
-	if !ok {
-		writeErr(w, 404, "task not found")
-		return
-	}
-	roles := map[string]taskLLMResolution{}
-	for responseKey, agentKey := range map[string]string{
-		"mainagent": "mainagent",
-		"planner":   "planner",
-		"worker":    "worker",
-	} {
-		resolved, err := s.resolveTaskRoleLLM(t, agentKey)
-		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		roles[responseKey] = resolved
-	}
-	writeJSON(w, http.StatusOK, roles)
 }

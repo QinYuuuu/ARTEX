@@ -74,7 +74,7 @@ func (s *service) findingDTOs(rows []*db.DBFinding) []dto.Finding {
 	return out
 }
 
-func (s *service) ownerFindings(owner dto.ExplorationTask, store db.ExplorationQueryStore, inherited bool) ([]dto.Finding, error) {
+func (s *service) ownerFindings(owner dto.ExplorationTask, store db.ExplorationStore, inherited bool) ([]dto.Finding, error) {
 	nodes, err := store.ListByKind(db.KindFinding, 200)
 	if err != nil {
 		return nil, err
@@ -128,12 +128,13 @@ func (s *service) Findings(ctx context.Context, in dto.FindingQuery) (dto.Findin
 		return out, err
 	}
 	out.Items = rows
-	sources, err := store.Sources()
+	sources, err := store.DirectSources()
 	if err != nil {
 		return out, err
 	}
 	for _, source := range sources {
-		rows, err := s.ownerFindings(dto.ExplorationTask{ID: i64s(source.TaskID), Description: source.Description}, source.Store, true)
+		sourceStore := store.ForExploration(source.ExplorationID)
+		rows, err := s.ownerFindings(dto.ExplorationTask{ID: i64s(source.TaskID), Description: source.Description}, sourceStore, true)
 		if err != nil {
 			return out, err
 		}

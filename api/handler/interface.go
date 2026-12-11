@@ -3,6 +3,52 @@ package handler
 
 import "net/http"
 
+type TasksHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Get(http.ResponseWriter, *http.Request)
+	UpdateMetadata(http.ResponseWriter, *http.Request)
+	Create(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
+	UpdateCategory(http.ResponseWriter, *http.Request)
+	UpdateCategoryBatch(http.ResponseWriter, *http.Request)
+	Control(http.ResponseWriter, *http.Request)
+	ControlBatch(http.ResponseWriter, *http.Request)
+	ControlIntent(http.ResponseWriter, *http.Request)
+	RerunIntent(http.ResponseWriter, *http.Request)
+	RerunBlocked(http.ResponseWriter, *http.Request)
+	SendWorkerMessage(http.ResponseWriter, *http.Request)
+	Coverage(http.ResponseWriter, *http.Request)
+	CoverageGraph(http.ResponseWriter, *http.Request)
+	AssetRefs(http.ResponseWriter, *http.Request)
+	IntentAssets(http.ResponseWriter, *http.Request)
+	AttachAssets(http.ResponseWriter, *http.Request)
+	DetachAsset(http.ResponseWriter, *http.Request)
+	ListScope(http.ResponseWriter, *http.Request)
+	AddScope(http.ResponseWriter, *http.Request)
+	DeleteScope(http.ResponseWriter, *http.Request)
+	ListGoals(http.ResponseWriter, *http.Request)
+	AddGoal(http.ResponseWriter, *http.Request)
+	EditGoal(http.ResponseWriter, *http.Request)
+	DeleteGoal(http.ResponseWriter, *http.Request)
+	ListConstraints(http.ResponseWriter, *http.Request)
+	AddConstraint(http.ResponseWriter, *http.Request)
+	EditConstraint(http.ResponseWriter, *http.Request)
+	DeleteConstraint(http.ResponseWriter, *http.Request)
+	UpdateLLM(http.ResponseWriter, *http.Request)
+	LLMResolution(http.ResponseWriter, *http.Request)
+}
+
+type TaskArchiveHandler interface {
+	List(http.ResponseWriter, *http.Request)
+	Get(http.ResponseWriter, *http.Request)
+	Queue(http.ResponseWriter, *http.Request)
+	Restore(http.ResponseWriter, *http.Request)
+	Delete(http.ResponseWriter, *http.Request)
+	QueueBatch(http.ResponseWriter, *http.Request)
+	RestoreBatch(http.ResponseWriter, *http.Request)
+	DeleteBatch(http.ResponseWriter, *http.Request)
+}
+
 // VisibilityHandler serves fixed MCP, Skill and Agent visibility endpoints.
 type VisibilityHandler interface {
 	Agent(http.ResponseWriter, *http.Request)
@@ -192,6 +238,7 @@ type ExplorationHandler interface {
 	Detail(http.ResponseWriter, *http.Request)
 	Tokens(http.ResponseWriter, *http.Request)
 	MainSessions(http.ResponseWriter, *http.Request)
+	NewMainSession(http.ResponseWriter, *http.Request)
 	Stream(http.ResponseWriter, *http.Request)
 }
 

@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/taskid"
 )
 
 // pgReady returns the PG handle, or writes 503 and returns nil if unavailable.
@@ -34,13 +35,7 @@ func decode(r *http.Request, v any) error { return json.NewDecoder(r.Body).Decod
 
 const taskDeleteDrainTimeout = 10 * time.Second
 
-func canonicalTaskID(raw string) (string, bool) {
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || n <= 0 {
-		return "", false
-	}
-	return strconv.FormatInt(n, 10), true
-}
+func canonicalTaskID(raw string) (string, bool) { return taskid.Canonical(raw) }
 
 // beginTaskDelete serializes the delete barrier with pause, resume, admission,
 // and FIFO reconciliation. Every lifecycle path rechecks deleting after taking
@@ -80,20 +75,9 @@ func (s *Server) abortTaskDelete(taskID string) {
 	s.engine.AbortDelete(taskID, keepPaused)
 }
 
-func (s *Server) pgDeleteTask(w http.ResponseWriter, r *http.Request) {
-	id, ok := canonicalTaskID(r.PathValue("id"))
-	if !ok {
-		writeErr(w, http.StatusBadRequest, "任务 id 无效")
-		return
-	}
-	var opts DeleteTaskOptions
-	if err := decode(r, &opts); err != nil && err != io.EOF {
-		writeErr(w, 400, "invalid JSON: "+err.Error())
-		return
-	}
+func (s *Server) deleteTaskCore(ctx context.Context, id string, opts DeleteTaskOptions) (DeleteTaskResult, error) {
 	if !s.beginTaskDelete(id) {
-		writeErr(w, http.StatusConflict, "任务正在删除")
-		return
+		return DeleteTaskResult{}, apperrors.New(apperrors.Conflict, "任务正在删除")
 	}
 	deleted := false
 	defer func() {
@@ -105,16 +89,14 @@ func (s *Server) pgDeleteTask(w http.ResponseWriter, r *http.Request) {
 	// Main-agent runs use a separate context from planner/workers. Cancel it, then
 	// wait until both execution domains have returned before removing transcripts.
 	s.cancelTaskChat(id, agent.AbortTaskDeleted)
-	drainCtx, cancelDrain := context.WithTimeout(r.Context(), taskDeleteDrainTimeout)
+	drainCtx, cancelDrain := context.WithTimeout(ctx, taskDeleteDrainTimeout)
 	defer cancelDrain()
 	if err := s.waitTaskQuiescent(drainCtx, id); err != nil {
-		writeErr(w, http.StatusConflict, "任务仍有运行中的 Agent，删除已取消")
-		return
+		return DeleteTaskResult{}, apperrors.New(apperrors.Conflict, "任务仍有运行中的 Agent，删除已取消")
 	}
 
 	if err := s.drainTaskSideQuestions(drainCtx, id); err != nil {
-		writeErr(w, http.StatusConflict, err.Error())
-		return
+		return DeleteTaskResult{}, apperrors.New(apperrors.Conflict, err.Error())
 	}
 	result, err := s.m.DeleteTask(id, opts)
 	if err != nil {
@@ -127,11 +109,10 @@ func (s *Server) pgDeleteTask(w http.ResponseWriter, r *http.Request) {
 			delete(s.taskAgents, id)
 			s.taskAgentMu.Unlock()
 			deleted = true
-			writeCommittedTaskDelete(w, result, err)
-			return
+			result = committedTaskDeleteResult(result, err)
+			return result, nil
 		}
-		writeErr(w, 500, err.Error())
-		return
+		return DeleteTaskResult{}, err
 	}
 	// Manager has removed the task from the registry, so no new API operation can
 	// resolve it. Now stop and join every task-owned Engine goroutine and clear its
@@ -141,12 +122,12 @@ func (s *Server) pgDeleteTask(w http.ResponseWriter, r *http.Request) {
 	delete(s.taskAgents, id)
 	s.taskAgentMu.Unlock()
 	deleted = true
-	writeJSON(w, 200, result)
+	return result, nil
 }
 
-func writeCommittedTaskDelete(w http.ResponseWriter, result DeleteTaskResult, err error) {
+func committedTaskDeleteResult(result DeleteTaskResult, err error) DeleteTaskResult {
 	result.CleanupWarning = err.Error()
-	writeJSON(w, http.StatusOK, result)
+	return result
 }
 
 func (s *Server) waitTaskQuiescent(ctx context.Context, taskID string) error {

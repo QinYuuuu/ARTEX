@@ -24,7 +24,7 @@ type RunInfo struct {
 
 // explorationID reads a store's exploration id, tolerating a nil store (planner and
 // worker runs can be driven without one in tests).
-func explorationID(ts *db.ExplorationStore) int64 {
+func explorationID(ts db.ExplorationStore) int64 {
 	if ts == nil {
 		return 0
 	}

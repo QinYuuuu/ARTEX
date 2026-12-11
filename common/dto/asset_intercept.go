@@ -22,3 +22,13 @@ type AssetInterceptRuleInput struct {
 	Pattern string `json:"pattern"`
 	Note    string `json:"note"`
 }
+
+// TaskAssetInterceptRuleInput is the task-scoped rule form. Action is
+// block|allow; global rules have no action and always block.
+type TaskAssetInterceptRuleInput struct {
+	Enabled bool   `json:"enabled"`
+	Action  string `json:"action"`
+	Kind    string `json:"kind"`
+	Pattern string `json:"pattern"`
+	Note    string `json:"note"`
+}

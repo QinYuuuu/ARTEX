@@ -41,7 +41,7 @@ func inheritedGraphSnapshot(nodes []*db.Node, edges []db.Edge, sourceTaskID int6
 	return filteredNodes, filteredEdges
 }
 
-func taskIntentHistoryPage(store db.ExplorationQueryStore, before int64, limit int, inherited bool, sourceTaskID int64) ([]*db.Node, bool, error) {
+func taskIntentHistoryPage(store db.ExplorationStore, before int64, limit int, inherited bool, sourceTaskID int64) ([]*db.Node, bool, error) {
 	if !inherited {
 		return store.ListByKindPage(db.KindIntent, before, limit)
 	}
@@ -94,7 +94,7 @@ func parseActivitySession(sess string) (db.ActivitySessionFilter, bool) {
 	return db.ActivitySessionFilter{}, false
 }
 
-func activitySessionStore(store db.ExplorationQueryStore, filter db.ActivitySessionFilter) (db.ExplorationQueryStore, int64, error) {
+func activitySessionStore(store db.ExplorationStore, filter db.ActivitySessionFilter) (db.ExplorationStore, int64, error) {
 	if filter.NodeID == nil {
 		return store, 0, nil
 	}
@@ -111,13 +111,13 @@ func activitySessionStore(store db.ExplorationQueryStore, filter db.ActivitySess
 	if !inheritedIntentResult(node.State) {
 		return nil, 0, nil
 	}
-	sources, err := store.Sources()
+	sources, err := store.DirectSources()
 	if err != nil {
 		return nil, 0, err
 	}
 	for _, source := range sources {
 		if source.TaskID == node.SourceTaskID {
-			return source.Store, source.TaskID, nil
+			return store.ForExploration(source.ExplorationID), source.TaskID, nil
 		}
 	}
 	return nil, 0, nil

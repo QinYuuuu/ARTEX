@@ -25,6 +25,11 @@ packages:
           pkgname: mock_component
           structname: MockAssetIntercept
           filename: asset_intercept.go
+      TaskAssetRules:
+        config:
+          pkgname: mock_component
+          structname: MockTaskAssetRules
+          filename: task_asset_rules.go
       Intercept:
         config:
           pkgname: mock_component
@@ -150,6 +155,16 @@ packages:
           pkgname: mock_component
           structname: MockTaskArchive
           filename: task_archive.go
+      Tasks:
+        config:
+          pkgname: mock_component
+          structname: MockTasks
+          filename: tasks.go
+      TaskArchives:
+        config:
+          pkgname: mock_component
+          structname: MockTaskArchives
+          filename: task_archives.go
   github.com/Autumn-27/artex/builder/updateclient:
     interfaces:
       Client:
@@ -174,11 +189,11 @@ packages:
           pkgname: mock_db
           structname: MockFindingRetestStore
           filename: finding_retest_store.go
-      ExplorationQueryStore:
+      ExplorationStore:
         config:
           pkgname: mock_db
-          structname: MockExplorationQueryStore
-          filename: exploration_query_store.go
+          structname: MockExplorationStore
+          filename: exploration_store.go
       AssetInterceptStore:
         config:
           pkgname: mock_db

@@ -14,6 +14,7 @@ import (
 // removed when those modules migrate.
 func (s *Server) explorationRuntime() explorationcompat.Bindings {
 	return explorationcompat.Bindings{
+		IsDeletingFunc: func(id string) bool { return s.engine.IsDeleting(id) },
 		TaskStatusFunc: func(id string) (string, bool) {
 			if s.engine == nil || s.m == nil {
 				return "", false

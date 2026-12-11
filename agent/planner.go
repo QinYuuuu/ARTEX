@@ -171,7 +171,7 @@ type TriggerEvent struct {
 // worker — which intent + its output conclusion; for a finding — which intent +
 // what was found. Empty for time/heartbeat wakes. Reads the store (best-effort;
 // a blank field never blocks the round).
-func renderTriggers(ts *db.ExplorationStore, evs []TriggerEvent) string {
+func renderTriggers(ts db.ExplorationStore, evs []TriggerEvent) string {
 	if len(evs) == 0 || ts == nil {
 		return ""
 	}
@@ -218,7 +218,7 @@ func renderTriggers(ts *db.ExplorationStore, evs []TriggerEvent) string {
 // factIDsYielded lists the fact ids an intent produced this run as "#12、#15", so the
 // planner can jump straight to the round's incremental facts. Empty (best-effort) when
 // the intent yielded no facts or the lookup fails.
-func factIDsYielded(ts *db.ExplorationStore, id int64) string {
+func factIDsYielded(ts db.ExplorationStore, id int64) string {
 	ids, err := ts.FactsYielded(id)
 	if err != nil || len(ids) == 0 {
 		return ""
@@ -231,7 +231,7 @@ func factIDsYielded(ts *db.ExplorationStore, id int64) string {
 }
 
 // intentSummary reads an intent node's one-line summary (best-effort, "?" on miss).
-func intentSummary(ts *db.ExplorationStore, id int64) string {
+func intentSummary(ts db.ExplorationStore, id int64) string {
 	n, err := ts.GetNode(id)
 	if err != nil || n == nil {
 		return "?"
@@ -247,7 +247,7 @@ func intentSummary(ts *db.ExplorationStore, id int64) string {
 
 // workerOutput returns the finished worker's conclusion for an intent — the last
 // 'result' (else 'text') activity's full detail, truncated. Same source get_worker_output uses.
-func workerOutput(ts *db.ExplorationStore, id int64) string {
+func workerOutput(ts db.ExplorationStore, id int64) string {
 	acts, _, err := ts.ActivityList(&id, 0, 1000)
 	if err != nil {
 		return "(取输出失败)"
@@ -353,7 +353,7 @@ func plannerSystem(goal, dataDir, workDir string) string {
 // and/or finding(s) reported (may be several — the engine debounces a burst; empty
 // for time/heartbeat wakes). They are spelled out at the top of the prompt so the
 // planner looks first at the actual change (which intent, its output/finding).
-func (p *Planner) Plan(ctx context.Context, taskID int64, as db.AssetStore, ts *db.ExplorationStore, goal string, triggers []TriggerEvent, emit func(db.Activity)) (met bool, reason string, err error) {
+func (p *Planner) Plan(ctx context.Context, taskID int64, as db.AssetStore, ts db.ExplorationStore, goal string, triggers []TriggerEvent, emit func(db.Activity)) (met bool, reason string, err error) {
 	// cold-digest §2.3/§7: advance this task's planner-round counter, maintain the
 	// cold_since_round stamps, and (if a threshold is hit) kick off background
 	// compaction. Synchronous part is cheap (a few queries); the LLM compaction

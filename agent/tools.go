@@ -54,7 +54,7 @@ type ToolSet struct {
 	findingRecorder FindingRecorder
 	as              db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs              db.CompanyStore // company store (optional)
-	ts              *db.ExplorationStore
+	ts              db.ExplorationStore
 	worker          string
 	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
@@ -160,7 +160,7 @@ func (w WriteCounts) String() string {
 // honest breakdown instead of calling assets/findings "facts").
 func (t *ToolSet) Writes() WriteCounts { return t.writes }
 
-func NewToolSet(ts *db.ExplorationStore, worker string) *ToolSet {
+func NewToolSet(ts db.ExplorationStore, worker string) *ToolSet {
 	return &ToolSet{ts: ts, worker: worker}
 }
 
@@ -626,7 +626,7 @@ func (b *overviewTextBudget) take(value any, fieldLimit int) string {
 	return text
 }
 
-func recentTerminalIntents(store *db.ExplorationStore, limit int) []*db.Node {
+func recentTerminalIntents(store db.ExplorationStore, limit int) []*db.Node {
 	if limit <= 0 {
 		return []*db.Node{}
 	}
@@ -659,7 +659,7 @@ func recentTerminalIntents(store *db.ExplorationStore, limit int) []*db.Node {
 // tasks. It intentionally reads each source's local store methods, never its own
 // related sources, so inheritance is one level only.
 func (t *ToolSet) relatedTaskOverviews() []map[string]any {
-	sources, err := t.ts.DirectSourceStores()
+	sources, err := t.ts.DirectSources()
 	if err != nil {
 		return []map[string]any{}
 	}
@@ -669,18 +669,18 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 	perSourceTextBudget := relatedOverviewBudgetForSources(len(sources))
 	out := make([]map[string]any, 0, len(sources))
 	for _, source := range sources {
-		ts := source.Store
+		ts := t.ts.ForExploration(source.ExplorationID)
 		// §2 cross-task: render the source task's OWN folded view — fold out the
 		// members it has already folded, and surface its cold_digests read-only.
 		hidden := hiddenMembersFor(ts)
 		budget := overviewTextBudget{remaining: perSourceTextBudget}
 		item := map[string]any{
-			"source_task_id": source.Task.TaskID,
+			"source_task_id": source.TaskID,
 			"inherited":      true,
 			"task": map[string]any{
-				"description": budget.take(source.Task.Description, 800),
-				"goal":        budget.take(source.Task.Goal, 800),
-				"status":      source.Task.Status,
+				"description": budget.take(source.Description, 800),
+				"goal":        budget.take(source.Goal, 800),
+				"status":      source.Status,
 			},
 		}
 		stats, statsErr := ts.Stats()
@@ -706,7 +706,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			_ = json.Unmarshal(goal.Payload, &payload)
 			goalSummary = append(goalSummary, inheritedMap(map[string]any{
 				"id": goal.ID, "state": goal.State, "text": budget.take(payload["text"], 400),
-			}, source.Task.TaskID))
+			}, source.TaskID))
 		}
 		item["goals"] = goalSummary
 
@@ -717,7 +717,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			_ = json.Unmarshal(hint.Payload, &payload)
 			hintSummary = append(hintSummary, inheritedMap(map[string]any{
 				"id": hint.ID, "state": hint.State, "text": budget.take(payload["text"], 400),
-			}, source.Task.TaskID))
+			}, source.TaskID))
 		}
 		item["hints"] = hintSummary
 
@@ -740,7 +740,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		}
 		recentFindings := make([]map[string]any, 0, len(findings))
 		for _, finding := range findings {
-			entry := inheritedMap(compactFinding(finding), source.Task.TaskID)
+			entry := inheritedMap(compactFinding(finding), source.TaskID)
 			entry["summary"] = budget.take(entry["summary"], 400)
 			recentFindings = append(recentFindings, entry)
 		}
@@ -750,7 +750,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			if hidden(fact.ID) {
 				continue // folded into this source's cold_digests — shown there (§2/§6.2)
 			}
-			m := inheritedMap(compactNode(fact), source.Task.TaskID)
+			m := inheritedMap(compactNode(fact), source.TaskID)
 			m["summary"] = budget.take(m["summary"], 400)
 			if from := factFrom[fact.ID]; from > 0 && terminalIntent[from] {
 				m["from_intent"] = from
@@ -775,7 +775,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		}
 		for _, intent := range recentDone {
 			intent.Inherited = true
-			intent.SourceTaskID = source.Task.TaskID
+			intent.SourceTaskID = source.TaskID
 		}
 		intentResults := compactIntents(recentDone, parentsOf, yieldsOf)
 		for i, intent := range recentDone {
@@ -807,7 +807,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		if cds, more := coldDigestsRecent(ts, relatedOverviewMaxDigestsPerSource); len(cds) > 0 {
 			for _, cd := range cds {
 				cd["inherited"] = true
-				cd["source_task_id"] = source.Task.TaskID
+				cd["source_task_id"] = source.TaskID
 			}
 			item["cold_digests"] = cds
 			if len(more) > 0 {
@@ -819,7 +819,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		}
 
 		if t.as != nil {
-			if scopeRows, err := t.as.ListTaskScope(source.Task.TaskID); err == nil && len(scopeRows) > 0 {
+			if scopeRows, err := t.as.ListTaskScope(source.TaskID); err == nil && len(scopeRows) > 0 {
 				scopeCount := len(scopeRows)
 				if len(scopeRows) > relatedOverviewMaxScopePerSource {
 					scopeRows = scopeRows[:relatedOverviewMaxScopePerSource]
@@ -843,7 +843,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 				item["asset_scope"] = scope
 				item["asset_scope_count"] = scopeCount
 			}
-			if coverage, err := t.as.TaskCoverage(source.Task.TaskID, source.Task.ExplorationID); err == nil {
+			if coverage, err := t.as.TaskCoverage(source.TaskID, source.ExplorationID); err == nil {
 				item["asset_coverage"] = map[string]any{
 					"denominator": coverage.Denominator,
 					"tested":      coverage.Tested,

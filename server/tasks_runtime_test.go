@@ -1,0 +1,73 @@
+package server
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	taskhandler "github.com/Autumn-27/artex/api/handler/tasks"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
+	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
+	s := &Server{m: &Manager{active: "7", tasks: map[string]*Task{"7": {ID: "7", Status: "done", SourceTaskIDs: []int64{1}, LLMProfileIDs: []int64{2}}}}, ctx: t.Context(), engine: NewEngine(nil)}
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
+	for range 2 {
+		_, err := taskhandler.New(cfg)
+		require.NoError(t, err)
+	}
+	runtime, err := legacy.Get(cfg)
+	require.NoError(t, err)
+	require.Equal(t, "7", runtime.ActiveID())
+	require.Len(t, runtime.List(), 1)
+	snapshot := runtime.Get("7")
+	require.Equal(t, "done", snapshot.Status)
+	snapshot.SourceTaskIDs[0] = "99"
+	snapshot.LLMProfileIDs[0] = 99
+	require.Equal(t, []string{"1"}, runtime.Get("7").SourceTaskIDs)
+	require.Equal(t, []int64{2}, runtime.Get("7").LLMProfileIDs)
+	require.Nil(t, runtime.Get("007"))
+	require.Zero(t, runtime.LastActivity("7"))
+	require.False(t, s.engine.Started("7"), "constructing handlers must not start work")
+	require.NoError(t, s.m.Close())
+	_, err = legacy.Get(cfg)
+	require.ErrorContains(t, err, "not initialized")
+}
+
+func TestTasksMetadataCommitBeforePublication(t *testing.T) {
+	for _, failure := range []error{nil, errors.New("write failed")} {
+		store := mockdb.NewMockTaskStore(t)
+		task := &Task{ID: "7", Name: "before", Status: "done"}
+		m := &Manager{taskStore: store, tasks: map[string]*Task{"7": task}}
+		s := &Server{m: m}
+		name, pinned := "after", true
+		now := time.Unix(100, 0)
+		store.EXPECT().UpdateTask(int64(7), db.TaskPatch{Name: &name, Pinned: &pinned}).Run(func(int64, db.TaskPatch) {
+			require.Equal(t, "before", task.lifecycleSnapshot().Name)
+			require.Zero(t, task.lifecycleSnapshot().PinnedAt)
+			if m.taskStateMu.TryLock() {
+				m.taskStateMu.Unlock()
+				t.Fatal("metadata lock must cover persistence and publication")
+			}
+		}).Return(&db.Task{Name: name, PinnedAt: &now}, failure).Once()
+		out, err := s.tasksRuntime().UpdateMetadata("7", dto.TaskMetadataPatch{Name: &name, Pinned: &pinned})
+		if failure != nil {
+			require.ErrorIs(t, err, failure)
+			require.Nil(t, out)
+			require.Equal(t, "before", task.lifecycleSnapshot().Name)
+			require.Zero(t, task.lifecycleSnapshot().PinnedAt)
+		} else {
+			require.NoError(t, err)
+			require.Equal(t, name, out.Name)
+			require.True(t, out.Pinned)
+			require.EqualValues(t, 100, task.lifecycleSnapshot().PinnedAt)
+		}
+		require.Equal(t, "done", task.lifecycleSnapshot().Status)
+	}
+}

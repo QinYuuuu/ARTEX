@@ -370,7 +370,7 @@ var ErrFindingOriginUnavailable = errors.New("finding origin is no longer availa
 // finding --derived_from--> intent lineage edge, and persists its audit activity.
 // The returned activity is the committed row and can be broadcast as-is without
 // calling AppendActivity again.
-func (s *ExplorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error) {
+func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, Activity{}, err

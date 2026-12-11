@@ -149,11 +149,11 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sources, err := currentStore.DirectSourceStores()
+	sources, err := currentStore.DirectSources()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sources) != 1 || sources[0].Task.TaskID != source.ID {
+	if len(sources) != 1 || sources[0].TaskID != source.ID {
 		t.Fatalf("want only direct source %d, got %+v", source.ID, sources)
 	}
 

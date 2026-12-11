@@ -92,9 +92,64 @@ type Statistics interface {
 	FindingStats() (*db.FindingStats, error)
 }
 
+// Tasks provides task management: queries, display metadata, creation,
+// deletion, categories, execution control, planning, assets and LLM chains.
+type Tasks interface {
+	List(context.Context) (dto.TaskList, error)
+	Get(context.Context, string) (*dto.Task, error)
+	CheckExists(context.Context, string) error
+	UpdateMetadata(context.Context, string, dto.TaskMetadataPatch) (*dto.Task, error)
+	Create(context.Context, dto.TaskCreate) (*dto.Task, error)
+	PrepareDelete(context.Context, string) (string, error)
+	Delete(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
+	UpdateCategory(context.Context, string, dto.TaskCategoryPatch) (*dto.Task, error)
+	UpdateCategoryBatch(context.Context, dto.TaskCategoryBatchInput) (dto.TaskCategoryBatchResult, error)
+	Control(context.Context, string, string) (dto.TaskControlResult, error)
+	ControlBatch(context.Context, dto.TaskControlBatchInput) (dto.TaskControlBatchResult, error)
+	PrepareControlIntent(context.Context, string) (func(), error)
+	ControlIntent(context.Context, string, int64, dto.IntentControlInput) (dto.IntentControlResult, error)
+	RerunIntent(context.Context, string, string) (dto.IntentRerunResult, error)
+	RerunBlocked(context.Context, string) (dto.IntentRerunResult, error)
+	SendWorkerMessage(context.Context, string, int64, dto.WorkerMessageInput) (dto.WorkerMessageResult, error)
+	Coverage(context.Context, string) (dto.TaskCoverage, error)
+	CoverageGraph(context.Context, string) (dto.TaskCoverageGraph, error)
+	AssetRefs(context.Context, string, int64) (dto.TaskAssetRefs, error)
+	IntentAssets(context.Context, string) ([]dto.IntentAsset, error)
+	PrepareAssets(context.Context, string) error
+	AttachAssets(context.Context, string, dto.TaskAssetAttachInput) (dto.TaskAssetAttachResult, error)
+	DetachAsset(context.Context, string, int64) (int64, error)
+	ListScope(context.Context, string) ([]dto.TaskScope, error)
+	AddScope(context.Context, string, dto.TaskScopeAddInput) (dto.TaskScope, error)
+	DeleteScope(context.Context, string, int64) error
+	PrepareGoal(context.Context, string, string) (func(), error)
+	ListGoals(context.Context, string) ([]dto.Goal, error)
+	AddGoal(context.Context, string, dto.GoalInput) (dto.Goal, error)
+	EditGoal(context.Context, string, int64, dto.GoalInput) (dto.Goal, error)
+	DeleteGoal(context.Context, string, int64) error
+	PrepareConstraint(context.Context, string, string) (func(), error)
+	ListConstraints(context.Context, string) ([]dto.Constraint, error)
+	AddConstraint(context.Context, string, dto.ConstraintInput) (dto.Constraint, error)
+	EditConstraint(context.Context, string, int64, dto.ConstraintInput) (dto.Constraint, error)
+	DeleteConstraint(context.Context, string, int64) error
+	UpdateLLM(context.Context, string, dto.TaskLLMPatch) (dto.TaskLLMUpdateResult, error)
+	LLMResolution(context.Context, string) (dto.TaskLLMRoles, error)
+}
+
 // TaskArchive encodes consistent task data into cold archive snapshots.
 type TaskArchive interface {
 	SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*dto.TaskArchiveSnapshot, error)
+}
+
+// TaskArchives manages archive queries and queues work for the existing worker.
+type TaskArchives interface {
+	List(context.Context, dto.TaskArchiveQuery) (dto.TaskArchivePage, error)
+	Get(context.Context, int64) (*dto.TaskArchive, error)
+	Queue(context.Context, string) (*dto.TaskArchive, error)
+	Restore(context.Context, int64) (*dto.TaskArchive, error)
+	Delete(context.Context, int64) (*dto.TaskArchive, error)
+	QueueBatch(context.Context, []string) (dto.TaskArchiveBatch, error)
+	RestoreBatch(context.Context, []int64) (dto.TaskArchiveBatch, error)
+	DeleteBatch(context.Context, []int64) (dto.TaskArchiveBatch, error)
 }
 
 // Asset owns asset queries and batch mutations. Ready preserves the database
@@ -315,6 +370,16 @@ type AssetIntercept interface {
 	ToggleRule(context.Context, int64, bool) error
 }
 
+// TaskAssetRules manages the per-task asset block/allow list.
+type TaskAssetRules interface {
+	Ready(context.Context) error
+	ListRules(context.Context, int64) ([]dto.AssetInterceptRule, error)
+	CreateRule(context.Context, int64, dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)
+	UpdateRule(context.Context, int64, int64, dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)
+	DeleteRule(context.Context, int64, int64) (bool, error)
+	ToggleRule(context.Context, int64, int64, bool) error
+}
+
 // Intercept manages approval rules, records and live configuration.
 type Intercept interface {
 	InterceptPolicy
@@ -356,6 +421,7 @@ type Exploration interface {
 	Detail(context.Context, string, int64) (string, error)
 	Tokens(context.Context, string) (dto.ExplorationTokens, error)
 	MainSessions(context.Context, string) (dto.ExplorationMainSessions, error)
+	NewMainSession(context.Context, string) (dto.ExplorationNewMainSession, error)
 	PrepareStream(context.Context, string) (dto.ExplorationTask, error)
 	Stream(context.Context, dto.ExplorationTask, dto.ExplorationActivityQuery, func(*dto.Activity) error) error
 }

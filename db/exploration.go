@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -168,10 +169,143 @@ func (d *DB) TokenDailyAll(days int) ([]DailyTokenBucket, error) {
 	return out, rows.Err()
 }
 
-// ExplorationStore is a handle onto one exploration's reasoning graph + activity.
-type ExplorationStore struct {
+// ExplorationStore owns graph, activity, session and inherited-source persistence
+// for one exploration. Every handle borrows the same initialized database pool.
+type ExplorationStore interface {
+	// Graph, activity and sessions.
+	ID() int64
+	ForExploration(id int64) ExplorationStore
+	Root() (description, goal string, err error)
+	AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error)
+	AddIntent(payload map[string]any, priority int, anchors []int64, origin string) (int64, error)
+	AddGoal(payload map[string]any, origin string) (int64, error)
+	OriginFactID() (int64, error)
+	Anchor(nodeID, assetID int64) error
+	Link(from int64, rel string, to int64) error
+	SetNodeState(id int64, state string) error
+	UpdateGoalPayload(id int64, text, vulnclass string) error
+	DeleteGoal(id int64) error
+	ResetRunningIntents() (int64, error)
+	ReopenIntent(id int64) (bool, error)
+	ReopenBlockedIntents() (int64, error)
+	SetIntentState(id int64, state string) error
+	CompareAndSetIntentState(id int64, expected, state string) (bool, error)
+	SoftDeleteIntent(id int64, reason string) (string, error)
+	CancelIntent(id int64) (IntentCleanup, error)
+	ListByKind(kind string, limit int) ([]*Node, error)
+	ListByKindPage(kind string, before int64, limit int) ([]*Node, bool, error)
+	CountFinishedIntents() (int, error)
+	CountOpenIntents() (int, error)
+	GetNode(id int64) (*Node, error)
+	Nodes(limit int) ([]*Node, error)
+	NodesPage(f NodeFilter, page, size int) ([]*Node, int, error)
+	NodesByIDs(ids []int64) ([]*Node, error)
+	EdgesTouching(ids []int64) ([]Edge, error)
+	Edges(limit int) ([]Edge, error)
+	FactsYielded(intentID int64) ([]int64, error)
+	FindingLineage(nodeID int64) ([]*Node, []Edge, error)
+	FindingIntents() (map[int64]int64, error)
+	FindingIntentsTerminal() (map[int64]int64, error)
+	Frontier(limit int) ([]*Node, error)
+	HasActiveIntent() (bool, error)
+	HasOpenGoal() (bool, error)
+	ClaimIntent(id int64, owner string) (bool, error)
+	Stats() (map[string]int, error)
+	AppendActivity(a Activity) (int64, error)
+	TokenTotal() (TokenUsage, error)
+	TokenStatsByWorker() ([]TokenUsage, error)
+	TokenStatsBySession() ([]SessionTokenUsage, error)
+	ActivityList(nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error)
+	ActivityListForTerminalIntent(nodeID, sinceID int64, limit int) ([]Activity, int64, error)
+	ActivityPage(f ActivitySessionFilter, before int64, limit int) ([]Activity, bool, error)
+	ActivityPageForTerminalIntent(nodeID, before int64, limit int) ([]Activity, bool, error)
+	ActivityMaxID() (int64, error)
+	CurrentMainSeg() (int, error)
+	ListMainSessions() ([]MainSession, error)
+	NewMainSession() (MainSession, error)
+	ActivityDetail(id int64) (string, error)
+	ActivityTrace(nodeID int64, limit int) ([]Activity, error)
+	ActivityTraceForTerminalIntent(nodeID int64, limit int) ([]Activity, error)
+	ActivityTraceSearch(nodeID *int64, q string, limit int) ([]Activity, error)
+	ActivityTraceSearchForTerminalIntent(nodeID int64, q string, limit int) ([]Activity, error)
+	ActivityTraceSearchTerminalIntents(q string, limit int) ([]Activity, error)
+	AssetRefs(assetID int64) ([]AssetRef, error)
+	ActivityTraceSearchExcluding(excludeNodeID int64, q string, limit int) ([]Activity, error)
+	ActivityByIDs(ids []int64) ([]Activity, error)
+	ActivityByIDsForTerminalIntents(ids []int64) ([]Activity, error)
+	AddStandaloneFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error)
+
+	// Direct sources and inherited reads.
+	DirectSources() ([]TaskSource, error)
+	TaskID() (int64, error)
+	ListByKindWithSources(kind string, limit int) ([]*Node, error)
+	ListByKindPageWithSources(kind string, before int64, limit int, q string) (nodes []*Node, hasMore bool, total int, err error)
+	GetNodeWithSources(id int64) (*Node, error)
+	FindingIntentsWithSources() (map[int64]int64, error)
+	ActivityTraceWithSources(nodeID int64, limit int) ([]Activity, error)
+	ActivityListWithSources(nodeID, sinceID int64, limit int) ([]Activity, int64, error)
+	ActivityDetailWithSources(id int64) (string, error)
+	ActivityTraceSearchWithSources(nodeID int64, q string, limit int) ([]Activity, error)
+	ActivityTraceSearchAllWithSources(excludeNodeID int64, q string, limit int) ([]Activity, error)
+	ActivityByIDsWithSources(ids []int64) ([]Activity, error)
+	AssetRefsWithSources(assetID int64) ([]AssetRef, error)
+
+	// Graph compression and digests.
+	BumpRound() (int64, error)
+	RoundNo() (int64, error)
+	ColdStamps() (map[int64]*int64, error)
+	ApplyStampOps(ops []StampOp) error
+	ContentVersions() (map[int64]int, error)
+	ActiveDigests() ([]*Node, error)
+	AddDigest(payload map[string]any, memberIDs []int64) (int64, error)
+	CoveredMembers() (map[int64]int64, error)
+	DigestMembers(digestID int64) ([]int64, error)
+	SupersedeDigests(ids []int64) error
+	NodeAssets(ids []int64) (map[int64][]int64, error)
+
+	// Task constraints.
+	ListConstraints() ([]Constraint, error)
+	AddConstraint(kind, text, origin string) (int64, error)
+	UpdateConstraint(id int64, kind, text string) error
+	DeleteConstraint(id int64) error
+
+	// Intent admission.
+	DiscardOpenIntent(id int64) error
+
+	// Blocked intent transitions.
+	SetIntentBlockedReason(id int64, reason string) error
+	ReopenIntentsByBlockedReason(reason string) (int64, error)
+
+	// Finding records and traffic references.
+	RecordFinding(ctx context.Context, in RecordFindingInput) (out *RecordedFinding, err error)
+	PopulateFindingTrafficIDs(nodes []*Node) error
+
+	// Finding follow-ups.
+	AddFindingFollowUpIntent(findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error)
+}
+
+// explorationStore is the single implementation shared by all callers.
+type explorationStore struct {
 	db    *DB
 	expID int64
+}
+
+var _ ExplorationStore = (*explorationStore)(nil)
+
+// NewExplorationStoreWithDB binds an exploration ID without opening a pool or
+// starting background work. The caller retains ownership of the database.
+func NewExplorationStoreWithDB(d *DB, id int64) ExplorationStore {
+	return &explorationStore{db: d, expID: id}
+}
+
+// ForExploration returns another exploration handle on the same pool without
+// changing this handle's scope or initializing any resources.
+func (s *explorationStore) ForExploration(id int64) ExplorationStore {
+	return s.forExploration(id)
+}
+
+func (s *explorationStore) forExploration(id int64) *explorationStore {
+	return &explorationStore{db: s.db, expID: id}
 }
 
 // CreateExploration creates a new exploration root and returns its id.
@@ -182,19 +316,19 @@ func (d *DB) CreateExploration(description, goal string) (int64, error) {
 }
 
 // Exploration returns a handle bound to an exploration id.
-func (d *DB) Exploration(id int64) *ExplorationStore { return &ExplorationStore{db: d, expID: id} }
+func (d *DB) Exploration(id int64) ExplorationStore { return NewExplorationStoreWithDB(d, id) }
 
-func (s *ExplorationStore) ID() int64 { return s.expID }
+func (s *explorationStore) ID() int64 { return s.expID }
 
 // Root returns the exploration's description and goal.
-func (s *ExplorationStore) Root() (description, goal string, err error) {
+func (s *explorationStore) Root() (description, goal string, err error) {
 	var d sql.NullString
 	err = s.db.QueryRow(`SELECT description, goal FROM explorations WHERE id=$1`, s.expID).Scan(&d, &goal)
 	return d.String, goal, err
 }
 
 // AddNode writes a typed reasoning node with optional anchors to asset ids.
-func (s *ExplorationStore) AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error) {
+func (s *explorationStore) AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error) {
 	raw, _ := json.Marshal(payload)
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -217,7 +351,7 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 }
 
 // AddIntent is a convenience: an open intent.
-func (s *ExplorationStore) AddIntent(payload map[string]any, priority int, anchors []int64, origin string) (int64, error) {
+func (s *explorationStore) AddIntent(payload map[string]any, priority int, anchors []int64, origin string) (int64, error) {
 	if origin == "" {
 		origin = "planner"
 	}
@@ -225,7 +359,7 @@ func (s *ExplorationStore) AddIntent(payload map[string]any, priority int, ancho
 }
 
 // AddGoal writes a goal node (state open).
-func (s *ExplorationStore) AddGoal(payload map[string]any, origin string) (int64, error) {
+func (s *explorationStore) AddGoal(payload map[string]any, origin string) (int64, error) {
 	return s.AddNode("goal", payload, 0, "open", origin, nil)
 }
 
@@ -233,7 +367,7 @@ func (s *ExplorationStore) AddGoal(payload map[string]any, origin string) (int64
 // state='origin' seeded at task creation (the task root). Every intent traces
 // back to it. Returns 0 (no error) when none exists (legacy explorations created
 // under the old 'begin' root, or none yet).
-func (s *ExplorationStore) OriginFactID() (int64, error) {
+func (s *explorationStore) OriginFactID() (int64, error) {
 	var id int64
 	err := s.db.QueryRow(`SELECT id FROM exploration_nodes WHERE exploration_id=$1 AND kind='fact' AND state='origin' ORDER BY id LIMIT 1`, s.expID).Scan(&id)
 	if err == sql.ErrNoRows {
@@ -247,7 +381,7 @@ func (s *ExplorationStore) OriginFactID() (int64, error) {
 // graph itself is global and shared — anchoring no longer gates visibility (any
 // task may read any asset via search); it only preserves the reasoning trail.
 // Idempotent.
-func (s *ExplorationStore) Anchor(nodeID, assetID int64) error {
+func (s *explorationStore) Anchor(nodeID, assetID int64) error {
 	if nodeID <= 0 || assetID <= 0 {
 		return nil
 	}
@@ -256,7 +390,7 @@ func (s *ExplorationStore) Anchor(nodeID, assetID int64) error {
 }
 
 // Link adds a typed exploration edge (idempotent).
-func (s *ExplorationStore) Link(from int64, rel string, to int64) error {
+func (s *explorationStore) Link(from int64, rel string, to int64) error {
 	_, err := s.db.Exec(`
 INSERT INTO exploration_edges(exploration_id, src_id, rel, dst_id) VALUES ($1,$2,$3,$4)
 ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, from, rel, to)
@@ -265,7 +399,7 @@ ON CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING`, s.expID, from, re
 
 // SetNodeState updates any node's state (never deletes). content_version bumps
 // so a folded member's state flip invalidates its digest's cached body (§5.3).
-func (s *ExplorationStore) SetNodeState(id int64, state string) error {
+func (s *explorationStore) SetNodeState(id int64, state string) error {
 	_, err := s.db.Exec(`UPDATE exploration_nodes SET state=$1, blocked_reason=NULL, content_version=content_version+1 WHERE id=$2 AND exploration_id=$3`, state, id, s.expID)
 	return err
 }
@@ -273,7 +407,7 @@ func (s *ExplorationStore) SetNodeState(id int64, state string) error {
 // UpdateGoalPayload rewrites a goal node's payload text (and optional vulnclass);
 // scoped to kind='goal' so it can never mutate an intent/fact by id. Returns an
 // error if no such goal exists in this exploration.
-func (s *ExplorationStore) UpdateGoalPayload(id int64, text, vulnclass string) error {
+func (s *explorationStore) UpdateGoalPayload(id int64, text, vulnclass string) error {
 	payload := map[string]any{"text": text}
 	if vulnclass != "" {
 		payload["vulnclass"] = vulnclass
@@ -293,7 +427,7 @@ func (s *ExplorationStore) UpdateGoalPayload(id int64, text, vulnclass string) e
 // an intent/fact by id. The edges (spawns) and anchors reference it with ON DELETE
 // CASCADE, so they go with it; activity.node_id is ON DELETE SET NULL. Returns an
 // error if no such goal exists in this exploration.
-func (s *ExplorationStore) DeleteGoal(id int64) error {
+func (s *explorationStore) DeleteGoal(id int64) error {
 	res, err := s.db.Exec(`DELETE FROM exploration_nodes WHERE id=$1 AND exploration_id=$2 AND kind='goal'`, id, s.expID)
 	if err != nil {
 		return err
@@ -309,7 +443,7 @@ func (s *ExplorationStore) DeleteGoal(id int64) error {
 // is re-claimed. Called on startup: a 'running' intent with no live worker (a
 // backend restart or crashed worker goroutine left it stuck) would otherwise spin
 // forever in the UI. Workers resume from their transcript, so reopening is safe.
-func (s *ExplorationStore) ResetRunningIntents() (int64, error) {
+func (s *explorationStore) ResetRunningIntents() (int64, error) {
 	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='open', completed_at=NULL, blocked_reason=NULL
 WHERE exploration_id=$1 AND kind='intent' AND state='running'`, s.expID)
 	if err != nil {
@@ -323,7 +457,7 @@ WHERE exploration_id=$1 AND kind='intent' AND state='running'`, s.expID)
 // back to 'open' so a worker re-claims it (graph writes it already produced stay).
 // The worker resumes from its prior LLM transcript instead of restarting from scratch.
 // done/open/running are left untouched. Returns whether a row changed. Used by "重跑".
-func (s *ExplorationStore) ReopenIntent(id int64) (bool, error) {
+func (s *explorationStore) ReopenIntent(id int64) (bool, error) {
 	res, err := s.db.Exec(`UPDATE exploration_nodes
 SET state='open', completed_at=NULL, blocked_reason=NULL
 WHERE id=$1 AND exploration_id=$2 AND kind='intent'
@@ -338,7 +472,7 @@ WHERE id=$1 AND exploration_id=$2 AND kind='intent'
 // ReopenBlockedIntents flips EVERY 'blocked' intent in this exploration back to 'open'
 // (batch rerun after e.g. an LLM/network outage that blocked many at once). Returns the
 // number reopened. Workers resume from their transcripts; kept graph writes remain.
-func (s *ExplorationStore) ReopenBlockedIntents() (int64, error) {
+func (s *explorationStore) ReopenBlockedIntents() (int64, error) {
 	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='open', completed_at=NULL, blocked_reason=NULL
 WHERE exploration_id=$1 AND kind='intent' AND state='blocked'`, s.expID)
 	if err != nil {
@@ -348,7 +482,7 @@ WHERE exploration_id=$1 AND kind='intent' AND state='blocked'`, s.expID)
 	return n, nil
 }
 
-func (s *ExplorationStore) SetIntentState(id int64, state string) error {
+func (s *explorationStore) SetIntentState(id int64, state string) error {
 	// terminal states stamp completed_at; reopening (back to open/running) clears it.
 	terminal := state == "done" || state == "blocked" || state == "exhausted" || state == "stopped"
 	_, err := s.db.Exec(`UPDATE exploration_nodes
@@ -360,7 +494,7 @@ WHERE id=$2 AND exploration_id=$3 AND kind='intent'`, state, id, s.expID, termin
 // CompareAndSetIntentState transitions one local intent only when its current
 // state still matches expected. It is the state boundary used by pause/resume and
 // worker settlement, so a stale API read cannot overwrite a concurrent finish.
-func (s *ExplorationStore) CompareAndSetIntentState(id int64, expected, state string) (bool, error) {
+func (s *explorationStore) CompareAndSetIntentState(id int64, expected, state string) (bool, error) {
 	terminal := state == "done" || state == "blocked" || state == "exhausted" || state == "stopped"
 	res, err := s.db.Exec(`UPDATE exploration_nodes
 SET state=$1, blocked_reason=NULL, content_version=content_version+1, completed_at = CASE WHEN $5 THEN now() ELSE NULL END
@@ -386,7 +520,7 @@ type IntentCleanup struct {
 // 删除原因记入 delete_reason 字段,保留意图节点及其全部产出/血缘(不再像旧实现那样在图上
 // 另挂一条 fact)。返回删除前意图的 summary,供 planner 通知使用。副会话随删除态一并清理。
 // 调用方须先停掉运行中的 worker,避免其后续写入。
-func (s *ExplorationStore) SoftDeleteIntent(id int64, reason string) (string, error) {
+func (s *explorationStore) SoftDeleteIntent(id int64, reason string) (string, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return "", err
@@ -431,7 +565,7 @@ func (s *ExplorationStore) SoftDeleteIntent(id int64, reason string) (string, er
 // 其它分支、产生断链。被删的每个 intent 先做 token rollup(保留不可逆计量)并清理其 activity
 // 与副会话;被删的 finding 先删 findings 表行(node_id FK 为 ON DELETE SET NULL,否则留孤儿)。
 // 边随节点 CASCADE 清理,整个清理保持在一个事务内。调用方须先停掉运行中的 worker 防止其后续写入。
-func (s *ExplorationStore) CancelIntent(id int64) (IntentCleanup, error) {
+func (s *explorationStore) CancelIntent(id int64) (IntentCleanup, error) {
 	var out IntentCleanup
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -723,7 +857,7 @@ func scanNodes(rows *sql.Rows) ([]*Node, error) {
 }
 
 // ListByKind lists nodes of a kind (newest first).
-func (s *ExplorationStore) ListByKind(kind string, limit int) ([]*Node, error) {
+func (s *explorationStore) ListByKind(kind string, limit int) ([]*Node, error) {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -740,7 +874,7 @@ WHERE exploration_id=$1 AND kind=$2 ORDER BY id DESC LIMIT $3`, s.expID, kind, l
 // pagination: up to `limit` nodes with id < `before` (before<=0 = the newest page).
 // hasMore reports whether still-older nodes exist, so a client (e.g. the worker
 // session list) can page past the old fixed cap instead of losing older intents.
-func (s *ExplorationStore) ListByKindPage(kind string, before int64, limit int) ([]*Node, bool, error) {
+func (s *explorationStore) ListByKindPage(kind string, before int64, limit int) ([]*Node, bool, error) {
 	if limit <= 0 {
 		limit = 300
 	}
@@ -765,7 +899,7 @@ ORDER BY id DESC LIMIT $4`, s.expID, kind, before, limit+1)
 // listByKindPageFiltered is ListByKindPage with an optional summary keyword
 // filter (payload->>'summary' ILIKE %q%). Fetches one extra row so the caller can
 // probe hasMore. Empty q = no filter. Newest-first by id.
-func (s *ExplorationStore) listByKindPageFiltered(kind string, before int64, limit int, q string) ([]*Node, error) {
+func (s *explorationStore) listByKindPageFiltered(kind string, before int64, limit int, q string) ([]*Node, error) {
 	where := `exploration_id=$1 AND kind=$2 AND ($3 <= 0 OR id < $3)`
 	args := []any{s.expID, kind, before}
 	if q != "" {
@@ -784,7 +918,7 @@ WHERE `+where+` ORDER BY id DESC LIMIT $`+fmt.Sprintf("%d", len(args)), args...)
 
 // countByKindFiltered counts nodes of a kind under the same summary filter, for a
 // page's total. Empty q = count all of that kind.
-func (s *ExplorationStore) countByKindFiltered(kind, q string) (int, error) {
+func (s *explorationStore) countByKindFiltered(kind, q string) (int, error) {
 	where := `exploration_id=$1 AND kind=$2`
 	args := []any{s.expID, kind}
 	if q != "" {
@@ -801,7 +935,7 @@ func (s *ExplorationStore) countByKindFiltered(kind, q string) (int, error) {
 // knows recent_done_intents (capped at a recent window) is a truncated view and
 // stays cautious about "already tried" dedup. Excludes 'stopped' (killed/deleted),
 // matching exactly what recent_done_intents surfaces.
-func (s *ExplorationStore) CountFinishedIntents() (int, error) {
+func (s *explorationStore) CountFinishedIntents() (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM exploration_nodes
 WHERE exploration_id=$1 AND kind='intent' AND state IN ('done','blocked','exhausted')`, s.expID).Scan(&n)
@@ -811,7 +945,7 @@ WHERE exploration_id=$1 AND kind='intent' AND state IN ('done','blocked','exhaus
 // CountOpenIntents counts this exploration's open intents — graph_overview's
 // frontier_open, so the planner knows open_intents (capped at the top-N by
 // priority) is a truncated view and there may be more claimable work.
-func (s *ExplorationStore) CountOpenIntents() (int, error) {
+func (s *explorationStore) CountOpenIntents() (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM exploration_nodes
 WHERE exploration_id=$1 AND kind='intent' AND state='open'`, s.expID).Scan(&n)
@@ -819,7 +953,7 @@ WHERE exploration_id=$1 AND kind='intent' AND state='open'`, s.expID).Scan(&n)
 }
 
 // GetNode returns one node of this exploration by id (nil, nil if not found).
-func (s *ExplorationStore) GetNode(id int64) (*Node, error) {
+func (s *explorationStore) GetNode(id int64) (*Node, error) {
 	n, err := scanNode(s.db.QueryRow(`SELECT `+nodeCols+` FROM exploration_nodes WHERE id=$1 AND exploration_id=$2`, id, s.expID))
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -828,7 +962,7 @@ func (s *ExplorationStore) GetNode(id int64) (*Node, error) {
 }
 
 // Nodes lists all nodes (for graph viz).
-func (s *ExplorationStore) Nodes(limit int) ([]*Node, error) {
+func (s *explorationStore) Nodes(limit int) ([]*Node, error) {
 	if limit <= 0 {
 		limit = 2000
 	}
@@ -853,7 +987,7 @@ type NodeFilter struct {
 // rather than pulling the whole graph like Nodes does. Ordering is by id, which
 // is BIGSERIAL and therefore creation order — stable when several nodes share a
 // created_at second.
-func (s *ExplorationStore) NodesPage(f NodeFilter, page, size int) ([]*Node, int, error) {
+func (s *explorationStore) NodesPage(f NodeFilter, page, size int) ([]*Node, int, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -920,7 +1054,7 @@ func (s *ExplorationStore) NodesPage(f NodeFilter, page, size int) ([]*Node, int
 
 // NodesByIDs loads the given nodes of this exploration in id order. Used to
 // resolve the neighbours of a 播报板 page without fetching the whole graph.
-func (s *ExplorationStore) NodesByIDs(ids []int64) ([]*Node, error) {
+func (s *explorationStore) NodesByIDs(ids []int64) ([]*Node, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -942,7 +1076,7 @@ WHERE exploration_id=$1 AND id IN (`+strings.Join(marks, ",")+`) ORDER BY id`, a
 
 // EdgesTouching returns every edge with one end among ids — the 播报板 uses it to
 // spell out where a node came from and what it produced.
-func (s *ExplorationStore) EdgesTouching(ids []int64) ([]Edge, error) {
+func (s *explorationStore) EdgesTouching(ids []int64) ([]Edge, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -979,7 +1113,7 @@ type Edge struct {
 }
 
 // Edges lists exploration edges (for graph viz).
-func (s *ExplorationStore) Edges(limit int) ([]Edge, error) {
+func (s *explorationStore) Edges(limit int) ([]Edge, error) {
 	if limit <= 0 {
 		limit = 5000
 	}
@@ -1003,7 +1137,7 @@ func (s *ExplorationStore) Edges(limit int) ([]Edge, error) {
 // fact), oldest first. Used to spell out the round's incremental facts to the planner
 // alongside the finished worker's output. Best-effort: returns nil for an intent with
 // no facts (or a missing one).
-func (s *ExplorationStore) FactsYielded(intentID int64) ([]int64, error) {
+func (s *explorationStore) FactsYielded(intentID int64) ([]int64, error) {
 	rows, err := s.db.Query(`SELECT n.id
 		FROM exploration_edges e
 		JOIN exploration_nodes n ON n.id=e.dst_id AND n.exploration_id=e.exploration_id
@@ -1029,7 +1163,7 @@ func (s *ExplorationStore) FactsYielded(intentID int64) ([]int64, error) {
 // following edges backward), and every edge whose both endpoints are in that set.
 // Used to render "how this finding was reached" — origin → … → finding. Returns
 // empty (not error) for a nonexistent node.
-func (s *ExplorationStore) FindingLineage(nodeID int64) ([]*Node, []Edge, error) {
+func (s *explorationStore) FindingLineage(nodeID int64) ([]*Node, []Edge, error) {
 	// anc = the node + everything that can reach it via edges (walk src<-dst).
 	nodeRows, err := s.db.Query(`
 WITH RECURSIVE anc(id) AS (
@@ -1087,7 +1221,7 @@ WHERE exploration_id = $1
 // FindingIntents maps each finding id to the intent that produced it (the
 // intent --yields--> finding edge; report_finding links it). Findings with no
 // producing intent are absent. Precise (JOIN, no edge-scan limit).
-func (s *ExplorationStore) FindingIntents() (map[int64]int64, error) {
+func (s *explorationStore) FindingIntents() (map[int64]int64, error) {
 	rows, err := s.db.Query(`SELECT e.dst_id, e.src_id
 FROM exploration_edges e
 JOIN exploration_nodes n ON n.id = e.dst_id AND n.exploration_id = e.exploration_id
@@ -1110,7 +1244,7 @@ WHERE e.exploration_id=$1 AND e.rel=$2 AND n.kind='finding'`, s.expID, RelYields
 // FindingIntentsTerminal is the inherited-history variant: it returns finding
 // lineage only when the producing intent has reached an immutable terminal
 // state. This keeps a source task's live worker topology private.
-func (s *ExplorationStore) FindingIntentsTerminal() (map[int64]int64, error) {
+func (s *explorationStore) FindingIntentsTerminal() (map[int64]int64, error) {
 	rows, err := s.db.Query(`SELECT e.dst_id, e.src_id
 	FROM exploration_edges e
 	JOIN exploration_nodes finding ON finding.id=e.dst_id AND finding.exploration_id=e.exploration_id
@@ -1133,7 +1267,7 @@ func (s *ExplorationStore) FindingIntentsTerminal() (map[int64]int64, error) {
 }
 
 // Frontier returns open intents ordered by priority desc then id (FIFO tiebreak).
-func (s *ExplorationStore) Frontier(limit int) ([]*Node, error) {
+func (s *explorationStore) Frontier(limit int) ([]*Node, error) {
 	if limit <= 0 {
 		limit = 50
 	}
@@ -1152,7 +1286,7 @@ ORDER BY priority DESC, id ASC LIMIT $2`, s.expID, limit)
 // a seeded task's intent may already have been claimed (open→running) by a worker
 // before the check, so counting only 'open' (Frontier) races with worker claim and
 // wrongly kicks a redundant first round. Counting open+running is race-proof.
-func (s *ExplorationStore) HasActiveIntent() (bool, error) {
+func (s *explorationStore) HasActiveIntent() (bool, error) {
 	var exists bool
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM exploration_nodes
 WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running'))`, s.expID).Scan(&exists)
@@ -1162,7 +1296,7 @@ WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running'))`, s.e
 // HasOpenGoal reports whether this exploration still has any goal in state 'open'.
 // false ⇒ 所有目标已 met/abandoned（或本任务无目标）⇒ 进入 goalless（人工直投）分支：
 // planner 停跑，任务是否结束改由 frontier 是否抽干决定。met 与 abandoned 都算"已了结"。
-func (s *ExplorationStore) HasOpenGoal() (bool, error) {
+func (s *explorationStore) HasOpenGoal() (bool, error) {
 	var exists bool
 	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM exploration_nodes
 WHERE exploration_id=$1 AND kind='goal' AND state='open')`, s.expID).Scan(&exists)
@@ -1170,7 +1304,7 @@ WHERE exploration_id=$1 AND kind='goal' AND state='open')`, s.expID).Scan(&exist
 }
 
 // ClaimIntent atomically moves an open intent to running. Returns true if claimed.
-func (s *ExplorationStore) ClaimIntent(id int64, owner string) (bool, error) {
+func (s *explorationStore) ClaimIntent(id int64, owner string) (bool, error) {
 	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='running', owner=$1
 WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state='open'`, owner, id, s.expID)
 	if err != nil {
@@ -1181,7 +1315,7 @@ WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state='open'`, owner, id
 }
 
 // Stats returns node counts grouped by kind (for dashboard).
-func (s *ExplorationStore) Stats() (map[string]int, error) {
+func (s *explorationStore) Stats() (map[string]int, error) {
 	rows, err := s.db.Query(`SELECT kind, count(*) FROM exploration_nodes WHERE exploration_id=$1 GROUP BY kind`, s.expID)
 	if err != nil {
 		return nil, err
@@ -1202,7 +1336,7 @@ func (s *ExplorationStore) Stats() (map[string]int, error) {
 // --- activity (poll by global id cursor) ---
 
 // AppendActivity records one worker step and returns its id.
-func (s *ExplorationStore) AppendActivity(a Activity) (int64, error) {
+func (s *explorationStore) AppendActivity(a Activity) (int64, error) {
 	metadata := a.Metadata
 	if len(metadata) == 0 {
 		metadata = json.RawMessage(`{}`)
@@ -1235,7 +1369,7 @@ func (d *DB) ExplorationDiag(expID int64) (expExists bool, taskRefs int, maxExpI
 
 // TokenTotal sums token usage across ALL workers for this exploration (whole-task
 // total). Same source as TokenStatsByWorker (kind='result' rows), just ungrouped.
-func (s *ExplorationStore) TokenTotal() (TokenUsage, error) {
+func (s *explorationStore) TokenTotal() (TokenUsage, error) {
 	var u TokenUsage
 	err := s.db.QueryRow(`SELECT
 		COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
@@ -1306,90 +1440,6 @@ type TaskListMetrics struct {
 	Findings       FindingSeverityCounts // findings 表里该任务的漏洞数（按严重度分档）
 }
 
-// TaskListMetricsAll returns list aggregates for every live task in one query.
-// The lateral lookups use the per-exploration indexes instead of grouping the
-// complete activity history on every poll.
-func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
-	rows, err := d.Query(`
-		SELECT task.exploration_id,
-		       COALESCE(token_metrics.input_tokens,0),
-		       COALESCE(token_metrics.output_tokens,0),
-		       COALESCE(token_metrics.cache_read_tokens,0),
-		       COALESCE(token_metrics.cache_write_tokens,0),
-		       COALESCE(latest_activity.created_at,0),
-		       COALESCE(goal_metrics.total,0),
-		       COALESCE(goal_metrics.met,0),
-		       COALESCE(intent_metrics.running,0),
-		       COALESCE(finding_metrics.critical,0),
-		       COALESCE(finding_metrics.high,0),
-		       COALESCE(finding_metrics.medium,0),
-		       COALESCE(finding_metrics.low,0)
-		FROM tasks task
-		LEFT JOIN LATERAL (
-			SELECT SUM(input_tokens) AS input_tokens,
-			       SUM(output_tokens) AS output_tokens,
-			       SUM(cache_read_tokens) AS cache_read_tokens,
-			       SUM(cache_write_tokens) AS cache_write_tokens
-			FROM activity
-			WHERE exploration_id=task.exploration_id AND kind='result'
-		) token_metrics ON true
-		LEFT JOIN LATERAL (
-			SELECT EXTRACT(EPOCH FROM created_at)::bigint AS created_at
-			FROM activity
-			WHERE exploration_id=task.exploration_id
-			ORDER BY created_at DESC
-			LIMIT 1
-		) latest_activity ON true
-		LEFT JOIN LATERAL (
-			SELECT COUNT(*) AS total,
-			       COUNT(*) FILTER (WHERE state='met') AS met
-			FROM exploration_nodes
-			WHERE exploration_id=task.exploration_id AND kind='goal'
-		) goal_metrics ON true
-		LEFT JOIN LATERAL (
-			SELECT COUNT(*) AS running
-			FROM exploration_nodes
-			WHERE exploration_id=task.exploration_id AND kind='intent' AND state='running'
-		) intent_metrics ON true
-		LEFT JOIN LATERAL (
-			SELECT COUNT(*) FILTER (WHERE severity='critical') AS critical,
-			       COUNT(*) FILTER (WHERE severity='high')     AS high,
-			       COUNT(*) FILTER (WHERE severity='medium')   AS medium,
-			       COUNT(*) FILTER (WHERE severity='low')      AS low
-			FROM findings
-			WHERE task_id=task.id
-		) finding_metrics ON true
-		WHERE task.deleted_at IS NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]TaskListMetrics{}
-	for rows.Next() {
-		var explorationID int64
-		var metrics TaskListMetrics
-		if err := rows.Scan(
-			&explorationID,
-			&metrics.Tokens.InputTokens,
-			&metrics.Tokens.OutputTokens,
-			&metrics.Tokens.CacheReadTokens,
-			&metrics.Tokens.CacheWriteTokens,
-			&metrics.LastActivity,
-			&metrics.Goals.Total,
-			&metrics.Goals.Met,
-			&metrics.RunningIntents,
-			&metrics.Findings.Critical,
-			&metrics.Findings.High,
-			&metrics.Findings.Medium,
-			&metrics.Findings.Low,
-		); err != nil {
-			return nil, err
-		}
-		out[explorationID] = metrics
-	}
-	return out, rows.Err()
-}
-
 // GoalCountsAll returns goal totals (total / met) per exploration id, one query
 // for all tasks — used by listTasks so the task list shows progress for every task.
 func (d *DB) GoalCountsAll() (map[int64]GoalCounts, error) {
@@ -1418,7 +1468,7 @@ func (d *DB) GoalCountsAll() (map[int64]GoalCounts, error) {
 
 // TokenStatsByWorker sums token usage per worker for this exploration (from the
 // kind='result' records that carry usage). Used by the per-agent token display.
-func (s *ExplorationStore) TokenStatsByWorker() ([]TokenUsage, error) {
+func (s *explorationStore) TokenStatsByWorker() ([]TokenUsage, error) {
 	rows, err := s.db.Query(`SELECT COALESCE(worker,''),
 		COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
 		COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0)
@@ -1442,7 +1492,7 @@ func (s *ExplorationStore) TokenStatsByWorker() ([]TokenUsage, error) {
 // TokenStatsBySession aggregates every persisted completed run, independent of
 // activity-history pagination. Main/planner use fixed keys; Worker executions use
 // their intent node id, even when a different work#N process handled a retry.
-func (s *ExplorationStore) TokenStatsBySession() ([]SessionTokenUsage, error) {
+func (s *explorationStore) TokenStatsBySession() ([]SessionTokenUsage, error) {
 	rows, err := s.db.Query(`SELECT
 		CASE
 			WHEN COALESCE(a.worker,'')='mainagent' THEN 'main:' || COALESCE(a.main_seg,0)::text
@@ -1476,7 +1526,7 @@ func (s *ExplorationStore) TokenStatsBySession() ([]SessionTokenUsage, error) {
 
 // ActivityList returns steps after sinceID (exclusive), optionally filtered by node.
 // Returns items and the new cursor (max id seen).
-func (s *ExplorationStore) ActivityList(nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error) {
+func (s *explorationStore) ActivityList(nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error) {
 	if limit <= 0 {
 		limit = 300
 	}
@@ -1514,7 +1564,7 @@ FROM activity WHERE exploration_id=$1 AND id>$2 ORDER BY id LIMIT $3`, s.expID, 
 // The intent state check and activity read happen in one statement so a source
 // intent reopened between API-level checks cannot expose its new in-flight trace.
 // Model reasoning and accounting rows are never inherited.
-func (s *ExplorationStore) ActivityListForTerminalIntent(nodeID, sinceID int64, limit int) ([]Activity, int64, error) {
+func (s *explorationStore) ActivityListForTerminalIntent(nodeID, sinceID int64, limit int) ([]Activity, int64, error) {
 	if limit <= 0 {
 		limit = 300
 	}
@@ -1588,7 +1638,7 @@ func (f ActivitySessionFilter) cond(argStart int) (string, []any) {
 // page), returned in ASCENDING id order for direct display. hasMore reports whether
 // still-older steps exist before the returned window (so the client can stop loading
 // on scroll-up). Summary-only columns — detail is lazy-loaded via ActivityDetail.
-func (s *ExplorationStore) ActivityPage(f ActivitySessionFilter, before int64, limit int) ([]Activity, bool, error) {
+func (s *explorationStore) ActivityPage(f ActivitySessionFilter, before int64, limit int) ([]Activity, bool, error) {
 	if limit <= 0 {
 		limit = 200
 	}
@@ -1635,7 +1685,7 @@ ORDER BY id DESC LIMIT $%d`, cond, beforeArg, beforeArg, limitArg)
 // ActivityPageForTerminalIntent is the inherited session-history boundary. It
 // combines ownership, terminal-state and row-kind checks in one query, closing
 // the race where a previously completed source intent is reopened before paging.
-func (s *ExplorationStore) ActivityPageForTerminalIntent(nodeID, before int64, limit int) ([]Activity, bool, error) {
+func (s *explorationStore) ActivityPageForTerminalIntent(nodeID, before int64, limit int) ([]Activity, bool, error) {
 	if limit <= 0 {
 		limit = 200
 	}
@@ -1680,7 +1730,7 @@ func (s *ExplorationStore) ActivityPageForTerminalIntent(nodeID, before int64, l
 // the task-level snapshot cursor handed to the SSE stream so history (id<=cursor) and
 // the live tail (id>cursor) meet with no gap — deliberately task-level, not per
 // session, since one SSE covers the whole task.
-func (s *ExplorationStore) ActivityMaxID() (int64, error) {
+func (s *explorationStore) ActivityMaxID() (int64, error) {
 	var max sql.NullInt64
 	err := s.db.QueryRow(`SELECT MAX(id) FROM activity WHERE exploration_id=$1`, s.expID).Scan(&max)
 	if err != nil {
@@ -1699,7 +1749,7 @@ type MainSession struct {
 }
 
 // CurrentMainSeg returns the highest main-session segment (0 when none created yet).
-func (s *ExplorationStore) CurrentMainSeg() (int, error) {
+func (s *explorationStore) CurrentMainSeg() (int, error) {
 	var seg int
 	err := s.db.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM main_sessions WHERE exploration_id=$1`, s.expID).Scan(&seg)
 	return seg, err
@@ -1707,7 +1757,7 @@ func (s *ExplorationStore) CurrentMainSeg() (int, error) {
 
 // ListMainSessions returns every main-session segment newest-first, always including
 // the implicit original segment 0. Segment 0 carries no stored timestamp.
-func (s *ExplorationStore) ListMainSessions() ([]MainSession, error) {
+func (s *explorationStore) ListMainSessions() ([]MainSession, error) {
 	rows, err := s.db.Query(`SELECT seq, created_at FROM main_sessions WHERE exploration_id=$1 ORDER BY seq DESC`, s.expID)
 	if err != nil {
 		return nil, err
@@ -1731,7 +1781,7 @@ func (s *ExplorationStore) ListMainSessions() ([]MainSession, error) {
 // NewMainSession creates the next main-session segment (seq = current+1) and returns
 // it. It touches only main_sessions — the task's exploration graph/assets/goal are
 // untouched, so the new session starts with a clean transcript over the same task.
-func (s *ExplorationStore) NewMainSession() (MainSession, error) {
+func (s *explorationStore) NewMainSession() (MainSession, error) {
 	var m MainSession
 	err := s.db.QueryRow(`
 INSERT INTO main_sessions(exploration_id, seq)
@@ -1741,7 +1791,7 @@ RETURNING seq, created_at`, s.expID).Scan(&m.Seq, &m.CreatedAt)
 }
 
 // ActivityDetail lazily returns the full detail blob for one step.
-func (s *ExplorationStore) ActivityDetail(id int64) (string, error) {
+func (s *explorationStore) ActivityDetail(id int64) (string, error) {
 	var d sql.NullString
 	err := s.db.QueryRow(`SELECT detail FROM activity WHERE id=$1 AND exploration_id=$2`, id, s.expID).Scan(&d)
 	if err == sql.ErrNoRows {
@@ -1771,7 +1821,7 @@ const traceCols = `id, node_id, COALESCE(worker,''), COALESCE(kind,''), COALESCE
 // summaries only (detail is lazy — fetch via ActivityByIDs). thinking/usage rows
 // are dropped so the caller sees the work's actions + observations, not the
 // model's internal reasoning or token-accounting noise.
-func (s *ExplorationStore) ActivityTrace(nodeID int64, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTrace(nodeID int64, limit int) ([]Activity, error) {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -1787,7 +1837,7 @@ ORDER BY id LIMIT $3`, s.expID, nodeID, limit)
 
 // ActivityTraceForTerminalIntent returns one inherited work trace only while its
 // source intent is still terminal at query time.
-func (s *ExplorationStore) ActivityTraceForTerminalIntent(nodeID int64, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTraceForTerminalIntent(nodeID int64, limit int) ([]Activity, error) {
 	if limit <= 0 {
 		limit = 500
 	}
@@ -1809,7 +1859,7 @@ func (s *ExplorationStore) ActivityTraceForTerminalIntent(nodeID int64, limit in
 // (case-insensitive), returning summaries only. nodeID != nil scopes to one work;
 // nil searches across ALL works (node_id IS NOT NULL — planner/main steps have no
 // node_id, so this cleanly means "worker traces"). thinking/usage rows dropped.
-func (s *ExplorationStore) ActivityTraceSearch(nodeID *int64, q string, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTraceSearch(nodeID *int64, q string, limit int) ([]Activity, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -1834,7 +1884,7 @@ AND (summary ILIKE $2 OR detail ILIKE $2) ORDER BY id LIMIT $3`, s.expID, like, 
 
 // ActivityTraceSearchForTerminalIntent is the scoped inherited search variant;
 // terminal eligibility is evaluated by the same statement that reads the rows.
-func (s *ExplorationStore) ActivityTraceSearchForTerminalIntent(nodeID int64, q string, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTraceSearchForTerminalIntent(nodeID int64, q string, limit int) ([]Activity, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -1856,7 +1906,7 @@ func (s *ExplorationStore) ActivityTraceSearchForTerminalIntent(nodeID int64, q 
 
 // ActivityTraceSearchTerminalIntents searches inherited worker history without
 // exposing planner/main rows or work that is still open/running in the source.
-func (s *ExplorationStore) ActivityTraceSearchTerminalIntents(q string, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTraceSearchTerminalIntents(q string, limit int) ([]Activity, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -1889,7 +1939,7 @@ type AssetRef struct {
 
 // AssetRefs returns the intents / facts / findings in THIS exploration anchored to
 // the given asset id (newest first) — what this task tested / concluded about it.
-func (s *ExplorationStore) AssetRefs(assetID int64) ([]AssetRef, error) {
+func (s *explorationStore) AssetRefs(assetID int64) ([]AssetRef, error) {
 	if assetID <= 0 {
 		return []AssetRef{}, nil
 	}
@@ -1927,7 +1977,7 @@ ORDER BY en.id DESC`, assetID, s.expID)
 // exploration EXCEPT one node's own (excludeNodeID) — so a worker's
 // search_all_worker_traces doesn't return its own in-progress trace (which is
 // already in its context). excludeNodeID<=0 → no exclusion (searches all nodes).
-func (s *ExplorationStore) ActivityTraceSearchExcluding(excludeNodeID int64, q string, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTraceSearchExcluding(excludeNodeID int64, q string, limit int) ([]Activity, error) {
 	if excludeNodeID <= 0 {
 		return s.ActivityTraceSearch(nil, q, limit)
 	}
@@ -1949,7 +1999,7 @@ AND (summary ILIKE $3 OR detail ILIKE $3) ORDER BY id LIMIT $4`, s.expID, exclud
 // ActivityByIDs loads full detail for specific step ids (the trace drill-down),
 // scoped to this exploration. thinking rows are skipped (never returned, even if
 // their id is asked for). Order is ascending id, not the input order.
-func (s *ExplorationStore) ActivityByIDs(ids []int64) ([]Activity, error) {
+func (s *explorationStore) ActivityByIDs(ids []int64) ([]Activity, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -1981,7 +2031,7 @@ FROM activity WHERE exploration_id=$1 AND kind<>'thinking' AND id IN (`+strings.
 // deliberately excludes node-less planner/main rows, non-intent activities, live
 // source work, and thinking. Local callers that need legacy behavior use
 // ActivityByIDs instead.
-func (s *ExplorationStore) ActivityByIDsForTerminalIntents(ids []int64) ([]Activity, error) {
+func (s *explorationStore) ActivityByIDsForTerminalIntents(ids []int64) ([]Activity, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -2016,6 +2066,6 @@ func (s *ExplorationStore) ActivityByIDsForTerminalIntents(ids []int64) ([]Activ
 // AddStandaloneFinding writes a finding to the standalone findings table, which
 // persists across task deletion (task_id / node_id become NULL when the task or
 // exploration node is deleted). taskID and nodeID may be 0 (stored as NULL).
-func (s *ExplorationStore) AddStandaloneFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error) {
+func (s *explorationStore) AddStandaloneFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error) {
 	return s.db.AddFinding(taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)
 }

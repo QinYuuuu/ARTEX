@@ -74,6 +74,7 @@ func TestExplorationRoutesMissingTask(t *testing.T) {
 	}{
 		{"findings/1/retests", 503, `{"error":"管理后台数据源(PostgreSQL)未连接"}`},
 		{"findings/1/deepen", 503, `{"error":"管理后台数据源(PostgreSQL)未连接"}`},
+		{"main-session/new", 404, `{"error":"task not found"}`},
 	} {
 		t.Run("POST "+tc.path, func(t *testing.T) {
 			w := httptest.NewRecorder()

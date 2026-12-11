@@ -1,12 +1,9 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
@@ -518,13 +515,8 @@ func TestRerunAdmissionFailureRestoresIntentState(t *testing.T) {
 	}
 
 	s := newAdmissionTestServer(m, nil)
-	req := httptest.NewRequest(http.MethodPost, "/api/tasks/1/intents/1/rerun", nil)
-	req.SetPathValue("id", task.ID)
-	req.SetPathValue("iid", fmt.Sprintf("%d", intentID))
-	rec := httptest.NewRecorder()
-	s.rerunIntent(rec, req)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	if _, err := s.rerunIntentCore(t.Context(), task.ID, intentID); err == nil {
+		t.Fatal("expected admission failure")
 	}
 	node, err := task.Store.GetNode(intentID)
 	if err != nil || node == nil || node.State != "blocked" || node.BlockedReason != "network_unavailable" {
@@ -655,87 +647,9 @@ func TestTaskLLMResolutionReportsDatabaseFailure(t *testing.T) {
 	}
 
 	s := &Server{m: m}
-	req := httptest.NewRequest(http.MethodGet, "/api/tasks/1/llm/resolution", nil)
-	req.SetPathValue("id", task.ID)
-	rec := httptest.NewRecorder()
-	s.taskLLMResolutionHandler(rec, req)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	if _, err := s.resolveLLMBinding(task.ID); err == nil {
+		t.Fatal("expected database failure")
 	}
-}
-
-func TestBatchControlLimitCountsDeduplicatedIDs(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer m.Close()
-	s := newAdmissionTestServer(m, nil)
-
-	request := func(handler http.HandlerFunc, path string, pathValues map[string]string, payload any) *httptest.ResponseRecorder {
-		body, marshalErr := json.Marshal(payload)
-		if marshalErr != nil {
-			t.Fatal(marshalErr)
-		}
-		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
-		for key, value := range pathValues {
-			req.SetPathValue(key, value)
-		}
-		rec := httptest.NewRecorder()
-		handler(rec, req)
-		return rec
-	}
-	rec := request(s.controlTasksBatch, "/api/tasks/control/batch", nil, map[string]any{
-		"task_ids": []string{" 0009223372036854775807 ", "9223372036854775807", " bad-id ", "bad-id"},
-		"action":   "pause",
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("normalized task ids status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	var normalizedPayload struct {
-		Items []batchControlItem `json:"items"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &normalizedPayload); err != nil {
-		t.Fatal(err)
-	}
-	if len(normalizedPayload.Items) != 2 || normalizedPayload.Items[0].ID != "9223372036854775807" ||
-		normalizedPayload.Items[1].ID != "bad-id" || normalizedPayload.Items[1].Error != "bad task id" {
-		t.Fatalf("normalized task response=%+v", normalizedPayload.Items)
-	}
-
-	repeatedTasks := make([]string, maxBatchControlIDs+1)
-	for i := range repeatedTasks {
-		repeatedTasks[i] = "missing"
-	}
-	rec = request(s.controlTasksBatch, "/api/tasks/control/batch", nil, map[string]any{
-		"task_ids": repeatedTasks,
-		"action":   "pause",
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("deduplicated task ids status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	var taskPayload struct {
-		Items []batchControlItem `json:"items"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &taskPayload); err != nil {
-		t.Fatal(err)
-	}
-	if len(taskPayload.Items) != 1 || taskPayload.Items[0].ID != "missing" {
-		t.Fatalf("deduplicated task response=%+v", taskPayload.Items)
-	}
-
-	uniqueTasks := make([]string, maxBatchControlIDs+1)
-	for i := range uniqueTasks {
-		uniqueTasks[i] = fmt.Sprintf("missing-%d", i)
-	}
-	rec = request(s.controlTasksBatch, "/api/tasks/control/batch", nil, map[string]any{
-		"task_ids": uniqueTasks,
-		"action":   "pause",
-	})
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("unique task ids status=%d body=%s", rec.Code, rec.Body.String())
-	}
-
 }
 
 func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {

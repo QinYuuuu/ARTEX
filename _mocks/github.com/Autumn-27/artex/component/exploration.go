@@ -1897,6 +1897,72 @@ func (_c *MockExploration_MainSessions_Call) RunAndReturn(run func(context1 cont
 	return _c
 }
 
+// NewMainSession provides a mock function for the type MockExploration
+func (_mock *MockExploration) NewMainSession(context1 context.Context, s string) (dto.ExplorationNewMainSession, error) {
+	ret := _mock.Called(context1, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for NewMainSession")
+	}
+
+	var r0 dto.ExplorationNewMainSession
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (dto.ExplorationNewMainSession, error)); ok {
+		return returnFunc(context1, s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) dto.ExplorationNewMainSession); ok {
+		r0 = returnFunc(context1, s)
+	} else {
+		r0 = ret.Get(0).(dto.ExplorationNewMainSession)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(context1, s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExploration_NewMainSession_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NewMainSession'
+type MockExploration_NewMainSession_Call struct {
+	*mock.Call
+}
+
+// NewMainSession is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+func (_e *MockExploration_Expecter) NewMainSession(context1 any, s any) *MockExploration_NewMainSession_Call {
+	return &MockExploration_NewMainSession_Call{Call: _e.mock.On("NewMainSession", context1, s)}
+}
+
+func (_c *MockExploration_NewMainSession_Call) Run(run func(context1 context.Context, s string)) *MockExploration_NewMainSession_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExploration_NewMainSession_Call) Return(explorationNewMainSession dto.ExplorationNewMainSession, err error) *MockExploration_NewMainSession_Call {
+	_c.Call.Return(explorationNewMainSession, err)
+	return _c
+}
+
+func (_c *MockExploration_NewMainSession_Call) RunAndReturn(run func(context1 context.Context, s string) (dto.ExplorationNewMainSession, error)) *MockExploration_NewMainSession_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Nodes provides a mock function for the type MockExploration
 func (_mock *MockExploration) Nodes(context1 context.Context, explorationNodeQuery dto.ExplorationNodeQuery) (dto.ExplorationNodePage, error) {
 	ret := _mock.Called(context1, explorationNodeQuery)

@@ -477,7 +477,7 @@ func (e *Engine) releaseWorkControl(intentID int64, run *workExecution, action s
 	e.workMu.Unlock()
 }
 
-func transitionIntentState(store *db.ExplorationStore, intentID int64, expected, state string) error {
+func transitionIntentState(store db.ExplorationStore, intentID int64, expected, state string) error {
 	changed, err := store.CompareAndSetIntentState(intentID, expected, state)
 	if err != nil {
 		return err
