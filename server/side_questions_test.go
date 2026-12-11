@@ -5,9 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"iter"
 	"net/http"
 	"net/http/httptest"
@@ -16,17 +14,12 @@ import (
 	"testing"
 	"time"
 
-	llmclient "github.com/Autumn-27/artex/builder/llm/client"
-
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -157,13 +150,13 @@ func newSideHTTPFixture(t *testing.T) *sideHTTPFixture {
 	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, jwtKey: []byte("btw-test-signing-key-only"), chatBusy: map[string]bool{}}
 	s.initSideQuestions()
 	p := &sideHTTPProvider{started: make(chan llm.CompletionRequest, 16), release: make(chan struct{})}
-	cfg := llmclient.Config{Format: llm.FormatOpenAI, BaseURL: "http://fixture.invalid", Model: "fixture", Stream: true}
+	cfg := dto.ModelConfig{Format: llm.FormatOpenAI, BaseURL: "http://fixture.invalid", Model: "fixture", Stream: true}
 	s.cfgMu.Lock()
 	s.llmCfg = cfg
 	s.llmOn = true
-	s.llmDirect = bindSideProvider(p, cfg, 0, "fixture")
+	s.llmDirect = sidequestion.BindConfig(p, cfg, 0, "fixture")
 	s.cfgMu.Unlock()
-	token, err := authbuilder.Sign(s.jwtKey)
+	token, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +195,7 @@ func (f *sideHTTPFixture) conversation(t *testing.T) (sidequestion.Parent, strin
 }
 func (f *sideHTTPFixture) checkpoint(t *testing.T, p sidequestion.Parent) sidequestion.Snapshot {
 	t.Helper()
-	snap := sidequestion.Snapshot{Parent: p, RunID: time.Now().UnixNano(), Version: 1, CapturedAt: time.Now().UTC(), Model: sideModel(f.s.llmCfg, 0, "fixture"), Request: llm.CompletionRequest{MaxTokens: 128, Messages: []llm.Message{llm.UserText("main context marker")}}}
+	snap := sidequestion.Snapshot{Parent: p, RunID: time.Now().UnixNano(), Version: 1, CapturedAt: time.Now().UTC(), Model: sidequestion.ModelForConfig(f.s.llmCfg, 0, "fixture"), Request: llm.CompletionRequest{MaxTokens: 128, Messages: []llm.Message{llm.UserText("main context marker")}}}
 	if err := f.m.pg.SaveSideSnapshot(t.Context(), snap); err != nil {
 		t.Fatal(err)
 	}
@@ -231,6 +224,37 @@ func waitSide(t *testing.T, d *db.DB, id, status string) *sidequestion.Exchange 
 	}
 	t.Fatalf("side %s did not reach %s", id, status)
 	return nil
+}
+
+func TestManagerCloseWaitsForSideRequestFinalPersistence(t *testing.T) {
+	f := newSideHTTPFixture(t)
+	parent, path := f.conversation(t)
+	f.checkpoint(t, parent)
+	e := decodeSide(t, f.call(t, "POST", path, map[string]string{
+		"question": "shutdown fixture", "client_request_id": "shutdown",
+	}, http.StatusAccepted))
+	select {
+	case <-f.provider.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture request did not start")
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.m.Close() }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Manager.Close did not cancel and join the side request")
+	}
+	row, err := f.m.pg.SideRequest(t.Context(), e.ID)
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	require.Equal(t, "cancelled", row.Status, "Close must wait for the final database write")
+	f.s.side.mu.Lock()
+	remaining := len(f.s.side.runs)
+	f.s.side.mu.Unlock()
+	require.Zero(t, remaining, "Close must wait for runtime cleanup")
+	require.NoError(t, f.m.pg.PingContext(t.Context()), "the application still owns the database")
 }
 
 func TestSideHTTPBusyIsolationClearAndReconnect(t *testing.T) {
@@ -332,7 +356,7 @@ func TestSideHTTPGlobalLimitTaskWorkerAndDeletion(t *testing.T) {
 		waitSide(t, f.m.pg, e.ID, "cancelled")
 	}
 	close(f.provider.release)
-	task, err := f.m.CreateTask("side route task", "context", nil, 0, 0)
+	task, err := createTestTask(f.m, "side route task", "context", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +388,7 @@ func TestSideHTTPGlobalLimitTaskWorkerAndDeletion(t *testing.T) {
 func TestSideCheckpointPersistsBeforeAdmissionAndRestart(t *testing.T) {
 	f := newSideHTTPFixture(t)
 	p, path := f.conversation(t)
-	bound := bindSideProvider(f.provider, f.s.llmCfg, 0, "fixture")
+	bound := sidequestion.BindConfig(f.provider, f.s.llmCfg, 0, "fixture")
 	ctx, deps := sidequestion.Attach(f.s.ctx, p, harness.QueryDeps{}, bound)
 	mainCtx, stopMain := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -434,8 +458,8 @@ func TestSideRejectsDeletedOrChangedCachedProfile(t *testing.T) {
 	if !ok {
 		t.Fatal("profile unavailable")
 	}
-	f.s.provByProfile = map[int64]*provEntry{id: {prov: f.provider, cfg: cfg}}
-	model := sideModel(cfg, id, p.Name)
+	f.s.models = &fixtureModels{modelRuntime: f.s.modelRuntime(), id: id, provider: f.provider, cfg: cfg}
+	model := sidequestion.ModelForConfig(cfg, id, p.Name)
 	if _, err = f.s.sideProvider(model); err != nil {
 		t.Fatal(err)
 	}
@@ -453,65 +477,44 @@ func TestSideRejectsDeletedOrChangedCachedProfile(t *testing.T) {
 	}
 }
 
-func TestSideTaskDrainWaitsBeforeArchiveSnapshot(t *testing.T) {
-	tasks := mockdb.NewMockTaskStore(t)
-	archives := mockdb.NewMockTaskArchiveStore(t)
-	snapshots := mockcomponent.NewMockTaskArchive(t)
-	m := &Manager{dir: t.TempDir(), taskStore: tasks, taskArchives: archives}
+func TestSideTaskDrainWaitsForFinalPersistence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
 	done := make(chan struct{})
-	s := &Server{
-		m: m, engine: NewEngine(m), ctx: ctx, taskArchive: snapshots,
-		side: &sideQuestionState{runs: map[string]sideRun{
-			"request": {parent: sidequestion.Parent{TaskID: 42}, cancel: cancelRun, done: done},
-		}},
-	}
-	tasks.EXPECT().GetTask(int64(42)).Return(&db.Task{ID: 42, ExplorationID: 7}, nil).Once()
-	archives.EXPECT().UpdateTaskArchiveProgress(int64(11), "stage_files", 10).Return(nil).Once()
-	archives.EXPECT().UpdateTaskArchiveProgress(int64(11), "snapshot_database", 20).Return(nil).Once()
-	snapshotErr := errors.New("snapshot failed")
-	snapshots.EXPECT().SnapshotTaskArchiveWithLLMRecords(int64(42), mock.Anything).RunAndReturn(func(id int64, writer io.Writer) (*dto.TaskArchiveSnapshot, error) {
-		select {
-		case <-done:
-		default:
-			t.Error("snapshot started before the side request finished persisting")
-		}
-		if !s.engine.IsDeleting("42") {
-			t.Error("snapshot started without the task admission barrier")
-		}
-		return nil, snapshotErr
-	}).Once()
+	m := &Manager{}
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx,
+		side: &sideQuestionState{runs: map[string]sideRun{"request": {parent: sidequestion.Parent{TaskID: 42}, cancel: cancelRun, done: done}}}}
+	require.True(t, s.beginTaskDelete("42"))
 	result := make(chan error, 1)
-	go func() { result <- s.archiveTask(&db.TaskArchive{ID: 11, TaskID: 42}) }()
+	go func() { result <- s.taskArchiveRuntime().DrainArchive(ctx, "42") }()
 	select {
 	case <-runCtx.Done():
-		require.NoError(t, ctx.Err(), "archive must cancel the side request")
+		require.NoError(t, ctx.Err())
 	case <-ctx.Done():
-		t.Fatal("archive did not cancel the side request")
+		t.Fatal("archive did not cancel side request")
 	}
-	require.True(t, s.engine.IsDeleting("42"), "draining must hold the admission barrier")
+	require.True(t, s.engine.IsDeleting("42"))
 	select {
 	case err := <-result:
-		t.Fatalf("archive returned before the side request finished: %v", err)
+		t.Fatalf("drain returned before persistence: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
-	// Closing done represents completion of the side request's final writes.
 	close(done)
 	select {
 	case err := <-result:
-		require.ErrorIs(t, err, snapshotErr)
+		require.NoError(t, err)
 	case <-ctx.Done():
-		t.Fatal("archive did not finish after the side request drained")
+		t.Fatal("drain did not finish")
 	}
-	require.False(t, s.engine.IsDeleting("42"), "snapshot failure must release the admission barrier")
+	s.abortTaskDelete("42")
+	require.False(t, s.engine.IsDeleting("42"))
 }
 
 func TestSideRestoredWorkerRuntimePublishesNewCheckpoint(t *testing.T) {
 	f := newSideHTTPFixture(t)
-	task, err := f.m.CreateTask("restore side publisher", "context", nil, 3600, 0)
+	task, err := createTestTask(f.m, "restore side publisher", "context", nil, 3600, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +543,7 @@ func TestSideRestoredWorkerRuntimePublishesNewCheckpoint(t *testing.T) {
 	}
 	p := sidequestion.Parent{TaskID: id, ExplorationID: task.ExpID, IntentID: iid}
 	close(f.provider.release)
-	bound := bindSideProvider(f.provider, f.s.llmCfg, 0, "fixture")
+	bound := sidequestion.BindConfig(f.provider, f.s.llmCfg, 0, "fixture")
 	ctx, deps := sidequestion.Attach(runtime.ctx, p, harness.QueryDeps{}, bound)
 	_, _, _, err = deps.CallModelSync(ctx, llm.CompletionRequest{Messages: []llm.Message{llm.UserText("after restart context")}})
 	if err != nil {
@@ -551,4 +554,20 @@ func TestSideRestoredWorkerRuntimePublishesNewCheckpoint(t *testing.T) {
 	if err != nil || snap == nil || snap.Request.Messages[0].Text() != "after restart context" {
 		t.Fatalf("restored runtime lost checkpoint publisher: %+v %v", snap, err)
 	}
+}
+
+// Replace only model resolution; the production runtime remains responsible for
+// all other model state and is closed by the fixture owner.
+type fixtureModels struct {
+	modelRuntime
+	id       int64
+	provider llm.Provider
+	cfg      dto.ModelConfig
+}
+
+func (f *fixtureModels) ProviderForProfile(id int64) (llm.Provider, dto.ModelConfig, bool) {
+	if id == f.id {
+		return f.provider, f.cfg, true
+	}
+	return f.modelRuntime.ProviderForProfile(id)
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
 func TestEngineDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
@@ -150,7 +151,7 @@ func TestAbortTaskDeleteUsesPersistedPauseAndQueueState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	task, err := m.CreateTask("delete abort state", "restore persisted barrier", nil, 0, 0)
+	task, err := createTestTask(m, "delete abort state", "restore persisted barrier", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +335,7 @@ func TestTaskChatUploadRejectsDeleteBarrierBeforeCreatingDirectory(t *testing.T)
 
 func TestCommittedTaskDeleteReturnsSuccessWithCleanupWarning(t *testing.T) {
 	result := DeleteTaskResult{Deleted: "7", FilesDeleted: true}
-	err := &taskDeleteCommittedError{err: errors.New("remove staged task files: permission denied")}
+	err := &apperrors.TaskDeleteCommittedError{Cause: errors.New("remove staged task files: permission denied")}
 	result = committedTaskDeleteResult(result, err)
 	if result.Deleted != "7" || !result.FilesDeleted || !strings.Contains(result.CleanupWarning, "cleanup incomplete") {
 		t.Fatalf("unexpected result: %+v", result)

@@ -226,7 +226,12 @@ func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 
 func (s *Server) startAdmittedTask(t *Task, mode string) {
 	if mode == "bootstrap" {
+		_, finish, ok := s.m.users.Begin(s.ctx)
+		if !ok {
+			return
+		}
 		if !s.engine.beginTaskOperation(t.ID) {
+			finish()
 			return
 		}
 		// A first-run task may have kept the Engine pause barrier while waiting
@@ -237,6 +242,7 @@ func (s *Server) startAdmittedTask(t *Task, mode string) {
 			s.engine.Resume(t)
 		}
 		go func() {
+			defer finish()
 			defer s.engine.decInflight(t.ID)
 			s.startTaskEngine(t)
 		}()

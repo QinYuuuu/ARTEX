@@ -23,12 +23,20 @@ func (s *Server) convBusyKey(id int64) string { return "conv-" + strconv.FormatI
 // busyKey clears when the run ends (best-effort in-flight marker).
 func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMessage ...string) {
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+	ctx, finish, ok := s.m.users.Begin(ctx)
+	if !ok {
+		s.finishConversation(busyKey, cancel)
+		return
+	}
 	// Only the human-message handler supplies this field, before adding the
 	// attachment manifest. Scheduler/retest prompts must not be labelled as users.
 	if len(userMessage) == 1 {
 		ctx = interceptruntime.WithReviewContext(ctx, "", dto.InterceptReviewBackground{Source: dto.InterceptBackgroundUserMessage, Text: userMessage[0]})
 	}
-	go s.runConversationTurn(ctx, cancel, c, msg, busyKey)
+	go func() {
+		defer finish()
+		s.runConversationTurn(ctx, cancel, c, msg, busyKey)
+	}()
 }
 
 // runConversationSync runs ONE agent turn on a conversation and BLOCKS until the
@@ -37,6 +45,12 @@ func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMe
 // for completion before starting the next queued fire for the same agent.
 func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string) {
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+	ctx, finish, ok := s.m.users.Begin(ctx)
+	if !ok {
+		s.finishConversation(busyKey, cancel)
+		return
+	}
+	defer finish()
 	s.runConversationTurn(ctx, cancel, c, msg, busyKey)
 }
 
@@ -52,14 +66,16 @@ func (s *Server) conversationRunContext(id int64, busyKey string) (context.Conte
 	return ctx, cancel
 }
 
+func (s *Server) finishConversation(busyKey string, cancel context.CancelCauseFunc) {
+	cancel(agent.AbortChatTurnFinished)
+	s.chatMu.Lock()
+	delete(s.chatBusy, busyKey)
+	delete(s.chatCancel, busyKey)
+	s.chatMu.Unlock()
+}
+
 func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string) {
-	defer func() {
-		cancel(agent.AbortChatTurnFinished)
-		s.chatMu.Lock()
-		delete(s.chatBusy, busyKey)
-		delete(s.chatCancel, busyKey)
-		s.chatMu.Unlock()
-	}()
+	defer s.finishConversation(busyKey, cancel)
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "复测未能启动"
@@ -196,9 +212,16 @@ func (s *Server) pumpLocked(agentKey string) {
 		}
 	}
 	for s.triggerActive[agentKey] < limit && len(s.triggerQ[agentKey]) > 0 {
+		_, finish, ok := s.m.users.Begin(s.ctx)
+		if !ok {
+			return
+		}
 		item := s.nextTriggerRun(agentKey, cfg)
 		s.triggerActive[agentKey]++
-		go s.runAndPump(agentKey, item)
+		go func() {
+			defer finish()
+			s.runAndPump(agentKey, item)
+		}()
 	}
 }
 

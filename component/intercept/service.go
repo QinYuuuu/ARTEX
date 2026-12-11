@@ -8,13 +8,13 @@ import (
 	"strconv"
 	"time"
 
-	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 )
 
 type service struct {
@@ -29,7 +29,7 @@ func New(cfg *config.Config) (component.Intercept, error) {
 	if err != nil {
 		return nil, err
 	}
-	models, err := llmclient.NewReviewClient(cfg)
+	models, err := llmruntime.NewReviewClient(cfg)
 	if err != nil {
 		return nil, err
 	}

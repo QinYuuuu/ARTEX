@@ -13,17 +13,14 @@ import (
 	"strings"
 	"sync"
 
-	llmclient "github.com/Autumn-27/artex/builder/llm/client"
-
 	"github.com/Autumn-27/artex/agent"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
-	llmpool "github.com/Autumn-27/artex/builder/llm/pool"
-	llmrec "github.com/Autumn-27/artex/builder/llm/record"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/skillsync"
-	"github.com/Autumn-27/artex/component/taskarchive"
+	toolcomponent "github.com/Autumn-27/artex/component/tool"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
@@ -59,8 +56,8 @@ type Server struct {
 	// llmProv is the fully-decorated global provider (recorder + failover chain)
 	// installed by applyLLM. Task routers use it after an explicit chain is cleared.
 	llmProv   llm.Provider
-	llmDirect llm.Provider     // concrete global provider, before any failover pool
-	llmCfg    llmclient.Config // current LLM config (key not exposed)
+	llmDirect llm.Provider    // concrete global provider, before any failover pool
+	llmCfg    dto.ModelConfig // current LLM config (key not exposed)
 	llmOn     bool
 	llmProf   string // active LLM profile name (for llmrec tagging)
 
@@ -96,20 +93,7 @@ type Server struct {
 	profMu         sync.Mutex
 	profChatAgents map[int64]*agent.ChatAgent // per-profile ChatAgent cache (chat page)
 
-	// provByProfile caches ONE provider per LLM profile id so every agent bound or
-	// pinned to the same profile shares a single provider instance — hence one rate
-	// limiter. applyLLM also resolves the persisted global-active profile through this
-	// cache, so global fallback and task chains do not accidentally double the
-	// configured request rate. Cleared on profile edits, then repopulated by active reapply.
-	provCacheMu   sync.Mutex
-	provByProfile map[int64]*provEntry
-	provCacheGen  uint64
-
-	// llmHealth is the process-wide circuit-breaker state for LLM failover (轮询).
-	// It deliberately lives OUTSIDE the provider caches: rebuilding the chain
-	// (saving an unrelated profile, flipping a setting) must not erase what we
-	// learned about which backends are out of credit / rate-limited.
-	llmHealth *llmpool.Registry
+	models modelRuntime
 
 	// Explicit task chains use one task-scoped dynamic provider shared by goals,
 	// planner, workers, and the main agent. Bundles are stable; their runtime reads
@@ -120,14 +104,7 @@ type Server struct {
 	// Cold task archives run through one persistent FIFO worker. The buffered wake
 	// channel coalesces enqueue bursts; the database remains the source of truth.
 	archiveWake chan struct{}
-	taskArchive component.TaskArchive
 	side        *sideQuestionState
-}
-
-// provEntry is a cached provider + its config for one LLM profile id.
-type provEntry struct {
-	prov llm.Provider
-	cfg  llmclient.Config
 }
 
 // triggeredRun is one queued P3 trigger fire awaiting its turn for an agent.
@@ -143,23 +120,33 @@ type triggeredRun struct {
 	mergeable bool   // true for finding/goal event triggers (merge by taskID)
 }
 
-func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string) *Server {
-	key, err := authbuilder.LoadOrCreateKey(keyDir, dataDir)
-	if err != nil {
-		log.Fatalf("[auth] JWT key: %v", err)
+func New(ctx context.Context, m *Manager, skillDir string, key []byte) (*Server, error) {
+	if len(key) != 32 {
+		return nil, fmt.Errorf("JWT signing key must contain 32 bytes")
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	syncer, err := skillsync.New(skillDir, config.ReadSkillGitSource)
+	if err != nil {
+		return nil, fmt.Errorf("initialize skill sync: %w", err)
+	}
+	// Keep application cancellation independent of request lifetimes, while
+	// allowing Manager.Close to stop a Server constructed with a live parent.
+	ctx, releaseContext, ok := m.users.Begin(ctx)
+	if !ok {
+		return nil, fmt.Errorf("server resource owner is stopping")
+	}
+	context.AfterFunc(ctx, releaseContext)
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: append([]byte(nil), key...), chatBusy: map[string]bool{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
-		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(ctx, m.pg, &m.cron),
-		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
-	s.taskArchive = taskarchive.New()
+		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+	s.skillSync = syncer
 	s.initSideQuestions()
-	s.skillSync, err = skillsync.New(skillDir, config.ReadSkillGitSource)
-	if err != nil {
-		log.Fatalf("[skills] Git sync init: %v", err)
-	}
+	// The periodic snapshot worker may stop before the final business write.
+	// Flush once more after all users have exited and before releasing bindings.
+	m.mu.Lock()
+	m.resourceReleases = append(m.resourceReleases, s.flushSideSnapshots)
+	m.mu.Unlock()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后每次保存策略再推一次（saveLLMRetryPolicy）。
 	s.applyRetryPolicy()
@@ -235,7 +222,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			log.Printf("[retester] seed: %v", err)
 		}
 		s.m.cron.StartEvidenceGC(s.ctx, s.evidenceStore())
-		startup.SeedPythonInterpreter(m.pg) // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
+		toolcomponent.NewInterpreter().Seed() // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
 		scheduler := newScheduler(s)
 		s.m.cron.StartScheduler(s.ctx, scheduler.init, scheduler.tick) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
@@ -256,7 +243,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		} else {
 			log.Printf("[engine] LLM configured from DB: %s / %s", cfg.Provider(), cfg.Model)
 		}
-	} else if cfg, ok := llmclient.FromEnv(); ok {
+	} else if cfg, ok := llmruntime.FromEnv(); ok {
 		if err := s.applyLLM(cfg); err != nil {
 			log.Printf("[engine] env provider init failed — engine idle: %v", err)
 		} else {
@@ -269,7 +256,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.m.cron.StartInitialReconcile(s.ctx, s.reconcileConcurrency)
 	s.startTaskArchiveWorker()
 	s.wireInterceptModels() // 向裁判客户端开放已有的共享 Provider
-	return s
+	return s, nil
 }
 
 // Restored deadline and worker loops must inherit the same context as new tasks,
@@ -333,19 +320,14 @@ func (s *Server) agentRunSeconds(key string) int {
 }
 
 // loadLLMConfig reads the active LLM profile from PG (llm_profiles).
-func (s *Server) loadLLMConfig() (llmclient.Config, bool) {
-	p, err := s.m.pg.ActiveProfile()
-	if err != nil || p == nil {
-		return llmclient.Config{}, false
+func (s *Server) loadLLMConfig() (dto.ModelConfig, bool) {
+	cfg, name, ok := s.modelRuntime().ActiveConfig()
+	if ok {
+		s.cfgMu.Lock()
+		s.llmProf = name
+		s.cfgMu.Unlock()
 	}
-	cfg, ok := s.profileConfig(p)
-	if !ok {
-		return cfg, false
-	}
-	s.cfgMu.Lock()
-	s.llmProf = p.Name
-	s.cfgMu.Unlock()
-	return cfg, true
+	return cfg, ok
 }
 
 // reapplyActiveProfile hot-reloads the engine from the active DB profile so that
@@ -376,20 +358,20 @@ func (s *Server) webSearchFor(key string) agent.WebSearchOpts {
 // nonStreamingResolver returns a resolver capturing a profile's streaming choice.
 // The agents read it per run; a profile change rebuilds the agents (applyLLM),
 // so the captured value is always the one in effect for this build.
-func nonStreamingResolver(cfg llmclient.Config) func() bool {
+func nonStreamingResolver(cfg dto.ModelConfig) func() bool {
 	nonStreaming := !cfg.Stream
 	return func() bool { return nonStreaming }
 }
 
 // maxTokensResolver mirrors nonStreamingResolver for the per-reply output cap.
-func maxTokensResolver(cfg llmclient.Config) func() int {
+func maxTokensResolver(cfg dto.ModelConfig) func() int {
 	maxTokens := cfg.MaxTokens
 	return func() int { return maxTokens }
 }
 
 // applyLLM (re)builds the planner/worker/main-agent from cfg and installs them on
 // the running engine as the GLOBAL active pair. Safe to call at runtime (UI configures LLM).
-func (s *Server) applyLLM(cfg llmclient.Config) error {
+func (s *Server) applyLLM(cfg dto.ModelConfig) error {
 	var prov llm.Provider
 	// A persisted active profile must use the same cached provider as task chains
 	// and Agent bindings, otherwise each path owns a separate rate limiter.
@@ -399,18 +381,16 @@ func (s *Server) applyLLM(cfg llmclient.Config) error {
 		}
 	}
 	if prov == nil {
+		s.cfgMu.Lock()
+		name := s.llmProf
+		s.cfgMu.Unlock()
 		var err error
-		prov, err = cfg.NewProvider()
+		prov, err = s.modelRuntime().NewProvider(cfg, name)
 		if err != nil {
 			return err
 		}
-		// Non-persisted/env configs do not have a profile cache key.
-		s.cfgMu.Lock()
-		profName := s.llmProf
-		s.cfgMu.Unlock()
-		prov = llmrec.Wrap(prov, s.m.PG(), cfg.Model, profName, cfg.ThinkingType, cfg.ReasoningEffort, s.m.LLMRecordEnabled)
-		prov = bindSideProvider(prov, cfg, 0, profName)
 	}
+
 	s.cfgMu.Lock()
 	s.llmDirect = prov
 	s.cfgMu.Unlock()
@@ -453,31 +433,8 @@ func (s *Server) applyLLM(cfg llmclient.Config) error {
 	return nil
 }
 
-// loadProfileConfig builds an llmclient.Config from a specific profile id (with its key).
-// ok=false when the profile is missing or has no api key.
-func (s *Server) loadProfileConfig(id int64) (llmclient.Config, bool) {
-	p, err := s.m.pg.ProfileByID(id)
-	if err != nil || p == nil {
-		return llmclient.Config{}, false
-	}
-	return s.profileConfig(p)
-}
-
-// profileConfig is the single persisted-profile conversion used by both loaders.
-func (s *Server) profileConfig(p *db.LLMProfile) (llmclient.Config, bool) {
-	cfg := llmclient.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, p.Proxy)
-	cfg.RatePerSecond, cfg.RatePerMinute = p.RatePerSecond, p.RatePerMinute
-	cfg.ContextWindowK = p.ContextWindowK
-	cfg.ThinkingType = p.ThinkingType
-	cfg.ReasoningEffort = p.ReasoningEffort
-	cfg.Stream = p.Streaming
-	cfg.MaxTokens, cfg.MaxTokensField = p.MaxTokens, p.MaxTokensField
-	cfg.SessionHeaderKey = p.SessionHeaderKey
-	s.applyProfileRetry(&cfg, p)
-	if cfg.APIKey == "" {
-		return cfg, false
-	}
-	return cfg, true
+func (s *Server) loadProfileConfig(id int64) (dto.ModelConfig, bool) {
+	return s.modelRuntime().LoadProfileConfig(id)
 }
 
 // effectiveProfileForAgent resolves the LLM profile id an agent should run on, by
@@ -525,44 +482,8 @@ func (s *Server) chatUnavailableReason() string {
 	return "LLM 未就绪，无法对话：请检查 系统 → LLM 配置是否有可用且已激活的配置"
 }
 
-// providerForProfile returns a cached provider+cfg for a profile id, so every agent
-// bound/pinned to the same profile shares one provider instance (one rate limiter).
-// ok=false when the profile is missing/invalid → caller falls back to the global pair.
-func (s *Server) providerForProfile(id int64) (llm.Provider, llmclient.Config, bool) {
-	s.provCacheMu.Lock()
-	if e := s.provByProfile[id]; e != nil {
-		s.provCacheMu.Unlock()
-		return e.prov, e.cfg, true
-	}
-	generation := s.provCacheGen
-	s.provCacheMu.Unlock()
-	cfg, ok := s.loadProfileConfig(id)
-	if !ok {
-		return nil, llmclient.Config{}, false
-	}
-	prov, err := cfg.NewProvider()
-	if err != nil {
-		log.Printf("[engine] build provider for LLM profile %d failed: %v", id, err)
-		return nil, llmclient.Config{}, false
-	}
-	// Wrap with recorder, tagged with this profile's name.
-	if p, _ := s.m.pg.ProfileByID(id); p != nil {
-		prov = llmrec.Wrap(prov, s.m.PG(), cfg.Model, p.Name, cfg.ThinkingType, cfg.ReasoningEffort, s.m.LLMRecordEnabled)
-		prov = bindSideProvider(prov, cfg, id, p.Name)
-	}
-	s.provCacheMu.Lock()
-	if generation != s.provCacheGen {
-		s.provCacheMu.Unlock()
-		return s.providerForProfile(id)
-	}
-	if e := s.provByProfile[id]; e != nil { // lost the race → keep the winner
-		prov, cfg = e.prov, e.cfg
-	} else {
-		s.provByProfile[id] = &provEntry{prov: prov, cfg: cfg}
-		log.Printf("[engine] built provider for LLM profile %d (%s / %s)", id, cfg.Provider(), cfg.Model)
-	}
-	s.provCacheMu.Unlock()
-	return prov, cfg, true
+func (s *Server) providerForProfile(id int64) (llm.Provider, dto.ModelConfig, bool) {
+	return s.modelRuntime().ProviderForProfile(id)
 }
 
 // chatAgentForProfile returns a ChatAgent built from a specific LLM profile, cached
@@ -603,10 +524,7 @@ func (s *Server) invalidateProfileAgents() {
 	s.profMu.Lock()
 	s.profChatAgents = map[int64]*agent.ChatAgent{}
 	s.profMu.Unlock()
-	s.provCacheMu.Lock()
-	s.provCacheGen++
-	s.provByProfile = map[int64]*provEntry{}
-	s.provCacheMu.Unlock()
+	s.modelRuntime().Invalidate()
 	s.invalidateTaskAgents()
 }
 

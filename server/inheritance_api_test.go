@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
@@ -53,8 +53,11 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
-	token, err := authbuilder.Sign(s.jwtKey)
+	s, serverErr := New(context.Background(), m, t.TempDir(), make([]byte, 32))
+	if serverErr != nil {
+		t.Fatal(serverErr)
+	}
+	token, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
 	}

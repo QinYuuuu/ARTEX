@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/api/handler/status"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	statuscompat "github.com/Autumn-27/artex/internal/compat/status"
@@ -37,7 +37,7 @@ func TestStatusRoutesAndAuthentication(t *testing.T) {
 	mux := http.NewServeMux()
 	registerStatusRoutes(mux, h)
 	key := []byte("status-route-test-key")
-	token, err := authbuilder.Sign(key)
+	token, err := jwtbuilder.Sign(key)
 	require.NoError(t, err)
 	root := newRoot(mux, key)
 	for _, tc := range []struct {

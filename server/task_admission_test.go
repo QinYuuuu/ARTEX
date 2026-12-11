@@ -56,11 +56,11 @@ func TestAdmitAlreadyRunningTaskDoesNotQueueAfterLimitDecrease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	running, err := m.CreateTask("already admitted", "accept follow-up", nil, 0, 0)
+	running, err := createTestTask(m, "already admitted", "accept follow-up", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	holder, err := m.CreateTask("other admitted task", "occupy lowered limit", nil, 0, 0)
+	holder, err := createTestTask(m, "other admitted task", "occupy lowered limit", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestAdmissionDoesNotOverwriteConcurrentTerminalStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	task, err := m.CreateTask("stale admission", "preserve terminal writer", nil, 0, 0)
+	task, err := createTestTask(m, "stale admission", "preserve terminal writer", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,11 +135,11 @@ func TestAdmitKeepsQueuedBootstrapMode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	holder, err := m.CreateTask("queue holder", "occupy slot", nil, 0, 0)
+	holder, err := createTestTask(m, "queue holder", "occupy slot", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	queuedTask, err := m.CreateTask("queued bootstrap", "must decompose goals", nil, 0, 0)
+	queuedTask, err := createTestTask(m, "queued bootstrap", "must decompose goals", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,11 +173,11 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	holder, err := m.CreateTask("slot holder", "hold", nil, 0, 0)
+	holder, err := createTestTask(m, "slot holder", "hold", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTask("terminal follow-up", "must wait", nil, 0, 0)
+	task, err := createTestTask(m, "terminal follow-up", "must wait", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,11 +221,11 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	holder, err := m.CreateTask("timeout revival holder", "occupy slot", nil, 0, 0)
+	holder, err := createTestTask(m, "timeout revival holder", "occupy slot", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTask("timed out follow-up", "run with a fresh clock", nil, 120, 0)
+	task, err := createTestTask(m, "timed out follow-up", "run with a fresh clock", nil, 120, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,6 +245,10 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	}
 
 	s := newAdmissionTestServer(m, nil)
+	// A live lifecycle is required to register a replacement coordinator. Mark
+	// the main loops as already started so this fixture never runs real agents.
+	s.ctx = t.Context()
+	s.engine.started.Store(task.ID, true)
 	s.engine.settling.Store(task.ID, true)
 	s.engine.deadline.Store(task.ID, oldClock.DeadlineAt)
 	s.engine.stamped.Store(task.ID, true)
@@ -276,8 +280,8 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 		t.Fatalf("persisted timeout revival clock/config mismatch: %+v", stored)
 	}
 
-	// Release the only slot and promote the revived task. The test server uses a
-	// cancelled root context so no real Agent call races these state assertions.
+	// Release the only slot and promote the revived task. The existing-loop
+	// marker keeps Agent calls out of this coordinator lifecycle test.
 	s.engine.Pause(holder.ID, agent.AbortPausedByUser)
 	if err := m.ApplyTaskPause(holder.ID); err != nil {
 		t.Fatal(err)
@@ -308,11 +312,11 @@ func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	holder, err := m.CreateTask("slot holder", "hold", nil, 0, 0)
+	holder, err := createTestTask(m, "slot holder", "hold", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTask("pause queued", "resume later", nil, 0, 0)
+	task, err := createTestTask(m, "pause queued", "resume later", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,15 +362,15 @@ func TestReadyFIFOIsAdmittedBeforeNewTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	holder, err := m.CreateTask("slot holder", "hold", nil, 0, 0)
+	holder, err := createTestTask(m, "slot holder", "hold", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, err := m.CreateTask("older queued", "first", nil, 0, 0)
+	older, err := createTestTask(m, "older queued", "first", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	incoming, err := m.CreateTask("new admission", "second", nil, 0, 0)
+	incoming, err := createTestTask(m, "new admission", "second", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,11 +409,11 @@ func TestUnavailableTaskReleasesSlotForReadyQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	unavailable, err := m.CreateTask("unavailable llm", "park", nil, 0, 0)
+	unavailable, err := createTestTask(m, "unavailable llm", "park", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready, err := m.CreateTask("ready queued", "run", nil, 0, 0)
+	ready, err := createTestTask(m, "ready queued", "run", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,11 +448,11 @@ func TestUnavailableTaskWaitsForActiveLLMCallBeforeParking(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	active, err := m.CreateTask("active profile edit", "finish current call", nil, 0, 0)
+	active, err := createTestTask(m, "active profile edit", "finish current call", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	waiting, err := m.CreateTask("waiting task", "respect active call", nil, 0, 0)
+	waiting, err := createTestTask(m, "waiting task", "respect active call", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +497,7 @@ func TestRerunAdmissionFailureRestoresIntentState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	task, err := m.CreateTask("failed rerun admission", "restore intent", nil, 0, 0)
+	task, err := createTestTask(m, "failed rerun admission", "restore intent", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +559,7 @@ func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 		_ = m.pg.DeleteProfile(profileID)
 	}()
 
-	s := &Server{m: m, provByProfile: map[int64]*provEntry{}}
+	s := &Server{m: m}
 	got, err := s.resolveTaskRoleLLM(task, "worker")
 	if err != nil {
 		t.Fatal(err)
@@ -605,7 +609,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 		_ = m.pg.DeleteProfile(chainID)
 	}()
 
-	s := &Server{m: m, provByProfile: map[int64]*provEntry{}}
+	s := &Server{m: m}
 	got, err := s.resolveTaskRoleLLM(task, "worker")
 	if err != nil {
 		t.Fatal(err)
@@ -640,7 +644,7 @@ func TestTaskLLMResolutionReportsDatabaseFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	task, err := m.CreateTask("resolution storage failure", "return server error", nil, 0, 0)
+	task, err := createTestTask(m, "resolution storage failure", "return server error", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -660,7 +664,7 @@ func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	task, err := m.CreateTask("orchestrated pause", "persist queued pause", nil, 0, 0)
+	task, err := createTestTask(m, "orchestrated pause", "persist queued pause", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,7 +700,7 @@ func TestPauseTaskToolUsesOrchestratorCancellationCause(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	task, err := m.CreateTask("orchestrated pause cause", "keep audit reason", nil, 0, 0)
+	task, err := createTestTask(m, "orchestrated pause cause", "keep audit reason", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

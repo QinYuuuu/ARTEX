@@ -4,8 +4,20 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/taskruntime"
 )
+
+// createTestTask keeps the fixture shorthand out of the production Manager API.
+func createTestTask(m *Manager, description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (*Task, error) {
+	var ids []int64
+	if llmProfileID != nil {
+		ids = []int64{*llmProfileID}
+	}
+	return m.CreateTaskWithOptions(description, goal, db.TaskCreateOptions{
+		LLMProfileIDs: ids, TimeoutSeconds: timeoutSeconds, PlanHeartbeatSeconds: planHeartbeatSeconds,
+	})
+}
 
 // Cross-layer tests explicitly initialize a shared pool backed by an isolated
 // container. Cleanup releases runtime users before the fixture closes its pool;

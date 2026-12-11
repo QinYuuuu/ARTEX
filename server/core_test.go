@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 // TestCoreTaskLifecyclePG exercises the migrated core (tasks/exploration on PG)
@@ -25,9 +25,12 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 	}
 	defer m.Close()
 	td := t.TempDir()
-	s := New(context.Background(), m, td, td, td)
+	s, serverErr := New(context.Background(), m, td, make([]byte, 32))
+	if serverErr != nil {
+		t.Fatal(serverErr)
+	}
 	h := s.Handler()
-	tok, err := authbuilder.Sign(s.jwtKey)
+	tok, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatalf("sign jwt: %v", err)
 	}

@@ -1,14 +1,12 @@
 package server
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	taskfiles "github.com/Autumn-27/artex/builder/file/task"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
 )
@@ -19,7 +17,7 @@ func TestSeedAssociatesTargetAssetWithTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	task, err := m.CreateTask("seed ownership", "seed ownership", nil, 0, 0)
+	task, err := createTestTask(m, "seed ownership", "seed ownership", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,29 +45,6 @@ func TestSeedAssociatesTargetAssetWithTask(t *testing.T) {
 	}
 }
 
-func TestRollbackTaskDeletePreservesCauseAndRestoreFailure(t *testing.T) {
-	dataDir := t.TempDir()
-	workspace := filepath.Join(dataDir, "tasks", "77")
-	createDeleteFixture(t, dataDir, filepath.Join("tasks", "77"), true)
-
-	stage, err := taskfiles.StageDelete(dataDir, "77", 12)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(workspace, []byte("conflict"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cause := errors.New("forced PostgreSQL delete failure")
-	err = rollbackTaskDelete(cause, nil, stage)
-	if err == nil || !errors.Is(err, cause) || !strings.Contains(err.Error(), "destination already exists") {
-		t.Fatalf("rollback err=%v, want original and restore errors", err)
-	}
-	staged, globErr := filepath.Glob(filepath.Join(dataDir, ".delete-staging", "task-77-*", "0-77"))
-	if globErr != nil || len(staged) != 1 {
-		t.Fatalf("staged workspace was lost after failed restore: paths=%v err=%v", staged, globErr)
-	}
-}
-
 func TestManagerDeleteTaskRestoresFilesAndTrafficWhenPostgresDeleteFails(t *testing.T) {
 	dataDir := t.TempDir()
 	m, err := newTestManager(t, dataDir, "")
@@ -78,7 +53,7 @@ func TestManagerDeleteTaskRestoresFilesAndTrafficWhenPostgresDeleteFails(t *test
 	}
 	t.Cleanup(func() { _ = m.Close() })
 
-	task, err := m.CreateTask("delete rollback", "delete rollback", nil, 0, 0)
+	task, err := createTestTask(m, "delete rollback", "delete rollback", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

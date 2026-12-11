@@ -2,18 +2,50 @@ package main
 
 import (
 	"context"
+	"net"
+	"net/http"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/api/httpbase"
+	"github.com/Autumn-27/artex/selfupdate"
 )
 
-func TestShutdownContextPreservesNamedCause(t *testing.T) {
-	signalCtx, signalCancel := context.WithCancel(context.Background())
-	ctx, shutdown := shutdownContext(signalCtx)
-	defer shutdown(nil)
-	signalCancel()
-	<-ctx.Done()
-	if code, _, _, ok := agent.AbortReason(ctx); !ok || code != "shutdown" {
-		t.Fatalf("code=%q ok=%v, want shutdown", code, ok)
+func TestRunHTTPStopAndRestartPreserveCauseAndExitCode(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "signal", true: "restart"}[restart], func(t *testing.T) {
+			signalCtx, stop := context.WithCancel(context.Background())
+			defer stop()
+			appCtx, shutdown := context.WithCancelCause(context.Background())
+			defer shutdown(nil)
+			restarts := make(chan struct{}, 1)
+			want := 0
+			if restart {
+				restarts <- struct{}{}
+				want = selfupdate.ExitRestart
+			} else {
+				stop()
+			}
+			srv := httpbase.NewGracefulServer(httpbase.GraceServerOpt{Addr: "127.0.0.1:0"}, http.NotFoundHandler())
+			srv.RegisterOnShutdown(func() { shutdown(agent.AbortShutdown) })
+			if got := runHTTP(signalCtx, restarts, srv); got != want {
+				t.Fatalf("exit code = %d, want %d", got, want)
+			}
+			if code, _, _, ok := agent.AbortReason(appCtx); !ok || code != "shutdown" {
+				t.Fatalf("code=%q ok=%v, want shutdown", code, ok)
+			}
+		})
+	}
+}
+
+func TestRunHTTPReturnsFailureForOccupiedAddress(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	srv := httpbase.NewGracefulServer(httpbase.GraceServerOpt{Addr: listener.Addr().String()}, http.NotFoundHandler())
+	if code := runHTTP(t.Context(), nil, srv); code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
 	}
 }

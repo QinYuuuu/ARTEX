@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	authbuilder "github.com/Autumn-27/artex/builder/auth"
+	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/stretchr/testify/mock"
@@ -95,7 +95,7 @@ func TestInitializationChecksAndAtomicWrite(t *testing.T) {
 				require.Empty(t, out.Token)
 			default:
 				require.NoError(t, err)
-				require.True(t, authbuilder.Verify(out.Token, testKey))
+				require.True(t, jwtbuilder.Verify(out.Token, testKey))
 			}
 		})
 	}
@@ -141,7 +141,7 @@ func TestLogin(t *testing.T) {
 				require.Empty(t, out.Token)
 			} else {
 				require.NoError(t, err)
-				require.True(t, authbuilder.Verify(out.Token, testKey))
+				require.True(t, jwtbuilder.Verify(out.Token, testKey))
 			}
 		})
 	}

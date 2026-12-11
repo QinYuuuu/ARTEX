@@ -1,9 +1,9 @@
 package server
 
 import (
-	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/common/dto"
 	legacy "github.com/Autumn-27/artex/internal/compat/llm"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 )
 
 func (s *Server) llmRuntime() legacy.Bindings {
@@ -20,22 +20,9 @@ func (s *Server) llmRuntime() legacy.Bindings {
 		ReapplyActiveFunc:      s.reapplyActiveProfile,
 		ApplyRetryPolicyFunc:   s.applyRetryPolicy,
 		LoadActiveFunc:         func() bool { _, ok := s.loadLLMConfig(); return ok },
-		ApplyConfigFunc: func(in dto.LLMConfig) error {
-			c := llmclient.ConfigFrom(in.Provider, in.Model, in.BaseURL, in.APIKey, in.Proxy)
-			c.RatePerSecond, c.RatePerMinute = in.RatePerSecond, in.RatePerMinute
-			c.ContextWindowK = in.ContextWindowK
-			c.ThinkingType, c.ReasoningEffort = in.ThinkingType, in.ReasoningEffort
-			c.Stream, c.SessionHeaderKey = in.Streaming, in.SessionHeaderKey
-			return s.applyLLM(c)
-		},
-		HealthSnapshotFunc: func() map[int64]dto.LLMHealthState {
-			out := make(map[int64]dto.LLMHealthState)
-			for id, st := range s.llmHealth.Snapshot() {
-				out[id] = dto.LLMHealthState{Fails: st.Fails, Trips: st.Trips, OpenUntil: st.OpenUntil, LastError: st.LastError, LastAt: st.LastAt}
-			}
-			return out
-		},
-		ResetHealthFunc: func(id int64) { s.llmHealth.Reset(id) },
+		ApplyConfigFunc:        func(in dto.LLMConfig) error { return s.applyLLM(llmruntime.ConfigFrom(in)) },
+		HealthSnapshotFunc:     func() map[int64]dto.LLMHealthState { return s.modelRuntime().HealthSnapshot() },
+		ResetHealthFunc:        func(id int64) { s.modelRuntime().ResetHealth(id) },
 		PoolSettingsFunc: func() (bool, bool) {
 			if s.m == nil {
 				return false, false

@@ -114,6 +114,16 @@ func (s *Server) sideRequestHistory(ctx context.Context, prepared dto.SideReques
 
 func (s *Server) submitSideRequest(ctx context.Context, prepared dto.SideRequestContext, in dto.SideRequestInput) (dto.SideRequestSubmission, error) {
 	out := dto.SideRequestSubmission{}
+	runParent, finish, admitted := s.m.users.Begin(s.ctx)
+	if !admitted {
+		return out, apperrors.New(apperrors.Unavailable, "server is stopping")
+	}
+	detached := false
+	defer func() {
+		if !detached {
+			finish()
+		}
+	}()
 	p, snap := prepared.Parent, prepared.Snapshot
 	key := p.Key()
 	in.Question = strings.TrimSpace(in.Question)
@@ -167,11 +177,15 @@ func (s *Server) submitSideRequest(ctx context.Context, prepared dto.SideRequest
 		return out, apperrors.New(apperrors.Conflict, err.Error())
 	}
 	if created {
-		runCtx, cancel := context.WithTimeout(s.ctx, 120*time.Second)
+		runCtx, cancel := context.WithTimeout(runParent, 120*time.Second)
 		s.side.mu.Lock()
 		s.side.runs[e.ID] = sideRun{key: key, parent: p, cancel: cancel, done: make(chan struct{})}
 		s.side.mu.Unlock()
-		go s.runSide(runCtx, cancel, *e, p, provider, *snap, agentQuestion)
+		detached = true
+		go func() {
+			defer finish()
+			s.runSide(runCtx, cancel, *e, p, provider, *snap, agentQuestion)
+		}()
 	}
 	return dto.SideRequestSubmission{Request: e}, nil
 }

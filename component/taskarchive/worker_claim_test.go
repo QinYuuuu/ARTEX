@@ -1,4 +1,4 @@
-package server
+package taskarchive
 
 import (
 	"errors"
@@ -17,8 +17,8 @@ func TestTaskArchiveWorkerClaimWithMock(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			archives := mockdb.NewMockTaskArchiveStore(t)
 			archives.EXPECT().ClaimTaskArchiveJob(t.Context()).Return(nil, claimErr).Once()
-			s := &Server{ctx: t.Context(), m: &Manager{taskArchives: archives}}
-			require.ErrorIs(t, s.runOneTaskArchiveJob(), claimErr)
+			s := &worker{store: archives}
+			require.ErrorIs(t, s.RunOne(t.Context()), claimErr)
 		})
 	}
 }
