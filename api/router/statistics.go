@@ -9,5 +9,4 @@ import (
 func registerStatisticsRoutes(mux *http.ServeMux, h handler.StatisticsHandler) {
 	mux.HandleFunc("GET /api/commands", h.Commands)
 	mux.HandleFunc("GET /api/commands/stats", h.Tools)
-	mux.HandleFunc("GET /api/tokens/usage", h.Usage)
 }

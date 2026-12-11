@@ -22,7 +22,9 @@ import (
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
 	skillcompat "github.com/Autumn-27/artex/internal/compat/skill"
+	statuscompat "github.com/Autumn-27/artex/internal/compat/status"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
+	categorycompat "github.com/Autumn-27/artex/internal/compat/taskcategory"
 	taskscompat "github.com/Autumn-27/artex/internal/compat/tasks"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
@@ -39,23 +41,11 @@ func (s *Server) Handler() http.Handler {
 		panic(fmt.Errorf("initialize HTTP config: %w", err))
 	}
 	handler, err := router.NewLegacy(cfg, s.m.dir, BuildVersion, s.jwtKey, legacyhttp.Handlers{
-		Health:               s.health,
-		Stats:                s.stats,
-		PgListTaskCategories: s.pgListTaskCategories,
-		PgCreateTaskCategory: s.pgCreateTaskCategory,
-		PgRenameTaskCategory: s.pgRenameTaskCategory,
-		PgDeleteTaskCategory: s.pgDeleteTaskCategory,
-		PgListTaskTemplates:  s.pgListTaskTemplates,
-		PgCreateTaskTemplate: s.pgCreateTaskTemplate,
-		PgUpdateTaskTemplate: s.pgUpdateTaskTemplate,
-		PgDeleteTaskTemplate: s.pgDeleteTaskTemplate,
-		SetActive:            s.setActive,
-		TokenDailyStats:      s.tokenDailyStats,
-		ConversationTokens:   s.conversationTokens,
-		GetAudit:             s.getAudit,
-		Gc:                   s.gc,
-		GetReport:            s.getReport,
-		WebUI:                s.webuiHandler(),
+		SetActive: s.setActive,
+		GetAudit:  s.getAudit,
+		Gc:        s.gc,
+		GetReport: s.getReport,
+		WebUI:     s.webuiHandler(),
 	})
 	if err != nil {
 		panic(fmt.Errorf("initialize router: %w", err))
@@ -116,12 +106,24 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseDB)
+		releaseStatus, err := statuscompat.Register(&cfg, s.statusRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseStatus)
 		releaseTasks, err := taskscompat.Register(&cfg, s.tasksRuntime())
 		if err != nil {
 			s.apiErr = err
 			return
 		}
 		releases = append(releases, releaseTasks)
+		releaseCategories, err := categorycompat.Register(&cfg, categorycompat.Bindings{CommitChangeFunc: s.m.commitTaskCategoryChange})
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseCategories)
 		releaseArchives, err := archivecompat.Register(&cfg, s.taskArchiveRuntime())
 		if err != nil {
 			s.apiErr = err

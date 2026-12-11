@@ -5,26 +5,23 @@ package exploration
 import (
 	"context"
 	"log"
-	"path/filepath"
 	"sort"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/statistics"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/evidence"
 	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
-	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/explorationruntime"
 )
 
 type service struct {
 	findings        db.FindingStore
 	retests         db.FindingRetestStore
-	statistics      component.Statistics
+	statistics      db.StatisticsStore
+	archives        db.TaskArchiveStore
 	evidence        evidenceStore
 	bindingEvidence func() (evidenceBinder, error)
 	downloads       explorationruntime.Downloads
@@ -44,16 +41,15 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &service{findings: db.NewFindingStoreWithDB(pg), retests: db.NewFindingRetestStoreWithDB(pg), downloads: explorationruntime.Get(), evidence: evidence.New(pg, nil, filepath.Join(dataDir, "evidence")), runtime: runtime, store: func(id int64) db.ExplorationStore { return db.NewExplorationStoreWithDB(pg, id) }}
-	s.bindingEvidence = func() (evidenceBinder, error) {
-		runtime, err := legacytraffic.Get(cfg)
-		if err != nil {
-			return nil, err
-		}
-		return evidence.New(pg, runtime.Source(), filepath.Join(dataDir, "evidence")), nil
+	evidence, err := newFindingEvidence(cfg, dataDir)
+	if err != nil {
+		return nil, err
 	}
+	s := &service{findings: db.NewFindingStoreWithDB(pg), retests: db.NewFindingRetestStoreWithDB(pg), downloads: explorationruntime.Get(), evidence: evidence, runtime: runtime, store: func(id int64) db.ExplorationStore { return db.NewExplorationStoreWithDB(pg, id) }}
+	s.bindingEvidence = func() (evidenceBinder, error) { return evidence, nil }
 	if pg != nil {
-		s.statistics = statistics.New(db.NewStatisticsStoreWithDB(pg), db.NewTaskArchiveStoreWithDB(pg))
+		s.statistics = db.NewStatisticsStoreWithDB(pg)
+		s.archives = db.NewTaskArchiveStoreWithDB(pg)
 		s.assets = pg.Assets()
 	}
 	return s, nil

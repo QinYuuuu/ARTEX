@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Autumn-27/artex/builder/store/findingexport"
+	"github.com/Autumn-27/artex/builder/file/finding"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -49,6 +49,7 @@ func (s *service) ExportFindings(ctx context.Context, in dto.FindingExportQuery)
 	if err = s.evidence.StageFindingsExport(ctx, rows, stage, in.Format == "md-zip"); err != nil {
 		return out, evidenceError(err)
 	}
+	artifacts := finding.New(stage)
 	now := time.Now()
 	stamp := now.Format("20060102-150405")
 	var data []byte
@@ -57,7 +58,7 @@ func (s *service) ExportFindings(ctx context.Context, in dto.FindingExportQuery)
 	case "md-single":
 		ext = "md"
 		out.ContentType = "text/markdown; charset=utf-8"
-		data = []byte(findingexport.Markdown(rows, now))
+		data = []byte(artifacts.Markdown(rows, now))
 	case "md-zip":
 		ext = "zip"
 		out.ContentType = "application/zip"
@@ -65,7 +66,7 @@ func (s *service) ExportFindings(ctx context.Context, in dto.FindingExportQuery)
 	case "csv":
 		ext = "csv"
 		out.ContentType = "text/csv; charset=utf-8"
-		data = findingexport.CSV(rows)
+		data = artifacts.CSV(rows)
 	case "json":
 		ext = "json"
 		out.ContentType = "application/json; charset=utf-8"
@@ -85,7 +86,7 @@ func (s *service) ExportFindings(ctx context.Context, in dto.FindingExportQuery)
 	}
 	path := filepath.Join(stage, "findings."+ext)
 	if out.Range {
-		err = findingexport.BuildZip(path, rows, stage, now)
+		err = artifacts.BuildZip(path, rows, now)
 	} else {
 		err = os.WriteFile(path, data, 0600)
 	}

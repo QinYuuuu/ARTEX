@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/evidence"
+	legacydb "github.com/Autumn-27/artex/internal/compat/database"
+	evidence "github.com/Autumn-27/artex/internal/compat/findingevidence"
 )
 
 type failingFindingRecorder struct{}
@@ -19,8 +22,7 @@ func (failingFindingRecorder) Record(context.Context, db.RecordFindingInput, []d
 }
 
 func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
-	d := testDB(t)
-	defer d.Close()
+	d := tests.InitTestDB(t)
 	task, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("TCP evidence", "fixture", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +30,13 @@ func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
 	defer db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
 	ts := NewToolSet(nil, "")
 	ts.ts, ts.taskID = d.Exploration(task.ExplorationID), task.ID
-	ts.SetFindingRecorder(evidence.New(d, nil, t.TempDir()))
+	cfg := &config.Config{RuntimeID: t.Name()}
+	release, err := legacydb.Register(cfg, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+	ts.SetFindingRecorder(evidence.New(cfg, t.TempDir()))
 	notices := 0
 	ts.notifyFinding = func(int64, string) { notices++ }
 	for _, refs := range []string{"", `,"traffic_refs":[]`, `,"traffic_refs":null`} {
@@ -54,8 +62,7 @@ func TestReportFindingAtomicContract(t *testing.T) {
 	old := FindingTrafficBindingEnabled
 	FindingTrafficBindingEnabled = func() bool { return true }
 	t.Cleanup(func() { FindingTrafficBindingEnabled = old })
-	d := testDB(t)
-	defer d.Close()
+	d := tests.InitTestDB(t)
 	task, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("report contract", "fixture", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)

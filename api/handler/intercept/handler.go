@@ -3,10 +3,10 @@ package intercept
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 
+	"github.com/Autumn-27/artex/api/httpbase"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
@@ -36,28 +36,10 @@ func New(cfg *config.Config) (*Handler, error) {
 	return &Handler{intercept: s, assets: assets, taskRules: taskRules}, nil
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	httpbase.WriteJSON(w, status, v)
 }
 func writeError(w http.ResponseWriter, err error) {
-	status := 500
-	var app *apperrors.Error
-	if errors.As(err, &app) {
-		switch app.Kind {
-		case apperrors.Invalid:
-			status = 400
-		case apperrors.NotFound:
-			status = 404
-		case apperrors.Conflict:
-			status = 409
-		case apperrors.Gone:
-			status = 410
-		case apperrors.Unavailable:
-			status = 503
-		}
-	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	httpbase.WriteError(w, err, apperrors.Invalid, apperrors.NotFound, apperrors.Conflict, apperrors.Gone, apperrors.Unavailable)
 }
 func respond(w http.ResponseWriter, v any, err error) {
 	if err != nil {

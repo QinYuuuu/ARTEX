@@ -4,19 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"path/filepath"
 	"strconv"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/builder/store/findingevidence"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/evidence"
+	evidence "github.com/Autumn-27/artex/internal/compat/findingevidence"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
 func (s *Server) evidenceStore() *evidence.Store {
-	return evidence.New(s.m.pg, s.m.traffic, filepath.Join(s.m.dir, "evidence"))
+	cfg, err := s.httpConfig()
+	if err != nil {
+		return evidence.Unavailable(err)
+	}
+	return evidence.New(cfg, s.m.dir)
 }
 
 // Add only new optional properties; preserve edited descriptions, existing
@@ -88,7 +90,7 @@ func trafficSummary(in *db.FindingTraffic) *db.FindingTraffic {
 type evidencePreview = dto.FindingEvidencePreview
 
 func readEvidencePreview(store *evidence.Store, snapshot db.TrafficEvidenceSnapshot, side string, offset, length int64) (out evidencePreview, err error) {
-	return findingevidence.ReadPreview(store, snapshot, side, offset, length)
+	return store.Preview(snapshot, side, offset, length)
 }
 
 func (s *Server) toolGetFindingTraffic() actool.CoreTool {

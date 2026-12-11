@@ -6,68 +6,34 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
-func TestStatisticsMergeLiveAndArchived(t *testing.T) {
-	live := mockdb.NewMockStatisticsStore(t)
-	archives := mockdb.NewMockTaskArchiveStore(t)
-	s := New(live, archives)
-	now := time.Now().UTC()
-	today := now.Format("2006-01-02")
-	archived := []db.TaskArchiveAggregate{{
-		TokenProfiles: []db.ProfileUsage{{ProfileName: "main", Calls: 2, Tasks: 1, InputTokens: 20, OutputTokens: 10, CacheReadTokens: 3, CacheWriteTokens: 4}},
-		TokenDaily: []db.ProfileDayUsage{
-			{ProfileName: "main", Date: today, InputTokens: 20, OutputTokens: 10, CacheReadTokens: 3},
-			{ProfileName: "expired", Date: now.AddDate(0, 0, -400).Format("2006-01-02"), InputTokens: 999},
-		},
-		SkillStats:        []db.SkillStat{{Skill: "read", Calls: 2, Tasks: 1, Agents: []string{"worker", "planner"}, LastUsed: &now}},
-		MissingSkillStats: []db.SkillStat{{Skill: "cold", Calls: 5, Agents: []string{"worker"}}},
-		Tools:             map[string]int{"lookup": 3},
-		FindingStats:      db.FindingStats{Total: 2, Pending: 1, Critical: 1, High: 1, VulnClasses: []string{"z", "a", ""}},
-	}}
-	archives.EXPECT().ArchivedTaskAggregates().Return(archived, nil).Times(3)
-	live.EXPECT().UsageByProfile().Return([]db.ProfileUsage{
-		{ProfileName: "main", Calls: 1, Tasks: 1, InputTokens: 5},
-		{ProfileName: "other", InputTokens: 30},
-	}, nil).Once()
-	profiles, err := s.UsageByProfile()
+func TestCommandsAndToolsPreserveRecordsAndErrors(t *testing.T) {
+	store := mockdb.NewMockActivityStore(t)
+	s := &service{store: store}
+	id := int64(42)
+	in := dto.CommandFilter{ExplorationID: &id, Query: "read", Page: 2, Size: 10}
+	row := db.CommandRecord{ID: 9, ExpID: id, Worker: "main", Tool: "read", Command: "{}", Output: "result", IsError: true, CreatedAt: time.Now().UTC()}
+	store.EXPECT().ListCommands(&id, "read", 2, 10).Return([]db.CommandRecord{row}, 21, nil).Once()
+	page, err := s.Commands(t.Context(), in)
 	require.NoError(t, err)
-	require.Equal(t, []db.ProfileUsage{
-		{ProfileName: "main", Calls: 3, Tasks: 2, InputTokens: 25, OutputTokens: 10, CacheReadTokens: 3, CacheWriteTokens: 4},
-		{ProfileName: "other", InputTokens: 30},
-	}, profiles)
-
-	live.EXPECT().UsageDaily(365).Return([]db.ProfileDayUsage{{ProfileName: "main", Date: today, InputTokens: 5}}, nil).Once()
-	daily, err := s.UsageDaily(0)
+	require.Equal(t, dto.CommandPage{Commands: []dto.CommandRecord{dto.CommandRecord(row)}, Total: 21}, page)
+	store.EXPECT().ToolStats(&id, "read").Return([]db.ToolStat{{Tool: "read", Total: 21, Errors: 3}}, nil).Once()
+	stats, err := s.Tools(t.Context(), in)
 	require.NoError(t, err)
-	require.Equal(t, []db.ProfileDayUsage{{ProfileName: "main", Date: today, InputTokens: 25, OutputTokens: 10, CacheReadTokens: 3}}, daily)
-
-	live.EXPECT().FindingStats().Return(&db.FindingStats{Total: 1, Low: 1, VulnClasses: []string{"a"}, Tasks: []db.FindingTaskOption{{ID: 42}}}, nil).Once()
-	findings, err := s.FindingStats()
-	require.NoError(t, err)
-	require.Equal(t, &db.FindingStats{Total: 3, Pending: 1, Critical: 1, High: 1, Low: 1, VulnClasses: []string{"a", "z"}, Tasks: []db.FindingTaskOption{{ID: 42}}}, findings)
+	require.Equal(t, []dto.ToolStat{{Tool: "read", Total: 21, Errors: 3}}, stats)
+	failure := errors.New("query failed")
+	store.EXPECT().ListCommands(&id, "read", 2, 10).Return(nil, 0, failure).Once()
+	_, err = s.Commands(t.Context(), in)
+	require.ErrorIs(t, err, failure)
 }
 
-func TestStatisticsErrors(t *testing.T) {
-	for _, failArchive := range []bool{false, true} {
-		name := "live error"
-		if failArchive {
-			name = "archive error"
-		}
-		t.Run(name, func(t *testing.T) {
-			live := mockdb.NewMockStatisticsStore(t)
-			archives := mockdb.NewMockTaskArchiveStore(t)
-			failure := errors.New("read failed")
-			if failArchive {
-				live.EXPECT().UsageByProfile().Return([]db.ProfileUsage{}, nil).Once()
-				archives.EXPECT().ArchivedTaskAggregates().Return(nil, failure).Once()
-			} else {
-				live.EXPECT().UsageByProfile().Return(nil, failure).Once()
-			}
-			_, err := New(live, archives).UsageByProfile()
-			require.ErrorIs(t, err, failure)
-		})
-	}
+func TestStatisticsWithoutDatabaseRemainEmptyArrays(t *testing.T) {
+	s := &service{}
+	tools, err := s.Tools(t.Context(), dto.CommandFilter{})
+	require.NoError(t, err)
+	require.Equal(t, []dto.ToolStat{}, tools)
 }

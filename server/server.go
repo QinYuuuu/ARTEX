@@ -18,6 +18,7 @@ import (
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/api/httpbase"
 	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	llmpool "github.com/Autumn-27/artex/builder/llm/pool"
 	llmrec "github.com/Autumn-27/artex/builder/llm/record"
@@ -237,7 +238,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		go s.evidenceStore().RunGC(s.ctx)
+		s.m.evidenceGC.Start(s.ctx, s.evidenceStore())
 		s.seedPythonInterpreter()     // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
 		go newScheduler(s).Run(s.ctx) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
@@ -617,95 +618,6 @@ func (s *Server) chatAgentRef() *agent.ChatAgent {
 
 // --- handlers ---
 
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"ok": true, "service": "artex", "version": BuildVersion})
-}
-
-func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{}
-	out["engine_mode"] = "idle"              // spec enum; overridden below when a task is active
-	out["llm_configured"] = s.engine.Ready() // is an LLM provider installed at all
-	if tr := s.m.Traffic(); tr != nil {
-		c, _ := tr.Count()
-		out["traffic"] = c
-		out["traffic_enabled"] = true
-	}
-	if counts, err := s.m.Assets().CountsByType(); err == nil {
-		total := 0
-		for _, n := range counts {
-			total += n
-		}
-		out["assets"] = total
-		out["asset_counts"] = counts
-	}
-
-	// resolve the task: explicit ?task=<id> binds to that task (so a detail view
-	// never silently follows a globally-changed active task); empty = active.
-	taskParam := r.URL.Query().Get("task")
-	t := s.m.ResolveTask(taskParam)
-	if t == nil {
-		if taskParam != "" && taskParam != "active" {
-			writeErr(w, 404, "task not found")
-			return
-		}
-		writeJSON(w, 200, out) // no task selected: only global fields
-		return
-	}
-	out["llm_configured"] = s.engine.ReadyFor(t)
-
-	st, _ := t.Store.Stats()
-	out["exploration"] = st
-
-	// per-task running state + heartbeat (distinct from "LLM configured").
-	intents, _ := t.Store.ListByKind(db.KindIntent, 100000)
-	inFlight := 0
-	for _, in := range intents {
-		if in.State == "running" {
-			inFlight++
-		}
-	}
-	goals, _ := t.Store.ListByKind(db.KindGoal, 10000)
-	goalsMet := 0
-	for _, g := range goals {
-		if g.State == "met" {
-			goalsMet++
-		}
-	}
-	last := s.engine.LastActivity(t.ID)
-	paused := s.engine.IsPaused(t.ID)
-	activeCalls := s.engine.ActiveLLMCalls(t.ID)
-	running := s.engine.ReadyFor(t) && s.engine.Started(t.ID) && !paused
-	// A live event-driven engine with no work is healthy idle. Only a persisted
-	// running intent without any corresponding LLM call can be considered stalled.
-	stalled := running && activeCalls == 0 && inFlight > 0 && last > 0 && time.Now().Unix()-last > 120
-
-	// engine_mode follows the spec enum (exploring|paused|stalled|idle).
-	engineMode := "idle"
-	switch {
-	case paused:
-		engineMode = "paused"
-	case stalled:
-		engineMode = "stalled"
-	case running && activeCalls > 0:
-		engineMode = "exploring"
-	}
-	out["engine_mode"] = engineMode
-
-	out["active_task"] = map[string]any{
-		"id": t.ID, "description": t.Description, "goal": t.Goal,
-		"running":       running,
-		"paused":        paused,
-		"engine_mode":   engineMode,
-		"in_flight":     inFlight,
-		"llm_in_flight": activeCalls,
-		"last_activity": last,
-		"stalled":       stalled,
-		"goals_total":   len(goals),
-		"goals_met":     goalsMet,
-	}
-	writeJSON(w, 200, out)
-}
-
 func (s *Server) resolvedTaskStatus(t *Task) string {
 	if t == nil {
 		return "created"
@@ -734,11 +646,11 @@ func (s *Server) setActive(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, 400, err.Error())
+		httpbase.WriteJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	if !s.m.SetActive(req.ID) {
-		writeErr(w, 404, "task not found")
+		httpbase.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "task not found"})
 		return
 	}
 	// resume the engine for the opened task (idempotent — no-op if already running).
@@ -746,7 +658,7 @@ func (s *Server) setActive(w http.ResponseWriter, r *http.Request) {
 	if t, ok := s.m.Task(req.ID); ok && !t.lifecycleSnapshot().Queued {
 		s.engine.Run(s.ctx, t)
 	}
-	writeJSON(w, 200, map[string]any{"active": req.ID})
+	httpbase.WriteJSON(w, http.StatusOK, map[string]any{"active": req.ID})
 }
 
 // rerunIntent 重跑一条没跑成功的意图(blocked/exhausted/stopped):把它置回 open,worker
@@ -923,41 +835,6 @@ func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTas
 	return "", false, false
 }
 
-// tokenDailyStats returns global token consumption aggregated by calendar day
-// (UTC) across all tasks for the past ?days=N days (default 30).
-func (s *Server) tokenDailyStats(w http.ResponseWriter, r *http.Request) {
-	days := atoiDefault(r.URL.Query().Get("days"), 30)
-	if s.m.pg == nil {
-		writeJSON(w, 200, []any{})
-		return
-	}
-	buckets, err := s.m.pg.TokenDailyAll(days)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	if buckets == nil {
-		buckets = []db.DailyTokenBucket{}
-	}
-	writeJSON(w, 200, buckets)
-}
-
-// conversationTokens returns per-conversation token summaries so the dashboard can
-// merge chat (conversation) usage into its per-profile / daily token stats — which
-// otherwise count only task (exploration) usage.
-func (s *Server) conversationTokens(w http.ResponseWriter, r *http.Request) {
-	if s.m.pg == nil {
-		writeJSON(w, 200, []any{})
-		return
-	}
-	rows, err := s.m.pg.ConversationTokenSummaries()
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, rows)
-}
-
 func (s *Server) cancelTaskChat(taskID string, cause error) bool {
 	s.chatMu.Lock()
 	cancel := s.chatCancel[taskID]
@@ -1004,7 +881,7 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
 	if t == nil {
-		writeErr(w, 404, "no active task")
+		httpbase.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "no active task"})
 		return
 	}
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // 纯漏洞（事实是独立的 KindFact，不进报告）
@@ -1027,32 +904,13 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
 	if t == nil {
-		writeJSON(w, 200, []any{})
+		httpbase.WriteJSON(w, http.StatusOK, []any{})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"entries": t.Guard.Audit(), "attributions": t.Guard.Attributions()})
+	httpbase.WriteJSON(w, http.StatusOK, map[string]any{"entries": t.Guard.Audit(), "attributions": t.Guard.Attributions()})
 }
 
 // gc is a no-op stub (GC not yet implemented in the new asset store).
 func (s *Server) gc(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"removed": 0})
-}
-
-// --- utils ---
-
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeErr(w http.ResponseWriter, code int, msg string) {
-	writeJSON(w, code, map[string]any{"error": msg})
-}
-
-func atoiDefault(s string, d int) int {
-	if n, err := strconv.Atoi(s); err == nil {
-		return n
-	}
-	return d
+	httpbase.WriteJSON(w, http.StatusOK, map[string]any{"removed": 0})
 }

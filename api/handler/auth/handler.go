@@ -3,14 +3,15 @@ package auth
 
 import (
 	"encoding/json"
-	"errors"
+	"net/http"
+
+	"github.com/Autumn-27/artex/api/httpbase"
 	"github.com/Autumn-27/artex/api/middleware"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	authcomponent "github.com/Autumn-27/artex/component/auth"
 	"github.com/Autumn-27/artex/config"
-	"net/http"
 )
 
 type Handler struct {
@@ -26,26 +27,10 @@ func New(cfg *config.Config, key []byte) (*Handler, error) {
 	return &Handler{auth: service, key: append([]byte(nil), key...)}, nil
 }
 func writeJSON(w http.ResponseWriter, status int, value any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	httpbase.WriteJSON(w, status, value)
 }
 func writeError(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	var app *apperrors.Error
-	if errors.As(err, &app) {
-		switch app.Kind {
-		case apperrors.Invalid:
-			status = http.StatusBadRequest
-		case apperrors.Unauthorized:
-			status = http.StatusUnauthorized
-		case apperrors.Forbidden:
-			status = http.StatusForbidden
-		case apperrors.Unavailable:
-			status = http.StatusServiceUnavailable
-		}
-	}
-	writeJSON(w, status, map[string]string{"error": err.Error()})
+	httpbase.WriteError(w, err, apperrors.Invalid, apperrors.Unauthorized, apperrors.Forbidden, apperrors.Unavailable)
 }
 func (h *Handler) Status(w http.ResponseWriter, r *http.Request) {
 	out, err := h.auth.Status(r.Context())
