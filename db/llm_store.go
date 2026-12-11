@@ -21,6 +21,9 @@ type LLMStore interface {
 
 type llmStore struct{ db *DB }
 
+// NewLLMStore borrows the initialized shared connection.
+func NewLLMStore() LLMStore { return GetDB().LLM() }
+
 func (d *DB) LLM() LLMStore {
 	if d == nil {
 		return nil

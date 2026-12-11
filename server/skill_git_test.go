@@ -21,7 +21,8 @@ type skillSourceStub struct {
 	pushFn   func(context.Context, dto.SkillChangeSet) (dto.SkillPushResult, error)
 }
 
-func (*skillSourceStub) Run(context.Context)           {}
+func (*skillSourceStub) Poll(context.Context)          {}
+func (*skillSourceStub) Stop()                         {}
 func (s *skillSourceStub) Start(context.Context) error { return s.startErr }
 func (s *skillSourceStub) Root() string                { return s.root }
 func (s *skillSourceStub) Status() dto.SkillSyncStatus { return s.status }

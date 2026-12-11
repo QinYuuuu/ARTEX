@@ -1,10 +1,9 @@
-// Package evidenceruntime owns evidence collection workers and their lifetime.
-package evidenceruntime
+package cron
 
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -13,16 +12,16 @@ type Collector interface {
 	Collect(context.Context, time.Time) error
 }
 
-// GC belongs to the application's resource owner. Repeated starts cannot create
+// evidenceGC belongs to the application's resource owner. Repeated starts cannot create
 // a second worker; Stop cancels and waits before shared storage is closed.
-type GC struct {
+type evidenceGC struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
 	closed bool
 }
 
-func (g *GC) Start(ctx context.Context, collector Collector) {
+func (g *evidenceGC) Start(ctx context.Context, collector Collector) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed || g.done != nil {
@@ -34,10 +33,10 @@ func (g *GC) Start(ctx context.Context, collector Collector) {
 		defer close(g.done)
 		timer := time.NewTicker(time.Hour)
 		defer timer.Stop()
-		run(ctx, collector, timer.C)
+		runEvidenceGC(ctx, collector, timer.C)
 	}()
 }
-func run(ctx context.Context, collector Collector, ticks <-chan time.Time) {
+func runEvidenceGC(ctx context.Context, collector Collector, ticks <-chan time.Time) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -47,12 +46,12 @@ func run(ctx context.Context, collector Collector, ticks <-chan time.Time) {
 				return
 			}
 			if err := collector.Collect(ctx, now); err != nil && !errors.Is(err, context.Canceled) {
-				log.Printf("[evidence] cleanup failed: %v", err)
+				slog.Warn("collect evidence", "error", err)
 			}
 		}
 	}
 }
-func (g *GC) Stop() {
+func (g *evidenceGC) Stop() {
 	g.mu.Lock()
 	g.closed = true
 	cancel, done := g.cancel, g.done
@@ -61,4 +60,13 @@ func (g *GC) Stop() {
 		cancel()
 		<-done
 	}
+}
+
+// StartEvidenceGC owns the hourly cleanup worker and waits for its final operation.
+func (g *Manager) StartEvidenceGC(ctx context.Context, collector Collector) bool {
+	return g.Start(ctx, "evidence-gc", func(ctx context.Context) func() {
+		var worker evidenceGC
+		worker.Start(ctx, collector)
+		return worker.Stop
+	})
 }

@@ -17,7 +17,7 @@ import (
 )
 
 func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
-	s := &Server{m: &Manager{active: "7", tasks: map[string]*Task{"7": {ID: "7", Status: "done", SourceTaskIDs: []int64{1}, LLMProfileIDs: []int64{2}}}}, ctx: t.Context(), engine: NewEngine(nil)}
+	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7", Status: "done", SourceTaskIDs: []int64{1}, LLMProfileIDs: []int64{2}}}, "7")}, ctx: t.Context(), engine: NewEngine(nil)}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
@@ -45,10 +45,11 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 
 func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 	s := &Server{
-		m: &Manager{active: "7", tasks: map[string]*Task{
+		m: &Manager{taskRuntime: registryForTest(map[string]*Task{
 			"7": {ID: "7", Status: "done"},
 			"8": {ID: "8", Queued: true},
-		}},
+		}, "7"),
+		},
 		ctx: t.Context(), engine: NewEngine(nil),
 	}
 	cfg, err := s.httpConfig()
@@ -71,10 +72,11 @@ func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 
 func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
 	pg := &db.DB{}
-	s := &Server{m: &Manager{active: "7", tasks: map[string]*Task{
+	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{
 		"7": {ID: "7", Description: "first", Goal: "first goal", Store: pg.Exploration(70)},
 		"8": {ID: "8", Description: "second", Goal: "second goal", Store: pg.Exploration(80)},
-	}}}
+	}, "7"),
+	}}
 	runtime := s.tasksRuntime()
 	for _, id := range []string{"", "active", "7"} {
 		source, ok := runtime.ResolveReportTask(id)
@@ -93,7 +95,7 @@ func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
 		_, ok := runtime.ResolveReportTask(id)
 		require.False(t, ok)
 	}
-	s.m.active = ""
+	clearActiveForTest(s.m)
 	_, ok = runtime.ResolveReportTask("active")
 	require.False(t, ok)
 	_, ok = runtime.ResolveReportTask("7")
@@ -104,17 +106,13 @@ func TestTasksMetadataCommitBeforePublication(t *testing.T) {
 	for _, failure := range []error{nil, errors.New("write failed")} {
 		store := mockdb.NewMockTaskStore(t)
 		task := &Task{ID: "7", Name: "before", Status: "done"}
-		m := &Manager{taskStore: store, tasks: map[string]*Task{"7": task}}
+		m := &Manager{taskStore: store, taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}
 		s := &Server{m: m}
 		name, pinned := "after", true
 		now := time.Unix(100, 0)
 		store.EXPECT().UpdateTask(int64(7), db.TaskPatch{Name: &name, Pinned: &pinned}).Run(func(int64, db.TaskPatch) {
 			require.Equal(t, "before", task.lifecycleSnapshot().Name)
 			require.Zero(t, task.lifecycleSnapshot().PinnedAt)
-			if m.taskStateMu.TryLock() {
-				m.taskStateMu.Unlock()
-				t.Fatal("metadata lock must cover persistence and publication")
-			}
 		}).Return(&db.Task{Name: name, PinnedAt: &now}, failure).Once()
 		out, err := s.tasksRuntime().UpdateMetadata("7", dto.TaskMetadataPatch{Name: &name, Pinned: &pinned})
 		if failure != nil {

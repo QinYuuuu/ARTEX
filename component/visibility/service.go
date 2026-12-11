@@ -10,7 +10,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type service struct{ store db.VisibilityStore }
@@ -18,11 +17,7 @@ type service struct{ store db.VisibilityStore }
 var _ component.Visibility = (*service)(nil)
 
 func New(cfg *config.Config) (component.Visibility, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &service{store: pg.Visibility()}, nil
+	return &service{store: db.NewVisibilityStore()}, nil
 }
 
 func (s *service) Ready(context.Context) error {

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,7 @@ var shared struct {
 	sync.RWMutex
 	db     *DB
 	config DBConfig
+	ready  bool
 }
 
 var (
@@ -89,9 +91,15 @@ func NewDB(ctx context.Context, config DBConfig) (*DB, error) {
 	return &DB{DB: sqlDB, Operator: Operator{Core: bunDB}, BunDB: bunDB, pgxPool: pool}, nil
 }
 
-// InitDB publishes a verified shared connection. Repeating the same configuration
-// reuses it; a failed initialization can be retried.
-func InitDB(config DBConfig) error {
+// InitDB resolves the application database configuration and opens the shared
+// connection. The application must call MigrateDB before stores can borrow it
+// through GetDB. Repeated calls with the same configuration reuse the connection.
+func InitDB() error {
+	dsn, source, err := DSN()
+	if err != nil {
+		return fmt.Errorf("database configuration: %w", err)
+	}
+	config := DBConfig{Dialect: DialectPostgres, DSN: dsn}
 	shared.Lock()
 	defer shared.Unlock()
 	if shared.db != nil {
@@ -99,6 +107,10 @@ func InitDB(config DBConfig) error {
 			return ErrDBAlreadyInitialized
 		}
 		return nil
+	}
+	slog.Info("database configuration resolved", "source", source)
+	if err := ensureDatabase(config.DSN); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -110,11 +122,14 @@ func InitDB(config DBConfig) error {
 	return nil
 }
 
-// GetDB returns the initialized shared connection, or nil before InitDB.
+// GetDB returns the shared connection only after MigrateDB has completed.
 // Stores borrow this connection; the application owns its CloseDB lifecycle.
 func GetDB() *DB {
 	shared.RLock()
 	defer shared.RUnlock()
+	if !shared.ready {
+		return nil
+	}
 	return shared.db
 }
 
@@ -126,7 +141,7 @@ func CloseDB() error {
 		return nil
 	}
 	err := shared.db.Close()
-	shared.db, shared.config = nil, DBConfig{}
+	shared.db, shared.config, shared.ready = nil, DBConfig{}, false
 	return err
 }
 

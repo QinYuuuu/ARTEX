@@ -19,7 +19,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/skill"
 )
 
@@ -34,16 +33,12 @@ type service struct {
 }
 
 func New(cfg *config.Config) (component.Skill, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create skill component: %w", err)
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create skill component: %w", err)
 	}
-	return &service{files: skillfiles.New(cfg), store: pg.Skills(), runtime: runtime,
-		statistics: db.NewStatisticsStoreWithDB(pg), archives: db.NewTaskArchiveStoreWithDB(pg)}, nil
+	return &service{files: skillfiles.New(cfg), store: db.NewSkillStore(), runtime: runtime,
+		statistics: db.NewStatisticsStore(), archives: db.NewTaskArchiveStore()}, nil
 }
 
 func (s *service) managed() bool { status, _ := s.runtime.Status(); return status.Managed }

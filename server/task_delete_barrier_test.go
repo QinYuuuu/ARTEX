@@ -104,7 +104,7 @@ func TestDeletingRunningTaskKeepsConcurrencySlotUntilCommit(t *testing.T) {
 
 func TestTaskLifecycleRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 	task := &Task{ID: "42", notify: make(chan struct{}, 1)}
-	m := &Manager{tasks: map[string]*Task{task.ID: task}}
+	m := &Manager{taskRuntime: registryForTest(map[string]*Task{task.ID: task}, "")}
 	s := &Server{m: m, engine: NewEngine(m)}
 
 	s.concMu.Lock()
@@ -145,9 +145,9 @@ func TestTaskLifecycleRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 }
 
 func TestAbortTaskDeleteUsesPersistedPauseAndQueueState(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := newTestManager(t, t.TempDir(), "")
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
+		t.Fatal(err)
 	}
 	defer m.Close()
 	task, err := m.CreateTask("delete abort state", "restore persisted barrier", nil, 0, 0)
@@ -288,7 +288,7 @@ func TestWaitTaskQuiescentHonorsContext(t *testing.T) {
 }
 
 func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
-	m := &Manager{tasks: map[string]*Task{"7": {ID: "7"}}}
+	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{
 		m:          m,
 		chatBusy:   map[string]bool{"7": true},
@@ -315,7 +315,7 @@ func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
 
 func TestTaskChatUploadRejectsDeleteBarrierBeforeCreatingDirectory(t *testing.T) {
 	dataDir := t.TempDir()
-	m := &Manager{dir: dataDir, tasks: map[string]*Task{"7": {ID: "7"}}}
+	m := &Manager{dir: dataDir, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{m: m, engine: NewEngine(m)}
 	if !s.engine.BeginDelete("7") {
 		t.Fatal("delete barrier should be installed")

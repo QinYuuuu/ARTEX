@@ -70,6 +70,6 @@ func (s *Server) settingsRuntime() legacy.Bindings {
 			}
 			return nil
 		},
-		ReconcileConcurrencyFunc: func() { go s.reconcileConcurrency() },
+		ReconcileConcurrencyFunc: func() { s.m.cron.Reconcile(s.ctx, s.reconcileConcurrency) },
 	}
 }

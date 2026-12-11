@@ -19,9 +19,9 @@ type service struct {
 
 var _ component.TaskArchive = (*service)(nil)
 
-// New borrows the existing database and constructs the archive Store locally.
-func New(database *db.DB) component.TaskArchive {
-	return &service{store: db.NewTaskArchiveStoreWithDB(database)}
+// New constructs the archive Store using the initialized shared database.
+func New() component.TaskArchive {
+	return &service{store: db.NewTaskArchiveStore()}
 }
 
 // SnapshotTaskArchiveWithLLMRecords writes the heavyweight LLM history directly

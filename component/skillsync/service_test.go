@@ -323,25 +323,25 @@ func TestAutomaticPollingUsesConfigAndInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := created.(*service)
-	s.poll(t.Context())
+	s.Poll(t.Context())
 	if s.Status().LastAttempt != nil {
 		t.Fatal("disabled source started automatically")
 	}
 	v, _ := c.load()
 	v.Enabled = true
 	c.set(v)
-	s.poll(t.Context())
+	s.Poll(t.Context())
 	status := waitSync(t, s)
 	if !status.Managed || status.LastError != "" {
 		t.Fatalf("automatic sync: %+v", status)
 	}
-	s.poll(t.Context())
+	s.Poll(t.Context())
 	if !s.Status().LastAttempt.Equal(*status.LastAttempt) {
 		t.Fatal("interval ignored")
 	}
 	v.Branch = "missing"
 	c.set(v)
-	s.poll(t.Context())
+	s.Poll(t.Context())
 	if status := waitSync(t, s); status.LastError == "" || !status.Managed {
 		t.Fatalf("changed config not retried: %+v", status)
 	}

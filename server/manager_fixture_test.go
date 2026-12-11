@@ -1,0 +1,54 @@
+package server
+
+import (
+	"testing"
+
+	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/internal/taskruntime"
+)
+
+// Cross-layer tests explicitly initialize a shared pool backed by an isolated
+// container. Cleanup releases runtime users before the fixture closes its pool;
+// task registries remain private to each fixture.
+func newTestManager(t *testing.T, dir, proxyAddr string) (*Manager, error) {
+	t.Helper()
+	pg := tests.InitSharedTestDB(t)
+	if err := pg.EnsureLLMRecordsTable(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.EnsureLLMUsageTable(); err != nil {
+		t.Fatal(err)
+	}
+	m, err := newManager(dir, proxyAddr, pg, &taskruntime.Registry{})
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() {
+		if err := m.Close(); err != nil {
+			t.Errorf("close test manager: %v", err)
+		}
+	})
+	return m, nil
+}
+
+func registryForTest(tasks map[string]*Task, active string) *taskruntime.Registry {
+	registry := &taskruntime.Registry{}
+	registry.Write(func(entries taskruntime.Writer) {
+		for id, task := range tasks {
+			if task.ID == "" {
+				task.ID = id
+			}
+			entries.Put(task)
+		}
+		entries.SetActive(active)
+	})
+	return registry
+}
+
+func clearActiveForTest(m *Manager) {
+	m.taskRegistry().Write(func(entries taskruntime.Writer) { entries.SetActive("") })
+}
+
+func registerTaskForTest(m *Manager, task *Task) {
+	m.taskRegistry().Write(func(entries taskruntime.Writer) { entries.Put(task) })
+}

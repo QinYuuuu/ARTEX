@@ -84,6 +84,11 @@ type taskArchiveStoreImpl struct {
 
 var _ TaskArchiveStore = (*taskArchiveStoreImpl)(nil)
 
+// NewTaskArchiveStore borrows the initialized shared connection.
+func NewTaskArchiveStore() TaskArchiveStore {
+	return NewTaskArchiveStoreWithDB(GetDB())
+}
+
 // NewTaskArchiveStoreWithDB borrows an independently owned connection without
 // opening another pool or initializing schema.
 func NewTaskArchiveStoreWithDB(db *DB) TaskArchiveStore {

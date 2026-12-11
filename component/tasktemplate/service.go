@@ -14,7 +14,6 @@ import (
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type service struct{ store db.TaskTemplateStore }
@@ -22,14 +21,7 @@ type service struct{ store db.TaskTemplateStore }
 var _ component.TaskTemplates = (*service)(nil)
 
 func New(cfg *config.Config) (component.TaskTemplates, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	s := &service{}
-	if pg != nil {
-		s.store = db.NewTaskTemplateStoreWithDB(pg)
-	}
+	s := &service{store: db.NewTaskTemplateStore()}
 	return s, nil
 }
 

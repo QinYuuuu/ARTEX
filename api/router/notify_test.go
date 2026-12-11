@@ -14,16 +14,12 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/Autumn-27/artex/notify"
 	"github.com/stretchr/testify/require"
 )
 
 func TestNotifyRoutesWithoutDatabase(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(release)
+	cfg := &config.Config{}
 	for range 2 {
 		h, err := notifyhandler.New(cfg)
 		require.NoError(t, err)
@@ -48,11 +44,8 @@ func TestNotifyRoutesWithoutDatabase(t *testing.T) {
 // This exercises the real Router → Handler → Component → Store path using an
 // isolated container, including the existing disable transaction and retry state machine.
 func TestNotifyRoutesPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
+	pg := tests.InitSharedTestDB(t)
+	cfg := &config.Config{}
 	h, err := notifyhandler.New(cfg)
 	require.NoError(t, err)
 	mux := http.NewServeMux()

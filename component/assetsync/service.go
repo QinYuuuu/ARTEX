@@ -15,7 +15,6 @@ import (
 	mcpcomponent "github.com/Autumn-27/artex/component/mcp"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 const scopeSentryMCPName = "ScopeSentry"
@@ -33,19 +32,11 @@ type service struct {
 var _ component.AssetSync = (*service)(nil)
 
 func New(cfg *config.Config) (component.AssetSync, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	mcp, err := mcpcomponent.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	s := &service{sources: db.NewMCPStoreWithDB(pg), factory: scopesentry.NewFactory(), discover: mcp.Discover}
-	if pg != nil {
-		s.assets = db.NewAssetStoreWithDB(pg)
-		s.companies = db.NewCompanyStoreWithDB(pg)
-	}
+	s := &service{sources: db.NewMCPStore(), assets: db.NewAssetStore(), companies: db.NewCompanyStore(), factory: scopesentry.NewFactory(), discover: mcp.Discover}
 	return s, nil
 }
 

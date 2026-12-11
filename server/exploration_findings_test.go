@@ -17,9 +17,9 @@ import (
 )
 
 func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := newTestManager(t, t.TempDir(), "")
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
+		t.Fatal(err)
 	}
 	defer m.Close()
 	marker := fmt.Sprintf("__server_finding_groups_%d__", time.Now().UnixNano())
@@ -135,9 +135,9 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 }
 
 func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := newTestManager(t, t.TempDir(), "")
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
+		t.Fatal(err)
 	}
 	defer m.Close()
 
@@ -243,9 +243,9 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 }
 
 func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := newTestManager(t, t.TempDir(), "")
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
+		t.Fatal(err)
 	}
 	defer m.Close()
 	task, err := m.CreateTask("deepen rollback", "leave no orphan intent", nil, 0, 0)

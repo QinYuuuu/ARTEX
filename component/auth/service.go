@@ -10,7 +10,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"golang.org/x/crypto/bcrypt"
 	"unicode/utf8"
 )
@@ -29,11 +28,7 @@ type service struct {
 var _ component.Auth = (*service)(nil)
 
 func New(cfg *config.Config, key []byte) (component.Auth, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &service{store: pg.Auth(), key: append([]byte(nil), key...)}, nil
+	return &service{store: db.NewAuthStore(), key: append([]byte(nil), key...)}, nil
 }
 func (s *service) Ready(context.Context) error {
 	if s.store == nil {

@@ -9,7 +9,6 @@ import (
 	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	statuscompat "github.com/Autumn-27/artex/internal/compat/status"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/traffic"
@@ -18,10 +17,7 @@ import (
 
 func TestStatusRoutesAndAuthentication(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(release)
-	release, err = statuscompat.Register(cfg, statuscompat.Bindings{
+	release, err := statuscompat.Register(cfg, statuscompat.Bindings{
 		ReadyFunc:       func() bool { return false },
 		ResolveTaskFunc: func(string) (statuscompat.Task, bool) { return nil, false },
 	})

@@ -62,7 +62,8 @@ type Workspace interface {
 
 // SkillSync manages Git-backed skill snapshots and publishes explicit changes.
 type SkillSync interface {
-	Run(context.Context)
+	Poll(context.Context)
+	Stop()
 	Start(context.Context) error
 	Root() string
 	Status() dto.SkillSyncStatus
@@ -329,6 +330,11 @@ type Auth interface {
 	Initialize(context.Context, string) (dto.AuthToken, error)
 	Login(context.Context, dto.AuthLogin) (dto.AuthToken, error)
 	ChangePassword(context.Context, dto.AuthPasswordChange) error
+}
+
+// NotificationDelivery processes pending notifications once; scheduling belongs to cron.
+type NotificationDelivery interface {
+	DeliverPending(context.Context)
 }
 
 // Notify manages notification channels and delivery history without owning background dispatch.

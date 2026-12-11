@@ -399,6 +399,15 @@ type InterceptStore interface {
 }
 type interceptStore struct{ db *DB }
 
+// NewInterceptStore borrows the initialized shared connection.
+func NewInterceptStore() InterceptStore {
+	pg := GetDB()
+	if pg == nil {
+		return nil
+	}
+	return NewInterceptStoreWithDB(pg)
+}
+
 func NewInterceptStoreWithDB(d *DB) InterceptStore { return &interceptStore{db: d} }
 func (s *interceptStore) ListInterceptRules() ([]InterceptRule, error) {
 	return s.db.ListInterceptRules()

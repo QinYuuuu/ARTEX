@@ -16,7 +16,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/tool"
 )
 
@@ -33,15 +32,11 @@ type service struct {
 }
 
 func New(cfg *config.Config) (component.Tool, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create tool component: %w", err)
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create tool component: %w", err)
 	}
-	return &service{store: pg.Tools(), statistics: db.NewStatisticsStoreWithDB(pg), archives: db.NewTaskArchiveStoreWithDB(pg), runtime: runtime, detectPython: python.Detect}, nil
+	return &service{store: db.NewToolStore(), statistics: db.NewStatisticsStore(), archives: db.NewTaskArchiveStore(), runtime: runtime, detectPython: python.Detect}, nil
 }
 
 func (s *service) Ready(context.Context) error {

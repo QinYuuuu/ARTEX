@@ -25,6 +25,11 @@ type FindingStore interface {
 }
 type findingStore struct{ *DB }
 
+// NewFindingStore borrows the initialized shared connection.
+func NewFindingStore() FindingStore {
+	return NewFindingStoreWithDB(GetDB())
+}
+
 func NewFindingStoreWithDB(d *DB) FindingStore {
 	if d == nil {
 		return nil

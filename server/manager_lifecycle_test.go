@@ -1,10 +1,90 @@
 package server
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/taskruntime"
+	"github.com/stretchr/testify/require"
 )
+
+func TestManagerCloseWaitsWithoutHoldingResourceLock(t *testing.T) {
+	m := &Manager{}
+	workerExited := false
+	require.True(t, m.cron.Go(t.Context(), "fixture", func(ctx context.Context) {
+		<-ctx.Done()
+		m.mu.Lock()
+		workerExited = true
+		m.mu.Unlock()
+	}))
+	released := 0
+	m.resourceReleases = append(m.resourceReleases, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		require.True(t, workerExited, "workers must finish before resources are released")
+		released++
+	})
+	done := make(chan struct{})
+	go func() { _ = m.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close deadlocked with worker cleanup")
+	}
+	require.NoError(t, m.Close())
+	require.Equal(t, 1, released)
+}
+
+func TestNewManagerRequiresInitializedDatabase(t *testing.T) {
+	require.Nil(t, db.GetDB())
+	m, err := NewManager(t.TempDir(), "")
+	require.ErrorIs(t, err, db.ErrDBUninitialized)
+	require.Nil(t, m)
+	require.Nil(t, db.GetDB(), "constructing a manager must not initialize the database")
+}
+
+func TestManagerBorrowsSharedDatabase(t *testing.T) {
+	config := tests.StartPostgres(t)
+	t.Setenv("ARTEX_PG_DSN", config.DSN)
+	t.Cleanup(func() { require.NoError(t, db.CloseDB()) })
+	require.NoError(t, db.InitDB())
+	pending, err := NewManager(t.TempDir(), "")
+	require.ErrorIs(t, err, db.ErrDBUninitialized)
+	require.Nil(t, pending, "Manager must not use a connection before migration completes")
+	require.NoError(t, db.MigrateDB(t.Context()))
+	pg := db.GetDB()
+	m, err := NewManager(t.TempDir(), "")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	require.Same(t, pg, m.PG())
+	require.Same(t, taskruntime.Get(), m.taskRegistry())
+	s := &Server{m: m, ctx: t.Context()}
+	_, err = s.httpConfig()
+	require.NoError(t, err)
+	require.NoError(t, m.Close())
+	require.Same(t, pg, db.GetDB())
+	require.NoError(t, pg.PingContext(t.Context()), "closing the manager must leave the shared pool open")
+	require.NoError(t, db.CloseDB())
+	require.Nil(t, db.GetDB())
+	require.Error(t, pg.PingContext(t.Context()))
+}
+
+func TestManagerInitializationFailureLeavesBorrowedDatabaseOpen(t *testing.T) {
+	pg := tests.InitTestDB(t)
+	path := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	m, err := newManager(path, "", pg, registryForTest(nil, ""))
+	require.Error(t, err)
+	require.Nil(t, m)
+	require.NoError(t, pg.PingContext(t.Context()))
+}
 
 func TestTaskLifecycleSnapshotCopiesContextSlices(t *testing.T) {
 	task := &Task{

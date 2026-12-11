@@ -11,7 +11,6 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
@@ -99,13 +98,8 @@ func TestAssetRulesRejectBeforeWritingAndPreserveStoreErrors(t *testing.T) {
 	require.ErrorIs(t, s.ToggleRule(t.Context(), 1, true), failure)
 }
 
-func TestAssetRulesConstructorOnlyNeedsDatabaseBinding(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	_, err := NewAssetRules(cfg)
-	require.Error(t, err)
-	cleanup, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(cleanup)
+func TestAssetRulesConstructorDoesNotNeedRuntimeBinding(t *testing.T) {
+	cfg := &config.Config{}
 	for range 2 {
 		s, err := NewAssetRules(cfg)
 		require.NoError(t, err)

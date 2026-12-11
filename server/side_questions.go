@@ -17,6 +17,7 @@ import (
 
 	llmrec "github.com/Autumn-27/artex/builder/llm/record"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
@@ -35,7 +36,7 @@ type sideQuestionState struct {
 	latest       map[string]sidequestion.Snapshot
 	seen         map[string][2]int64
 	runs         map[string]sideRun
-	done         chan struct{}
+	done         <-chan struct{}
 	outputTokens int
 }
 
@@ -50,17 +51,17 @@ func bindSideProvider(p llm.Provider, cfg llmclient.Config, id int64, name strin
 }
 
 func (s *Server) initSideQuestions() {
-	s.side = &sideQuestionState{pending: map[string]sidequestion.Snapshot{}, latest: map[string]sidequestion.Snapshot{}, seen: map[string][2]int64{}, runs: map[string]sideRun{}, done: make(chan struct{})}
+	s.side = &sideQuestionState{pending: map[string]sidequestion.Snapshot{}, latest: map[string]sidequestion.Snapshot{}, seen: map[string][2]int64{}, runs: map[string]sideRun{}}
 	if n, err := strconv.Atoi(os.Getenv("ARTEX_BTW_MAX_OUTPUT_TOKENS")); err == nil && n >= 256 && n <= 32768 {
 		s.side.outputTokens = n
 	}
 	if s.m.pg == nil {
-		close(s.side.done)
+		done := make(chan struct{})
+		close(done)
+		s.side.done = done
 		return
 	}
-	if err := s.m.pg.InterruptSideRequests(s.ctx); err != nil {
-		log.Printf("[btw] recover: %v", err)
-	}
+	startup.RecoverSideRequests(s.ctx, s.m.pg)
 	s.ctx = sidequestion.WithPublisher(s.ctx, func(snap sidequestion.Snapshot) {
 		s.side.mu.Lock()
 		defer s.side.mu.Unlock()
@@ -73,20 +74,7 @@ func (s *Server) initSideQuestions() {
 		s.side.seen[key] = [2]int64{snap.RunID, snap.Version}
 		s.side.pending[key] = snap
 	})
-	go func() {
-		defer close(s.side.done)
-		tick := time.NewTicker(250 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-tick.C:
-				s.flushSideSnapshots()
-			case <-s.ctx.Done():
-				s.flushSideSnapshots()
-				return
-			}
-		}
-	}()
+	s.side.done = s.m.cron.StartSideSnapshots(s.ctx, s.flushSideSnapshots)
 }
 
 func (s *Server) flushSideSnapshots() {

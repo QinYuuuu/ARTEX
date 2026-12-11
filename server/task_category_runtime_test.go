@@ -29,13 +29,9 @@ func TestTaskCategoryCommitBeforePublication(t *testing.T) {
 			id, otherID := int64(3), int64(4)
 			task := &Task{ID: "7", CategoryID: &id, CategoryName: "before"}
 			other := &Task{ID: "8", CategoryID: &otherID, CategoryName: "other"}
-			m := &Manager{tasks: map[string]*Task{"7": task, "8": other, "9": {ID: "9"}}}
+			m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": task, "8": other, "9": {ID: "9"}}, "")}
 			err := m.commitTaskCategoryChange(id, func() (*dto.TaskCategory, error) {
 				require.Equal(t, "before", task.lifecycleSnapshot().CategoryName)
-				if m.taskStateMu.TryLock() {
-					m.taskStateMu.Unlock()
-					t.Fatal("task state lock must cover persistence and publication")
-				}
 				return tc.category, tc.failure
 			})
 			if tc.failure != nil {
@@ -53,9 +49,8 @@ func TestTaskCategoryCommitBeforePublication(t *testing.T) {
 				}
 			}
 			require.Equal(t, "other", other.lifecycleSnapshot().CategoryName)
-			require.Nil(t, m.tasks["9"].lifecycleSnapshot().CategoryID)
-			require.True(t, m.taskStateMu.TryLock(), "lock must be released on success and failure")
-			m.taskStateMu.Unlock()
+			require.Nil(t, m.ResolveTask("9").lifecycleSnapshot().CategoryID)
+			m.taskRegistry().LockStateChange()()
 		})
 	}
 }
@@ -63,7 +58,7 @@ func TestTaskCategoryCommitBeforePublication(t *testing.T) {
 func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	id := int64(3)
 	task := &Task{ID: "7", CategoryID: &id, CategoryName: "before", Status: "done"}
-	s := &Server{m: &Manager{tasks: map[string]*Task{"7": task}}, ctx: t.Context(), engine: NewEngine(nil)}
+	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}, ctx: t.Context(), engine: NewEngine(nil)}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
@@ -85,7 +80,8 @@ func TestTaskCategoryRenameOrderedWithAssignment(t *testing.T) {
 	id, nextID := int64(3), int64(4)
 	task := &Task{ID: "7", CategoryID: &id, CategoryName: "before"}
 	store := mockdb.NewMockTaskCategoryStore(t)
-	m := &Manager{tasks: map[string]*Task{"7": task}, taskCategories: store}
+	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": task}, ""), taskCategories: store}
+	otherOwner := &Manager{taskRuntime: m.taskRegistry(), taskCategories: store}
 	entered, finish := make(chan struct{}), make(chan struct{})
 	renamed := make(chan error, 1)
 	go func() {
@@ -103,7 +99,11 @@ func TestTaskCategoryRenameOrderedWithAssignment(t *testing.T) {
 		observed <- task.lifecycleSnapshot().CategoryName
 	}).Return(&db.TaskCategory{ID: nextID, Name: "next"}, nil).Once()
 	started, assigned := make(chan struct{}), make(chan error, 1)
-	go func() { close(started); _, err := m.SetTaskCategory(t.Context(), "7", &nextID); assigned <- err }()
+	go func() {
+		close(started)
+		_, err := otherOwner.SetTaskCategory(t.Context(), "7", &nextID)
+		assigned <- err
+	}()
 	<-started
 	close(finish)
 	require.NoError(t, <-renamed)

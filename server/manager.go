@@ -16,13 +16,15 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	taskfiles "github.com/Autumn-27/artex/builder/file/task"
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/component"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
-	"github.com/Autumn-27/artex/internal/evidenceruntime"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
+	"github.com/Autumn-27/artex/internal/taskruntime"
+	"github.com/Autumn-27/artex/server/cron"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -217,17 +219,17 @@ type DeleteTaskResult struct {
 	CleanupWarning    string `json:"cleanup_warning,omitempty"`
 }
 
-// Manager owns the PostgreSQL data source (asset graph + every task's exploration
-// graph + config) and the in-memory set of task handles.
+// Manager borrows the application database and task registry, and temporarily
+// owns legacy resources. Application workers are managed by cron.Manager.
 type Manager struct {
-	evidenceGC evidenceruntime.GC
+	cron      cron.Manager
+	closeOnce sync.Once
 	// Protected by mu; released before the shared database is closed.
-	sideRequestReleases []func()
-	sideRequestsClosed  bool
-	stopLogPersistence  func()
+	resourceReleases []func()
+	closed           bool
 
 	dir              string
-	pg               *pgdb.DB
+	pg               *pgdb.DB // borrowed; the application owns the pool's lifetime
 	assets           pgdb.AssetStore
 	taskCategories   pgdb.TaskCategoryStore
 	taskStore        pgdb.TaskStore
@@ -239,16 +241,12 @@ type Manager struct {
 	releaseIntercept func()
 	interceptor      component.InterceptPolicy // user-configured tool-call interception rules
 
-	companyMu sync.Mutex // serializes task/company-scope commits with live handle registration
-	// taskStateMu preserves commit order between PostgreSQL lifecycle writes and
-	// their in-memory mirrors. lifecycleMu makes snapshots race-free, but without
-	// this outer write lock an older request could commit first and publish last.
-	taskStateMu sync.Mutex
-	mu          sync.RWMutex
-	tasks       map[string]*Task
-	active      string
-	trafficOn   bool // 流量捕获开关（默认关；settings.traffic_capture）
-	llmRecOn    bool // LLM 录制开关（默认关；settings.llm_record）
+	taskRuntime     *taskruntime.Registry
+	taskRuntimeOnce sync.Once
+	// mu protects settings and resource bindings, not the task registry.
+	mu        sync.RWMutex
+	trafficOn bool // 流量捕获开关（默认关；settings.traffic_capture）
+	llmRecOn  bool // LLM 录制开关（默认关；settings.llm_record）
 	// 联网搜索开关与来源（默认关；settings.web_search_*）。brave-free 需要 braveKey；tavily 需要 tavilyKey。
 	// webSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关。
 	webSearchOn      bool
@@ -333,9 +331,18 @@ func (m *Manager) Workers() int {
 	return n
 }
 
-// NewManager connects to PostgreSQL and, if proxyAddr is non-empty, starts the
-// traffic-recording proxy. PostgreSQL is required (it is the single data source).
+// NewManager borrows the shared database initialized by the application.
+// If proxyAddr is non-empty, it also starts the traffic-recording proxy.
+// Closing a Manager releases its runtime resources, never the database pool.
 func NewManager(dir, proxyAddr string) (*Manager, error) {
+	pg := pgdb.GetDB()
+	if pg == nil {
+		return nil, pgdb.ErrDBUninitialized
+	}
+	return newManager(dir, proxyAddr, pg, taskruntime.Get())
+}
+
+func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Registry) (*Manager, error) {
 	// Resolve the data dir to an ABSOLUTE path up front. Every data path derives
 	// from it — notably the MITM CA cert, whose path is injected into worker shells
 	// (SSL_CERT_FILE/CURL_CA_BUNDLE) and read by WebFetch. A relative path (the
@@ -348,25 +355,6 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	dsn, source, err := pgdb.DSN()
-	if err != nil {
-		return nil, err
-	}
-	log.Printf("[pg] 数据库配置来源: %s", source)
-	pg, err := pgdb.Open(dsn)
-	if err != nil {
-		return nil, err
-	}
-	if err := pg.RecoverFindingRetests(); err != nil {
-		pg.Close()
-		return nil, fmt.Errorf("recover finding retests: %w", err)
-	}
-	if err := pg.EnsureLLMRecordsTable(); err != nil {
-		log.Printf("[llmrec] create table: %v", err)
-	}
-	if err := pg.EnsureLLMUsageTable(); err != nil {
-		log.Printf("[llmusage] create table: %v", err)
-	}
 	m := &Manager{
 		dir:            dir,
 		pg:             pg,
@@ -374,10 +362,9 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		taskCategories: pgdb.NewTaskCategoryStoreWithDB(pg),
 		taskStore:      pgdb.NewTaskStoreWithDB(pg),
 		taskArchives:   pgdb.NewTaskArchiveStoreWithDB(pg),
-		tasks:          map[string]*Task{},
+		taskRuntime:    registry,
 	}
 	if err := m.initIntercept(); err != nil {
-		_ = pg.Close()
 		return nil, err
 	}
 	if proxyAddr != "" {
@@ -400,18 +387,12 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			if err != nil {
 				_ = tr.Close()
 				m.releaseIntercept()
-				_ = pg.Close()
 				return nil, fmt.Errorf("recover traffic delete staging: %w", err)
 			}
 		}
 		if tr != nil {
 			m.traffic = tr
-			go func() {
-				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
-				if err := tr.Start(); err != nil {
-					log.Printf("[traffic] proxy stopped: %v", err)
-				}
-			}()
+			m.cron.StartTrafficProxy(context.Background(), proxyAddr, tr)
 		}
 	}
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
@@ -689,25 +670,26 @@ func (m *Manager) GlobalProxy() string {
 }
 
 func (m *Manager) Close() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.sideRequestsClosed = true
-	m.evidenceGC.Stop()
-	for _, release := range m.sideRequestReleases {
-		release()
-	}
-	m.sideRequestReleases = nil
-	if m.stopLogPersistence != nil {
-		m.stopLogPersistence()
-		m.stopLogPersistence = nil
-	}
-	if m.traffic != nil {
-		m.traffic.Close()
-	}
-	if m.releaseIntercept != nil {
-		m.releaseIntercept()
-	}
-	return m.pg.Close()
+	m.closeOnce.Do(func() {
+		m.mu.Lock()
+		m.closed = true
+		releases := m.resourceReleases
+		m.resourceReleases = nil
+		m.mu.Unlock()
+
+		// Workers may need Manager locks to finish. Never wait while holding mu.
+		m.cron.Stop()
+		for _, release := range releases {
+			release()
+		}
+		if m.traffic != nil {
+			m.traffic.Close()
+		}
+		if m.releaseIntercept != nil {
+			m.releaseIntercept()
+		}
+	})
+	return nil
 }
 
 // isTerminalStatus reports whether a task status is terminal (done/failed/timeout).
@@ -754,8 +736,7 @@ func taskFromPG(pt *pgdb.Task, store pgdb.ExplorationStore, ic component.Interce
 // UpdateTaskMetadata changes list-only task metadata without interrupting any
 // planner, main-agent, or worker call.
 func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task, error) {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	id, err := strconv.ParseInt(taskID, 10, 64)
 	if err != nil || id <= 0 {
 		return nil, nil
@@ -764,9 +745,7 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	if err != nil || updated == nil {
 		return nil, err
 	}
-	m.mu.RLock()
-	task := m.tasks[taskID]
-	m.mu.RUnlock()
+	task, _ := m.Task(taskID)
 	if task == nil {
 		return nil, nil
 	}
@@ -791,25 +770,23 @@ func (m *Manager) CreateTask(description, goal string, llmProfileID *int64, time
 
 func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.TaskCreateOptions) (*Task, error) {
 	if len(opts.CompanyIDs) > 0 {
-		m.companyMu.Lock()
-		defer m.companyMu.Unlock()
+		defer m.taskRegistry().LockCompanyChange()()
 	}
 	pt, err := m.taskStore.CreateTaskWithOptions(description, goal, opts)
 	if err != nil {
 		return nil, err
 	}
 	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
-	m.mu.Lock()
-	m.tasks[t.ID] = t
-	m.active = t.ID
-	m.mu.Unlock()
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		tasks.Put(t)
+		tasks.SetActive(t.ID)
+	})
 	return t, nil
 }
 
 // SetTaskCategory updates one live task without interrupting its runtime.
 func (m *Manager) SetTaskCategory(ctx context.Context, taskID string, categoryID *int64) (*pgdb.TaskCategory, error) {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	id, err := strconv.ParseInt(taskID, 10, 64)
 	if err != nil || id <= 0 {
 		return nil, pgdb.ErrTaskCategoryTaskNotFound
@@ -818,9 +795,7 @@ func (m *Manager) SetTaskCategory(ctx context.Context, taskID string, categoryID
 	if err != nil {
 		return nil, err
 	}
-	m.mu.RLock()
-	task := m.tasks[taskID]
-	m.mu.RUnlock()
+	task, _ := m.Task(taskID)
 	if task != nil {
 		task.updateLifecycle(func(state *taskLifecycleState) {
 			state.CategoryID = cloneInt64Ptr(categoryID)
@@ -834,12 +809,11 @@ func (m *Manager) SetTaskCategory(ctx context.Context, taskID string, categoryID
 }
 
 // SetTasksCategory applies one category change to several tasks at once. The
-// database write and the in-memory refresh share taskStateMu, so a concurrent
-// single-task update cannot interleave and leave a live DTO stale. The returned
+// database write and in-memory refresh share the registry publication lock, so
+// a concurrent single-task update cannot interleave and leave a live DTO stale. The returned
 // set holds the ids that were actually moved; callers report the rest as gone.
 func (m *Manager) SetTasksCategory(ctx context.Context, taskIDs []string, categoryID *int64) (map[string]bool, *pgdb.TaskCategory, error) {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	numeric := make([]int64, 0, len(taskIDs))
 	for _, taskID := range taskIDs {
 		id, err := strconv.ParseInt(taskID, 10, 64)
@@ -857,16 +831,16 @@ func (m *Manager) SetTasksCategory(ctx context.Context, taskIDs []string, catego
 		categoryName = category.Name
 	}
 	updated := make(map[string]bool, len(updatedIDs))
-	m.mu.RLock()
 	tasks := make([]*Task, 0, len(updatedIDs))
-	for _, id := range updatedIDs {
-		taskID := strconv.FormatInt(id, 10)
-		updated[taskID] = true
-		if task := m.tasks[taskID]; task != nil {
-			tasks = append(tasks, task)
+	m.taskRegistry().Read(func(view taskruntime.View) {
+		for _, id := range updatedIDs {
+			taskID := strconv.FormatInt(id, 10)
+			updated[taskID] = true
+			if task := taskHandle(view.Get(taskID)); task != nil {
+				tasks = append(tasks, task)
+			}
 		}
-	}
-	m.mu.RUnlock()
+	})
 	for _, task := range tasks {
 		task.updateLifecycle(func(state *taskLifecycleState) {
 			state.CategoryID = cloneInt64Ptr(categoryID)
@@ -879,25 +853,24 @@ func (m *Manager) SetTasksCategory(ctx context.Context, taskIDs []string, catego
 // commitCompanyDeletion serializes the commit and live-state publication with
 // task creation. A failed commit must never change live task associations.
 func (m *Manager) commitCompanyDeletion(id int64, commit func() (int64, error)) (int64, error) {
-	m.companyMu.Lock()
-	defer m.companyMu.Unlock()
+	defer m.taskRegistry().LockCompanyChange()()
 	assetsDeleted, err := commit()
 	if err != nil {
 		return 0, err
 	}
-	m.mu.Lock()
-	for _, task := range m.tasks {
-		task.updateLifecycle(func(state *taskLifecycleState) {
-			companyIDs := make([]int64, 0, len(state.CompanyIDs))
-			for _, companyID := range state.CompanyIDs {
-				if companyID != id {
-					companyIDs = append(companyIDs, companyID)
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		for _, task := range taskHandles(tasks.List()) {
+			task.updateLifecycle(func(state *taskLifecycleState) {
+				companyIDs := make([]int64, 0, len(state.CompanyIDs))
+				for _, companyID := range state.CompanyIDs {
+					if companyID != id {
+						companyIDs = append(companyIDs, companyID)
+					}
 				}
-			}
-			state.CompanyIDs = companyIDs
-		})
-	}
-	m.mu.Unlock()
+				state.CompanyIDs = companyIDs
+			})
+		}
+	})
 	return assetsDeleted, nil
 }
 
@@ -916,11 +889,11 @@ func (m *Manager) ReplaceTaskLLMProfiles(id string, profileIDs []int64, activePr
 	if err != nil || pt == nil {
 		return 0, err
 	}
-	m.mu.Lock()
-	if task := m.tasks[id]; task != nil {
-		task.setLLMState(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason)
-	}
-	m.mu.Unlock()
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		if task := taskHandle(tasks.Get(id)); task != nil {
+			task.setLLMState(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason)
+		}
+	})
 	// 终态任务不重开额度阻塞意图:任务已经没有 worker 在跑,重开只会把它们从
 	// blocked 挪到 open——那里既没人执行,也不再满足「重跑意图」的可重跑条件,
 	// 反而变成死状态。终态任务想接着跑,走重跑意图/新增目标,那条路会把任务重新
@@ -945,29 +918,29 @@ func (m *Manager) LoadExisting() []*Task {
 		log.Printf("[manager] reload: %v", err)
 		return nil
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	var loaded []*Task
-	for _, pt := range pts {
-		id := strconv.FormatInt(pt.ID, 10)
-		if _, ok := m.tasks[id]; ok {
-			continue
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		for _, pt := range pts {
+			id := strconv.FormatInt(pt.ID, 10)
+			if tasks.Get(id) != nil {
+				continue
+			}
+			t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+			tasks.Put(t)
+			loaded = append(loaded, t)
 		}
-		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
-		m.tasks[id] = t
-		loaded = append(loaded, t)
-	}
-	if m.active == "" {
-		var newest *Task
-		for _, t := range m.tasks {
-			if newest == nil || t.CreatedAt > newest.CreatedAt {
-				newest = t
+		if tasks.ActiveID() == "" {
+			var newest *Task
+			for _, t := range taskHandles(tasks.List()) {
+				if newest == nil || t.CreatedAt > newest.CreatedAt {
+					newest = t
+				}
+			}
+			if newest != nil {
+				tasks.SetActive(newest.ID)
 			}
 		}
-		if newest != nil {
-			m.active = newest.ID
-		}
-	}
+	})
 	if len(loaded) > 0 {
 		log.Printf("[manager] reloaded %d task(s) from PG", len(loaded))
 	}
@@ -983,8 +956,7 @@ func (m *Manager) LoadExisting() []*Task {
 // admission keeps its FIFO timestamp; a task that was explicitly paused and is
 // now re-queued receives a fresh tail position.
 func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued bool, mode string, preservePosition bool) error {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return err
@@ -1005,32 +977,32 @@ func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued b
 		return err
 	}
 
-	m.mu.Lock()
-	if t := m.tasks[id]; t != nil {
-		t.updateLifecycle(func(state *taskLifecycleState) {
-			state.Status = status
-			state.Paused = false
-			state.Queued = queued
-			state.QueueMode = committed.QueueMode
-			state.QueuedAt = 0
-			if committed.QueuedAt != nil {
-				state.QueuedAt = committed.QueuedAt.UnixNano()
-			}
-			state.CompletedAt = 0
-			if committed.CompletedAt != nil {
-				state.CompletedAt = committed.CompletedAt.Unix()
-			}
-			state.FirstRunAt = 0
-			if committed.FirstRunAt != nil {
-				state.FirstRunAt = committed.FirstRunAt.Unix()
-			}
-			state.DeadlineAt = 0
-			if committed.DeadlineAt != nil {
-				state.DeadlineAt = committed.DeadlineAt.Unix()
-			}
-		})
-	}
-	m.mu.Unlock()
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		if t := taskHandle(tasks.Get(id)); t != nil {
+			t.updateLifecycle(func(state *taskLifecycleState) {
+				state.Status = status
+				state.Paused = false
+				state.Queued = queued
+				state.QueueMode = committed.QueueMode
+				state.QueuedAt = 0
+				if committed.QueuedAt != nil {
+					state.QueuedAt = committed.QueuedAt.UnixNano()
+				}
+				state.CompletedAt = 0
+				if committed.CompletedAt != nil {
+					state.CompletedAt = committed.CompletedAt.Unix()
+				}
+				state.FirstRunAt = 0
+				if committed.FirstRunAt != nil {
+					state.FirstRunAt = committed.FirstRunAt.Unix()
+				}
+				state.DeadlineAt = 0
+				if committed.DeadlineAt != nil {
+					state.DeadlineAt = committed.DeadlineAt.Unix()
+				}
+			})
+		}
+	})
 	return nil
 }
 
@@ -1039,8 +1011,7 @@ func (m *Manager) ApplyTaskAdmission(id, expectedStatus, status string, queued b
 // bootstrap task still performs goal decomposition, but the next enqueue receives
 // a new queued_at timestamp and therefore moves to the FIFO tail.
 func (m *Manager) ApplyTaskPause(id string) error {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return err
@@ -1052,23 +1023,22 @@ func (m *Manager) ApplyTaskPause(id string) error {
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	if t := m.tasks[id]; t != nil {
-		t.updateLifecycle(func(state *taskLifecycleState) {
-			state.Paused = true
-			state.Queued = false
-			state.QueuedAt = 0
-			state.QueueMode = mode
-		})
-	}
-	m.mu.Unlock()
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		if t := taskHandle(tasks.Get(id)); t != nil {
+			t.updateLifecycle(func(state *taskLifecycleState) {
+				state.Paused = true
+				state.Queued = false
+				state.QueuedAt = 0
+				state.QueueMode = mode
+			})
+		}
+	})
 	return nil
 }
 
 // EnqueueTask persists the concurrency hold and syncs the in-memory handle.
 func (m *Manager) EnqueueTask(id, mode string) error {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return err
@@ -1083,43 +1053,43 @@ func (m *Manager) EnqueueTask(id, mode string) error {
 	if err != nil {
 		return err
 	}
-	m.mu.Lock()
-	if t := m.tasks[id]; t != nil {
-		t.updateLifecycle(func(state *taskLifecycleState) {
-			state.QueuedAt = queuedAt.UnixNano()
-			state.Queued = true
-			state.QueueMode = committedMode
-		})
-	}
-	m.mu.Unlock()
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		if t := taskHandle(tasks.Get(id)); t != nil {
+			t.updateLifecycle(func(state *taskLifecycleState) {
+				state.QueuedAt = queuedAt.UnixNano()
+				state.Queued = true
+				state.QueueMode = committedMode
+			})
+		}
+	})
 	return nil
 }
 
 // TaskStatus returns a task's current in-memory status (empty if unknown).
 func (m *Manager) TaskStatus(id string) string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if t := m.tasks[id]; t != nil {
-		return t.lifecycleSnapshot().Status
-	}
-	return ""
+	var status string
+	m.taskRegistry().Read(func(tasks taskruntime.View) {
+		if t := taskHandle(tasks.Get(id)); t != nil {
+			status = t.lifecycleSnapshot().Status
+		}
+	})
+	return status
 }
 
 // StampTaskFirstRun stamps first_run_at + deadline_at on the first real run (idempotent
 // in DB) and mirrors deadline_at on the live handle. Returns the deadline unix (0 = 不限).
 func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return 0, err
 	}
-	m.mu.RLock()
 	timeout := 0
-	if t := m.tasks[id]; t != nil {
-		timeout = t.TimeoutSeconds
-	}
-	m.mu.RUnlock()
+	m.taskRegistry().Read(func(tasks taskruntime.View) {
+		if t := taskHandle(tasks.Get(id)); t != nil {
+			timeout = t.TimeoutSeconds
+		}
+	})
 	dl, err := m.taskStore.StampFirstRun(n, timeout)
 	if err != nil {
 		return 0, err
@@ -1128,16 +1098,16 @@ func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
 	if dl != nil {
 		dlUnix = dl.Unix()
 	}
-	m.mu.Lock()
-	if t := m.tasks[id]; t != nil {
-		t.updateLifecycle(func(state *taskLifecycleState) {
-			if state.FirstRunAt == 0 {
-				state.FirstRunAt = time.Now().Unix()
-			}
-			state.DeadlineAt = dlUnix
-		})
-	}
-	m.mu.Unlock()
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		if t := taskHandle(tasks.Get(id)); t != nil {
+			t.updateLifecycle(func(state *taskLifecycleState) {
+				if state.FirstRunAt == 0 {
+					state.FirstRunAt = time.Now().Unix()
+				}
+				state.DeadlineAt = dlUnix
+			})
+		}
+	})
 	return dlUnix, nil
 }
 
@@ -1145,8 +1115,7 @@ func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
 // (resolves the completed↔timeout race — first terminal writer wins). Reflects the
 // won status on the live handle. won=false means another terminal already stuck.
 func (m *Manager) SetTaskStatusGuarded(id, status string) (won bool, err error) {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return false, err
@@ -1155,24 +1124,23 @@ func (m *Manager) SetTaskStatusGuarded(id, status string) (won bool, err error) 
 	if err != nil || !won {
 		return won, err
 	}
-	m.mu.Lock()
-	if t := m.tasks[id]; t != nil {
-		t.updateLifecycle(func(state *taskLifecycleState) {
-			state.Status = status
-			if state.CompletedAt == 0 {
-				state.CompletedAt = time.Now().Unix()
-			}
-		})
-	}
-	m.mu.Unlock()
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		if t := taskHandle(tasks.Get(id)); t != nil {
+			t.updateLifecycle(func(state *taskLifecycleState) {
+				state.Status = status
+				if state.CompletedAt == 0 {
+					state.CompletedAt = time.Now().Unix()
+				}
+			})
+		}
+	})
 	return true, nil
 }
 
 // SetTaskStatus persists a task's lifecycle status (e.g. "done") and reflects it
 // on the in-memory handle so the derived DTO status shows it without a reload.
 func (m *Manager) SetTaskStatus(id, status string) error {
-	m.taskStateMu.Lock()
-	defer m.taskStateMu.Unlock()
+	defer m.taskRegistry().LockStateChange()()
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return err
@@ -1180,22 +1148,22 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 	if err := m.taskStore.SetStatus(n, status); err != nil {
 		return err
 	}
-	m.mu.Lock()
-	if t := m.tasks[id]; t != nil {
-		t.updateLifecycle(func(state *taskLifecycleState) {
-			state.Status = status
-			// Mirror the DB's completed_at stamp on the live handle so the DTO shows
-			// the finish time without a reload (terminal -> stamp once; else clear).
-			if pgdb.IsTerminal(status) {
-				if state.CompletedAt == 0 {
-					state.CompletedAt = time.Now().Unix()
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		if t := taskHandle(tasks.Get(id)); t != nil {
+			t.updateLifecycle(func(state *taskLifecycleState) {
+				state.Status = status
+				// Mirror the DB's completed_at stamp on the live handle so the DTO shows
+				// the finish time without a reload (terminal -> stamp once; else clear).
+				if pgdb.IsTerminal(status) {
+					if state.CompletedAt == 0 {
+						state.CompletedAt = time.Now().Unix()
+					}
+				} else {
+					state.CompletedAt = 0
 				}
-			} else {
-				state.CompletedAt = 0
-			}
-		})
-	}
-	m.mu.Unlock()
+			})
+		}
+	})
 	return nil
 }
 
@@ -1219,13 +1187,13 @@ func (m *Manager) DeleteTask(id string, opts DeleteTaskOptions) (DeleteTaskResul
 		return result, nil
 	}
 
-	var fileStage *taskFileDeleteStage
+	var fileStage *taskfiles.DeleteStage
 	if opts.DeleteFiles {
-		fileStage, err = stageTaskFiles(m.dir, id, registered.ExplorationID)
+		fileStage, err = taskfiles.StageDelete(m.dir, id, registered.ExplorationID)
 		if err != nil {
 			return result, err
 		}
-		result.FilesDeleted = fileStage.deleted
+		result.FilesDeleted = fileStage.Deleted()
 	}
 
 	var trafficStage *traffic.HostDeleteStage
@@ -1266,7 +1234,7 @@ func (m *Manager) DeleteTask(id string, opts DeleteTaskOptions) (DeleteTaskResul
 		}
 	}
 	if fileStage != nil {
-		if err := fileStage.commit(); err != nil {
+		if err := fileStage.Commit(); err != nil {
 			finalizeErrs = append(finalizeErrs, fmt.Errorf("finalize task file deletion: %w", err))
 		}
 	}
@@ -1287,7 +1255,7 @@ func (e *taskDeleteCommittedError) Error() string {
 
 func (e *taskDeleteCommittedError) Unwrap() error { return e.err }
 
-func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, fileStage *taskFileDeleteStage) error {
+func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, fileStage *taskfiles.DeleteStage) error {
 	errs := []error{cause}
 	// Reverse the preparation order. Both restorations are attempted even if the
 	// first one fails, and errors.Join preserves the original PostgreSQL error.
@@ -1297,7 +1265,7 @@ func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, file
 		}
 	}
 	if fileStage != nil {
-		if err := fileStage.rollback(); err != nil {
+		if err := fileStage.Rollback(); err != nil {
 			errs = append(errs, fmt.Errorf("restore task files after task delete failure: %w", err))
 		}
 	}
@@ -1305,164 +1273,50 @@ func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, file
 }
 
 func (m *Manager) forgetTask(id string, numericID int64) {
-	m.mu.Lock()
-	delete(m.tasks, id)
-	for _, task := range m.tasks {
-		task.updateLifecycle(func(state *taskLifecycleState) {
-			kept := make([]int64, 0, len(state.SourceTaskIDs))
-			for _, sourceID := range state.SourceTaskIDs {
-				if sourceID != numericID {
-					kept = append(kept, sourceID)
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		tasks.Delete(id)
+		for _, task := range taskHandles(tasks.List()) {
+			task.updateLifecycle(func(state *taskLifecycleState) {
+				kept := make([]int64, 0, len(state.SourceTaskIDs))
+				for _, sourceID := range state.SourceTaskIDs {
+					if sourceID != numericID {
+						kept = append(kept, sourceID)
+					}
 				}
+				state.SourceTaskIDs = kept
+			})
+		}
+		if tasks.ActiveID() == id {
+			tasks.SetActive("")
+			for _, t := range taskHandles(tasks.List()) {
+				tasks.SetActive(t.ID)
+				break
 			}
-			state.SourceTaskIDs = kept
-		})
-	}
-	if m.active == id {
-		m.active = ""
-		for _, t := range m.tasks {
-			m.active = t.ID
-			break
 		}
-	}
-	m.mu.Unlock()
-}
-
-type stagedTaskPath struct {
-	source string
-	staged string
-}
-
-type taskFileDeleteStage struct {
-	stageDir string
-	moves    []stagedTaskPath
-	deleted  bool
-	done     bool
-}
-
-// stageTaskFiles atomically renames the task workspace and owned transcripts to
-// a same-filesystem staging directory. The trailing dash in the transcript
-// prefix is significant: exploration 12 must not match exploration 123.
-func stageTaskFiles(dataDir, taskID string, explorationID int64) (*taskFileDeleteStage, error) {
-	stage := &taskFileDeleteStage{}
-	var targets []string
-	taskDir := filepath.Join(dataDir, "tasks", taskID)
-	if _, err := os.Lstat(taskDir); err == nil {
-		targets = append(targets, taskDir)
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-
-	transcriptDir := filepath.Join(dataDir, "transcripts")
-	entries, err := os.ReadDir(transcriptDir)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return nil, err
-		}
-		entries = nil
-	}
-	prefix := fmt.Sprintf("exp%d-", explorationID)
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, prefix) || (!entry.IsDir() && !strings.HasSuffix(name, ".jsonl")) {
-			continue
-		}
-		targets = append(targets, filepath.Join(transcriptDir, name))
-	}
-	if len(targets) == 0 {
-		stage.done = true
-		return stage, nil
-	}
-
-	parent := filepath.Join(dataDir, ".delete-staging")
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return nil, err
-	}
-	stage.stageDir, err = os.MkdirTemp(parent, "task-"+taskID+"-")
-	if err != nil {
-		return nil, err
-	}
-	for _, source := range targets {
-		staged := filepath.Join(stage.stageDir, fmt.Sprintf("%d-%s", len(stage.moves), filepath.Base(source)))
-		if err := os.Rename(source, staged); err != nil {
-			cause := fmt.Errorf("stage task file %s: %w", source, err)
-			if restoreErr := stage.rollback(); restoreErr != nil {
-				return nil, errors.Join(cause, fmt.Errorf("restore partially staged task files: %w", restoreErr))
-			}
-			return nil, cause
-		}
-		stage.moves = append(stage.moves, stagedTaskPath{source: source, staged: staged})
-	}
-	stage.deleted = true
-	return stage, nil
-}
-
-func (s *taskFileDeleteStage) commit() error {
-	if s == nil || s.done {
-		return nil
-	}
-	err := os.RemoveAll(s.stageDir)
-	s.done = true
-	return err
-}
-
-func (s *taskFileDeleteStage) rollback() error {
-	if s == nil || s.done {
-		return nil
-	}
-	var errs []error
-	for i := len(s.moves) - 1; i >= 0; i-- {
-		move := s.moves[i]
-		if _, err := os.Lstat(move.source); err == nil {
-			errs = append(errs, fmt.Errorf("restore destination already exists: %s", move.source))
-			continue
-		} else if !os.IsNotExist(err) {
-			errs = append(errs, fmt.Errorf("inspect restore destination %s: %w", move.source, err))
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(move.source), 0o755); err != nil {
-			errs = append(errs, fmt.Errorf("create restore parent for %s: %w", move.source, err))
-			continue
-		}
-		if err := os.Rename(move.staged, move.source); err != nil {
-			errs = append(errs, fmt.Errorf("restore %s: %w", move.source, err))
-		}
-	}
-	if len(errs) == 0 && s.stageDir != "" {
-		if err := os.RemoveAll(s.stageDir); err != nil {
-			errs = append(errs, fmt.Errorf("remove task file stage: %w", err))
-		}
-	}
-	s.done = true
-	return errors.Join(errs...)
+	})
 }
 
 func (m *Manager) Task(id string) (*Task, bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	t, ok := m.tasks[id]
-	return t, ok
+	var task *Task
+	m.taskRegistry().Read(func(tasks taskruntime.View) { task = taskHandle(tasks.Get(id)) })
+	return task, task != nil
 }
 
 // ActiveTask returns the currently active task (or nil).
 func (m *Manager) ActiveTask() *Task {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.active == "" {
-		return nil
-	}
-	return m.tasks[m.active]
+	var task *Task
+	m.taskRegistry().Read(func(tasks taskruntime.View) { task = taskHandle(tasks.Active()) })
+	return task
 }
 
 // SetActive switches the active task. Returns false if the id is unknown.
 func (m *Manager) SetActive(id string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.tasks[id]; !ok {
+	if id == "" {
 		return false
 	}
-	m.active = id
-	return true
+	var selected bool
+	m.taskRegistry().Write(func(tasks taskruntime.Writer) { selected = tasks.SetActive(id) })
+	return selected
 }
 
 func (m *Manager) ResolveTask(id string) *Task {
@@ -1474,26 +1328,24 @@ func (m *Manager) ResolveTask(id string) *Task {
 }
 
 func (m *Manager) List() []*Task {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	out := make([]*Task, 0, len(m.tasks))
-	for _, t := range m.tasks {
-		out = append(out, t)
-	}
-	// 置顶任务优先，组内按置顶时间倒序；普通任务按 id 倒序。m.tasks 是 map，
-	// 每次轮询都必须重排，id 则为同刻创建任务提供稳定且唯一的兜底顺序。
-	sort.Slice(out, func(i, j int) bool {
-		iState := out[i].lifecycleSnapshot()
-		jState := out[j].lifecycleSnapshot()
-		if (iState.PinnedAt > 0) != (jState.PinnedAt > 0) {
-			return iState.PinnedAt > 0
-		}
-		if iState.PinnedAt != jState.PinnedAt {
-			return iState.PinnedAt > jState.PinnedAt
-		}
-		ai, _ := strconv.ParseInt(out[i].ID, 10, 64)
-		aj, _ := strconv.ParseInt(out[j].ID, 10, 64)
-		return ai > aj
+	var out []*Task
+	m.taskRegistry().Read(func(tasks taskruntime.View) {
+		out = taskHandles(tasks.List())
+		// 置顶任务优先，组内按置顶时间倒序；普通任务按 id 倒序。注册表是 map，
+		// 每次轮询都必须重排，id 则为同刻创建任务提供稳定且唯一的兜底顺序。
+		sort.Slice(out, func(i, j int) bool {
+			iState := out[i].lifecycleSnapshot()
+			jState := out[j].lifecycleSnapshot()
+			if (iState.PinnedAt > 0) != (jState.PinnedAt > 0) {
+				return iState.PinnedAt > 0
+			}
+			if iState.PinnedAt != jState.PinnedAt {
+				return iState.PinnedAt > jState.PinnedAt
+			}
+			ai, _ := strconv.ParseInt(out[i].ID, 10, 64)
+			aj, _ := strconv.ParseInt(out[j].ID, 10, 64)
+			return ai > aj
+		})
 	})
 	return out
 }

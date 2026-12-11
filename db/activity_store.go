@@ -8,6 +8,9 @@ type ActivityStore interface {
 }
 type activityStore struct{ db *DB }
 
+// NewActivityStore borrows the initialized shared connection.
+func NewActivityStore() ActivityStore { return GetDB().Activities() }
+
 func (d *DB) Activities() ActivityStore {
 	if d == nil {
 		return nil

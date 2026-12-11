@@ -9,7 +9,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type service struct {
@@ -19,11 +18,7 @@ type service struct {
 var _ component.Statistics = (*service)(nil)
 
 func New(cfg *config.Config) (component.Statistics, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &service{store: pg.Activities()}, nil
+	return &service{store: db.NewActivityStore()}, nil
 }
 
 func (s *service) Commands(ctx context.Context, in dto.CommandFilter) (dto.CommandPage, error) {

@@ -26,6 +26,9 @@ type ConversationStore interface {
 
 type conversationStore struct{ *DB }
 
+// NewConversationStore borrows the initialized shared connection.
+func NewConversationStore() ConversationStore { return GetDB().Conversations() }
+
 func (d *DB) Conversations() ConversationStore {
 	if d == nil {
 		return nil

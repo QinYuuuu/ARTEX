@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -126,11 +127,48 @@ func Open(dsn string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := d.initializeSchema(context.Background()); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+// MigrateDB prepares the application's shared database before publishing it to
+// stores. Failure closes the pending connection so InitDB can be retried. The
+// application invokes business recovery separately after this step succeeds.
+func MigrateDB(ctx context.Context) error {
+	shared.Lock()
+	defer shared.Unlock()
+	if shared.db == nil {
+		return ErrDBUninitialized
+	}
+	if shared.ready {
+		return nil
+	}
+	d := shared.db
+	if err := d.initializeSchema(ctx); err != nil {
+		_ = d.Close()
+		shared.db, shared.config, shared.ready = nil, DBConfig{}, false
+		return err
+	}
+	// Preserve the existing best-effort setup of recording and usage tables.
+	if err := d.EnsureLLMRecordsTable(); err != nil {
+		slog.Warn("initialize LLM recording table", "error", err)
+	}
+	if err := d.EnsureLLMUsageTable(); err != nil {
+		slog.Warn("initialize LLM usage table", "error", err)
+	}
+	shared.ready = true
+	return nil
+}
+
+func (d *DB) initializeSchema(ctx context.Context) error {
 	// pgx runs multi-statement Exec via the simple protocol when there are no args.
 	// Keep the dedicated lock connection checked out until both DDL and seeding
 	// finish so concurrent application instances cannot initialize out of order.
-	err = withSchemaMigrationLock(context.Background(), d.DB, func(conn *sql.Conn) error {
-		if err := applySchemaWithRetry(context.Background(), conn, time.Sleep); err != nil {
+	return withSchemaMigrationLock(ctx, d.DB, func(conn *sql.Conn) error {
+		if err := applySchemaWithRetry(ctx, conn, time.Sleep); err != nil {
 			return fmt.Errorf("apply schema: %w", err)
 		}
 		if err := d.seedBuiltins(); err != nil {
@@ -138,11 +176,6 @@ func Open(dsn string) (*DB, error) {
 		}
 		return nil
 	})
-	if err != nil {
-		_ = d.Close()
-		return nil, err
-	}
-	return d, nil
 }
 
 // builtinAgent describes one of the fixed agents and its prompt-variable catalog.

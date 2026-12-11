@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/traffic"
 )
@@ -30,12 +29,8 @@ type findingEvidence struct {
 }
 
 func newFindingEvidence(cfg *config.Config, dataDir string) (*findingEvidence, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	return &findingEvidence{
-		metadata: db.NewEvidenceStoreWithDB(pg),
+		metadata: db.NewEvidenceStore(),
 		bodies:   finding.New(filepath.Join(dataDir, "evidence")),
 		source: func() (evidenceSource, error) {
 			runtime, err := legacytraffic.Get(cfg)

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -12,17 +11,11 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// Scheduler drives P3 triggers: on each tick it fires due interval triggers and
-// scans for new findings / newly-met goals (any task) to fire event triggers.
-// Each fire enqueues a NEW conversation on the agent's per-agent trigger queue
-// (StartTriggeredRun): fires for the same agent run one at a time in FIFO order,
-// distinct agents still run concurrently. State is persisted (per-trigger last_fire
-// + finding watermark + fired-goal set) so a restart resumes without double-firing.
-// Triggers only attach to CUSTOM agents.
+// Scheduler evaluates persisted trigger state for one business pass. Cron owns
+// periodic invocation and shutdown; task execution remains with its runtime.
 type Scheduler struct {
-	s    *Server
-	pg   *db.DB
-	tick time.Duration
+	s  *Server
+	pg *db.DB
 }
 
 const (
@@ -34,26 +27,13 @@ const (
 )
 
 func newScheduler(s *Server) *Scheduler {
-	return &Scheduler{s: s, pg: s.m.pg, tick: 5 * time.Second}
+	return &Scheduler{s: s, pg: s.m.pg}
 }
 
-// Run loops until ctx is done, ticking the scheduler. Started once from server New.
-func (sc *Scheduler) Run(ctx context.Context) {
-	if sc.pg == nil {
-		return
-	}
-	sc.init()
-	t := time.NewTicker(sc.tick)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			sc.s.reconcileConcurrency() // 并发上限:有空位就把排队任务补位启动
-			sc.step()
-		}
-	}
+// tick is one business pass; cron owns its periodic invocation.
+func (sc *Scheduler) tick() {
+	sc.s.reconcileConcurrency()
+	sc.step()
 }
 
 // init seeds the watermarks on first run so pre-existing findings/goals don't all

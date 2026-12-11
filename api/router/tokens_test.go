@@ -7,15 +7,11 @@ import (
 
 	"github.com/Autumn-27/artex/api/handler/tokens"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTokenRoutesWithoutDatabase(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(release)
+	cfg := &config.Config{}
 	h, err := tokens.New(cfg)
 	require.NoError(t, err)
 	mux := http.NewServeMux()

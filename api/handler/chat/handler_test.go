@@ -10,7 +10,6 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	mentions "github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,15 +17,12 @@ func TestNewRequiresRuntime(t *testing.T) {
 	for _, cfg := range []*config.Config{nil, {}, {RuntimeID: t.Name()}} {
 		h, err := New(cfg)
 		require.Nil(t, h)
-		require.ErrorContains(t, err, "create chat mentions component")
+		require.ErrorContains(t, err, "create chat component")
 	}
 }
 
 func TestMissingDatabasePreservesValidationOrder(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(release)
 	service, err := mentions.New(cfg)
 	require.NoError(t, err)
 	h := &Handler{mentions: service}

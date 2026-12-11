@@ -13,7 +13,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	"github.com/Autumn-27/artex/traffic"
 )
@@ -25,15 +24,11 @@ type service struct {
 }
 
 func New(cfg *config.Config) (component.Settings, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: pg.Settings(), runtime: runtime, search: websearch.New()}, nil
+	return &service{store: db.NewSettingsStore(), runtime: runtime, search: websearch.New()}, nil
 }
 
 // Update intentionally retains sequential partial writes; it is not a transaction.

@@ -4,7 +4,6 @@ package chatmentions
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 type service struct {
@@ -21,11 +19,7 @@ type service struct {
 }
 
 func New(cfg *config.Config) (component.ChatMentions, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create chat mentions component: %w", err)
-	}
-	return &service{store: pg.ChatMentions()}, nil
+	return &service{store: db.NewChatMentionStore()}, nil
 }
 
 func (s *service) Search(ctx context.Context, in dto.ChatMentionSearch) (dto.ChatMentionPage, error) {

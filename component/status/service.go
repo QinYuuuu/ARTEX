@@ -11,7 +11,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/status"
 	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
 )
@@ -29,21 +28,15 @@ func New(cfg *config.Config, version string) (component.Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	traffic, err := legacytraffic.Get(cfg)
 	if err != nil {
 		return nil, err
 	}
 	s := &service{version: version, runtime: runtime,
 		traffic: func() trafficstore.Store { return trafficstore.New(traffic.Source()) },
-		store:   func(id int64) db.ExplorationStore { return db.NewExplorationStoreWithDB(pg, id) },
+		store:   db.NewExplorationStore,
 	}
-	if pg != nil {
-		s.assets = db.NewAssetStoreWithDB(pg)
-	}
+	s.assets = db.NewAssetStore()
 	return s, nil
 }
 

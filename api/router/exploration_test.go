@@ -5,7 +5,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/stretchr/testify/require"
 	"net/http"
@@ -16,10 +15,7 @@ import (
 
 func TestExplorationRoutesMissingTask(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(release)
-	release, err = legacy.Register(cfg, legacy.Bindings{
+	release, err := legacy.Register(cfg, legacy.Bindings{
 		ResolveTaskFunc: func(string) (dto.ExplorationTask, bool) { return dto.ExplorationTask{}, false },
 		SubscribeFunc:   func(string) (<-chan db.Activity, func()) { t.Fatal("missing task must not subscribe"); return nil, nil },
 	})

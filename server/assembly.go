@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/builder/mcpclient"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/skill"
@@ -89,7 +91,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				if !directVisible && !skillGated {
 					continue // neither directly visible nor referenced by a visible skill
 				}
-				cl, err := connectMCP(ctx, m)
+				cl, err := mcpclient.NewFactory().Connect(ctx, dto.MCPServer(*m))
 				if err != nil {
 					log.Printf("[mcp] %s 连接失败: %v", m.Name, err)
 					continue
@@ -191,23 +193,6 @@ func idSet(ids []int64) map[int64]bool {
 		m[id] = true
 	}
 	return m
-}
-
-// seedPrompts writes each built-in agent's code-default prompt body into
-// agent_prompts on startup — first-insert only (SeedPromptIfEmpty is a no-op once
-// any version exists), so the DB becomes the authoritative editable source while
-// user edits survive restarts. Runs after seedBuiltins has created the agent rows.
-func seedPrompts(pg *db.DB) {
-	for key, tmpl := range agent.BuiltinPromptSeeds() {
-		a, err := pg.GetAgentByKey(key)
-		if err != nil || a == nil {
-			log.Printf("[prompts] seed %s 跳过: agent 不存在 (%v)", key, err)
-			continue
-		}
-		if err := pg.SeedPromptIfEmpty(a.ID, tmpl); err != nil {
-			log.Printf("[prompts] seed %s 失败: %v", key, err)
-		}
-	}
 }
 
 // wireTools seeds the built-in tool catalog (idempotent, first-insert only so page

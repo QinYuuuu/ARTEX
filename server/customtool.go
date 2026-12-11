@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -45,18 +44,6 @@ func (s *Server) pythonInterpreter() string {
 		return strings.TrimSpace(v)
 	}
 	return detectPython()
-}
-
-// seedPythonInterpreter stores the auto-detected interpreter on startup if unset
-// (never clobbers a user-set value).
-func (s *Server) seedPythonInterpreter() {
-	if v, ok, _ := s.m.pg.GetSetting(settingPythonInterp); ok && strings.TrimSpace(v) != "" {
-		return
-	}
-	if p := detectPython(); p != "" {
-		_ = s.m.pg.SetSetting(settingPythonInterp, p)
-		log.Printf("[custom-tool] 自动检测到 python 解释器: %s", p)
-	}
 }
 
 // ---------- exec 规格 ----------

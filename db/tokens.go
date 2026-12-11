@@ -12,6 +12,15 @@ type tokenStore struct{ db *DB }
 
 var _ TokenStore = (*tokenStore)(nil)
 
+// NewTokenStore borrows the initialized shared connection.
+func NewTokenStore() TokenStore {
+	pg := GetDB()
+	if pg == nil {
+		return nil
+	}
+	return NewTokenStoreWithDB(pg)
+}
+
 func NewTokenStoreWithDB(db *DB) TokenStore { return &tokenStore{db: db} }
 
 type DailyTokenBucket struct {

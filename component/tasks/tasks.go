@@ -13,7 +13,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
 )
 
@@ -23,31 +22,21 @@ type service struct {
 	tasks        db.TaskStore
 	archives     db.TaskArchiveStore
 	runtime      legacy.Runtime
-	pg           *db.DB
 	assets       db.AssetStore
 	explorations func(int64) db.ExplorationStore
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, err
 	}
-	var assets db.AssetStore
-	if pg != nil {
-		assets = db.NewAssetStoreWithDB(pg)
-	}
 	return &service{
-		tasks:        db.NewTaskStoreWithDB(pg),
-		archives:     db.NewTaskArchiveStoreWithDB(pg),
+		tasks:        db.NewTaskStore(),
+		archives:     db.NewTaskArchiveStore(),
 		runtime:      runtime,
-		pg:           pg,
-		assets:       assets,
-		explorations: func(id int64) db.ExplorationStore { return db.NewExplorationStoreWithDB(pg, id) },
+		assets:       db.NewAssetStore(),
+		explorations: db.NewExplorationStore,
 	}, nil
 }
 

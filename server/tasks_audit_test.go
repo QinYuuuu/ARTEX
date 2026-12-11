@@ -14,10 +14,11 @@ func TestTaskAuditSelectionAndSnapshotIsolation(t *testing.T) {
 	first.Hooks().PreToolUse(t.Context(), "Bash", input)
 	first.Hooks().PreToolUse(t.Context(), "Read", []byte(`{"path":"fixture.txt"}`))
 	first.Hooks().PostToolUse(t.Context(), "Bash", input, []byte("audit"), false)
-	s := &Server{m: &Manager{active: "7", tasks: map[string]*Task{
+	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{
 		"7": {ID: "7", Guard: first},
 		"8": {ID: "8", Guard: second},
-	}}}
+	}, "7"),
+	}}
 	runtime := s.tasksRuntime()
 	for _, id := range []string{"", "active", "7"} {
 		reader, ok := runtime.ResolveAuditTask(id)
@@ -48,7 +49,7 @@ func TestTaskAuditSelectionAndSnapshotIsolation(t *testing.T) {
 		_, ok := runtime.ResolveAuditTask(id)
 		require.False(t, ok)
 	}
-	s.m.active = ""
+	clearActiveForTest(s.m)
 	_, ok = runtime.ResolveAuditTask("active")
 	require.False(t, ok)
 	_, ok = runtime.ResolveAuditTask("7")

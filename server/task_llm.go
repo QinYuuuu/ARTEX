@@ -17,6 +17,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	llmrec "github.com/Autumn-27/artex/builder/llm/record"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/taskruntime"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -610,11 +611,11 @@ func (s *Server) syncTaskLLMState(pt *db.Task) {
 		return
 	}
 	id := fmt.Sprintf("%d", pt.ID)
-	s.m.mu.Lock()
-	if task := s.m.tasks[id]; task != nil {
-		task.setLLMState(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason)
-	}
-	s.m.mu.Unlock()
+	s.m.taskRegistry().Write(func(tasks taskruntime.Writer) {
+		if task := taskHandle(tasks.Get(id)); task != nil {
+			task.setLLMState(pt.LLMProfileID, pt.ActiveLLMProfileID, pt.LLMProfileIDs, pt.LLMChainRevision, pt.LLMFailoverState, pt.LLMFailoverReason)
+		}
+	})
 }
 
 func (s *Server) emitTaskLLMTransition(t *Task, transition db.TaskLLMTransition, cause error) {

@@ -46,6 +46,11 @@ type taskStoreImpl struct {
 
 var _ TaskStore = (*taskStoreImpl)(nil)
 
+// NewTaskStore borrows the initialized shared connection.
+func NewTaskStore() TaskStore {
+	return NewTaskStoreWithDB(GetDB())
+}
+
 // NewTaskStoreWithDB borrows an independently owned connection without opening
 // another pool or initializing schema.
 func NewTaskStoreWithDB(db *DB) TaskStore { return &taskStoreImpl{db: db} }

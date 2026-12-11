@@ -12,10 +12,10 @@ import (
 
 func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	pg := &db.DB{}
-	s := &Server{m: &Manager{tasks: map[string]*Task{
+	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{
 		"1": {ID: "1", Store: pg.Exploration(10)},
 		"2": {ID: "2", Store: pg.Exploration(20)},
-	}, active: "1"}, ctx: t.Context()}
+	}, "1")}, ctx: t.Context()}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
@@ -37,7 +37,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.False(t, runtime.IsDeleting("2"))
 	s.engine.deleting.Store("2", true)
 	require.True(t, runtime.IsDeleting("2"))
-	require.Len(t, s.m.sideRequestReleases, 1)
+	require.Len(t, s.m.resourceReleases, 1)
 	h, err := explorationhandler.New(cfg, t.TempDir())
 	require.NoError(t, err)
 	w := httptest.NewRecorder()

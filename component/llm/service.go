@@ -10,7 +10,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/llm"
 )
 
@@ -21,15 +20,11 @@ type service struct {
 }
 
 func New(cfg *config.Config) (component.LLM, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create LLM component: %w", err)
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create LLM component: %w", err)
 	}
-	return &service{store: pg.LLM(), runtime: runtime, client: llmclient.New()}, nil
+	return &service{store: db.NewLLMStore(), runtime: runtime, client: llmclient.New()}, nil
 }
 
 func (s *service) Ready(context.Context) error {

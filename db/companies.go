@@ -76,7 +76,13 @@ type companyStoreImpl struct{ db *DB }
 
 var _ CompanyStore = (*companyStoreImpl)(nil)
 
-func NewCompanyStore() CompanyStore { return NewCompanyStoreWithDB(GetDB()) }
+func NewCompanyStore() CompanyStore {
+	pg := GetDB()
+	if pg == nil {
+		return nil
+	}
+	return NewCompanyStoreWithDB(pg)
+}
 
 // NewCompanyStoreWithDB borrows the owner's pool; the store never closes it.
 func NewCompanyStoreWithDB(pg *DB) CompanyStore { return &companyStoreImpl{db: pg} }

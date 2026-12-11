@@ -7,16 +7,12 @@ import (
 
 	"github.com/Autumn-27/artex/api/handler/asset"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAssetRoutesWithoutDatabase(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(release)
-	// Repeated construction borrows the same published runtime without setup.
+	cfg := &config.Config{}
+	// Repeated construction needs no runtime identity and opens no connection.
 	for range 2 {
 		h, err := asset.New(cfg)
 		require.NoError(t, err)

@@ -30,6 +30,9 @@ type service struct {
 	pushMu     sync.Mutex
 	status     dto.SkillSyncStatus
 	lastConfig config.SkillGitSource
+	stopped    bool
+	syncCancel context.CancelFunc
+	syncDone   chan struct{}
 }
 
 var _ component.SkillSync = (*service)(nil)
@@ -109,23 +112,9 @@ func (s *service) Status() dto.SkillSyncStatus {
 	return out
 }
 
-// Run polls configuration as well as the remote; saving config.json needs no
-// server restart. Each instance owns its directory and reports its own version.
-func (s *service) Run(ctx context.Context) {
-	s.poll(ctx)
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.poll(ctx)
-		}
-	}
-}
-
-func (s *service) poll(ctx context.Context) {
+// Poll checks whether configuration or the remote snapshot needs synchronization.
+// Cron owns the polling schedule; manual and scheduled operations share admission.
+func (s *service) Poll(ctx context.Context) {
 	c, err := s.load()
 	if err != nil || validateConfig(c, s.git) != nil || !c.Enabled {
 		return
@@ -159,13 +148,20 @@ func (s *service) Start(ctx context.Context) error {
 		s.mu.Unlock()
 		return ErrBusy
 	}
+	if s.stopped {
+		s.mu.Unlock()
+		return context.Canceled
+	}
 	s.status.Running = true
 	now := time.Now().UTC()
 	s.status.LastAttempt = &now
 	s.lastConfig = c
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	done := make(chan struct{})
+	s.syncCancel, s.syncDone = cancel, done
 	s.mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer close(done)
 		defer cancel()
 		err := s.sync(ctx, c)
 		s.mu.Lock()
@@ -180,6 +176,19 @@ func (s *service) Start(ctx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+// Stop prevents new asynchronous syncs and joins an admitted manual or scheduled
+// sync. Cron calls it when the application's skill polling worker exits.
+func (s *service) Stop() {
+	s.mu.Lock()
+	s.stopped = true
+	cancel, done := s.syncCancel, s.syncDone
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-done
+	}
 }
 
 func (s *service) sync(ctx context.Context, c config.SkillGitSource) error {

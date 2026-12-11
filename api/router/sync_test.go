@@ -7,15 +7,11 @@ import (
 
 	"github.com/Autumn-27/artex/api/handler/assetsync"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSyncRoutesWithoutDatabase(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, nil)
-	require.NoError(t, err)
-	t.Cleanup(release)
+	cfg := &config.Config{}
 	for range 2 {
 		h, err := assetsync.New(cfg)
 		require.NoError(t, err)

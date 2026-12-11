@@ -17,7 +17,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/conversation"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 const maxTitleRunes = 200
@@ -30,15 +29,11 @@ type service struct {
 }
 
 func New(cfg *config.Config) (component.Conversation, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create conversation component: %w", err)
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
-	return &service{store: pg.Conversations(), runtime: runtime}, nil
+	return &service{store: db.NewConversationStore(), runtime: runtime}, nil
 }
 
 func (s *service) Ready(context.Context) error {

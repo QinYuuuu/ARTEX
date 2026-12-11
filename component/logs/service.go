@@ -10,7 +10,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/Autumn-27/artex/internal/logruntime"
 )
 
@@ -22,11 +21,7 @@ type service struct {
 var _ component.Logs = (*service)(nil)
 
 func New(cfg *config.Config) (component.Logs, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &service{store: db.NewLogStoreWithDB(pg), runtime: logruntime.Get()}, nil
+	return &service{store: db.NewLogStore(), runtime: logruntime.Get()}, nil
 }
 
 func (s *service) Recent(_ context.Context, since int64, limit int) dto.LogPage {

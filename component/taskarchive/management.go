@@ -10,7 +10,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	legacy "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	"github.com/Autumn-27/artex/internal/taskid"
 )
@@ -23,15 +22,11 @@ type management struct {
 // NewManagement borrows the initialized pool and the existing worker's narrow
 // runtime surface. Repeated construction does not start or recover any jobs.
 func NewManagement(cfg *config.Config) (component.TaskArchives, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	runtime, err := legacy.Get(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &management{store: db.NewTaskArchiveStoreWithDB(pg), runtime: runtime}, nil
+	return &management{store: db.NewTaskArchiveStore(), runtime: runtime}, nil
 }
 
 func (s *management) List(ctx context.Context, in dto.TaskArchiveQuery) (dto.TaskArchivePage, error) {

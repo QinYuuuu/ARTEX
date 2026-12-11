@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 )
 
 const discoveryTimeout = 45 * time.Second
@@ -26,11 +25,7 @@ type service struct {
 var _ component.MCP = (*service)(nil)
 
 func New(cfg *config.Config) (component.MCP, error) {
-	pg, err := legacydb.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &service{store: db.NewMCPStoreWithDB(pg), factory: mcpclient.NewFactory()}, nil
+	return &service{store: db.NewMCPStore(), factory: mcpclient.NewFactory()}, nil
 }
 
 func (s *service) Ready(context.Context) error {

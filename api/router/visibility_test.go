@@ -12,7 +12,6 @@ import (
 	authbuilder "github.com/Autumn-27/artex/builder/auth"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,12 +38,9 @@ func visibilityRequest(api http.Handler, token, method, path, body string) *http
 }
 
 func TestVisibilityRoutesWithoutDatabase(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
+	cfg := &config.Config{}
 	_, err := visibilityhandler.New(cfg)
-	require.Error(t, err)
-	release, err := legacydb.Register(cfg, nil)
 	require.NoError(t, err)
-	t.Cleanup(release)
 	for range 2 {
 		api, token := visibilityAPI(t, cfg)
 		for _, tc := range []struct{ method, path string }{
@@ -68,11 +64,8 @@ func TestVisibilityRoutesWithoutDatabase(t *testing.T) {
 }
 
 func TestVisibilityHTTPPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
+	pg := tests.InitSharedTestDB(t)
+	cfg := &config.Config{}
 	api, token := visibilityAPI(t, cfg)
 	id, found, err := pg.Visibility().FindAgentID(t.Context(), "planner")
 	require.NoError(t, err)

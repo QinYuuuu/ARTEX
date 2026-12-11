@@ -11,16 +11,12 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	mentions "github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSearchMentionsPostgres(t *testing.T) {
-	pg := tests.InitTestDB(t)
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
+	pg := tests.InitSharedTestDB(t)
+	cfg := &config.Config{}
 	service, err := mentions.New(cfg)
 	require.NoError(t, err)
 	h := &Handler{mentions: service}

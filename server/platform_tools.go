@@ -55,10 +55,10 @@ func (s *Server) toolDeleteAssetsByHost() actool.CoreTool {
 			"host": strParam("要删除的 host：域名/子域名/IP。完全匹配，如 example.com 或 a.example.com 或 1.2.3.4"),
 		}, "host"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			as := s.assetStore()
-			if as == nil {
+			if s.m.pg == nil {
 				return actool.Errorf("资产库未初始化"), nil
 			}
+			as := s.m.pg.Assets()
 			var a struct {
 				Host string `json:"host"`
 			}

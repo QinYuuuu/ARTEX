@@ -50,20 +50,20 @@ func TestConversationRuntimeSharesStateAndCancellation(t *testing.T) {
 	require.True(t, second.Cancel(7))
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortChatStoppedByUser)
 	require.False(t, second.Cancel(8))
-	require.Len(t, s.m.sideRequestReleases, 1)
+	require.Len(t, s.m.resourceReleases, 1)
 	require.NoError(t, s.m.Close())
 	_, err = legacy.Get(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }
 
 func TestConversationHTTPIntegration(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	s := &Server{m: &Manager{pg: pg, dir: t.TempDir()}, ctx: t.Context(), chatBusy: map[string]bool{}, chatCancel: map[string]context.CancelCauseFunc{}}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	// Release only the borrowed bindings here; the database fixture owns its pool.
 	t.Cleanup(func() {
-		for _, release := range s.m.sideRequestReleases {
+		for _, release := range s.m.resourceReleases {
 			release()
 		}
 	})

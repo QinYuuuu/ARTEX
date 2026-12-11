@@ -15,12 +15,11 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacydb "github.com/Autumn-27/artex/internal/compat/database"
 	"github.com/stretchr/testify/require"
 )
 
 func TestMCPHTTPIntegration(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	var discovered, closed atomic.Int32
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "DELETE" {
@@ -50,10 +49,7 @@ func TestMCPHTTPIntegration(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}))
 	defer endpoint.Close()
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacydb.Register(cfg, pg)
-	require.NoError(t, err)
-	t.Cleanup(release)
+	cfg := &config.Config{}
 	h, err := mcphandler.New(cfg)
 	require.NoError(t, err)
 	call := func(fn http.HandlerFunc, method, id, body string) *httptest.ResponseRecorder {
@@ -108,7 +104,7 @@ func TestMCPHTTPIntegration(t *testing.T) {
 }
 
 func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
-	pg := tests.InitTestDB(t)
+	pg := tests.InitSharedTestDB(t)
 	listing := make(chan struct{})
 	released := make(chan struct{})
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +140,9 @@ func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s := &Server{m: &Manager{pg: pg}, ctx: ctx}
-	s.startMCPDiscovery()
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	s.m.cron.StartMCPDiscovery(s.ctx, cfg)
 	select {
 	case <-listing:
 	case <-time.After(5 * time.Second):
@@ -161,8 +159,8 @@ func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
 	select {
 	case <-released:
 	default:
-		t.Fatal("pool closed before discovery client cleanup")
+		t.Fatal("manager closed before discovery client cleanup")
 	}
-	_, err = legacydb.Get(s.apiConfig)
-	require.ErrorContains(t, err, "not initialized")
+	require.NoError(t, pg.PingContext(t.Context()), "manager shutdown must not close the borrowed database")
+	require.Same(t, pg, db.GetDB(), "manager shutdown must not unpublish the shared database")
 }

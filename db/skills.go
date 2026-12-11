@@ -9,6 +9,9 @@ type SkillStore interface {
 }
 type skillStore struct{ db *DB }
 
+// NewSkillStore borrows the initialized shared connection.
+func NewSkillStore() SkillStore { return GetDB().Skills() }
+
 func (d *DB) Skills() SkillStore {
 	if d == nil {
 		return nil

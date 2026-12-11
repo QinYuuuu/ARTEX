@@ -13,7 +13,7 @@ import (
 )
 
 func TestChatPreflightAndConcurrentAdmission(t *testing.T) {
-	m := &Manager{tasks: map[string]*Task{"7": {ID: "7"}}}
+	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{m: m, engine: NewEngine(m), chatBusy: map[string]bool{"7": true}}
 	_, err := s.prepareChat(t.Context(), "missing")
 	var app *apperrors.Error
@@ -36,7 +36,7 @@ func TestChatPreflightAndConcurrentAdmission(t *testing.T) {
 func TestStopChatOnlyCancelsCurrentTurn(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
-	m := &Manager{tasks: map[string]*Task{"7": {ID: "7"}}}
+	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{m: m, engine: NewEngine(m), chatBusy: map[string]bool{"7": true}, chatCancel: map[string]context.CancelCauseFunc{"7": cancel}}
 	status, err := s.stopTaskChat(t.Context(), "7")
 	require.NoError(t, err)
@@ -52,7 +52,7 @@ func TestStopChatOnlyCancelsCurrentTurn(t *testing.T) {
 
 func TestChatUploadPathsCollisionsAndOperationRelease(t *testing.T) {
 	root := t.TempDir()
-	m := &Manager{dir: root, tasks: map[string]*Task{"7": {ID: "7"}}}
+	m := &Manager{dir: root, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{m: m, engine: NewEngine(m)}
 	source := filepath.Join(t.TempDir(), "part")
 	require.NoError(t, os.WriteFile(source, []byte("hello"), 0600))
@@ -79,7 +79,7 @@ func TestChatUploadPathsCollisionsAndOperationRelease(t *testing.T) {
 func TestChatUploadDirectoryFailureReleasesOperation(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks"), nil, 0600))
-	m := &Manager{dir: root, tasks: map[string]*Task{"7": {ID: "7"}}}
+	m := &Manager{dir: root, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{m: m, engine: NewEngine(m)}
 	_, err := s.prepareChatUpload(t.Context(), "task", "7")
 	require.ErrorContains(t, err, "建目录失败")

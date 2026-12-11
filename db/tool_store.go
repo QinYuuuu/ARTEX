@@ -18,6 +18,9 @@ type ToolStore interface {
 }
 type toolStore struct{ db *DB }
 
+// NewToolStore borrows the initialized shared connection.
+func NewToolStore() ToolStore { return GetDB().Tools() }
+
 func (d *DB) Tools() ToolStore {
 	if d == nil {
 		return nil

@@ -10,12 +10,10 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
 	agentscompat "github.com/Autumn-27/artex/internal/compat/agents"
 	chatcompat "github.com/Autumn-27/artex/internal/compat/chat"
 	companycompat "github.com/Autumn-27/artex/internal/compat/company"
 	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
-	dbcompat "github.com/Autumn-27/artex/internal/compat/database"
 	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
 	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
@@ -28,6 +26,7 @@ import (
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
+	"github.com/Autumn-27/artex/internal/notifyruntime"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/google/uuid"
 )
@@ -52,8 +51,8 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		if s.m != nil {
 			s.m.mu.Lock()
 			defer s.m.mu.Unlock()
-			if s.m.sideRequestsClosed {
-				s.apiErr = fmt.Errorf("side request resource owner is closed")
+			if s.m.closed {
+				s.apiErr = fmt.Errorf("server resource owner is closed")
 				return
 			}
 		}
@@ -88,16 +87,13 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, release)
-		var pg *db.DB
-		if s.m != nil {
-			pg = s.m.pg
-		}
-		releaseDB, err := dbcompat.Register(&cfg, pg)
+		releaseNotify, err := notifyruntime.Register(&cfg)
 		if err != nil {
 			s.apiErr = err
 			return
 		}
-		releases = append(releases, releaseDB)
+		releases = append(releases, releaseNotify)
+
 		releaseStatus, err := statuscompat.Register(&cfg, s.statusRuntime())
 		if err != nil {
 			s.apiErr = err
@@ -257,7 +253,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		releases = append(releases, releaseTraffic)
 
 		if s.m != nil {
-			s.m.sideRequestReleases = append(s.m.sideRequestReleases, releaseResources)
+			s.m.resourceReleases = append(s.m.resourceReleases, releaseResources)
 		} else {
 			context.AfterFunc(ctx, releaseResources)
 		}

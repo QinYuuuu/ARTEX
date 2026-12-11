@@ -252,6 +252,15 @@ type explorationStore struct {
 
 var _ ExplorationStore = (*explorationStore)(nil)
 
+// NewExplorationStore scopes the initialized shared connection to an exploration.
+func NewExplorationStore(id int64) ExplorationStore {
+	pg := GetDB()
+	if pg == nil {
+		return nil
+	}
+	return NewExplorationStoreWithDB(pg, id)
+}
+
 // NewExplorationStoreWithDB binds an exploration ID without opening a pool or
 // starting background work. The caller retains ownership of the database.
 func NewExplorationStoreWithDB(d *DB, id int64) ExplorationStore {
