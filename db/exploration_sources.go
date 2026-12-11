@@ -5,19 +5,11 @@ import (
 	"sort"
 )
 
-// DirectSourceStore binds one directly related task to its exploration store.
-// It is intentionally a read-side helper: callers keep using the receiver store
-// for every graph mutation, frontier lookup, and intent claim.
-type DirectSourceStore struct {
-	Task  TaskSource
-	Store *ExplorationStore
-}
-
-// DirectSourceStores resolves the live, direct task relations for this
+// DirectSources resolves the live, direct task relations for this
 // exploration. It deliberately queries on every call: relations disappear when
 // a source task is deleted, and inherited context must not retain stale rows.
 // Sources of a source are never expanded.
-func (s *ExplorationStore) DirectSourceStores() ([]DirectSourceStore, error) {
+func (s *explorationStore) DirectSources() ([]TaskSource, error) {
 	rows, err := s.db.Query(`
 SELECT source.id, source.exploration_id, source.description, source.goal, source.status
 FROM tasks owner
@@ -29,20 +21,20 @@ ORDER BY relation.created_at, source.id`, s.expID)
 		return nil, err
 	}
 	defer rows.Close()
-	out := []DirectSourceStore{}
+	out := []TaskSource{}
 	for rows.Next() {
 		var source TaskSource
 		if err := rows.Scan(&source.TaskID, &source.ExplorationID, &source.Description, &source.Goal, &source.Status); err != nil {
 			return nil, err
 		}
-		out = append(out, DirectSourceStore{Task: source, Store: s.db.Exploration(source.ExplorationID)})
+		out = append(out, source)
 	}
 	return out, rows.Err()
 }
 
 // TaskID returns the live task bound to this exploration. Explorations created
 // directly in tests or maintenance code have no task and return zero.
-func (s *ExplorationStore) TaskID() (int64, error) {
+func (s *explorationStore) TaskID() (int64, error) {
 	var id int64
 	err := s.db.QueryRow(`SELECT id FROM tasks WHERE exploration_id=$1 AND deleted_at IS NULL`, s.expID).Scan(&id)
 	if err != nil {
@@ -84,17 +76,18 @@ func inheritedIntentTerminal(state string) bool {
 // source in relation order. The limit remains per exploration, matching the
 // existing ListByKind contract while ensuring one large task cannot hide all
 // inherited context from another source.
-func (s *ExplorationStore) ListByKindWithSources(kind string, limit int) ([]*Node, error) {
+func (s *explorationStore) ListByKindWithSources(kind string, limit int) ([]*Node, error) {
 	out, err := s.ListByKind(kind, limit)
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		nodes, err := source.Store.ListByKind(kind, limit)
+		sourceStore := s.forExploration(source.ExplorationID)
+		nodes, err := sourceStore.ListByKind(kind, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -102,7 +95,7 @@ func (s *ExplorationStore) ListByKindWithSources(kind string, limit int) ([]*Nod
 			if kind == KindIntent && !inheritedIntentTerminal(node.State) {
 				continue
 			}
-			out = append(out, markInheritedNode(node, source.Task.TaskID))
+			out = append(out, markInheritedNode(node, source.TaskID))
 		}
 	}
 	return out, nil
@@ -114,7 +107,7 @@ func (s *ExplorationStore) ListByKindWithSources(kind string, limit int) ([]*Nod
 // filtered total across all of them. Node ids are globally unique, so merging each
 // store's own page and re-sorting by id DESC yields the true global page; fetching
 // limit+1 per store guarantees the merged top-`limit` is complete.
-func (s *ExplorationStore) ListByKindPageWithSources(kind string, before int64, limit int, q string) (nodes []*Node, hasMore bool, total int, err error) {
+func (s *explorationStore) ListByKindPageWithSources(kind string, before int64, limit int, q string) (nodes []*Node, hasMore bool, total int, err error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -128,19 +121,20 @@ func (s *ExplorationStore) ListByKindPageWithSources(kind string, before int64, 
 		return nil, false, 0, err
 	}
 
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, false, 0, err
 	}
 	for _, source := range sources {
-		page, err := source.Store.listByKindPageFiltered(kind, before, limit, q)
+		sourceStore := s.forExploration(source.ExplorationID)
+		page, err := sourceStore.listByKindPageFiltered(kind, before, limit, q)
 		if err != nil {
 			return nil, false, 0, err
 		}
 		for _, n := range page {
-			merged = append(merged, markInheritedNode(n, source.Task.TaskID))
+			merged = append(merged, markInheritedNode(n, source.TaskID))
 		}
-		cnt, err := source.Store.countByKindFiltered(kind, q)
+		cnt, err := sourceStore.countByKindFiltered(kind, q)
 		if err != nil {
 			return nil, false, 0, err
 		}
@@ -158,17 +152,18 @@ func (s *ExplorationStore) ListByKindPageWithSources(kind string, before int64, 
 // GetNodeWithSources reads a node only when it belongs to this exploration or
 // one of its direct sources. Inherited nodes are tagged so tool callers can keep
 // them read-only and show their provenance.
-func (s *ExplorationStore) GetNodeWithSources(id int64) (*Node, error) {
+func (s *explorationStore) GetNodeWithSources(id int64) (*Node, error) {
 	node, err := s.GetNode(id)
 	if err != nil || node != nil {
 		return node, err
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		node, err = source.Store.GetNode(id)
+		sourceStore := s.forExploration(source.ExplorationID)
+		node, err = sourceStore.GetNode(id)
 		if err != nil {
 			return nil, err
 		}
@@ -176,7 +171,7 @@ func (s *ExplorationStore) GetNodeWithSources(id int64) (*Node, error) {
 			if node.Kind == KindIntent && !inheritedIntentTerminal(node.State) {
 				continue
 			}
-			return markInheritedNode(node, source.Task.TaskID), nil
+			return markInheritedNode(node, source.TaskID), nil
 		}
 	}
 	return nil, nil
@@ -184,17 +179,18 @@ func (s *ExplorationStore) GetNodeWithSources(id int64) (*Node, error) {
 
 // FindingIntentsWithSources combines finding lineage for the current
 // exploration and each direct source. Node ids are globally unique.
-func (s *ExplorationStore) FindingIntentsWithSources() (map[int64]int64, error) {
+func (s *explorationStore) FindingIntentsWithSources() (map[int64]int64, error) {
 	out, err := s.FindingIntents()
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		items, err := source.Store.FindingIntentsTerminal()
+		sourceStore := s.forExploration(source.ExplorationID)
+		items, err := sourceStore.FindingIntentsTerminal()
 		if err != nil {
 			return nil, err
 		}
@@ -207,29 +203,30 @@ func (s *ExplorationStore) FindingIntentsWithSources() (map[int64]int64, error) 
 
 // ActivityTraceWithSources returns a work trace when its intent belongs to the
 // current exploration or a direct source. It never searches indirect sources.
-func (s *ExplorationStore) ActivityTraceWithSources(nodeID int64, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTraceWithSources(nodeID int64, limit int) ([]Activity, error) {
 	acts, err := s.ActivityTrace(nodeID, limit)
 	if err != nil || len(acts) > 0 {
 		return acts, err
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		node, nodeErr := source.Store.GetNode(nodeID)
+		sourceStore := s.forExploration(source.ExplorationID)
+		node, nodeErr := sourceStore.GetNode(nodeID)
 		if nodeErr != nil {
 			return nil, nodeErr
 		}
 		if node == nil || node.Kind != KindIntent {
 			continue
 		}
-		acts, err = source.Store.ActivityTraceForTerminalIntent(nodeID, limit)
+		acts, err = sourceStore.ActivityTraceForTerminalIntent(nodeID, limit)
 		if err != nil {
 			return nil, err
 		}
 		if len(acts) > 0 {
-			return markInheritedActivities(acts, source.Task.TaskID), nil
+			return markInheritedActivities(acts, source.TaskID), nil
 		}
 	}
 	return []Activity{}, nil
@@ -238,7 +235,7 @@ func (s *ExplorationStore) ActivityTraceWithSources(nodeID int64, limit int) ([]
 // ActivityListWithSources is the source-aware equivalent used by
 // get_worker_output. Node ids are global, so the first owning exploration is
 // unambiguous even when the work has not emitted any activity yet.
-func (s *ExplorationStore) ActivityListWithSources(nodeID, sinceID int64, limit int) ([]Activity, int64, error) {
+func (s *explorationStore) ActivityListWithSources(nodeID, sinceID int64, limit int) ([]Activity, int64, error) {
 	node, err := s.GetNode(nodeID)
 	if err != nil {
 		return nil, sinceID, err
@@ -246,23 +243,24 @@ func (s *ExplorationStore) ActivityListWithSources(nodeID, sinceID int64, limit 
 	if node != nil {
 		return s.ActivityList(&nodeID, sinceID, limit)
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, sinceID, err
 	}
 	for _, source := range sources {
-		node, err = source.Store.GetNode(nodeID)
+		sourceStore := s.forExploration(source.ExplorationID)
+		node, err = sourceStore.GetNode(nodeID)
 		if err != nil {
 			return nil, sinceID, err
 		}
 		if node == nil || node.Kind != KindIntent {
 			continue
 		}
-		acts, cursor, err := source.Store.ActivityListForTerminalIntent(nodeID, sinceID, limit)
+		acts, cursor, err := sourceStore.ActivityListForTerminalIntent(nodeID, sinceID, limit)
 		if err != nil {
 			return nil, sinceID, err
 		}
-		return markInheritedActivities(acts, source.Task.TaskID), cursor, nil
+		return markInheritedActivities(acts, source.TaskID), cursor, nil
 	}
 	return []Activity{}, sinceID, nil
 }
@@ -271,7 +269,7 @@ func (s *ExplorationStore) ActivityListWithSources(nodeID, sinceID int64, limit 
 // thinking rows), while inherited details are restricted to terminal worker
 // intents. Source planner/main rows have no node id and must never become part of
 // inherited context.
-func (s *ExplorationStore) ActivityDetailWithSources(id int64) (string, error) {
+func (s *explorationStore) ActivityDetailWithSources(id int64) (string, error) {
 	detail, err := s.ActivityDetail(id)
 	if err != nil || detail != "" {
 		return detail, err
@@ -286,29 +284,30 @@ func (s *ExplorationStore) ActivityDetailWithSources(id int64) (string, error) {
 // ActivityTraceSearchWithSources performs the scoped worker-trace search used
 // by get_worker_trace. A node id resolves to at most one exploration because
 // exploration node ids are global.
-func (s *ExplorationStore) ActivityTraceSearchWithSources(nodeID int64, q string, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTraceSearchWithSources(nodeID int64, q string, limit int) ([]Activity, error) {
 	acts, err := s.ActivityTraceSearch(&nodeID, q, limit)
 	if err != nil || len(acts) > 0 {
 		return acts, err
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		node, nodeErr := source.Store.GetNode(nodeID)
+		sourceStore := s.forExploration(source.ExplorationID)
+		node, nodeErr := sourceStore.GetNode(nodeID)
 		if nodeErr != nil {
 			return nil, nodeErr
 		}
 		if node == nil || node.Kind != KindIntent {
 			continue
 		}
-		acts, err = source.Store.ActivityTraceSearchForTerminalIntent(nodeID, q, limit)
+		acts, err = sourceStore.ActivityTraceSearchForTerminalIntent(nodeID, q, limit)
 		if err != nil {
 			return nil, err
 		}
 		if len(acts) > 0 {
-			return markInheritedActivities(acts, source.Task.TaskID), nil
+			return markInheritedActivities(acts, source.TaskID), nil
 		}
 	}
 	return []Activity{}, nil
@@ -317,7 +316,7 @@ func (s *ExplorationStore) ActivityTraceSearchWithSources(nodeID int64, q string
 // ActivityTraceSearchAllWithSources searches local worker traces plus every
 // direct source. The local owner is excluded only from the current exploration;
 // inherited traces are immutable historical context.
-func (s *ExplorationStore) ActivityTraceSearchAllWithSources(excludeNodeID int64, q string, limit int) ([]Activity, error) {
+func (s *explorationStore) ActivityTraceSearchAllWithSources(excludeNodeID int64, q string, limit int) ([]Activity, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -325,16 +324,17 @@ func (s *ExplorationStore) ActivityTraceSearchAllWithSources(excludeNodeID int64
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		acts, err := source.Store.ActivityTraceSearchTerminalIntents(q, limit)
+		sourceStore := s.forExploration(source.ExplorationID)
+		acts, err := sourceStore.ActivityTraceSearchTerminalIntents(q, limit)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, markInheritedActivities(acts, source.Task.TaskID)...)
+		out = append(out, markInheritedActivities(acts, source.TaskID)...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	if len(out) > limit {
@@ -346,21 +346,22 @@ func (s *ExplorationStore) ActivityTraceSearchAllWithSources(excludeNodeID int64
 // ActivityByIDsWithSources loads local step details with the legacy behavior. For
 // direct sources it only returns rows attached to terminal intents, preventing an
 // arbitrary global activity id from exposing source planner/main transcripts.
-func (s *ExplorationStore) ActivityByIDsWithSources(ids []int64) ([]Activity, error) {
+func (s *explorationStore) ActivityByIDsWithSources(ids []int64) ([]Activity, error) {
 	out, err := s.ActivityByIDs(ids)
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		acts, err := source.Store.ActivityByIDsForTerminalIntents(ids)
+		sourceStore := s.forExploration(source.ExplorationID)
+		acts, err := sourceStore.ActivityByIDsForTerminalIntents(ids)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, markInheritedActivities(acts, source.Task.TaskID)...)
+		out = append(out, markInheritedActivities(acts, source.TaskID)...)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -369,17 +370,18 @@ func (s *ExplorationStore) ActivityByIDsWithSources(ids []int64) ([]Activity, er
 // AssetRefsWithSources returns anchored nodes from this exploration and each
 // direct source. Inherited entries retain their owning task id so API/UI callers
 // can present them as immutable context.
-func (s *ExplorationStore) AssetRefsWithSources(assetID int64) ([]AssetRef, error) {
+func (s *explorationStore) AssetRefsWithSources(assetID int64) ([]AssetRef, error) {
 	out, err := s.AssetRefs(assetID)
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.DirectSourceStores()
+	sources, err := s.DirectSources()
 	if err != nil {
 		return nil, err
 	}
 	for _, source := range sources {
-		refs, err := source.Store.AssetRefs(assetID)
+		sourceStore := s.forExploration(source.ExplorationID)
+		refs, err := sourceStore.AssetRefs(assetID)
 		if err != nil {
 			return nil, err
 		}
@@ -387,7 +389,7 @@ func (s *ExplorationStore) AssetRefsWithSources(assetID int64) ([]AssetRef, erro
 			if refs[i].Kind == KindIntent && !inheritedIntentTerminal(refs[i].State) {
 				continue
 			}
-			refs[i].SourceTaskID = source.Task.TaskID
+			refs[i].SourceTaskID = source.TaskID
 			refs[i].Inherited = true
 			out = append(out, refs[i])
 		}

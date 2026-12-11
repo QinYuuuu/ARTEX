@@ -5,14 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net/http"
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
-
-const maxBatchControlIDs = 100
 
 type taskControlResult struct {
 	ID     string `json:"id"`
@@ -25,48 +22,6 @@ type intentControlResult struct {
 	ID      int64             `json:"id"`
 	State   string            `json:"state"`
 	Deleted *db.IntentCleanup `json:"deleted,omitempty"`
-}
-
-// parsedTaskID carries one requested batch id together with whether it parsed.
-// Invalid ids are kept rather than dropped so the response can name them.
-type parsedTaskID struct {
-	id    string
-	valid bool
-}
-
-// normalizeBatchTaskIDs trims, canonicalizes and de-duplicates the ids of one
-// batch request while preserving the caller's order. Shared by every batch
-// endpoint so they agree on what counts as a duplicate.
-func normalizeBatchTaskIDs(raw []string) []parsedTaskID {
-	seen := map[string]bool{}
-	seenInvalid := map[string]bool{}
-	taskIDs := make([]parsedTaskID, 0, len(raw))
-	for _, item := range raw {
-		trimmed := strings.TrimSpace(item)
-		id, valid := canonicalTaskID(trimmed)
-		if !valid {
-			if seenInvalid[trimmed] {
-				continue
-			}
-			seenInvalid[trimmed] = true
-			taskIDs = append(taskIDs, parsedTaskID{id: trimmed})
-			continue
-		}
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		taskIDs = append(taskIDs, parsedTaskID{id: id, valid: true})
-	}
-	return taskIDs
-}
-
-type batchControlItem struct {
-	ID     string `json:"id"`
-	OK     bool   `json:"ok"`
-	Status string `json:"status,omitempty"`
-	Queued bool   `json:"queued,omitempty"`
-	Error  string `json:"error,omitempty"`
 }
 
 func (s *Server) resumeAdmissionMode(t *Task) string {
@@ -241,48 +196,4 @@ func (s *Server) applyIntentControl(ctx context.Context, t *Task, iid int64, act
 		return out, fmt.Errorf("action must be pause|resume|cancel")
 	}
 	return out, nil
-}
-
-func (s *Server) controlTasksBatch(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
-	var req struct {
-		TaskIDs []string `json:"task_ids"`
-		Action  string   `json:"action"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, 400, "bad json: "+err.Error())
-		return
-	}
-	if req.Action != "pause" && req.Action != "resume" {
-		writeErr(w, 400, "action must be pause|resume")
-		return
-	}
-	taskIDs := normalizeBatchTaskIDs(req.TaskIDs)
-	if len(taskIDs) == 0 || len(taskIDs) > maxBatchControlIDs {
-		writeErr(w, 400, fmt.Sprintf("task_ids 数量必须为 1-%d", maxBatchControlIDs))
-		return
-	}
-	items := make([]batchControlItem, 0, len(taskIDs))
-	for _, parsed := range taskIDs {
-		item := batchControlItem{ID: parsed.id}
-		if !parsed.valid {
-			item.Error = "bad task id"
-			items = append(items, item)
-			continue
-		}
-		t, ok := s.m.Task(parsed.id)
-		if !ok {
-			item.Error = "task not found"
-			items = append(items, item)
-			continue
-		}
-		result, err := s.applyTaskControl(t, req.Action)
-		if err != nil {
-			item.Error = err.Error()
-		} else {
-			item.OK, item.Status, item.Queued = true, result.Status, result.Queued
-		}
-		items = append(items, item)
-	}
-	writeJSON(w, 200, map[string]any{"items": items})
 }

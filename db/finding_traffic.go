@@ -23,7 +23,7 @@ func (d *DB) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, 
 }
 
 // RecordFinding is the atomic legacy/no-recorder path used by tools and tests.
-func (s *ExplorationStore) RecordFinding(ctx context.Context, in RecordFindingInput) (out *RecordedFinding, err error) {
+func (s *explorationStore) RecordFinding(ctx context.Context, in RecordFindingInput) (out *RecordedFinding, err error) {
 	in.ExplorationID = s.expID
 	err = s.db.WithEvidenceTx(ctx, func(tx *sql.Tx) error { var e error; out, e = RecordFindingTx(ctx, tx, in, nil); return e })
 	return
@@ -36,7 +36,7 @@ func (d *DB) FindingIDByNodeID(nodeID int64) (id int64, err error) {
 
 // PopulateFindingTrafficIDs only enriches already-visible nodes. It performs no
 // discovery or ID guessing, and leaves the legacy node ID unchanged.
-func (s *ExplorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
+func (s *explorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
 	byID := map[int64]*Node{}
 	var args []any
 	var placeholders []string

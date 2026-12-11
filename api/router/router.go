@@ -21,6 +21,8 @@ import (
 	"github.com/Autumn-27/artex/api/handler/siderequest"
 	"github.com/Autumn-27/artex/api/handler/skill"
 	"github.com/Autumn-27/artex/api/handler/statistics"
+	"github.com/Autumn-27/artex/api/handler/taskarchive"
+	"github.com/Autumn-27/artex/api/handler/tasks"
 	"github.com/Autumn-27/artex/api/handler/tool"
 	"github.com/Autumn-27/artex/api/handler/traffic"
 	"github.com/Autumn-27/artex/api/handler/update"
@@ -35,6 +37,14 @@ import (
 // It does not initialize resources or start background work. As business slices
 // migrate, construct their handlers here and remove their legacy adapter fields.
 func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h legacyhttp.Handlers) (http.Handler, error) {
+	taskHandler, err := tasks.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	archives, err := taskarchive.New(cfg)
+	if err != nil {
+		return nil, err
+	}
 	agentHandler, err := agents.New(cfg)
 	if err != nil {
 		return nil, err
@@ -120,6 +130,8 @@ func NewLegacy(cfg *config.Config, workDir string, version string, key []byte, h
 		return nil, err
 	}
 	mux := http.NewServeMux()
+	registerTaskRoutes(mux, taskHandler)
+	registerTaskArchiveRoutes(mux, archives)
 	registerAgentRoutes(mux, agentHandler)
 	registerUpdateRoutes(mux, updates)
 	registerInterceptRoutes(mux, intercepts)
@@ -150,62 +162,16 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 	mux.HandleFunc("GET /api/health", h.Health)
 	mux.HandleFunc("GET /api/stats", h.Stats)
 
-	mux.HandleFunc("GET /api/tasks", h.ListTasks)
-	mux.HandleFunc("POST /api/tasks", h.CreateTask)
 	mux.HandleFunc("GET /api/task-categories", h.PgListTaskCategories)
 	mux.HandleFunc("POST /api/task-categories", h.PgCreateTaskCategory)
 	mux.HandleFunc("PATCH /api/task-categories/{id}", h.PgRenameTaskCategory)
 	mux.HandleFunc("DELETE /api/task-categories/{id}", h.PgDeleteTaskCategory)
-	mux.HandleFunc("POST /api/tasks/category/batch", h.UpdateTasksCategoryBatch)
 	mux.HandleFunc("GET /api/task-templates", h.PgListTaskTemplates)
 	mux.HandleFunc("POST /api/task-templates", h.PgCreateTaskTemplate)
 	mux.HandleFunc("PATCH /api/task-templates/{id}", h.PgUpdateTaskTemplate)
 	mux.HandleFunc("DELETE /api/task-templates/{id}", h.PgDeleteTaskTemplate)
-	mux.HandleFunc("GET /api/tasks/{id}", h.GetTask)
-	mux.HandleFunc("PATCH /api/tasks/{id}", h.UpdateTaskMetadata)
-	mux.HandleFunc("PATCH /api/tasks/{id}/category", h.UpdateTaskCategory)
-	// 任务级资产拦截/允许规则
-	mux.HandleFunc("GET /api/tasks/{id}/intercept-rules", h.TaskInterceptListRules)
-	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules", h.TaskInterceptCreateRule)
-	mux.HandleFunc("PUT /api/tasks/{id}/intercept-rules/{rid}", h.TaskInterceptUpdateRule)
-	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", h.TaskInterceptDeleteRule)
-	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", h.TaskInterceptToggleRule)
-	mux.HandleFunc("POST /api/tasks/control/batch", h.ControlTasksBatch)
-	mux.HandleFunc("GET /api/task-archives", h.ListTaskArchives)
-	mux.HandleFunc("GET /api/task-archives/{id}", h.GetTaskArchive)
-	mux.HandleFunc("POST /api/tasks/{id}/archive", h.QueueTaskArchive)
-	mux.HandleFunc("POST /api/tasks/archive/batch", h.QueueTaskArchivesBatch)
-	mux.HandleFunc("POST /api/task-archives/{id}/restore", h.QueueTaskArchiveRestore)
-	mux.HandleFunc("POST /api/task-archives/restore/batch", h.RestoreTaskArchivesBatch)
-	mux.HandleFunc("DELETE /api/task-archives/{id}", h.QueueTaskArchiveDelete)
-	mux.HandleFunc("POST /api/task-archives/delete/batch", h.DeleteTaskArchivesBatch)
-	mux.HandleFunc("GET /api/tasks/{id}/coverage", h.TaskCoverage)
-	mux.HandleFunc("GET /api/tasks/{id}/coverage-graph", h.TaskCoverageGraph)
-	mux.HandleFunc("GET /api/tasks/{id}/asset-refs", h.TaskAssetRefs)
-	mux.HandleFunc("POST /api/tasks/{id}/assets", h.AttachTaskAssets)
-	mux.HandleFunc("DELETE /api/tasks/{id}/assets/{assetID}", h.DetachTaskAsset)
-	mux.HandleFunc("GET /api/tasks/{id}/intent-assets", h.TaskIntentAssets)
 
-	mux.HandleFunc("GET /api/tasks/{id}/scope", h.TaskScopeList)
-	mux.HandleFunc("POST /api/tasks/{id}/scope", h.TaskScopeAdd)
-	mux.HandleFunc("DELETE /api/tasks/{id}/scope/{sid}", h.TaskScopeDelete)
-	mux.HandleFunc("GET /api/tasks/{id}/goals", h.ListGoals)                       // 目标管理:列出本任务全部目标
-	mux.HandleFunc("POST /api/tasks/{id}/goals", h.AddGoal)                        // 目标管理:人工新增目标(复活任务)
-	mux.HandleFunc("PATCH /api/tasks/{id}/goals/{gid}", h.EditGoal)                // 目标管理:修改目标(复活任务)
-	mux.HandleFunc("DELETE /api/tasks/{id}/goals/{gid}", h.DeleteGoal)             // 目标管理:硬删除目标(不复活)
-	mux.HandleFunc("GET /api/tasks/{id}/constraints", h.ListConstraints)           // 约束管理:列出本任务操作约束
-	mux.HandleFunc("POST /api/tasks/{id}/constraints", h.AddConstraint)            // 约束管理:新增约束(不通知 planner)
-	mux.HandleFunc("PATCH /api/tasks/{id}/constraints/{cid}", h.EditConstraint)    // 约束管理:修改约束
-	mux.HandleFunc("DELETE /api/tasks/{id}/constraints/{cid}", h.DeleteConstraint) // 约束管理:删除约束
-	mux.HandleFunc("POST /api/tasks/{id}/control", h.Control)
-	mux.HandleFunc("PUT /api/tasks/{id}/llm", h.UpdateTaskLLMProfiles)
-	mux.HandleFunc("GET /api/tasks/{id}/llm/resolution", h.TaskLLMResolutionHandler)
-	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/control", h.ControlIntent)
-	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/messages", h.SendWorkerMessage)
-	mux.HandleFunc("POST /api/tasks/{id}/intents/{iid}/rerun", h.RerunIntent)    // 重跑单条 blocked/exhausted/stopped 意图
-	mux.HandleFunc("POST /api/tasks/{id}/intents/rerun-blocked", h.RerunBlocked) // 批量重跑本任务全部 blocked 意图
 	mux.HandleFunc("POST /api/active", h.SetActive)
-	mux.HandleFunc("POST /api/exploration/main-session/new", h.NewMainSession)
 	mux.HandleFunc("GET /api/tokens/daily", h.TokenDailyStats)
 	mux.HandleFunc("GET /api/tokens/conversations", h.ConversationTokens)
 
@@ -214,7 +180,6 @@ func newLegacy(mux *http.ServeMux, key []byte, h legacyhttp.Handlers) http.Handl
 	mux.HandleFunc("GET /api/report", h.GetReport)
 
 	// --- 管理后台 API (PostgreSQL 数据源; 新版数据库与管理后台方案) ---
-	mux.HandleFunc("DELETE /api/tasks/{id}", h.PgDeleteTask)
 
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the

@@ -36,7 +36,7 @@ func TestFindingPaginationAndFilters(t *testing.T) {
 
 func TestFindingTaskListPreservesOwnersAndMetadataFailure(t *testing.T) {
 	store := mockdb.NewMockFindingStore(t)
-	local, source := mockdb.NewMockExplorationQueryStore(t), mockdb.NewMockExplorationQueryStore(t)
+	local, source := mockdb.NewMockExplorationStore(t), mockdb.NewMockExplorationStore(t)
 	s := testService(t, local)
 	s.findings = store
 	s.runtime = legacy.Bindings{ResolveTaskFunc: func(string) (dto.ExplorationTask, bool) {
@@ -44,7 +44,8 @@ func TestFindingTaskListPreservesOwnersAndMetadataFailure(t *testing.T) {
 	}}
 	local.EXPECT().ListByKind(db.KindFinding, 200).Return([]*db.Node{{ID: 10, Payload: json.RawMessage(`{"severity":"low","summary":"local"}`)}}, nil).Once()
 	store.EXPECT().FindingMetaByNodeID(int64(1)).Return(map[int64]db.FindingMeta{10: {ID: 100, Status: "confirmed", TrafficCount: 2}}, nil).Once()
-	local.EXPECT().Sources().Return([]db.ExplorationQuerySource{{TaskID: 3, Description: "source", Store: source}}, nil).Once()
+	local.EXPECT().DirectSources().Return([]db.TaskSource{{TaskID: 3, ExplorationID: 103, Description: "source"}}, nil).Once()
+	local.EXPECT().ForExploration(int64(103)).Return(source).Once()
 	source.EXPECT().ListByKind(db.KindFinding, 200).Return([]*db.Node{{ID: 11}}, nil).Once()
 	store.EXPECT().FindingMetaByNodeID(int64(3)).Return(nil, errors.New("metadata unavailable")).Once()
 	out, err := s.Findings(t.Context(), dto.FindingQuery{Task: "active", Paged: true})

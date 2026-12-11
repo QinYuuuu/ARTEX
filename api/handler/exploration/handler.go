@@ -106,6 +106,11 @@ func (h *Handler) MainSessions(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, out, err)
 }
 
+func (h *Handler) NewMainSession(w http.ResponseWriter, r *http.Request) {
+	out, err := h.queries.NewMainSession(r.Context(), r.URL.Query().Get("task"))
+	respond(w, 200, out, err)
+}
+
 func (h *Handler) Stream(w http.ResponseWriter, r *http.Request) {
 	in := activityQuery(r)
 	task, err := h.queries.PrepareStream(r.Context(), in.Task)

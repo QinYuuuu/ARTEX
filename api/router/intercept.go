@@ -30,4 +30,9 @@ func registerInterceptRoutes(mux *http.ServeMux, h *intercept.Handler) {
 	mux.HandleFunc("PUT /api/asset-intercept/rules/{id}", h.UpdateAssetRule)
 	mux.HandleFunc("DELETE /api/asset-intercept/rules/{id}", h.DeleteAssetRule)
 	mux.HandleFunc("POST /api/asset-intercept/rules/{id}/toggle", h.ToggleAssetRule)
+	mux.HandleFunc("GET /api/tasks/{id}/intercept-rules", h.TaskListRules)
+	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules", h.TaskCreateRule)
+	mux.HandleFunc("PUT /api/tasks/{id}/intercept-rules/{rid}", h.TaskUpdateRule)
+	mux.HandleFunc("DELETE /api/tasks/{id}/intercept-rules/{rid}", h.TaskDeleteRule)
+	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules/{rid}/toggle", h.TaskToggleRule)
 }

@@ -28,6 +28,7 @@ type TaskWork interface {
 
 type Runtime interface {
 	TaskStatus(string) (string, bool)
+	IsDeleting(string) bool
 	ResolveTask(string) (dto.ExplorationTask, bool)
 	Subscribe(string) (<-chan db.Activity, func())
 	TaskWork(string) (TaskWork, bool)
@@ -38,6 +39,7 @@ type Runtime interface {
 
 type Bindings struct {
 	TaskStatusFunc        func(string) (string, bool)
+	IsDeletingFunc        func(string) bool
 	ResolveTaskFunc       func(string) (dto.ExplorationTask, bool)
 	SubscribeFunc         func(string) (<-chan db.Activity, func())
 	TaskWorkFunc          func(string) (TaskWork, bool)
@@ -48,6 +50,10 @@ type Bindings struct {
 
 func (b Bindings) ResolveTask(id string) (dto.ExplorationTask, bool) { return b.ResolveTaskFunc(id) }
 func (b Bindings) Subscribe(id string) (<-chan db.Activity, func())  { return b.SubscribeFunc(id) }
+
+func (b Bindings) IsDeleting(id string) bool {
+	return b.IsDeletingFunc != nil && b.IsDeletingFunc(id)
+}
 
 func (b Bindings) TaskWork(id string) (TaskWork, bool) {
 	if b.TaskWorkFunc == nil {

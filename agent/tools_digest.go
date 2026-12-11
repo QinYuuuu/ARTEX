@@ -19,7 +19,7 @@ import (
 // digestMemberEntry builds the compact per-member view expand_digest returns —
 // same shape as recent_facts / recent_done_intents (§6.1 middle level). store is
 // the digest's OWNING store (the current task, or a read-only source task §2).
-func (t *ToolSet) digestMemberEntry(store *db.ExplorationStore, id int64) map[string]any {
+func (t *ToolSet) digestMemberEntry(store db.ExplorationStore, id int64) map[string]any {
 	n, _ := store.GetNode(id)
 	if n == nil {
 		return map[string]any{"id": id, "missing": true}
@@ -42,7 +42,7 @@ func (t *ToolSet) digestMemberEntry(store *db.ExplorationStore, id int64) map[st
 // stay reachable via expand_digest even when not shown inline — cold_digests is the
 // only exit for folded cold nodes. Shared by the current task overview and the
 // read-only related-task overview (§2 cross-task reuse).
-func coldDigestsRecent(store *db.ExplorationStore, cap int) (shown []map[string]any, moreIDs []int64) {
+func coldDigestsRecent(store db.ExplorationStore, cap int) (shown []map[string]any, moreIDs []int64) {
 	ads, err := store.ActiveDigests()
 	if err != nil || len(ads) == 0 {
 		return nil, nil
@@ -86,7 +86,7 @@ func coldDigestsRecent(store *db.ExplorationStore, cap int) (shown []map[string]
 // 什么展示逻辑，关联任务就什么逻辑"). A revived (now hot) covered member is NOT
 // hidden (§6 render-time revival check). Returns a never-hidden predicate when the
 // store has no digests.
-func hiddenMembersFor(store *db.ExplorationStore) func(int64) bool {
+func hiddenMembersFor(store db.ExplorationStore) func(int64) bool {
 	covered, err := store.CoveredMembers()
 	if err != nil || len(covered) == 0 {
 		return func(int64) bool { return false }
@@ -101,14 +101,15 @@ func hiddenMembersFor(store *db.ExplorationStore) func(int64) bool {
 // resolveDigest finds a digest node by id in the current task, else in a direct
 // source task (read-only, §2). Returns the node, its owning store, and the source
 // task id (0 = current task).
-func (t *ToolSet) resolveDigest(id int64) (*db.Node, *db.ExplorationStore, int64) {
+func (t *ToolSet) resolveDigest(id int64) (*db.Node, db.ExplorationStore, int64) {
 	if n, _ := t.ts.GetNode(id); n != nil && n.Kind == db.KindDigest {
 		return n, t.ts, 0
 	}
-	srcs, _ := t.ts.DirectSourceStores()
-	for _, s := range srcs {
-		if n, _ := s.Store.GetNode(id); n != nil && n.Kind == db.KindDigest {
-			return n, s.Store, s.Task.TaskID
+	srcs, _ := t.ts.DirectSources()
+	for _, source := range srcs {
+		store := t.ts.ForExploration(source.ExplorationID)
+		if n, _ := store.GetNode(id); n != nil && n.Kind == db.KindDigest {
+			return n, store, source.TaskID
 		}
 	}
 	return nil, nil, 0

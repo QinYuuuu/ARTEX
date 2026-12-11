@@ -3,7 +3,7 @@ package db
 import "testing"
 
 // mustIntent / mustNode / mustLink are terse builders for the delete-cascade tests.
-func mustIntent(t *testing.T, es *ExplorationStore, summary string) int64 {
+func mustIntent(t *testing.T, es ExplorationStore, summary string) int64 {
 	t.Helper()
 	id, err := es.AddIntent(map[string]any{"summary": summary}, 1, nil, "planner")
 	if err != nil {
@@ -12,7 +12,7 @@ func mustIntent(t *testing.T, es *ExplorationStore, summary string) int64 {
 	return id
 }
 
-func mustNode(t *testing.T, es *ExplorationStore, kind, summary string) int64 {
+func mustNode(t *testing.T, es ExplorationStore, kind, summary string) int64 {
 	t.Helper()
 	id, err := es.AddNode(kind, map[string]any{"summary": summary}, 1, "confirmed", "worker", nil)
 	if err != nil {
@@ -21,14 +21,14 @@ func mustNode(t *testing.T, es *ExplorationStore, kind, summary string) int64 {
 	return id
 }
 
-func mustLink(t *testing.T, es *ExplorationStore, from int64, rel string, to int64) {
+func mustLink(t *testing.T, es ExplorationStore, from int64, rel string, to int64) {
 	t.Helper()
 	if err := es.Link(from, rel, to); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func gone(t *testing.T, es *ExplorationStore, id int64) bool {
+func gone(t *testing.T, es ExplorationStore, id int64) bool {
 	t.Helper()
 	n, err := es.GetNode(id)
 	if err != nil {

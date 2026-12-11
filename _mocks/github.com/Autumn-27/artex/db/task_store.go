@@ -1109,6 +1109,61 @@ func (_c *MockTaskStore_TaskLLMProfiles_Call) RunAndReturn(run func(taskID int64
 	return _c
 }
 
+// TaskListMetricsAll provides a mock function for the type MockTaskStore
+func (_mock *MockTaskStore) TaskListMetricsAll() (map[int64]db.TaskListMetrics, error) {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for TaskListMetricsAll")
+	}
+
+	var r0 map[int64]db.TaskListMetrics
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func() (map[int64]db.TaskListMetrics, error)); ok {
+		return returnFunc()
+	}
+	if returnFunc, ok := ret.Get(0).(func() map[int64]db.TaskListMetrics); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[int64]db.TaskListMetrics)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func() error); ok {
+		r1 = returnFunc()
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskStore_TaskListMetricsAll_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'TaskListMetricsAll'
+type MockTaskStore_TaskListMetricsAll_Call struct {
+	*mock.Call
+}
+
+// TaskListMetricsAll is a helper method to define mock.On call
+func (_e *MockTaskStore_Expecter) TaskListMetricsAll() *MockTaskStore_TaskListMetricsAll_Call {
+	return &MockTaskStore_TaskListMetricsAll_Call{Call: _e.mock.On("TaskListMetricsAll")}
+}
+
+func (_c *MockTaskStore_TaskListMetricsAll_Call) Run(run func()) *MockTaskStore_TaskListMetricsAll_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockTaskStore_TaskListMetricsAll_Call) Return(int64ToTaskListMetrics map[int64]db.TaskListMetrics, err error) *MockTaskStore_TaskListMetricsAll_Call {
+	_c.Call.Return(int64ToTaskListMetrics, err)
+	return _c
+}
+
+func (_c *MockTaskStore_TaskListMetricsAll_Call) RunAndReturn(run func() (map[int64]db.TaskListMetrics, error)) *MockTaskStore_TaskListMetricsAll_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // UpdateTask provides a mock function for the type MockTaskStore
 func (_mock *MockTaskStore) UpdateTask(id int64, patch db.TaskPatch) (*db.Task, error) {
 	ret := _mock.Called(id, patch)

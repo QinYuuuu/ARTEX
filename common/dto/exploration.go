@@ -55,6 +55,12 @@ type ExplorationMainSession struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type ExplorationNewMainSession struct {
+	Seq       int    `json:"seq"`
+	CreatedAt string `json:"created_at"`
+	Current   int    `json:"current"`
+}
+
 // ExplorationTask identifies a resolved in-memory task without exposing its handle.
 type ExplorationTask struct {
 	Description   string

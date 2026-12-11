@@ -9,6 +9,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/requestid"
 )
 
 // These use cases retain the existing runtime and stores during the HTTP-only
@@ -116,7 +117,7 @@ func (s *Server) submitSideRequest(ctx context.Context, prepared dto.SideRequest
 	p, snap := prepared.Parent, prepared.Snapshot
 	key := p.Key()
 	in.Question = strings.TrimSpace(in.Question)
-	if in.Question == "" || len([]rune(in.Question)) > 4000 || !validWorkerMessageRequestID(in.ClientID) {
+	if in.Question == "" || len([]rune(in.Question)) > 4000 || !requestid.Valid(in.ClientID) {
 		return out, apperrors.New(apperrors.Invalid, "问题须为 1–4000 字符，并提供有效请求 ID")
 	}
 	s.side.commands.Lock()

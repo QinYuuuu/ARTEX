@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -128,12 +129,26 @@ func TestChatMentionWorkerReceivesServerDetails(t *testing.T) {
 		return nil, worker
 	})
 	send := func(message string) *httptest.ResponseRecorder {
-		body, _ := json.Marshal(map[string]string{"message": message, "request_id": "worker-mention-test"})
-		r := httptest.NewRequest("POST", "/", strings.NewReader(string(body)))
-		r.SetPathValue("id", task.ID)
-		r.SetPathValue("iid", fmt.Sprint(iid))
 		w := httptest.NewRecorder()
-		s.sendWorkerMessage(w, r)
+		result, err := s.sendWorkerMessageCore(t.Context(), task.ID, iid, strings.TrimSpace(message), "worker-mention-test")
+		if err != nil {
+			status := http.StatusInternalServerError
+			var app *apperrors.Error
+			if errors.As(err, &app) {
+				switch app.Kind {
+				case apperrors.Invalid:
+					status = http.StatusBadRequest
+				case apperrors.NotFound:
+					status = http.StatusNotFound
+				case apperrors.Conflict:
+					status = http.StatusConflict
+				}
+			}
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return w
+		}
+		_ = json.NewEncoder(w).Encode(result)
 		return w
 	}
 	if w := send("@[漏洞#9223372036854775807]"); w.Code != 400 {

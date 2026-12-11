@@ -1,0 +1,112 @@
+package tasks
+
+import (
+	"errors"
+	"testing"
+
+	dbmock "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
+	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
+	"github.com/stretchr/testify/require"
+)
+
+func workspaceRuntime(ready bool) *legacy.Bindings {
+	return &legacy.Bindings{
+		GetFunc: func(string) *dto.Task { return &dto.Task{ID: "7"} },
+		TaskWorkFunc: func(string) (dto.TaskWorkContext, bool) {
+			return dto.TaskWorkContext{ID: 7, ExplorationID: 70, AssetsReady: ready}, true
+		},
+		NotifyTaskFunc: func(string) {},
+	}
+}
+
+func TestCoverageDisabledAndReady(t *testing.T) {
+	store := dbmock.NewMockAssetStore(t)
+	s := &service{runtime: *workspaceRuntime(true), assets: store}
+	out, err := s.Coverage(t.Context(), "7")
+	require.NoError(t, err)
+	require.Equal(t, dto.TaskCoverage{Enabled: false, ByType: []dto.CoverageByType{}}, out)
+
+	runtime := workspaceRuntime(true)
+	runtime.TaskWorkFunc = func(string) (dto.TaskWorkContext, bool) {
+		return dto.TaskWorkContext{ID: 7, ExplorationID: 70, CoverageEnabled: true, AssetsReady: true}, true
+	}
+	s.runtime = *runtime
+	store.EXPECT().TaskCoverageWithSources(int64(7)).Return(&db.Coverage{ScopeRows: 1, Denominator: 2, Tested: 1, ByType: []db.CoverageByType{{Type: "domain", Total: 2, Tested: 1}}}, nil).Once()
+	out, err = s.Coverage(t.Context(), "7")
+	require.NoError(t, err)
+	require.True(t, out.Enabled)
+	require.Equal(t, []dto.CoverageByType{{Type: "domain", Total: 2, Tested: 1}}, out.ByType)
+
+	runtime = workspaceRuntime(false)
+	s.runtime = *runtime
+	_, err = s.Coverage(t.Context(), "7")
+	var app *apperrors.Error
+	require.ErrorAs(t, err, &app)
+	require.Equal(t, apperrors.Unavailable, app.Kind)
+	require.EqualError(t, err, "asset store 未启用")
+}
+
+func TestAttachConflictAndBranches(t *testing.T) {
+	store := dbmock.NewMockAssetStore(t)
+	notified := 0
+	runtime := workspaceRuntime(true)
+	runtime.NotifyTaskFunc = func(string) { notified++ }
+	s := &service{runtime: *runtime, assets: store}
+
+	_, err := s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{
+		AssetIDs: []int64{1}, Scope: dto.CompanyScopeInputs{{Value: "x"}},
+	})
+	require.EqualError(t, err, "scope 与 asset_ids 不能同时提交")
+
+	store.EXPECT().RegisterTaskAssetScopes(int64(7), []db.ScopeInput{{Value: "x"}}).Return(db.TaskAssetScopeMutation{Requested: 1, ScopesAdded: 1}, nil).Once()
+	out, err := s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{Scope: dto.CompanyScopeInputs{{Value: "x"}}})
+	require.NoError(t, err)
+	require.Equal(t, &dto.TaskAssetScopeMutation{Requested: 1, ScopesAdded: 1}, out.Scope)
+
+	store.EXPECT().AttachAssetsToTask(int64(7), []int64{1, 2}, "src").Return(db.TaskAssetMutation{Requested: 2, Attached: 1, Existing: 1}, nil).Once()
+	out, err = s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{AssetIDs: []int64{1, 2}, SourceSummary: "  src  "})
+	require.NoError(t, err)
+	require.Equal(t, &dto.TaskAssetMutation{Requested: 2, Attached: 1, Existing: 1}, out.Mutation)
+	require.Equal(t, 2, notified)
+}
+
+func TestDetachAndScopeErrors(t *testing.T) {
+	store := dbmock.NewMockAssetStore(t)
+	s := &service{runtime: *workspaceRuntime(true), assets: store}
+
+	store.EXPECT().DetachAssetFromTask(int64(7), int64(9)).Return(false, nil).Once()
+	_, err := s.DetachAsset(t.Context(), "7", 9)
+	require.EqualError(t, err, "asset is not associated with this task")
+
+	store.EXPECT().AddAgentScope(int64(7), "bad", "v", "r", "manual").Return(db.TaskScope{}, errors.New("kind invalid")).Once()
+	_, err = s.AddScope(t.Context(), "7", dto.TaskScopeAddInput{Kind: "bad", Value: "v", Reason: "r"})
+	require.EqualError(t, err, "kind invalid")
+	var app *apperrors.Error
+	require.ErrorAs(t, err, &app)
+	require.Equal(t, apperrors.Invalid, app.Kind)
+
+	store.EXPECT().DeleteTaskScope(int64(7), int64(9)).Return(false, nil).Once()
+	require.EqualError(t, s.DeleteScope(t.Context(), "7", 9), "scope row not found")
+
+	store.EXPECT().ListTaskScopeWithSources(int64(7)).Return(nil, nil).Once()
+	rows, err := s.ListScope(t.Context(), "7")
+	require.NoError(t, err)
+	require.Nil(t, rows)
+}
+
+func TestIntentAssetsPreservesNil(t *testing.T) {
+	store := dbmock.NewMockAssetStore(t)
+	store.EXPECT().IntentAssets(int64(7)).Return(nil, nil).Once()
+	s := &service{runtime: *workspaceRuntime(true), assets: store}
+	out, err := s.IntentAssets(t.Context(), "7")
+	require.NoError(t, err)
+	require.Nil(t, out)
+
+	store.EXPECT().IntentAssets(int64(7)).Return([]db.IntentAsset{{IntentID: 1, AssetID: 2, Type: "domain"}}, nil).Once()
+	out, err = s.IntentAssets(t.Context(), "7")
+	require.NoError(t, err)
+	require.Equal(t, []dto.IntentAsset{{IntentID: 1, AssetID: 2, Type: "domain"}}, out)
+}

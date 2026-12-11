@@ -22,6 +22,8 @@ import (
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
 	skillcompat "github.com/Autumn-27/artex/internal/compat/skill"
+	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
+	taskscompat "github.com/Autumn-27/artex/internal/compat/tasks"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
@@ -37,69 +39,23 @@ func (s *Server) Handler() http.Handler {
 		panic(fmt.Errorf("initialize HTTP config: %w", err))
 	}
 	handler, err := router.NewLegacy(cfg, s.m.dir, BuildVersion, s.jwtKey, legacyhttp.Handlers{
-		Health:                   s.health,
-		Stats:                    s.stats,
-		ListTasks:                s.listTasks,
-		CreateTask:               s.createTask,
-		PgListTaskCategories:     s.pgListTaskCategories,
-		PgCreateTaskCategory:     s.pgCreateTaskCategory,
-		PgRenameTaskCategory:     s.pgRenameTaskCategory,
-		PgDeleteTaskCategory:     s.pgDeleteTaskCategory,
-		UpdateTasksCategoryBatch: s.updateTasksCategoryBatch,
-		PgListTaskTemplates:      s.pgListTaskTemplates,
-		PgCreateTaskTemplate:     s.pgCreateTaskTemplate,
-		PgUpdateTaskTemplate:     s.pgUpdateTaskTemplate,
-		PgDeleteTaskTemplate:     s.pgDeleteTaskTemplate,
-		GetTask:                  s.getTask,
-		UpdateTaskMetadata:       s.updateTaskMetadata,
-		UpdateTaskCategory:       s.updateTaskCategory,
-		TaskInterceptListRules:   s.taskInterceptListRules,
-		TaskInterceptCreateRule:  s.taskInterceptCreateRule,
-		TaskInterceptUpdateRule:  s.taskInterceptUpdateRule,
-		TaskInterceptDeleteRule:  s.taskInterceptDeleteRule,
-		TaskInterceptToggleRule:  s.taskInterceptToggleRule,
-		ControlTasksBatch:        s.controlTasksBatch,
-		ListTaskArchives:         s.listTaskArchives,
-		GetTaskArchive:           s.getTaskArchive,
-		QueueTaskArchive:         s.queueTaskArchive,
-		QueueTaskArchivesBatch:   s.queueTaskArchivesBatch,
-		QueueTaskArchiveRestore:  s.queueTaskArchiveRestore,
-		RestoreTaskArchivesBatch: s.restoreTaskArchivesBatch,
-		QueueTaskArchiveDelete:   s.queueTaskArchiveDelete,
-		DeleteTaskArchivesBatch:  s.deleteTaskArchivesBatch,
-		TaskCoverage:             s.taskCoverage,
-		TaskCoverageGraph:        s.taskCoverageGraph,
-		TaskAssetRefs:            s.taskAssetRefs,
-		AttachTaskAssets:         s.attachTaskAssets,
-		DetachTaskAsset:          s.detachTaskAsset,
-		TaskIntentAssets:         s.taskIntentAssets,
-		TaskScopeList:            s.taskScopeList,
-		TaskScopeAdd:             s.taskScopeAdd,
-		TaskScopeDelete:          s.taskScopeDelete,
-		ListGoals:                s.listGoals,
-		AddGoal:                  s.addGoal,
-		EditGoal:                 s.editGoal,
-		DeleteGoal:               s.deleteGoal,
-		ListConstraints:          s.listConstraints,
-		AddConstraint:            s.addConstraint,
-		EditConstraint:           s.editConstraint,
-		DeleteConstraint:         s.deleteConstraint,
-		Control:                  s.control,
-		UpdateTaskLLMProfiles:    s.updateTaskLLMProfiles,
-		TaskLLMResolutionHandler: s.taskLLMResolutionHandler,
-		ControlIntent:            s.controlIntent,
-		SendWorkerMessage:        s.sendWorkerMessage,
-		RerunIntent:              s.rerunIntent,
-		RerunBlocked:             s.rerunBlocked,
-		SetActive:                s.setActive,
-		NewMainSession:           s.newMainSession,
-		TokenDailyStats:          s.tokenDailyStats,
-		ConversationTokens:       s.conversationTokens,
-		GetAudit:                 s.getAudit,
-		Gc:                       s.gc,
-		GetReport:                s.getReport,
-		PgDeleteTask:             s.pgDeleteTask,
-		WebUI:                    s.webuiHandler(),
+		Health:               s.health,
+		Stats:                s.stats,
+		PgListTaskCategories: s.pgListTaskCategories,
+		PgCreateTaskCategory: s.pgCreateTaskCategory,
+		PgRenameTaskCategory: s.pgRenameTaskCategory,
+		PgDeleteTaskCategory: s.pgDeleteTaskCategory,
+		PgListTaskTemplates:  s.pgListTaskTemplates,
+		PgCreateTaskTemplate: s.pgCreateTaskTemplate,
+		PgUpdateTaskTemplate: s.pgUpdateTaskTemplate,
+		PgDeleteTaskTemplate: s.pgDeleteTaskTemplate,
+		SetActive:            s.setActive,
+		TokenDailyStats:      s.tokenDailyStats,
+		ConversationTokens:   s.conversationTokens,
+		GetAudit:             s.getAudit,
+		Gc:                   s.gc,
+		GetReport:            s.getReport,
+		WebUI:                s.webuiHandler(),
 	})
 	if err != nil {
 		panic(fmt.Errorf("initialize router: %w", err))
@@ -160,6 +116,18 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseDB)
+		releaseTasks, err := taskscompat.Register(&cfg, s.tasksRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseTasks)
+		releaseArchives, err := archivecompat.Register(&cfg, s.taskArchiveRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseArchives)
 		releaseExploration, err := explorationcompat.Register(&cfg, s.explorationRuntime())
 		if err != nil {
 			s.apiErr = err

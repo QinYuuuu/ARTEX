@@ -1,4 +1,5 @@
-// Package exploration owns read-only exploration queries and result assembly.
+// Package exploration owns exploration queries, session and finding operations,
+// and result assembly.
 package exploration
 
 import (
@@ -28,7 +29,7 @@ type service struct {
 	bindingEvidence func() (evidenceBinder, error)
 	downloads       explorationruntime.Downloads
 	runtime         legacy.Runtime
-	store           func(int64) db.ExplorationQueryStore
+	store           func(int64) db.ExplorationStore
 	assets          interface {
 		GetByIDs([]int64) ([]*db.Asset, error)
 	}
@@ -43,7 +44,7 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &service{findings: db.NewFindingStoreWithDB(pg), retests: db.NewFindingRetestStoreWithDB(pg), downloads: explorationruntime.Get(), evidence: evidence.New(pg, nil, filepath.Join(dataDir, "evidence")), runtime: runtime, store: func(id int64) db.ExplorationQueryStore { return db.NewExplorationQueryStoreWithDB(pg, id) }}
+	s := &service{findings: db.NewFindingStoreWithDB(pg), retests: db.NewFindingRetestStoreWithDB(pg), downloads: explorationruntime.Get(), evidence: evidence.New(pg, nil, filepath.Join(dataDir, "evidence")), runtime: runtime, store: func(id int64) db.ExplorationStore { return db.NewExplorationStoreWithDB(pg, id) }}
 	s.bindingEvidence = func() (evidenceBinder, error) {
 		runtime, err := legacytraffic.Get(cfg)
 		if err != nil {
@@ -58,7 +59,7 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 	return s, nil
 }
 
-func (s *service) resolve(id string) (db.ExplorationQueryStore, bool) {
+func (s *service) resolve(id string) (db.ExplorationStore, bool) {
 	task, ok := s.runtime.ResolveTask(id)
 	if !ok {
 		return nil, false
@@ -95,12 +96,13 @@ func (s *service) Intents(ctx context.Context, in dto.ExplorationIntentQuery) (d
 	if err != nil {
 		return out, err
 	}
-	sources, err := store.Sources()
+	sources, err := store.DirectSources()
 	if err != nil {
 		return out, err
 	}
 	for _, source := range sources {
-		rows, sourceMore, err := taskIntentHistoryPage(source.Store, in.Before, limit, true, source.TaskID)
+		sourceStore := store.ForExploration(source.ExplorationID)
+		rows, sourceMore, err := taskIntentHistoryPage(sourceStore, in.Before, limit, true, source.TaskID)
 		if err != nil {
 			return out, err
 		}
@@ -130,16 +132,17 @@ func (s *service) Graph(ctx context.Context, task string) (dto.ExplorationGraph,
 	if err != nil {
 		return out, err
 	}
-	sources, err := store.Sources()
+	sources, err := store.DirectSources()
 	if err != nil {
 		return out, err
 	}
 	for _, source := range sources {
-		ns, err := source.Store.Nodes(2000)
+		sourceStore := store.ForExploration(source.ExplorationID)
+		ns, err := sourceStore.Nodes(2000)
 		if err != nil {
 			return out, err
 		}
-		es, err := source.Store.Edges(5000)
+		es, err := sourceStore.Edges(5000)
 		if err != nil {
 			return out, err
 		}
@@ -196,7 +199,7 @@ func (s *service) Nodes(ctx context.Context, in dto.ExplorationNodeQuery) (dto.E
 	return out, nil
 }
 
-func (s *service) nodeAssets(store db.ExplorationQueryStore, ids []int64) map[string][]dto.ExplorationAsset {
+func (s *service) nodeAssets(store db.ExplorationStore, ids []int64) map[string][]dto.ExplorationAsset {
 	out := map[string][]dto.ExplorationAsset{}
 	anchors, err := store.NodeAssets(ids)
 	if err != nil {

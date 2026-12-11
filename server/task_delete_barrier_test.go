@@ -346,19 +346,10 @@ func TestTaskChatUploadRejectsDeleteBarrierBeforeCreatingDirectory(t *testing.T)
 }
 
 func TestCommittedTaskDeleteReturnsSuccessWithCleanupWarning(t *testing.T) {
-	rec := httptest.NewRecorder()
 	result := DeleteTaskResult{Deleted: "7", FilesDeleted: true}
 	err := &taskDeleteCommittedError{err: errors.New("remove staged task files: permission denied")}
-
-	writeCommittedTaskDelete(rec, result, err)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s, want 200", rec.Code, rec.Body.String())
-	}
-	var got DeleteTaskResult
-	if decodeErr := json.NewDecoder(rec.Body).Decode(&got); decodeErr != nil {
-		t.Fatal(decodeErr)
-	}
-	if got.Deleted != "7" || !got.FilesDeleted || !strings.Contains(got.CleanupWarning, "cleanup incomplete") {
-		t.Fatalf("unexpected response: %+v", got)
+	result = committedTaskDeleteResult(result, err)
+	if result.Deleted != "7" || !result.FilesDeleted || !strings.Contains(result.CleanupWarning, "cleanup incomplete") {
+		t.Fatalf("unexpected result: %+v", result)
 	}
 }

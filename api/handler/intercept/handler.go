@@ -17,6 +17,7 @@ import (
 type Handler struct {
 	intercept component.Intercept
 	assets    component.AssetIntercept
+	taskRules component.TaskAssetRules
 }
 
 func New(cfg *config.Config) (*Handler, error) {
@@ -28,7 +29,11 @@ func New(cfg *config.Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Handler{intercept: s, assets: assets}, nil
+	taskRules, err := interceptcomponent.NewTaskAssetRules(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{intercept: s, assets: assets, taskRules: taskRules}, nil
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

@@ -18,7 +18,7 @@ type Constraint struct {
 
 // ListConstraints returns this exploration's constraints, allow before deny, oldest
 // first within each group (stable render order for the prompt block + UI).
-func (s *ExplorationStore) ListConstraints() ([]Constraint, error) {
+func (s *explorationStore) ListConstraints() ([]Constraint, error) {
 	rows, err := s.db.Query(`
 SELECT id, kind, text, COALESCE(origin,''), created_at
 FROM task_constraints WHERE exploration_id=$1
@@ -39,7 +39,7 @@ ORDER BY (kind='deny'), id`, s.expID)
 }
 
 // AddConstraint inserts one constraint (kind must be allow|deny) and returns its id.
-func (s *ExplorationStore) AddConstraint(kind, text, origin string) (int64, error) {
+func (s *explorationStore) AddConstraint(kind, text, origin string) (int64, error) {
 	if kind != "allow" && kind != "deny" {
 		return 0, fmt.Errorf("kind 必须是 allow 或 deny")
 	}
@@ -55,7 +55,7 @@ VALUES ($1, $2, $3, $4) RETURNING id`, s.expID, kind, text, origin).Scan(&id)
 
 // UpdateConstraint rewrites a constraint's kind + text; scoped to this exploration.
 // Returns an error if no such constraint exists.
-func (s *ExplorationStore) UpdateConstraint(id int64, kind, text string) error {
+func (s *explorationStore) UpdateConstraint(id int64, kind, text string) error {
 	if kind != "allow" && kind != "deny" {
 		return fmt.Errorf("kind 必须是 allow 或 deny")
 	}
@@ -73,7 +73,7 @@ WHERE id=$3 AND exploration_id=$4`, kind, text, id, s.expID)
 
 // DeleteConstraint removes a constraint; scoped to this exploration. Returns an
 // error if no such constraint exists.
-func (s *ExplorationStore) DeleteConstraint(id int64) error {
+func (s *explorationStore) DeleteConstraint(id int64) error {
 	res, err := s.db.Exec(`DELETE FROM task_constraints WHERE id=$1 AND exploration_id=$2`, id, s.expID)
 	if err != nil {
 		return err
