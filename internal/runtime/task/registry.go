@@ -104,22 +104,6 @@ func (r *Registry) ExplorationID(id string) (int64, bool) {
 	return task.TaskExplorationID(), true
 }
 
-// CommitMetadata orders name and pin changes with other task state writes.
-// A missing row or a task removed during the commit leaves nothing to publish.
-func (r *Registry) CommitMetadata(id string, commit func() (*dto.TaskMetadata, error)) (bool, error) {
-	defer r.LockStateChange()()
-	metadata, err := commit()
-	if err != nil || metadata == nil {
-		return false, err
-	}
-	task := r.exact(id)
-	if task == nil {
-		return false, nil
-	}
-	task.SetMetadata(*metadata)
-	return true, nil
-}
-
 // LockStateChange orders a database commit and the following in-memory update.
 // Callers defer the returned unlock function. Acquire it before Read or Write.
 func (r *Registry) LockStateChange() func() {

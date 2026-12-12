@@ -10,6 +10,87 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type metadataHandle struct {
+	fixtureHandle
+	metadata  dto.TaskMetadata
+	onPublish func()
+}
+
+func (h *metadataHandle) SetMetadata(metadata dto.TaskMetadata) {
+	if h.onPublish != nil {
+		h.onPublish()
+	}
+	h.metadata = metadata
+}
+
+func TestMetadataPublicationOrder(t *testing.T) {
+	var r Registry
+	before := dto.TaskMetadata{Name: "before"}
+	after := dto.TaskMetadata{Name: "after", PinnedAt: 100}
+	task := &metadataHandle{fixtureHandle: "7", metadata: before}
+	r.Write(func(tasks Writer) { tasks.Put(task) })
+
+	// The state lock orders the entire write with category and lifecycle changes.
+	// The membership lock must be free during both storage and handle updates.
+	checkLocks := func() {
+		t.Helper()
+		require.False(t, r.state().stateMu.TryLock())
+		require.True(t, r.state().mu.TryLock())
+		r.state().mu.Unlock()
+	}
+	committed := false
+	task.onPublish = func() {
+		checkLocks()
+		require.True(t, committed)
+	}
+	published, err := r.CommitMetadata("7", func() (*dto.TaskMetadata, error) {
+		checkLocks()
+		require.Equal(t, before, task.metadata)
+		committed = true
+		return &after, nil
+	})
+	require.NoError(t, err)
+	require.True(t, published)
+	require.Equal(t, after, task.metadata)
+	require.True(t, r.state().stateMu.TryLock())
+	r.state().stateMu.Unlock()
+}
+
+func TestMetadataSkipsFailedOrMissingTasks(t *testing.T) {
+	failure := errors.New("write failed")
+	after := &dto.TaskMetadata{Name: "after"}
+	for _, tc := range []struct {
+		name, id string
+		row      *dto.TaskMetadata
+		err      error
+		remove   bool
+	}{
+		{"failed commit", "7", after, failure, false},
+		{"missing row", "7", nil, nil, false},
+		{"removed during commit", "7", after, nil, true},
+		{"no active fallback", "active", after, nil, false},
+		{"exact id", "007", after, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r Registry
+			before := dto.TaskMetadata{Name: "before", PinnedAt: 100}
+			task := &metadataHandle{fixtureHandle: "7", metadata: before}
+			r.Write(func(tasks Writer) { tasks.Put(task); tasks.SetActive("7") })
+			published, err := r.CommitMetadata(tc.id, func() (*dto.TaskMetadata, error) {
+				if tc.remove {
+					r.Write(func(tasks Writer) { tasks.Delete("7") })
+				}
+				return tc.row, tc.err
+			})
+			require.ErrorIs(t, err, tc.err)
+			require.False(t, published)
+			require.Equal(t, before, task.metadata)
+			require.True(t, r.state().stateMu.TryLock())
+			r.state().stateMu.Unlock()
+		})
+	}
+}
+
 type categoryHandle struct {
 	fixtureHandle
 	id   *int64
@@ -175,4 +256,60 @@ func TestCategoryAssignmentPublishesCommittedTasks(t *testing.T) {
 			r.LockStateChange()()
 		})
 	}
+}
+
+type companyHandle struct {
+	fixtureHandle
+	ids []int64
+}
+
+func (h *companyHandle) UpdateCompanyIDs(update func([]int64) []int64) { h.ids = update(h.ids) }
+
+func TestCompanyDeletionPublishesOnlyAfterCommit(t *testing.T) {
+	r := &Registry{}
+	linked := &companyHandle{fixtureHandle: "linked", ids: []int64{7, 8, 7}}
+	empty := &companyHandle{fixtureHandle: "empty"}
+	r.Write(func(tasks Writer) { tasks.Put(linked); tasks.Put(empty) })
+	failure := errors.New("commit failed")
+	n, err := r.CommitCompanyDeletion(7, func() (int64, error) { return 3, failure })
+	require.ErrorIs(t, err, failure)
+	require.Zero(t, n)
+	require.Equal(t, []int64{7, 8, 7}, linked.ids)
+	require.Nil(t, empty.ids)
+	n, err = r.CommitCompanyDeletion(7, func() (int64, error) {
+		require.Equal(t, []int64{7, 8, 7}, linked.ids)
+		return 3, nil
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 3, n)
+	require.Equal(t, []int64{8}, linked.ids)
+	require.Equal(t, []int64{}, empty.ids)
+}
+
+func TestCompanyDeletionWaitsForTaskCreationPublication(t *testing.T) {
+	r := &Registry{}
+	unlock := r.LockCompanyChange()
+	var once sync.Once
+	release := func() { once.Do(unlock) }
+	t.Cleanup(release)
+	started, committed, finished := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		close(started)
+		_, err := r.CommitCompanyDeletion(7, func() (int64, error) {
+			close(committed)
+			return 0, nil
+		})
+		finished <- err
+	}()
+	<-started
+	select {
+	case <-committed:
+		t.Fatal("delete committed while task creation still held the company lock")
+	case <-time.After(30 * time.Millisecond):
+	}
+	task := &companyHandle{fixtureHandle: "new", ids: []int64{7, 8}}
+	r.Write(func(tasks Writer) { tasks.Put(task) })
+	release()
+	require.NoError(t, <-finished)
+	require.Equal(t, []int64{8}, task.ids, "delete must see the newly published task")
 }
