@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/Autumn-27/artex/api/router"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/chatruntime"
@@ -21,6 +22,7 @@ import (
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
 	"github.com/google/uuid"
@@ -70,12 +72,20 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			}
 		}()
 		release, err := sidecompat.Register(&cfg, ctx, sidecompat.Bindings{
-			PrepareRequest: s.prepareSideRequest,
-			ReadHistory:    s.sideRequestHistory,
-			SubmitRequest:  s.submitSideRequest,
-			ClearHistory:   s.clearSideRequests,
-			ReadRequest:    s.sideRequest,
-			CancelRequest:  s.cancelSideRequest,
+			ReadyFunc:          func() bool { return s.side != nil },
+			LatestSnapshotFunc: s.latestSideSnapshot,
+			CheckModelFunc: func(model dto.SideQuestionModel) error {
+				_, err := s.sideProvider(model)
+				return err
+			},
+			RunsFunc: func() *sideruntime.State {
+				if s.side == nil {
+					return nil
+				}
+				return s.side.runs
+			},
+			ProviderFunc: s.sideProvider,
+			RunFunc:      s.runSide,
 		})
 		if err != nil {
 			s.apiErr = err

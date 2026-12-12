@@ -5,17 +5,16 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 )
 
 type runtimeEntry struct {
-	requests component.SideRequest
+	requests Runtime
 	ctx      context.Context
 }
 
 // runtimeRegistry publishes only the legacy side-request boundary. The Server
-// remains the sole owner of its state, locks and workers. Different application
+// publishes the existing snapshot/model adapters and shared run state. Different application
 // instances never overwrite each other's bindings.
 type runtimeRegistry struct {
 	mu      sync.RWMutex
@@ -40,8 +39,8 @@ func (r *runtimeRegistry) register(cfg *config.Config, ctx context.Context, bind
 	if ctx == nil {
 		return nil, errors.New("side request lifecycle context is required")
 	}
-	if bindings.PrepareRequest == nil || bindings.ReadHistory == nil || bindings.SubmitRequest == nil ||
-		bindings.ClearHistory == nil || bindings.ReadRequest == nil || bindings.CancelRequest == nil {
+	if bindings.ReadyFunc == nil || bindings.LatestSnapshotFunc == nil || bindings.CheckModelFunc == nil || bindings.RunsFunc == nil ||
+		bindings.ProviderFunc == nil || bindings.RunFunc == nil {
 		return nil, errors.New("side request bindings are incomplete")
 	}
 	id := cfg.RuntimeID
@@ -77,7 +76,7 @@ func (r *runtimeRegistry) lookup(cfg *config.Config) (*runtimeEntry, error) {
 }
 
 // Get borrows the published use cases without changing their lifecycle.
-func Get(cfg *config.Config) (component.SideRequest, error) {
+func Get(cfg *config.Config) (Runtime, error) {
 	entry, err := runtimes.lookup(cfg)
 	if err != nil {
 		return nil, err

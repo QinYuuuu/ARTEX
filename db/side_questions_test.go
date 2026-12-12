@@ -1,16 +1,19 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Autumn-27/artex/common/dto"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 )
 
 func sideFixture(t *testing.T) (*DB, sidequestion.Snapshot) {
@@ -265,8 +268,9 @@ func TestSideArchiveRowsWithoutNewFields(t *testing.T) {
 func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
 	d, s := sideFixture(t)
 	ctx := t.Context()
+	store := d.SideRequests()
 	for i := 0; i < 10; i++ {
-		e, _, err := d.StartSideRequest(ctx, s, "same-client", "question")
+		e, _, err := store.Start(ctx, s, "same-client", "question")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +278,7 @@ func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if err := d.ClearSideHistory(ctx, s.Parent.Key()); err != nil {
+			if err := store.Clear(ctx, s.Parent.Key()); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -289,7 +293,7 @@ func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
 			}
 		}()
 		wg.Wait()
-		if row, err := d.SideRequest(ctx, e.ID); err != nil || row != nil {
+		if row, err := store.Request(ctx, e.ID); err != nil || row != nil {
 			t.Fatalf("cleared answer resurrected: %+v %v", row, err)
 		}
 		e.Sequence = 2
@@ -299,24 +303,112 @@ func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
 		}
 	}
 	s.Version = 3
-	if err := d.SaveSideSnapshot(ctx, s); err != nil {
+	if err := store.SaveSnapshot(ctx, s); err != nil {
 		t.Fatal(err)
 	}
 	s.Version = 2
-	if err := d.SaveSideSnapshot(ctx, s); err != nil {
+	if err := store.SaveSnapshot(ctx, s); err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.SideSnapshot(ctx, s.Parent.Key())
+	got, err := store.Snapshot(ctx, s.Parent.Key())
 	if err != nil || got.Version != 3 {
 		t.Fatalf("older version won: %+v %v", got, err)
 	}
 	if err = d.DeleteConversation(s.Parent.ConversationID); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.SaveSideSnapshot(ctx, s); !errors.Is(err, ErrSideParentGone) {
+	if err = store.SaveSnapshot(ctx, s); !errors.Is(err, ErrSideParentGone) {
 		t.Fatalf("deleted parent restored: %v", err)
 	}
-	if got, err = d.SideSnapshot(ctx, s.Parent.Key()); err != nil || got != nil {
+	if got, err = store.Snapshot(ctx, s.Parent.Key()); err != nil || got != nil {
 		t.Fatalf("delete cascade: %+v %v", got, err)
 	}
+}
+
+func TestSideRequestStoreReadsPersistedRequest(t *testing.T) {
+	d, _ := initTestDB(t)
+	conversation, err := d.CreateConversation("mainagent", "side request store", nil)
+	require.NoError(t, err)
+	snapshot := dto.SideQuestionSnapshot{
+		Parent: dto.SideQuestionParent{ConversationID: conversation.ID},
+		RunID:  1, Version: 1, CapturedAt: time.Now().UTC(),
+		Model: dto.SideQuestionModel{Model: "fixture"},
+	}
+	store := d.SideRequests()
+	require.NoError(t, store.SaveSnapshot(t.Context(), snapshot))
+	saved, err := store.Snapshot(t.Context(), snapshot.Parent.Key())
+	require.NoError(t, err)
+	require.Equal(t, snapshot, *saved)
+	missingSnapshot, err := store.Snapshot(t.Context(), "missing-session")
+	require.NoError(t, err)
+	require.Nil(t, missingSnapshot)
+	empty, err := store.History(t.Context(), snapshot.Parent.Key(), 0, 21)
+	require.NoError(t, err)
+	require.Equal(t, []dto.SideRequest{}, empty)
+	current, err := store.Current(t.Context(), snapshot.Parent.Key())
+	require.NoError(t, err)
+	require.Nil(t, current)
+	request, created, err := store.Start(t.Context(), snapshot, "store-read", "question")
+	require.NoError(t, err)
+	require.True(t, created)
+	existing, err := store.Existing(t.Context(), snapshot.Parent.Key(), "store-read")
+	require.NoError(t, err)
+	require.Equal(t, request, existing)
+	missing, err := store.Existing(t.Context(), snapshot.Parent.Key(), "missing")
+	require.NoError(t, err)
+	require.Nil(t, missing)
+	request.Answer = "partial answer"
+	request.Sequence = 3
+	request.Usage.InputTokens = 17
+	updated, err := d.UpdateSideRequest(t.Context(), *request)
+	require.NoError(t, err)
+	require.True(t, updated)
+
+	got, err := store.Request(t.Context(), request.ID)
+	require.NoError(t, err)
+	expected, err := d.SideRequest(t.Context(), request.ID)
+	require.NoError(t, err)
+	require.Equal(t, expected, got)
+	require.Equal(t, "partial answer", got.Answer)
+	require.EqualValues(t, 3, got.Sequence)
+	require.EqualValues(t, 17, got.Usage.InputTokens)
+	history, err := store.History(t.Context(), snapshot.Parent.Key(), 0, 21)
+	require.NoError(t, err)
+	require.Equal(t, []dto.SideRequest{*got}, history)
+	current, err = store.Current(t.Context(), snapshot.Parent.Key())
+	require.NoError(t, err)
+	require.Equal(t, got, current)
+	before, err := store.History(t.Context(), snapshot.Parent.Key(), got.Ordinal, 21)
+	require.NoError(t, err)
+	require.Empty(t, before)
+	other, err := store.History(t.Context(), "other-session", 0, 21)
+	require.NoError(t, err)
+	require.Equal(t, []dto.SideRequest{}, other)
+	current, err = store.Current(t.Context(), "other-session")
+	require.NoError(t, err)
+	require.Nil(t, current)
+
+	request.Status = "completed"
+	request.Sequence++
+	updated, err = d.UpdateSideRequest(t.Context(), *request)
+	require.NoError(t, err)
+	require.True(t, updated)
+	current, err = store.Current(t.Context(), snapshot.Parent.Key())
+	require.NoError(t, err)
+	require.Nil(t, current)
+
+	missing, err = store.Request(t.Context(), uuid.NewString())
+	require.NoError(t, err)
+	require.Nil(t, missing)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = store.Request(ctx, request.ID)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = store.History(ctx, snapshot.Parent.Key(), 0, 21)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = store.Current(ctx, snapshot.Parent.Key())
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = store.Snapshot(ctx, snapshot.Parent.Key())
+	require.ErrorIs(t, err, context.Canceled)
 }

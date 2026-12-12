@@ -4,6 +4,13 @@
 
 已完成模块仅记录最终职责和关键契约；仍有运行时适配或业务待迁移的模块保留边界说明。暂不强制新增窄接口，可直接复用所属运行模块的具体实现；分层、状态唯一所有权及生命周期约束继续适用。
 
+旁路问答的单条请求和历史查询已移入 `component/siderequest`，移除 `Server.sideRequest`、`Server.sideRequestHistory` 及兼容层的 `ReadRequest`、`ReadHistory` 回调。组件通过 `db.SideRequestStore` 读取持久化请求、历史和当前回答，负责 20 条分页、下一页游标及快照结果组装；保留空数组与 null、缺失记录、错误和请求 context 的传递。Store 借用已初始化的共享连接池并复用原查询。模型可用性通过兼容层的 `CheckModel` 复用原模型解析逻辑；提交、清除和取消的后续迁移见下文。
+
+旁路请求准备已移入 `component/siderequest.Prepare`，删除 `Server.prepareSideRequest` 和兼容层的 `PrepareRequest`。组件通过现有会话、任务和探索 Store 完成父级校验，通过任务注册表按原始字符串 ID 精确读取探索 ID，并查询同一应用的删除屏障。快照先读取原共享状态中的最新内存版本，再经 `SideRequestStore.Snapshot` 回退到持久化版本；原 `Server.sideSnapshot` 已删除，仅保留内存读取适配。保留服务不可用优先、任务删除检查先于 Worker ID 校验、跨探索隔离、停止 Worker 的冲突响应及清除请求不读取快照。构造函数复用已有任务注册表和旁路状态，不新增 runtime、连接池或后台任务。
+
+旁路提交、清除和取消已移入 `component/siderequest`，删除 `server/side_requests.go` 和兼容层的 `SubmitRequest`、`ClearHistory`、`CancelRequest` 回调。组件通过 `db.SideRequestStore` 完成幂等查询、快照保存、请求创建及历史清除，直接协作 `component/chatmentions` 解析引用。`internal/runtime/siderequest.State` 唯一持有运行登记、取消句柄、完成信号及命令锁，复用原应用 context 和 `lifecycle.Group`；快照刷新、任务归档及 Worker 取消共用这份状态。保留快照提交先于请求创建、登记先于启动、清除先取消再持久化、最终写入完成后发布退出信号的顺序，以及 4 路并发和 120 秒超时。快照缓存、模型解析与模型执行循环暂留 Server，经兼容层转发；组件构造只借用已初始化状态。已迁移用例删除完整 Server/HTTP/数据库跨层测试，Handler 使用 mock Component，Component 使用 `.mockery.yaml` 生成的数据库 Store mock，运行模块单测覆盖生命周期，数据库容器测试覆盖真实写入和清除竞态。
+
+
 聊天状态、停止、上传准备和上传释放已移除 `Server` 业务回调。`component/chat` 通过任务查询接口处理任务校验，文件目录操作由 `builder/file/chat` 承接；工作目录作为值由 Router 传至组件。`internal/chatruntime` 唯一持有任务对话的忙碌状态、取消句柄、锁和上传操作令牌，上传仍通过现有任务运行模块进入删除屏障，建目录失败会释放操作。组件重复构造复用同一状态，取消后直到运行结束才清除忙碌标记。独立会话的状态继续由原模块持有，任务状态不再写入该映射。取消原因类型移入 `common/errors`，Agent 保留别名与相同的停止原因实例。
 
 任务聊天发送编排已迁入 `component/chat`：组件完成引用快照、任务存在性与删除屏障检查、忙碌准入、主 Agent/规则模式分支选择，以及人类轮次活动记录组装。`internal/chatruntime` 通过 `Execution` 窄接口取得应用生命周期准入、任务会话分段、活动写入、主 Agent 发送器和纯规则回退；Server 仅保留任务句柄、Agent 构造、引擎活动写入与 LLM 调用计数适配，`internal/compat/chat` 已删除。发送仍保持既有顺序：准入在首条活动写入前完成，实时步骤经 SSE 推送，后台轮次不绑定请求上下文。
@@ -320,7 +327,7 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 旁问整组 HTTP 处理已提取到 `api/handler/siderequest`，Router 内部创建 Handler 并逐条注册路由。Handler 使用 `siderequest.New(cfg *config.Config)`，内部调用 `component/siderequest.New(cfg)`；两层构造函数均只接收配置，不注入 Component、context 或工厂。Handler 通过 `component.SideRequest` 调用用例，只负责路径与查询参数、32 KiB 请求体限制、JSON 和 SSE；共享纯值类型位于 `common/dto`，原 `sidequestion` 类型使用别名保持调用及存储格式兼容。
 
-业务用例暂留 `server/side_requests.go`，状态、锁与后台生命周期仍由原 Server 管理。启动组装 HTTP 入口时，Server 一次性向 `internal/compat/siderequest` 发布专用绑定；纯值 `Config.RuntimeID` 标识该运行实例，不写入配置文件，也不承载服务或函数。Component 构造函数内部获取这份已发布的用例，Handler 内部获取对应的 SSE 生命周期 context。重复构造不重新初始化共享状态或启动后台任务，未发布的实例会返回构造错误；Manager 关闭数据库前移除其绑定。不同实例互不覆盖，测试无需替换全局单例。后续迁移用例与运行模块时替换 Component 构造函数内部的兼容获取逻辑，并删除这份专用绑定；Handler 的配置式构造入口不再变化。
+单条请求、历史查询、请求准备、提交、清除和取消已由 Component 和 Store 承接。运行登记和命令锁归 `internal/runtime/siderequest`；快照缓存和模型执行循环暂由原 Server 管理。启动组装 HTTP 入口时，Server 一次性向 `internal/compat/siderequest` 发布共享运行状态、内存快照、模型解析与执行适配；兼容层不再提供提交、清除或取消用例。纯值 `Config.RuntimeID` 标识运行实例，不写入配置文件，不承载服务或函数。Component 内部创建 Store 并获取这份绑定，Handler 获取对应的 SSE 生命周期 context。重复构造不重新初始化共享状态或启动后台任务；Manager 关闭数据库前移除绑定，不同实例互不覆盖。后续迁移快照和模型执行时删除剩余兼容绑定，Handler 的配置式构造入口不变。
 
 会话聊天的 10 条 `/api/conversations` 路由已迁入 `api/handler/conversation`，Router 内部构造 Handler，Handler 内部构造 `component/conversation`。组件负责会话校验、批量删除编排、消息分页结果和发送前持久化，通过 `db.ConversationStore` 复用已有事务及查询，不变更 schema。公开类型位于 `common/dto`；原 HTTP 绑定及旧测试转发方法已删除，相关测试直接调用新 Handler。
 
