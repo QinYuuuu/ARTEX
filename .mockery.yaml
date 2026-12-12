@@ -189,6 +189,11 @@ packages:
           filename: client.go
   github.com/Autumn-27/artex/db:
     interfaces:
+      SideRequestStore:
+        config:
+          pkgname: mock_db
+          structname: MockSideRequestStore
+          filename: side_request_store.go
       AgentStore:
         config:
           pkgname: mock_db

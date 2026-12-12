@@ -8,25 +8,22 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
+	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/require"
 )
 
 func testBindings(marker string) Bindings {
 	return Bindings{
-		PrepareRequest: func(context.Context, dto.SideRequestParentRef, bool) (dto.SideRequestContext, error) {
-			return dto.SideRequestContext{}, nil
+		ReadyFunc: func() bool { return true },
+		LatestSnapshotFunc: func(dto.SideQuestionParent) *dto.SideQuestionSnapshot {
+			return &dto.SideQuestionSnapshot{Model: dto.SideQuestionModel{Name: marker}}
 		},
-		ReadHistory: func(context.Context, dto.SideRequestContext, int64) (dto.SideRequestHistory, error) {
-			return dto.SideRequestHistory{}, nil
+		CheckModelFunc: func(dto.SideQuestionModel) error { return nil },
+		RunsFunc:       func() *sideruntime.State { return nil },
+		ProviderFunc:   func(dto.SideQuestionModel) (llm.Provider, error) { return nil, nil },
+		RunFunc: func(context.Context, context.CancelFunc, dto.SideRequest, dto.SideQuestionParent, llm.Provider, dto.SideQuestionSnapshot, string) {
 		},
-		SubmitRequest: func(context.Context, dto.SideRequestContext, dto.SideRequestInput) (dto.SideRequestSubmission, error) {
-			return dto.SideRequestSubmission{}, nil
-		},
-		ClearHistory: func(context.Context, dto.SideQuestionParent) error { return nil },
-		ReadRequest: func(context.Context, string) (*dto.SideRequest, error) {
-			return &dto.SideRequest{ID: marker}, nil
-		},
-		CancelRequest: func(context.Context, string) error { return nil },
 	}
 }
 
@@ -50,9 +47,8 @@ func TestRuntimeIsolationAndRelease(t *testing.T) {
 		copy := *cfg
 		entry, err := r.lookup(&copy)
 		require.NoError(t, err)
-		got, err := entry.requests.Request(t.Context(), "ignored")
-		require.NoError(t, err)
-		require.Equal(t, want, got.ID)
+		got := entry.requests.LatestSnapshot(dto.SideQuestionParent{})
+		require.Equal(t, want, got.Model.Name)
 	}
 	cancel()
 	entry, err := r.lookup(first)

@@ -13,35 +13,30 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
 
-type sideRun struct {
-	key    string
-	parent sidequestion.Parent
-	cancel context.CancelFunc
-	done   chan struct{}
-}
 type sideQuestionState struct {
 	mu           sync.Mutex
-	commands     sync.Mutex // short admission / clear operations only, never inference
+	runs         *sideruntime.State
 	pending      map[string]sidequestion.Snapshot
 	latest       map[string]sidequestion.Snapshot
 	seen         map[string][2]int64
-	runs         map[string]sideRun
 	done         <-chan struct{}
 	outputTokens int
 }
 
 func (s *Server) initSideQuestions() {
-	s.side = &sideQuestionState{pending: map[string]sidequestion.Snapshot{}, latest: map[string]sidequestion.Snapshot{}, seen: map[string][2]int64{}, runs: map[string]sideRun{}}
+	s.side = &sideQuestionState{pending: map[string]sidequestion.Snapshot{}, latest: map[string]sidequestion.Snapshot{}, seen: map[string][2]int64{}}
 	if n, err := strconv.Atoi(os.Getenv("ARTEX_BTW_MAX_OUTPUT_TOKENS")); err == nil && n >= 256 && n <= 32768 {
 		s.side.outputTokens = n
 	}
 	if s.m.pg == nil {
+		s.side.runs = sideruntime.New(s.ctx, &s.m.users)
 		done := make(chan struct{})
 		close(done)
 		s.side.done = done
@@ -60,6 +55,7 @@ func (s *Server) initSideQuestions() {
 		s.side.seen[key] = [2]int64{snap.RunID, snap.Version}
 		s.side.pending[key] = snap
 	})
+	s.side.runs = sideruntime.New(s.ctx, &s.m.users)
 	s.side.done = s.m.cron.StartSideSnapshots(s.ctx, s.flushSideSnapshots)
 }
 
@@ -67,8 +63,8 @@ func (s *Server) flushSideSnapshots() {
 	if s.side == nil || s.m.pg == nil {
 		return
 	}
-	s.side.commands.Lock()
-	defer s.side.commands.Unlock()
+	unlock := s.side.runs.LockCommands()
+	defer unlock()
 	s.side.mu.Lock()
 	pending := s.side.pending
 	s.side.pending = map[string]sidequestion.Snapshot{}
@@ -92,30 +88,21 @@ func (s *Server) flushSideSnapshots() {
 	}
 }
 
-func (s *Server) sideSnapshot(ctx context.Context, p sidequestion.Parent) (*sidequestion.Snapshot, error) {
+func (s *Server) latestSideSnapshot(p sidequestion.Parent) *sidequestion.Snapshot {
 	s.side.mu.Lock()
 	snap, ok := s.side.latest[p.Key()]
 	s.side.mu.Unlock()
 	if ok {
-		return &snap, nil
+		return &snap
 	}
-	return s.m.pg.SideSnapshot(ctx, p.Key())
+	return nil
 }
 
 func (s *Server) cancelSideWhere(match func(sidequestion.Parent) bool) []<-chan struct{} {
 	if s.side == nil {
 		return nil
 	}
-	s.side.mu.Lock()
-	defer s.side.mu.Unlock()
-	var done []<-chan struct{}
-	for _, run := range s.side.runs {
-		if match(run.parent) {
-			run.cancel()
-			done = append(done, run.done)
-		}
-	}
-	return done
+	return s.side.runs.CancelWhere(match)
 }
 
 // Called after the task admission barrier closes and the main loops drain.
@@ -125,9 +112,9 @@ func (s *Server) drainTaskSideQuestions(ctx context.Context, taskID string) erro
 		return nil
 	}
 	id, _ := strconv.ParseInt(taskID, 10, 64)
-	s.side.commands.Lock()
+	unlock := s.side.runs.LockCommands()
 	done := s.cancelSideWhere(func(p sidequestion.Parent) bool { return p.TaskID == id })
-	s.side.commands.Unlock()
+	unlock()
 	for _, ch := range done {
 		select {
 		case <-ch:
@@ -153,8 +140,8 @@ func (s *Server) cancelWorkerSide(taskID string, expID, iid int64) {
 	}
 	id, _ := strconv.ParseInt(taskID, 10, 64)
 	p := sidequestion.Parent{TaskID: id, ExplorationID: expID, IntentID: iid}
-	s.side.commands.Lock()
-	defer s.side.commands.Unlock()
+	unlock := s.side.runs.LockCommands()
+	defer unlock()
 	s.cancelSideWhere(func(parent sidequestion.Parent) bool { return parent == p })
 }
 
@@ -182,14 +169,6 @@ func (s *Server) sideProvider(model sidequestion.Model) (llm.Provider, error) {
 
 func (s *Server) runSide(ctx context.Context, cancel context.CancelFunc, e sidequestion.Exchange, parent sidequestion.Parent, provider llm.Provider, snapshot sidequestion.Snapshot, agentQuestion string) {
 	defer cancel()
-	defer func() {
-		s.side.mu.Lock()
-		if run, ok := s.side.runs[e.ID]; ok {
-			close(run.done)
-		}
-		delete(s.side.runs, e.ID)
-		s.side.mu.Unlock()
-	}()
 	ctx = transcript.WithSessionID(ctx, fmt.Sprintf("exp%d-btw-%s", parent.ExplorationID, e.ID))
 	if parent.TaskID > 0 {
 		ctx = llmcontext.WithTaskID(ctx, strconv.FormatInt(parent.TaskID, 10))

@@ -7,9 +7,66 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/google/uuid"
 )
+
+// SideRequestStore persists side-question snapshots, requests and history.
+type SideRequestStore interface {
+	Request(context.Context, string) (*dto.SideRequest, error)
+	History(context.Context, string, int64, int) ([]dto.SideRequest, error)
+	Current(context.Context, string) (*dto.SideRequest, error)
+	Snapshot(context.Context, string) (*dto.SideQuestionSnapshot, error)
+	Existing(context.Context, string, string) (*dto.SideRequest, error)
+	SaveSnapshot(context.Context, dto.SideQuestionSnapshot) error
+	Start(context.Context, dto.SideQuestionSnapshot, string, string) (*dto.SideRequest, bool, error)
+	Clear(context.Context, string) error
+}
+
+type sideRequestStore struct{ db *DB }
+
+// NewSideRequestStore borrows the initialized shared connection pool.
+func NewSideRequestStore() SideRequestStore { return GetDB().SideRequests() }
+
+func (d *DB) SideRequests() SideRequestStore {
+	if d == nil {
+		return nil
+	}
+	return &sideRequestStore{db: d}
+}
+
+func (s *sideRequestStore) Request(ctx context.Context, id string) (*dto.SideRequest, error) {
+	return s.db.SideRequest(ctx, id)
+}
+
+func (s *sideRequestStore) History(ctx context.Context, key string, before int64, limit int) ([]dto.SideRequest, error) {
+	return s.db.SideHistory(ctx, key, before, limit)
+}
+
+func (s *sideRequestStore) Current(ctx context.Context, key string) (*dto.SideRequest, error) {
+	return s.db.CurrentSideRequest(ctx, key)
+}
+
+func (s *sideRequestStore) Snapshot(ctx context.Context, key string) (*dto.SideQuestionSnapshot, error) {
+	return s.db.SideSnapshot(ctx, key)
+}
+
+func (s *sideRequestStore) Existing(ctx context.Context, key, clientID string) (*dto.SideRequest, error) {
+	return s.db.ExistingSideRequest(ctx, key, clientID)
+}
+
+func (s *sideRequestStore) SaveSnapshot(ctx context.Context, snapshot dto.SideQuestionSnapshot) error {
+	return s.db.SaveSideSnapshot(ctx, snapshot)
+}
+
+func (s *sideRequestStore) Start(ctx context.Context, snapshot dto.SideQuestionSnapshot, clientID, question string) (*dto.SideRequest, bool, error) {
+	return s.db.StartSideRequest(ctx, snapshot, clientID, question)
+}
+
+func (s *sideRequestStore) Clear(ctx context.Context, key string) error {
+	return s.db.ClearSideHistory(ctx, key)
+}
 
 var ErrSideBusy = errors.New("当前会话已有旁路问题正在回答")
 var ErrSideParentGone = errors.New("旁路父会话已删除或归档")
