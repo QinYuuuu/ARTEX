@@ -14,8 +14,6 @@ import (
 type Runtime interface {
 	ControlTask(string, string) (dto.TaskControlResult, error)
 	ControlIntent(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error)
-	RerunIntent(context.Context, string, int64) (dto.IntentRerunResult, error)
-	RerunBlocked(context.Context, string) (dto.IntentRerunResult, error)
 	SendWorkerMessage(context.Context, string, int64, string, string) (dto.WorkerMessageResult, error)
 	ReplaceLLM(context.Context, string, []int64, int64) (dto.TaskLLMUpdateResult, error)
 	ResolveLLM(string) (dto.TaskLLMRoles, error)
@@ -24,8 +22,6 @@ type Runtime interface {
 type Bindings struct {
 	ControlTaskFunc       func(string, string) (dto.TaskControlResult, error)
 	ControlIntentFunc     func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error)
-	RerunIntentFunc       func(context.Context, string, int64) (dto.IntentRerunResult, error)
-	RerunBlockedFunc      func(context.Context, string) (dto.IntentRerunResult, error)
 	SendWorkerMessageFunc func(context.Context, string, int64, string, string) (dto.WorkerMessageResult, error)
 	ReplaceLLMFunc        func(context.Context, string, []int64, int64) (dto.TaskLLMUpdateResult, error)
 	ResolveLLMFunc        func(string) (dto.TaskLLMRoles, error)
@@ -37,14 +33,6 @@ func (b Bindings) ControlTask(id, action string) (dto.TaskControlResult, error) 
 
 func (b Bindings) ControlIntent(ctx context.Context, id string, iid int64, action, reason, mode string) (dto.IntentControlResult, error) {
 	return b.ControlIntentFunc(ctx, id, iid, action, reason, mode)
-}
-
-func (b Bindings) RerunIntent(ctx context.Context, id string, iid int64) (dto.IntentRerunResult, error) {
-	return b.RerunIntentFunc(ctx, id, iid)
-}
-
-func (b Bindings) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunResult, error) {
-	return b.RerunBlockedFunc(ctx, id)
 }
 
 func (b Bindings) SendWorkerMessage(ctx context.Context, id string, iid int64, message, requestID string) (dto.WorkerMessageResult, error) {
@@ -65,8 +53,8 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task runtime ID is required")
 	}
-	if b.ControlTaskFunc == nil || b.ControlIntentFunc == nil || b.RerunIntentFunc == nil ||
-		b.RerunBlockedFunc == nil || b.SendWorkerMessageFunc == nil ||
+	if b.ControlTaskFunc == nil || b.ControlIntentFunc == nil ||
+		b.SendWorkerMessageFunc == nil ||
 		b.ReplaceLLMFunc == nil || b.ResolveLLMFunc == nil {
 		return nil, errors.New("task bindings are incomplete")
 	}

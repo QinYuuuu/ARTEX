@@ -53,9 +53,8 @@ func (s *Server) taskAdmission() taskruntime.Admission {
 				s.seedFirstIntent(task)
 			}
 		},
-		Admit: func(h taskruntime.Handle, mode string) error {
-			_, err := s.admitTask(taskHandle(h), mode)
-			return err
+		Admit: func(h taskruntime.Handle, mode string) (bool, error) {
+			return s.admitTask(taskHandle(h), mode)
 		},
 	}
 }

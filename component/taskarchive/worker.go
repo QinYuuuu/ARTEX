@@ -20,6 +20,7 @@ import (
 	pgdb "github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/traffic"
 )
 
@@ -30,6 +31,7 @@ type worker struct {
 	snapshots    component.TaskArchive
 	evidence     component.FindingEvidence
 	runtime      legacy.WorkerRuntime
+	notifyWorker func()
 	traffic      *traffic.Traffic
 	explorations func(int64) pgdb.ExplorationStore
 }
@@ -41,6 +43,10 @@ func NewWorker(cfg *config.Config, dir string) (component.TaskArchiveWorker, err
 	if err != nil {
 		return nil, err
 	}
+	_, signal, err := taskruntime.LookupArchives(cfg)
+	if err != nil {
+		return nil, err
+	}
 	source, err := legacytraffic.Get(cfg)
 	if err != nil {
 		return nil, err
@@ -49,7 +55,11 @@ func NewWorker(cfg *config.Config, dir string) (component.TaskArchiveWorker, err
 	if err != nil {
 		return nil, err
 	}
-	return &worker{dir: dir, store: pgdb.NewTaskArchiveStore(), tasks: pgdb.NewTaskStore(), snapshots: New(), evidence: evidence, runtime: runtime, traffic: source.Source(), explorations: pgdb.NewExplorationStore}, nil
+	return &worker{
+		dir: dir, store: pgdb.NewTaskArchiveStore(), tasks: pgdb.NewTaskStore(),
+		snapshots: New(), evidence: evidence, runtime: runtime, notifyWorker: signal.NotifyWorker,
+		traffic: source.Source(), explorations: pgdb.NewExplorationStore,
+	}, nil
 }
 func (w *worker) Recover() bool {
 	return recoverTaskArchives(w.store.RecoverTaskArchiveJobs,
@@ -88,7 +98,7 @@ func (w *worker) RunOne(ctx context.Context) error {
 		return fmt.Errorf("archive job %d (%s): %w", job.ID, job.State, runErr)
 	}
 	// Drain another queued item without waiting for the periodic poll.
-	w.runtime.NotifyWorker()
+	w.notifyWorker()
 	return nil
 }
 

@@ -47,6 +47,20 @@ func (r *Registry) BeginOperation(id string) (release func(), ok bool) {
 	return r.execution.Runner.BeginOperation(id)
 }
 
+// Admit schedules work for the exact live task. Callers hold an operation slot
+// and recheck membership after any storage commit, so a removed task cannot be
+// revived through a stale handle.
+func (r *Registry) Admit(id, mode string) (queued bool, err error) {
+	if r.execution == nil {
+		return false, errExecutionUnavailable
+	}
+	task := r.exact(id)
+	if task == nil {
+		return false, errors.New("task not found")
+	}
+	return r.execution.Admission.Admit(task, mode)
+}
+
 func (r *Registry) RunTask(id string) {
 	if r.execution == nil {
 		return
@@ -92,7 +106,7 @@ func (r *Registry) CreateTask(in dto.TaskCreate) (dto.Task, error) {
 // counts as in-flight work, but admission must run after releasing that slot.
 type Admission struct {
 	Prepare func(Handle, string, bool)
-	Admit   func(task Handle, mode string) error
+	Admit   func(task Handle, mode string) (queued bool, err error)
 }
 
 func (a Admission) Launch(runner Runner, task Handle, text string, first bool) {
@@ -104,14 +118,14 @@ func (a Admission) Launch(runner Runner, task Handle, text string, first bool) {
 		defer release()
 		a.Prepare(task, text, first)
 	}()
-	if err := a.Admit(task, "bootstrap"); err != nil {
+	if _, err := a.Admit(task, "bootstrap"); err != nil {
 		log.Printf("[concurrency] task %s 启动失败: %v", task.TaskID(), err)
 	}
 }
 
 // Revive is best effort because the goal write has already committed.
 func (a Admission) Revive(task Handle) {
-	if err := a.Admit(task, "resume"); err != nil {
+	if _, err := a.Admit(task, "resume"); err != nil {
 		log.Printf("[revive] task %s 恢复失败: %v", task.TaskID(), err)
 	}
 }

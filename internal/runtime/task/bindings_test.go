@@ -116,7 +116,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 		Storage: lifecycleStore{},
 		Admission: Admission{
 			Prepare: func(Handle, string, bool) {},
-			Admit:   func(Handle, string) error { return nil },
+			Admit:   func(Handle, string) (bool, error) { return false, nil },
 		},
 		BeginDelete: func(string) bool { return false },
 		AbortDelete: func(string) {},

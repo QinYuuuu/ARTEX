@@ -10,6 +10,7 @@ import (
 // access to task handles or registry locks.
 type TaskRegistry interface {
 	BeginOperation(string) (release func(), ok bool)
+	Admit(string, string) (queued bool, err error)
 	RunTask(string)
 	CreateTask(dto.TaskCreate) (dto.Task, error)
 	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)

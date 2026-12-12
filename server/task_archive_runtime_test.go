@@ -14,7 +14,7 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 		"1": {ID: "1"},
 		"2": {ID: "2", SourceTaskIDs: []int64{1}},
 	}, "2")}
-	s := &Server{m: m, ctx: t.Context(), archiveWake: make(chan struct{}, 1)}
+	s := &Server{m: m, ctx: t.Context()}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
@@ -22,7 +22,9 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 		_, err := archivehandler.New(cfg)
 		require.NoError(t, err)
 	}
-	require.Empty(t, s.archiveWake, "constructing handlers must not wake or start archive jobs")
+	_, signal, err := taskruntime.LookupArchives(cfg)
+	require.NoError(t, err)
+	require.Empty(t, signal.Wake(), "constructing handlers must not wake or start archive jobs")
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
 	require.Same(t, s.m.ResolveTask("2"), registry.Resolve("2"))
@@ -33,16 +35,11 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 	s.m.taskRegistry().Forget("1", 1)
 	require.Empty(t, registry.TaskSources("2"))
 
-	runtime, err := legacy.Get(cfg)
+	_, err = legacy.GetWorker(cfg)
 	require.NoError(t, err)
-	// The adapter uses the existing buffered notification channel, including
-	// its non-blocking behavior when multiple requests wake the worker.
-	runtime.NotifyWorker()
-	runtime.NotifyWorker()
-	require.Len(t, s.archiveWake, 1)
 	require.NoError(t, s.m.Close())
-	_, err = legacy.Get(cfg)
+	_, err = legacy.GetWorker(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	_, err = taskruntime.Lookup(cfg)
+	_, _, err = taskruntime.LookupArchives(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }

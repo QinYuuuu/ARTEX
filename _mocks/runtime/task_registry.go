@@ -91,6 +91,72 @@ func (_c *MockTaskRegistry_ActiveID_Call) RunAndReturn(run func() string) *MockT
 	return _c
 }
 
+// Admit provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) Admit(s string, s1 string) (bool, error) {
+	ret := _mock.Called(s, s1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Admit")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(string, string) (bool, error)); ok {
+		return returnFunc(s, s1)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string, string) bool); ok {
+		r0 = returnFunc(s, s1)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string, string) error); ok {
+		r1 = returnFunc(s, s1)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_Admit_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Admit'
+type MockTaskRegistry_Admit_Call struct {
+	*mock.Call
+}
+
+// Admit is a helper method to define mock.On call
+//   - s string
+//   - s1 string
+func (_e *MockTaskRegistry_Expecter) Admit(s any, s1 any) *MockTaskRegistry_Admit_Call {
+	return &MockTaskRegistry_Admit_Call{Call: _e.mock.On("Admit", s, s1)}
+}
+
+func (_c *MockTaskRegistry_Admit_Call) Run(run func(s string, s1 string)) *MockTaskRegistry_Admit_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_Admit_Call) Return(queued bool, err error) *MockTaskRegistry_Admit_Call {
+	_c.Call.Return(queued, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_Admit_Call) RunAndReturn(run func(s string, s1 string) (bool, error)) *MockTaskRegistry_Admit_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // AuditSnapshot provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) AuditSnapshot(s string) (dto.TaskAudit, bool) {
 	ret := _mock.Called(s)

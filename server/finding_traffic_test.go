@@ -18,9 +18,12 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/component/taskarchive"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/artex/traffic"
+	"github.com/stretchr/testify/require"
 )
 
 func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(string, string, string) *httptest.ResponseRecorder) {
@@ -286,16 +289,32 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if err = s.m.ApplyTaskPause(strconv.FormatInt(tid, 10)); err != nil {
 		t.Fatal(err)
 	}
-	job, err := s.m.taskArchives.QueueTaskArchive(tid)
-	if err != nil {
-		t.Fatal(err)
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	_, signal, err := taskruntime.LookupArchives(cfg)
+	require.NoError(t, err)
+	archives, err := taskarchive.NewManagement(cfg)
+	require.NoError(t, err)
+	worker, err := taskarchive.NewWorker(cfg, s.m.dir)
+	require.NoError(t, err)
+	// The startup worker is stopped. Consume its initial wake, if pending.
+	select {
+	case <-signal.Wake():
+	default:
 	}
+	consumeWake := func() {
+		t.Helper()
+		require.Len(t, signal.Wake(), 1)
+		<-signal.Wake()
+	}
+	job, err := archives.Queue(ctx, strconv.FormatInt(tid, 10))
+	require.NoError(t, err)
+	consumeWake()
 	if err = s.m.pg.EditFindingTraffic(ctx, f.FindingID, list.Bindings[0].ID, 1, nil, nil, true, nil); err == nil {
 		t.Fatal("write allowed after archive queued")
 	}
-	if err = s.runOneTaskArchiveJob(); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, worker.RunOne(ctx))
+	consumeWake() // Check the queue again after a successful job.
 	if got, _ := s.m.pg.GetFinding(f.FindingID); got != nil {
 		t.Fatal("archive retained hot finding")
 	}
@@ -311,9 +330,9 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	}); err != nil {
 		t.Fatal("shared body deleted", err)
 	}
-	if _, err = s.m.taskArchives.QueueTaskArchiveRestore(job.ID); err != nil {
-		t.Fatal(err)
-	}
+	_, err = archives.Restore(ctx, job.ID)
+	require.NoError(t, err)
+	consumeWake()
 	// Force a database error after validated body installation; then retry normally.
 	if _, err = s.m.pg.Exec(`CREATE FUNCTION fail_evidence_restore_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'restore fixture failure'; END $$`); err != nil {
 		t.Fatal(err)
@@ -322,21 +341,21 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.m.pg.Exec(`DROP FUNCTION IF EXISTS fail_evidence_restore_test() CASCADE`)
-	if err = s.runOneTaskArchiveJob(); err == nil {
+	if err = worker.RunOne(ctx); err == nil {
 		t.Fatal("expected restore failure")
 	}
+	require.Empty(t, signal.Wake(), "failed restore woke the worker")
 	if got, _ := s.m.pg.GetFinding(f.FindingID); got != nil {
 		t.Fatal("partial restore")
 	}
 	if _, err = s.m.pg.Exec(`DROP FUNCTION fail_evidence_restore_test() CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.m.taskArchives.QueueTaskArchiveRestore(job.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.runOneTaskArchiveJob(); err != nil {
-		t.Fatal(err)
-	}
+	_, err = archives.Restore(ctx, job.ID)
+	require.NoError(t, err)
+	consumeWake()
+	require.NoError(t, worker.RunOne(ctx))
+	consumeWake()
 	restored, err := s.m.pg.GetFindingTraffic(ctx, f.FindingID)
 	if err != nil {
 		t.Fatal(err)

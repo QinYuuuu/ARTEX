@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
-	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -41,73 +39,6 @@ func (s *Server) controlIntentCore(ctx context.Context, id string, iid int64, ac
 		}
 	}
 	return result, nil
-}
-
-func (s *Server) rerunIntentCore(_ context.Context, id string, iid int64) (dto.IntentRerunResult, error) {
-	t, ok := s.m.Task(id)
-	if !ok {
-		return dto.IntentRerunResult{}, fmt.Errorf("task not found")
-	}
-	before, err := t.Store.GetNode(iid)
-	if err != nil {
-		return dto.IntentRerunResult{}, err
-	}
-	reopened, err := t.Store.ReopenIntent(iid)
-	if err != nil {
-		return dto.IntentRerunResult{}, err
-	}
-	if !reopened {
-		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "该意图不是可重跑状态(仅 blocked/exhausted/stopped 可重跑)")
-	}
-	queued, err := s.admitTask(t, "resume")
-	if err != nil {
-		if rollbackErr := restoreRerunIntent(t, before); rollbackErr != nil {
-			err = fmt.Errorf("%w; restore intent %d after admission failure: %v", err, iid, rollbackErr)
-		}
-		return dto.IntentRerunResult{}, err
-	}
-	log.Printf("[task] #%s 意图 #%d 已重开(重跑)", t.ID, iid)
-	return dto.IntentRerunResult{ID: t.ID, Reopened: iid, Queued: queued}, nil
-}
-
-func (s *Server) rerunBlockedCore(_ context.Context, id string) (dto.IntentRerunResult, error) {
-	t, ok := s.m.Task(id)
-	if !ok {
-		return dto.IntentRerunResult{}, fmt.Errorf("task not found")
-	}
-	intents, err := t.Store.ListByKind(db.KindIntent, 1000000)
-	if err != nil {
-		return dto.IntentRerunResult{}, err
-	}
-	before := make([]*db.Node, 0)
-	for _, intent := range intents {
-		if intent.State == "blocked" {
-			copy := *intent
-			before = append(before, &copy)
-		}
-	}
-	n, err := t.Store.ReopenBlockedIntents()
-	if err != nil {
-		return dto.IntentRerunResult{}, err
-	}
-	queued := false
-	if n > 0 {
-		queued, err = s.admitTask(t, "resume")
-		if err != nil {
-			rollbackErrors := make([]string, 0)
-			for _, intent := range before {
-				if rollbackErr := restoreRerunIntent(t, intent); rollbackErr != nil {
-					rollbackErrors = append(rollbackErrors, fmt.Sprintf("intent %d: %v", intent.ID, rollbackErr))
-				}
-			}
-			if len(rollbackErrors) > 0 {
-				err = fmt.Errorf("%w; restore blocked intents after admission failure: %s", err, strings.Join(rollbackErrors, "; "))
-			}
-			return dto.IntentRerunResult{}, err
-		}
-		log.Printf("[task] #%s 批量重开 %d 条 blocked 意图", t.ID, n)
-	}
-	return dto.IntentRerunResult{ID: t.ID, Reopened: n, Queued: queued}, nil
 }
 
 func (s *Server) sendWorkerMessageCore(ctx context.Context, id string, iid int64, message, requestID string) (dto.WorkerMessageResult, error) {

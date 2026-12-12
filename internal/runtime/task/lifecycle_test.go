@@ -63,10 +63,10 @@ func TestCreationPublishesBeforeBootstrap(t *testing.T) {
 				require.True(t, seed)
 				events = append(events, "prepare")
 			},
-			Admit: func(h Handle, mode string) error {
+			Admit: func(h Handle, mode string) (bool, error) {
 				require.Equal(t, "bootstrap", mode)
 				events = append(events, "admit")
-				return errors.New("admission failed after commit")
+				return false, errors.New("admission failed after commit")
 			},
 		},
 	}
@@ -88,7 +88,7 @@ func TestBootstrapRejectsDeletingTask(t *testing.T) {
 	runner := lifecycleRunner{begin: func(string) (func(), bool) { return nil, false }}
 	b := Admission{
 		Prepare: func(Handle, string, bool) { t.Fatal("prepared a deleting task") },
-		Admit:   func(Handle, string) error { t.Fatal("admitted a deleting task"); return nil },
+		Admit:   func(Handle, string) (bool, error) { t.Fatal("admitted a deleting task"); return false, nil },
 	}
 	b.Launch(runner, fixtureHandle("7"), "", false)
 }

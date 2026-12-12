@@ -2,12 +2,15 @@ package tasks
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/requestid"
 	"github.com/Autumn-27/artex/internal/taskid"
 )
@@ -88,7 +91,7 @@ func (s *service) ControlIntent(ctx context.Context, id string, iid int64, in dt
 
 // RerunIntent parses the intent id before taking the barrier, matching the
 // legacy error precedence. Only a parse failure is a 400; non-positive ids
-// continue to the store/goal check like the legacy handler.
+// continue to the store follow-up like the legacy handler.
 func (s *service) RerunIntent(ctx context.Context, id, iidRaw string) (dto.IntentRerunResult, error) {
 	if err := s.CheckExists(ctx, id); err != nil {
 		return dto.IntentRerunResult{}, err
@@ -102,7 +105,30 @@ func (s *service) RerunIntent(ctx context.Context, id, iidRaw string) (dto.Inten
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
 	defer release()
-	return s.runtime.RerunIntent(ctx, id, iid)
+	store, err := s.taskExplorationStore(id)
+	if err != nil {
+		return dto.IntentRerunResult{}, err
+	}
+	before, err := store.GetNode(iid)
+	if err != nil {
+		return dto.IntentRerunResult{}, err
+	}
+	reopened, err := store.ReopenIntent(iid)
+	if err != nil {
+		return dto.IntentRerunResult{}, err
+	}
+	if !reopened {
+		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "该意图不是可重跑状态(仅 blocked/exhausted/stopped 可重跑)")
+	}
+	queued, err := s.registry.Admit(id, "resume")
+	if err != nil {
+		if rollbackErr := restoreRerunIntent(store, before); rollbackErr != nil {
+			err = fmt.Errorf("%w; restore intent %d after admission failure: %v", err, iid, rollbackErr)
+		}
+		return dto.IntentRerunResult{}, err
+	}
+	log.Printf("[task] #%s 意图 #%d 已重开(重跑)", id, iid)
+	return dto.IntentRerunResult{ID: id, Reopened: iid, Queued: queued}, nil
 }
 
 // RerunBlocked reopens every blocked intent of one task.
@@ -115,7 +141,55 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
 	defer release()
-	return s.runtime.RerunBlocked(ctx, id)
+	store, err := s.taskExplorationStore(id)
+	if err != nil {
+		return dto.IntentRerunResult{}, err
+	}
+	intents, err := store.ListByKind(db.KindIntent, 1000000)
+	if err != nil {
+		return dto.IntentRerunResult{}, err
+	}
+	before := make([]*db.Node, 0)
+	for _, intent := range intents {
+		if intent.State == "blocked" {
+			copy := *intent
+			before = append(before, &copy)
+		}
+	}
+	n, err := store.ReopenBlockedIntents()
+	if err != nil {
+		return dto.IntentRerunResult{}, err
+	}
+	queued := false
+	if n > 0 {
+		queued, err = s.registry.Admit(id, "resume")
+		if err != nil {
+			rollbackErrors := make([]string, 0)
+			for _, intent := range before {
+				if rollbackErr := restoreRerunIntent(store, intent); rollbackErr != nil {
+					rollbackErrors = append(rollbackErrors, fmt.Sprintf("intent %d: %v", intent.ID, rollbackErr))
+				}
+			}
+			if len(rollbackErrors) > 0 {
+				err = fmt.Errorf("%w; restore blocked intents after admission failure: %s", err, strings.Join(rollbackErrors, "; "))
+			}
+			return dto.IntentRerunResult{}, err
+		}
+		log.Printf("[task] #%s 批量重开 %d 条 blocked 意图", id, n)
+	}
+	return dto.IntentRerunResult{ID: id, Reopened: n, Queued: queued}, nil
+}
+
+// restoreRerunIntent rewinds one intent after admission fails so a rejected
+// rerun keeps its persisted state and blocked reason.
+func restoreRerunIntent(store db.ExplorationStore, before *db.Node) error {
+	if store == nil || before == nil {
+		return fmt.Errorf("missing intent rollback snapshot")
+	}
+	if before.State == "blocked" && before.BlockedReason != "" {
+		return store.SetIntentBlockedReason(before.ID, before.BlockedReason)
+	}
+	return store.SetIntentState(before.ID, before.State)
 }
 
 // SendWorkerMessage validates the human message before the runtime owner runs
