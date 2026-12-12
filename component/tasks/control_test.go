@@ -1,45 +1,23 @@
 package tasks
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
 
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
 	"github.com/stretchr/testify/require"
 )
 
-func controlRuntime() *legacy.Bindings {
-	return &legacy.Bindings{
-		GetFunc:        func(string) *dto.Task { return &dto.Task{ID: "7"} },
-		TaskExistsFunc: func(id string) bool { return id == "7" },
-		BeginOperationFunc: func(string) (func(), bool) {
-			return func() {}, true
-		},
-		ControlTaskFunc: func(id, action string) (dto.TaskControlResult, error) {
-			return dto.TaskControlResult{ID: id, Status: action}, nil
-		},
-		ControlIntentFunc: func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error) {
-			return dto.IntentControlResult{ID: 9, State: "paused"}, nil
-		},
-		RerunIntentFunc: func(_ context.Context, id string, iid int64) (dto.IntentRerunResult, error) {
-			return dto.IntentRerunResult{ID: id, Reopened: iid}, nil
-		},
-		RerunBlockedFunc: func(_ context.Context, id string) (dto.IntentRerunResult, error) {
-			return dto.IntentRerunResult{ID: id, Reopened: 2}, nil
-		},
-		SendWorkerMessageFunc: func(_ context.Context, id string, iid int64, message, requestID string) (dto.WorkerMessageResult, error) {
-			return dto.WorkerMessageResult{ID: iid, State: "running", Accepted: true, RequestID: requestID}, nil
-		},
-	}
-}
-
 func TestControlBatchDedupesAndLimits(t *testing.T) {
-	runtime := controlRuntime()
-	s := &service{runtime: *runtime}
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Exists("7").Return(true).Once()
+	registry.EXPECT().Exists("8").Return(false).Once()
+	runtime.EXPECT().ControlTask("7", "pause").Return(dto.TaskControlResult{ID: "7", Status: "pause"}, nil).Once()
+	s := &service{runtime: runtime, registry: registry}
 
 	out, err := s.ControlBatch(t.Context(), dto.TaskControlBatchInput{
 		TaskIDs: []string{" 0007 ", "7", " x ", "x", "8"}, Action: "pause",
@@ -70,14 +48,15 @@ func TestControlBatchDedupesAndLimits(t *testing.T) {
 }
 
 func TestPrepareControlIntentPrecedesParse(t *testing.T) {
-	runtime := controlRuntime()
-	s := &service{runtime: *runtime}
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	registry := registryWithTask(t, "7")
+	runtime.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
+	s := &service{runtime: runtime, registry: registry}
 	release, err := s.PrepareControlIntent(t.Context(), "7")
 	require.NoError(t, err)
 	release()
 
-	runtime.BeginOperationFunc = func(string) (func(), bool) { return nil, false }
-	s.runtime = *runtime
+	runtime.EXPECT().BeginOperation("7").Return(nil, false).Once()
 	_, err = s.PrepareControlIntent(t.Context(), "7")
 	require.EqualError(t, err, "任务正在删除，无法控制意图")
 	var app *apperrors.Error
@@ -86,17 +65,24 @@ func TestPrepareControlIntentPrecedesParse(t *testing.T) {
 }
 
 func TestRerunIntentKeepsNonPositiveIDs(t *testing.T) {
-	runtime := controlRuntime()
-	s := &service{runtime: *runtime}
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	registry := registryWithTask(t, "7")
+	released := 0
+	runtime.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
+	runtime.EXPECT().RerunIntent(t.Context(), "7", int64(0)).Return(dto.IntentRerunResult{ID: "7"}, nil).Once()
+	s := &service{runtime: runtime, registry: registry}
 	out, err := s.RerunIntent(t.Context(), "7", "0")
 	require.NoError(t, err)
 	require.Zero(t, out.Reopened)
+	require.Equal(t, 1, released)
 	_, err = s.RerunIntent(t.Context(), "7", "x")
 	require.EqualError(t, err, "bad intent id")
 }
 
 func TestSendWorkerMessageValidation(t *testing.T) {
-	s := &service{runtime: *controlRuntime()}
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	registry := registryWithTask(t, "7")
+	s := &service{runtime: runtime, registry: registry}
 	for _, tc := range []struct {
 		in   dto.WorkerMessageInput
 		want string
@@ -108,6 +94,7 @@ func TestSendWorkerMessageValidation(t *testing.T) {
 		_, err := s.SendWorkerMessage(t.Context(), "7", 9, tc.in)
 		require.EqualError(t, err, tc.want)
 	}
+	runtime.EXPECT().SendWorkerMessage(t.Context(), "7", int64(9), "hi", "abc-1").Return(dto.WorkerMessageResult{ID: 9, State: "running", Accepted: true, RequestID: "abc-1"}, nil).Once()
 	out, err := s.SendWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: "  hi  ", RequestID: "abc-1"})
 	require.NoError(t, err)
 	require.Equal(t, "running", out.State)

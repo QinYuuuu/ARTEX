@@ -9,6 +9,7 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -67,8 +68,8 @@ func TestMutationsCommitThroughRuntime(t *testing.T) {
 	store := mockdb.NewMockTaskCategoryStore(t)
 	locked := false
 	var published []*dto.TaskCategory
-	runtime := categoryCommitFunc(func(id int64, commit func() (*dto.TaskCategory, error)) error {
-		require.EqualValues(t, 7, id)
+	runtime := mockruntime.NewMockCategoryRuntime(t)
+	runtime.EXPECT().CommitCategoryChange(int64(7), mock.Anything).RunAndReturn(func(_ int64, commit func() (*dto.TaskCategory, error)) error {
 		locked = true
 		defer func() { locked = false }()
 		row, err := commit()
@@ -76,7 +77,7 @@ func TestMutationsCommitThroughRuntime(t *testing.T) {
 			published = append(published, row)
 		}
 		return err
-	})
+	}).Times(3)
 	s := &service{store: store, runtime: runtime}
 	store.EXPECT().Rename(mock.Anything, int64(7), "new name").Run(func(context.Context, int64, string) { require.True(t, locked) }).Return(&db.TaskCategory{ID: 7, Name: "new name"}, nil).Once()
 	out, err := s.Rename(t.Context(), 7, " new\tname ")
@@ -102,7 +103,13 @@ func TestStoreErrorClassification(t *testing.T) {
 	} {
 		t.Run(tc.message, func(t *testing.T) {
 			store := mockdb.NewMockTaskCategoryStore(t)
-			s := &service{store: store, runtime: categoryCommitFunc(func(_ int64, commit func() (*dto.TaskCategory, error)) error { _, err := commit(); return err })}
+			runtime := mockruntime.NewMockCategoryRuntime(t)
+			runtime.EXPECT().CommitCategoryChange(int64(7), mock.Anything).RunAndReturn(
+				func(_ int64, commit func() (*dto.TaskCategory, error)) error {
+					_, err := commit()
+					return err
+				}).Twice()
+			s := &service{store: store, runtime: runtime}
 			store.EXPECT().Create(mock.Anything, "x").Return(nil, tc.err).Once()
 			store.EXPECT().Rename(mock.Anything, int64(7), "x").Return(nil, tc.err).Once()
 			store.EXPECT().Delete(mock.Anything, int64(7)).Return(false, tc.err).Once()
@@ -118,10 +125,4 @@ func TestStoreErrorClassification(t *testing.T) {
 	}
 	failure := errors.New("write failed")
 	require.ErrorIs(t, classify(failure), failure)
-}
-
-type categoryCommitFunc func(int64, func() (*dto.TaskCategory, error)) error
-
-func (f categoryCommitFunc) CommitCategoryChange(id int64, commit func() (*dto.TaskCategory, error)) error {
-	return f(id, commit)
 }

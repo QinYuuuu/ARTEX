@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -38,9 +39,6 @@ func TestFindingTaskListPreservesOwnersAndMetadataFailure(t *testing.T) {
 	local, source := mockdb.NewMockExplorationStore(t), mockdb.NewMockExplorationStore(t)
 	s := testService(t, local)
 	s.findings = store
-	s.runtime = legacy.Bindings{ResolveTaskFunc: func(string) (dto.ExplorationTask, bool) {
-		return dto.ExplorationTask{ID: "1", ExplorationID: 2, Description: "current"}, true
-	}}
 	local.EXPECT().ListByKind(db.KindFinding, 200).Return([]*db.Node{{ID: 10, Payload: json.RawMessage(`{"severity":"low","summary":"local"}`)}}, nil).Once()
 	store.EXPECT().FindingMetaByNodeID(int64(1)).Return(map[int64]db.FindingMeta{10: {ID: 100, Status: "confirmed", TrafficCount: 2}}, nil).Once()
 	local.EXPECT().DirectSources().Return([]db.TaskSource{{TaskID: 3, ExplorationID: 103, Description: "source"}}, nil).Once()
@@ -51,6 +49,7 @@ func TestFindingTaskListPreservesOwnersAndMetadataFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, out.Paged)
 	require.Len(t, out.Items, 2)
+	require.Equal(t, "current", out.Items[0].TaskDescription)
 	require.Equal(t, "100", out.Items[0].FindingID)
 	require.Equal(t, "confirmed", out.Items[0].Status)
 	require.Equal(t, 2, out.Items[0].TrafficCount)
@@ -64,9 +63,9 @@ func TestFindingTaskListPreservesOwnersAndMetadataFailure(t *testing.T) {
 func TestFindingContextPermissionsAndTrafficSummaries(t *testing.T) {
 	store := mockdb.NewMockFindingStore(t)
 	owner := int64(7)
-	s := &service{findings: store, runtime: legacy.Bindings{ResolveTaskFunc: func(string) (dto.ExplorationTask, bool) {
-		return dto.ExplorationTask{ID: "1", SourceTaskIDs: []int64{7}}, true
-	}}}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().ResolveExplorationTask("active").Return(dto.ExplorationTask{ID: "1", SourceTaskIDs: []int64{7}}, true).Times(3)
+	s := &service{findings: store, registry: registry}
 	store.EXPECT().GetFinding(int64(9)).Return(&db.DBFinding{ID: 9, TaskID: &owner}, nil).Times(3)
 	out, err := s.GetFinding(t.Context(), 9, "  active  ")
 	require.NoError(t, err)

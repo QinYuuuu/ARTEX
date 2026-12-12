@@ -1,0 +1,69 @@
+package task
+
+import "github.com/Autumn-27/artex/common/dto"
+
+// Resolve selects one handle under a single read lock. Only callers supporting
+// the active-task alias use this lookup. Exact-ID operations still use View.Get.
+func (r *Registry) Resolve(id string) Handle {
+	var task Handle
+	r.Read(func(tasks View) {
+		if id == "" || id == "active" {
+			task = tasks.Active()
+		} else {
+			task = tasks.Get(id)
+		}
+	})
+	return task
+}
+
+// ReportSource keeps the original selection if the active task changes while
+// the report is being built. No registry lock is held while reading the handle.
+func (r *Registry) ReportSource(id string) (dto.TaskReportSource, bool) {
+	task := r.Resolve(id)
+	if task == nil {
+		return dto.TaskReportSource{}, false
+	}
+	return task.ReportSource(), true
+}
+
+// ResolveExplorationTask selects once and releases the registry lock before
+// taking the selected task's lifecycle snapshot.
+func (r *Registry) ResolveExplorationTask(id string) (dto.ExplorationTask, bool) {
+	task := r.Resolve(id)
+	if task == nil {
+		return dto.ExplorationTask{}, false
+	}
+	return task.ExplorationSnapshot(), true
+}
+
+// SelectActive only selects an existing task. Clearing the selection is
+// reserved for registry writers managing removal and restoration.
+func (r *Registry) SelectActive(id string) bool {
+	if id == "" {
+		return false
+	}
+	var selected bool
+	r.Write(func(tasks Writer) { selected = tasks.SetActive(id) })
+	return selected
+}
+
+// ActiveID returns an empty ID when the selected handle is no longer present.
+func (r *Registry) ActiveID() string {
+	var id string
+	r.Read(func(tasks View) {
+		if task := tasks.Active(); task != nil {
+			id = task.TaskID()
+		}
+	})
+	return id
+}
+
+// TaskQueued looks up the handle again after selection. Release the registry
+// lock before taking the handle's lifecycle lock.
+func (r *Registry) TaskQueued(id string) (queued, exists bool) {
+	task := r.exact(id)
+	if task == nil {
+		return false, false
+	}
+	return task.IsQueued(), true
+}

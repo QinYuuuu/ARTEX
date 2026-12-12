@@ -1,35 +1,43 @@
 package server
 
 import (
-	explorationhandler "github.com/Autumn-27/artex/api/handler/exploration"
-	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
-	"github.com/stretchr/testify/require"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	explorationhandler "github.com/Autumn-27/artex/api/handler/exploration"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
+	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	pg := &db.DB{}
 	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{
-		"1": {ID: "1", Store: pg.Exploration(10)},
+		"1": {ID: "1", Store: pg.Exploration(10), Description: "first", SourceTaskIDs: []int64{3}},
 		"2": {ID: "2", Store: pg.Exploration(20)},
 	}, "1")}, ctx: t.Context()}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
-	for range 2 {
-		_, err := explorationhandler.New(cfg, t.TempDir())
-		require.NoError(t, err)
-	}
+	h, err := explorationhandler.New(cfg, t.TempDir())
+	require.NoError(t, err)
+	_, err = explorationhandler.New(cfg, t.TempDir())
+	require.NoError(t, err)
 	runtime, err := legacy.Get(cfg)
 	require.NoError(t, err)
-	task, ok := runtime.ResolveTask("active")
+	registry, err := taskruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.Same(t, s.m.taskRegistry(), registry)
+	task, ok := registry.ResolveExplorationTask("active")
 	require.True(t, ok)
-	require.EqualValues(t, 10, task.ExplorationID)
-	require.True(t, s.m.SetActive("2"))
-	task, ok = runtime.ResolveTask("")
+	require.Equal(t, dto.ExplorationTask{ID: "1", ExplorationID: 10, Description: "first", SourceTaskIDs: []int64{3}}, task)
+	task.SourceTaskIDs[0] = 99
+	require.Equal(t, []int64{3}, registry.TaskSources("1"))
+	require.True(t, s.m.taskRegistry().SelectActive("2"))
+	task, ok = registry.ResolveExplorationTask("")
 	require.True(t, ok)
 	require.Equal(t, "2", task.ID)
 	require.EqualValues(t, 20, task.ExplorationID)
@@ -38,8 +46,6 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	s.engine.deleting.Store("2", true)
 	require.True(t, runtime.IsDeleting("2"))
 	require.Len(t, s.m.resourceReleases, 1)
-	h, err := explorationhandler.New(cfg, t.TempDir())
-	require.NoError(t, err)
 	w := httptest.NewRecorder()
 	h.NewMainSession(w, httptest.NewRequest(http.MethodPost, "/api/exploration/main-session/new?task=active", nil))
 	require.Equal(t, 409, w.Code)
@@ -49,6 +55,8 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.Equal(t, 200, w.Code)
 	require.JSONEq(t, `{"workers":[],"sessions":[],"total":{"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0}}`, w.Body.String())
 	require.NoError(t, s.m.Close())
+	_, err = taskruntime.Lookup(cfg)
+	require.ErrorContains(t, err, "not initialized")
 	_, err = legacy.Get(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }

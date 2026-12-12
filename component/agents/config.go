@@ -2,22 +2,19 @@ package agents
 
 import (
 	"context"
-	"strings"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component/internal/llmprofile"
 )
 
 // SaveConfig preserves ordered, individually committed writes. A later failure
 // leaves earlier writes intact and does not publish a runtime refresh.
 func (s *service) SaveConfig(ctx context.Context, a dto.AgentTarget, in dto.AgentConfigPatch) error {
 	if in.ProfilePresent {
-		if in.LLMProfileID != nil {
-			p, err := s.store.ProfileByID(*in.LLMProfileID)
-			if err != nil || p == nil || strings.TrimSpace(p.APIKey) == "" {
-				return apperrors.New(apperrors.Invalid, "指定的 LLM 配置不存在或无效")
-			}
+		if in.LLMProfileID != nil && !llmprofile.Ready(s.store, *in.LLMProfileID) {
+			return apperrors.New(apperrors.Invalid, "指定的 LLM 配置不存在或无效")
 		}
 		if err := s.store.SetAgentLLMProfile(a.Key, in.LLMProfileID); err != nil {
 			return err

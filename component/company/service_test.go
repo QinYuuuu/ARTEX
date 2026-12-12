@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -125,20 +127,18 @@ func TestDeleteUsesRuntimeCriticalSection(t *testing.T) {
 	for _, failure := range []error{nil, db.ErrCompanyNotFound, errors.New("commit failed")} {
 		store := mocks.NewMockCompanyStore(t)
 		inside := false
-		published := false
-		s := &service{store: store, runtime: companyRuntimeFunc(func(id int64, commit func() (int64, error)) (int64, error) {
-			require.EqualValues(t, 7, id)
-			inside = true
-			n, err := commit()
-			inside = false
-			if err == nil {
-				published = true
-			}
-			return n, err
-		})}
+		runtime := mockruntime.NewMockCompanyRuntime(t)
+		runtime.EXPECT().CommitCompanyDeletion(int64(7), mock.Anything).RunAndReturn(
+			func(_ int64, commit func() (int64, error)) (int64, error) {
+				inside = true
+				defer func() { inside = false }()
+				n, err := commit()
+				require.ErrorIs(t, err, failure)
+				return n, err
+			}).Once()
+		s := &service{store: store, runtime: runtime}
 		store.EXPECT().DeleteCompanyWithAssets(int64(7), true).RunAndReturn(func(int64, bool) (int64, error) { require.True(t, inside); return 3, failure }).Once()
 		n, err := s.Delete(t.Context(), 7, true)
-		require.Equal(t, failure == nil, published)
 		if failure == nil {
 			require.NoError(t, err)
 			require.EqualValues(t, 3, n)
@@ -164,10 +164,4 @@ func TestUnavailable(t *testing.T) {
 	_, err = s.Delete(t.Context(), 1, true)
 	requireKind(t, err, apperrors.Unavailable)
 	requireKind(t, s.Reattribute(t.Context()), apperrors.Unavailable)
-}
-
-type companyRuntimeFunc func(int64, func() (int64, error)) (int64, error)
-
-func (f companyRuntimeFunc) CommitCompanyDeletion(id int64, commit func() (int64, error)) (int64, error) {
-	return f(id, commit)
 }

@@ -1,12 +1,5 @@
 package server
 
-import (
-	"strconv"
-
-	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
-)
-
 // 总览「约束管理」的注入范围开关解析。操作约束(allow/deny)与 agent 侧的
 // set_constraints 工具写同一张 task_constraints 表;人工 CRUD 已迁入 tasks 组件。
 
@@ -24,19 +17,4 @@ func (s *Server) constraintInjectPlanner() bool {
 
 func (s *Server) constraintInjectWorker() bool {
 	return s.m.pg.GetBool(settingConstraintsInjectWorker, true)
-}
-
-// constraintDTOs converts db rows to the frontend shape.
-func constraintDTOs(in []db.Constraint) []dto.Constraint {
-	out := make([]dto.Constraint, 0, len(in))
-	for _, c := range in {
-		out = append(out, dto.Constraint{
-			ID:     strconv.FormatInt(c.ID, 10),
-			Kind:   c.Kind,
-			Text:   c.Text,
-			Origin: c.Origin,
-			TS:     rfc3339(c.CreatedAt),
-		})
-	}
-	return out
 }

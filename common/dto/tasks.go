@@ -51,6 +51,12 @@ type TaskList struct {
 	Active string `json:"active"`
 }
 
+// TaskMetadata holds the committed name and pin time of a live task.
+type TaskMetadata struct {
+	Name     string
+	PinnedAt int64 // Unix seconds, zero when unpinned
+}
+
 // TaskMetadataPatch changes only display metadata.
 type TaskMetadataPatch struct {
 	Name   *string `json:"name"`

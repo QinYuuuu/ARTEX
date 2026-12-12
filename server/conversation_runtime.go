@@ -24,7 +24,6 @@ func (s *Server) conversationRuntime() legacy.Bindings {
 			}
 			return out
 		},
-		ProfileReadyFunc: func(id int64) bool { _, ok := s.loadProfileConfig(id); return ok },
 		PrepareMessageFunc: func(c dto.Conversation, msg string) (string, error) {
 			message, err := s.composeChatMentionMessage(s.ctx, msg)
 			if err != nil {

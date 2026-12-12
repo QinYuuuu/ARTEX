@@ -1,10 +1,11 @@
 package server
 
 import (
-	"encoding/json"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/guard"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
@@ -14,44 +15,38 @@ func TestTaskAuditSelectionAndSnapshotIsolation(t *testing.T) {
 	first.Hooks().PreToolUse(t.Context(), "Bash", input)
 	first.Hooks().PreToolUse(t.Context(), "Read", []byte(`{"path":"fixture.txt"}`))
 	first.Hooks().PostToolUse(t.Context(), "Bash", input, []byte("audit"), false)
-	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{
+	registry := registryForTest(map[string]*Task{
 		"7": {ID: "7", Guard: first},
 		"8": {ID: "8", Guard: second},
-	}, "7"),
-	}}
-	runtime := s.tasksRuntime()
+		"9": {ID: "9"},
+	}, "7")
+	want := dto.TaskAudit{Entries: first.Audit(), Attributions: map[string]int{"ok": 1}}
 	for _, id := range []string{"", "active", "7"} {
-		reader, ok := runtime.ResolveAuditTask(id)
+		snapshot, ok := registry.AuditSnapshot(id)
 		require.True(t, ok)
-		want, err := json.Marshal(first.Audit())
-		require.NoError(t, err)
-		got, err := json.Marshal(reader.Audit())
-		require.NoError(t, err)
-		require.JSONEq(t, string(want), string(got))
-		require.Equal(t, map[string]int{"ok": 1}, reader.Attributions())
+		require.Equal(t, want, snapshot)
 	}
-	reader, ok := runtime.ResolveAuditTask("active")
+	snapshot, ok := registry.AuditSnapshot("active")
 	require.True(t, ok)
-	require.True(t, runtime.SetActive("8"))
-	require.Len(t, reader.Audit(), 2, "the reader remains bound to the original task")
-	entries, attributions := reader.Audit(), reader.Attributions()
-	entries[0].Command = "modified"
-	attributions["ok"] = 99
-	require.Equal(t, "printf audit", reader.Audit()[0].Command)
-	require.Equal(t, 1, reader.Attributions()["ok"])
-	empty, ok := runtime.ResolveAuditTask("active")
+	require.True(t, registry.SelectActive("8"))
+	require.Len(t, snapshot.Entries, 2)
+	snapshot.Entries[0].Command = "modified"
+	snapshot.Attributions["ok"] = 99
+	again, ok := registry.AuditSnapshot("7")
 	require.True(t, ok)
-	require.NotNil(t, empty.Audit())
-	require.Empty(t, empty.Audit())
-	require.NotNil(t, empty.Attributions())
-	require.Empty(t, empty.Attributions())
-	for _, id := range []string{"missing", " 7 ", "007"} {
-		_, ok := runtime.ResolveAuditTask(id)
+	require.Equal(t, "printf audit", again.Entries[0].Command)
+	require.Equal(t, want, again)
+	empty, ok := registry.AuditSnapshot("active")
+	require.True(t, ok)
+	require.Equal(t, dto.TaskAudit{Entries: []dto.TaskAuditEntry{}, Attributions: map[string]int{}}, empty)
+	for _, id := range []string{"missing", " 7 ", "007", "9"} {
+		audit, ok := registry.AuditSnapshot(id)
 		require.False(t, ok)
+		require.Zero(t, audit)
 	}
-	clearActiveForTest(s.m)
-	_, ok = runtime.ResolveAuditTask("active")
+	registry.Write(func(tasks taskruntime.Writer) { tasks.SetActive("") })
+	_, ok = registry.AuditSnapshot("active")
 	require.False(t, ok)
-	_, ok = runtime.ResolveAuditTask("7")
+	_, ok = registry.AuditSnapshot("7")
 	require.True(t, ok)
 }

@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,11 +41,10 @@ func TestReportContentAndBestEffort(t *testing.T) {
 				}
 				assets.EXPECT().QueryByType(typ, 100000, 0).Return(rows, tc.err).Once()
 			}
+			registry := mockruntime.NewMockTaskRegistry(t)
+			registry.EXPECT().ReportSource("active").Return(dto.TaskReportSource{Description: "任务标题", Goal: "任务目标", ExplorationID: 70}, true).Once()
 			s := &service{
-				runtime: legacy.Bindings{ResolveReportTaskFunc: func(id string) (dto.TaskReportSource, bool) {
-					require.Equal(t, "active", id)
-					return dto.TaskReportSource{Description: "任务标题", Goal: "任务目标", ExplorationID: 70}, true
-				}},
+				registry: registry,
 				explorations: func(id int64) db.ExplorationStore {
 					require.EqualValues(t, 70, id)
 					return store
@@ -75,10 +74,9 @@ func TestReportContentAndBestEffort(t *testing.T) {
 func TestReportMissingTask(t *testing.T) {
 	for _, id := range []string{"", "active", "missing", " 7 ", "007"} {
 		t.Run(id, func(t *testing.T) {
-			s := &service{runtime: legacy.Bindings{ResolveReportTaskFunc: func(key string) (dto.TaskReportSource, bool) {
-				require.Equal(t, id, key)
-				return dto.TaskReportSource{}, false
-			}}}
+			registry := mockruntime.NewMockTaskRegistry(t)
+			registry.EXPECT().ReportSource(id).Return(dto.TaskReportSource{}, false).Once()
+			s := &service{registry: registry}
 			markdown, err := s.Report(t.Context(), id)
 			require.Empty(t, markdown)
 			require.EqualError(t, err, "no active task")

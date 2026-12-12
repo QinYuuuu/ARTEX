@@ -12,7 +12,6 @@ import (
 
 type Runtime interface {
 	Running([]int64) map[int64]bool
-	ProfileReady(int64) bool
 	PrepareMessage(dto.Conversation, string) (string, error)
 	Acquire(int64) bool
 	Cancel(int64) bool
@@ -22,7 +21,6 @@ type Runtime interface {
 
 type Bindings struct {
 	RunningFunc        func([]int64) map[int64]bool
-	ProfileReadyFunc   func(int64) bool
 	PrepareMessageFunc func(dto.Conversation, string) (string, error)
 	AcquireFunc        func(int64) bool
 	CancelFunc         func(int64) bool
@@ -31,8 +29,6 @@ type Bindings struct {
 }
 
 func (b Bindings) Running(ids []int64) map[int64]bool { return b.RunningFunc(ids) }
-
-func (b Bindings) ProfileReady(id int64) bool { return b.ProfileReadyFunc(id) }
 
 func (b Bindings) PrepareMessage(c dto.Conversation, msg string) (string, error) {
 	return b.PrepareMessageFunc(c, msg)
@@ -54,7 +50,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("conversation runtime ID is required")
 	}
-	if b.RunningFunc == nil || b.ProfileReadyFunc == nil || b.PrepareMessageFunc == nil || b.AcquireFunc == nil || b.CancelFunc == nil || b.CancelSideFunc == nil || b.StartFunc == nil {
+	if b.RunningFunc == nil || b.PrepareMessageFunc == nil || b.AcquireFunc == nil || b.CancelFunc == nil || b.CancelSideFunc == nil || b.StartFunc == nil {
 		return nil, errors.New("conversation bindings are incomplete")
 	}
 	id, value := cfg.RuntimeID, &b

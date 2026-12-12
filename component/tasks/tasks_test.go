@@ -5,16 +5,23 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func ptr[T any](v T) *T { return &v }
+func registryWithTask(t *testing.T, id string) *mockruntime.MockTaskRegistry {
+	t.Helper()
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Exists(id).Return(true)
+	return registry
+}
 
 func TestListAggregatesAndLiveHeartbeat(t *testing.T) {
 	metrics := mockdb.NewMockTaskStore(t)
@@ -25,9 +32,13 @@ func TestListAggregatesAndLiveHeartbeat(t *testing.T) {
 	}, nil).Once()
 	archives.EXPECT().TaskArchiveBlockers().Return(map[int64]int64{7: 11}, nil).Once()
 	input := []dto.Task{{ID: "7", ExplorationID: 70}, {ID: "8", ExplorationID: 80}}
-	s := &service{tasks: metrics, archives: archives, runtime: legacy.Bindings{
-		ActiveIDFunc: func() string { return "8" }, ListFunc: func() []dto.Task { return input }, LastActivityFunc: func(string) int64 { return 20 },
-	}}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().ActiveID().Return("8")
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	runtime.EXPECT().List().Return(input)
+	runtime.EXPECT().LastActivity("7").Return(20)
+	runtime.EXPECT().LastActivity("8").Return(20)
+	s := &service{tasks: metrics, archives: archives, registry: registry, runtime: runtime}
 	out, err := s.List(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "8", out.Active)
@@ -51,7 +62,14 @@ func TestListBestEffortAndEmptyArray(t *testing.T) {
 		archives := mockdb.NewMockTaskArchiveStore(t)
 		metrics.EXPECT().TaskListMetricsAll().Return(nil, errors.New("metrics unavailable")).Once()
 		archives.EXPECT().TaskArchiveBlockers().Return(nil, errors.New("archives unavailable")).Once()
-		s := &service{tasks: metrics, archives: archives, runtime: legacy.Bindings{ActiveIDFunc: func() string { return "" }, ListFunc: func() []dto.Task { return list }, LastActivityFunc: func(string) int64 { return 42 }}}
+		registry := mockruntime.NewMockTaskRegistry(t)
+		registry.EXPECT().ActiveID().Return("")
+		runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+		runtime.EXPECT().List().Return(list)
+		if len(list) > 0 {
+			runtime.EXPECT().LastActivity("7").Return(42)
+		}
+		s := &service{tasks: metrics, archives: archives, registry: registry, runtime: runtime}
 		out, err := s.List(t.Context())
 		require.NoError(t, err)
 		require.NotNil(t, out.Tasks)
@@ -68,65 +86,127 @@ func TestListBestEffortAndEmptyArray(t *testing.T) {
 func TestGetExactIDAndArchiveBlocker(t *testing.T) {
 	archives := mockdb.NewMockTaskArchiveStore(t)
 	archives.EXPECT().TaskArchiveBlockers().Return(map[int64]int64{7: 11}, nil).Once()
-	s := &service{archives: archives, runtime: legacy.Bindings{GetFunc: func(id string) *dto.Task {
-		if id == "7" {
-			return &dto.Task{ID: "7"}
-		}
-		return nil
-	}}}
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	runtime.EXPECT().Get("7").Return(&dto.Task{ID: "7"}).Once()
+	s := &service{archives: archives, runtime: runtime}
 	out, err := s.Get(t.Context(), "7")
 	require.NoError(t, err)
 	require.Equal(t, "11", out.ArchiveBlockedBy)
 	require.Zero(t, out.Tokens)
 	require.Zero(t, out.LastActivity)
 	for _, id := range []string{"007", " 7 ", "missing"} {
+		runtime.EXPECT().Get(id).Return(nil).Once()
 		_, err := s.Get(t.Context(), id)
 		require.EqualError(t, err, "task not found")
 	}
 }
 
 func TestMetadataValidation(t *testing.T) {
+	blankName := " \t\n "
+	tooLongName := strings.Repeat("任", 201)
 	for _, tc := range []struct {
 		patch   dto.TaskMetadataPatch
 		message string
 	}{
 		{dto.TaskMetadataPatch{}, "至少需要提供 name 或 pinned"},
-		{dto.TaskMetadataPatch{Name: ptr(" \t\n ")}, "任务名称不能为空"},
-		{dto.TaskMetadataPatch{Name: ptr(strings.Repeat("任", 201))}, "任务名称最多 200 个字符"},
+		{dto.TaskMetadataPatch{Name: &blankName}, "任务名称不能为空"},
+		{dto.TaskMetadataPatch{Name: &tooLongName}, "任务名称最多 200 个字符"},
 	} {
-		s := &service{runtime: legacy.Bindings{GetFunc: func(string) *dto.Task { return &dto.Task{ID: "7"} }}}
+		s := &service{registry: registryWithTask(t, "7")}
 		_, err := s.UpdateMetadata(t.Context(), "7", tc.patch)
 		require.EqualError(t, err, tc.message)
 		var app *apperrors.Error
 		require.ErrorAs(t, err, &app)
 		require.Equal(t, apperrors.Invalid, app.Kind)
 	}
-	for _, patch := range []dto.TaskMetadataPatch{{Name: ptr("  新名称  "), Pinned: ptr(true)}, {Name: ptr(strings.Repeat("任", 200))}, {Pinned: ptr(false)}} {
-		original := patch
-		var got dto.TaskMetadataPatch
-		s := &service{runtime: legacy.Bindings{GetFunc: func(string) *dto.Task { return &dto.Task{ID: "7"} }, UpdateMetadataFunc: func(id string, p dto.TaskMetadataPatch) (*dto.Task, error) {
-			require.Equal(t, "7", id)
-			got = p
-			return &dto.Task{ID: id}, nil
-		}}}
-		out, err := s.UpdateMetadata(t.Context(), "7", patch)
-		require.NoError(t, err)
-		require.Equal(t, "7", out.ID)
-		require.Equal(t, patch.Pinned, got.Pinned)
-		if patch.Name != nil {
-			require.Equal(t, strings.TrimSpace(*patch.Name), *got.Name)
-		}
-		require.Equal(t, original, patch)
+}
+
+func expectMetadataCommit(t *testing.T, registry *mockruntime.MockTaskRegistry, want *dto.TaskMetadata) *mock.Call {
+	t.Helper()
+	return registry.EXPECT().CommitMetadata("7", mock.Anything).RunAndReturn(
+		func(_ string, commit func() (*dto.TaskMetadata, error)) (bool, error) {
+			metadata, err := commit()
+			require.Equal(t, want, metadata)
+			return metadata != nil, err
+		}).Once()
+}
+
+func TestMetadataPublishesStoreValuesBeforeSnapshot(t *testing.T) {
+	pinnedAt := time.Unix(100, 987654321)
+	rawName := "  新名称  "
+	trimmedName := "新名称"
+	pin, unpin := true, false
+	longName := strings.Repeat("任", 200)
+	for _, tc := range []struct {
+		name     string
+		patch    dto.TaskMetadataPatch
+		want     db.TaskPatch
+		row      db.Task
+		metadata dto.TaskMetadata
+	}{
+		{
+			name:     "rename and pin",
+			patch:    dto.TaskMetadataPatch{Name: &rawName, Pinned: &pin},
+			want:     db.TaskPatch{Name: &trimmedName, Pinned: &pin},
+			row:      db.Task{Name: "新名称", PinnedAt: &pinnedAt},
+			metadata: dto.TaskMetadata{Name: "新名称", PinnedAt: 100},
+		},
+		{
+			name:     "rename while pinned",
+			patch:    dto.TaskMetadataPatch{Name: &longName},
+			want:     db.TaskPatch{Name: &longName},
+			row:      db.Task{Name: longName, PinnedAt: &pinnedAt},
+			metadata: dto.TaskMetadata{Name: longName, PinnedAt: 100},
+		},
+		{
+			name:     "unpin",
+			patch:    dto.TaskMetadataPatch{Pinned: &unpin},
+			want:     db.TaskPatch{Pinned: &unpin},
+			row:      db.Task{Name: "unchanged"},
+			metadata: dto.TaskMetadata{Name: "unchanged"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := mockdb.NewMockTaskStore(t)
+			registry := mockruntime.NewMockTaskRegistry(t)
+			runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+			after := &dto.Task{ID: "7", Name: tc.row.Name, Pinned: tc.row.PinnedAt != nil, Status: "running"}
+			mock.InOrder(
+				registry.EXPECT().Exists("7").Return(true).Once(),
+				expectMetadataCommit(t, registry, &tc.metadata),
+				store.EXPECT().UpdateTask(int64(7), tc.want).Return(&tc.row, nil).Once(),
+				runtime.EXPECT().Get("7").Return(after).Once(),
+			)
+			s := &service{tasks: store, runtime: runtime, registry: registry}
+			out, err := s.UpdateMetadata(t.Context(), "7", tc.patch)
+			require.NoError(t, err)
+			require.Equal(t, after, out)
+		})
 	}
 }
 
 func TestMetadataMissingAndStorageFailure(t *testing.T) {
-	s := &service{runtime: legacy.Bindings{GetFunc: func(string) *dto.Task { return nil }}}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Exists("missing").Return(false)
+	s := &service{registry: registry}
 	_, err := s.UpdateMetadata(t.Context(), "missing", dto.TaskMetadataPatch{})
 	require.EqualError(t, err, "task not found")
+
+	pinned := false
+	patch := dto.TaskMetadataPatch{Pinned: &pinned}
+	for _, id := range []string{"bad", "0", "-1"} {
+		s := &service{registry: registryWithTask(t, id)}
+		_, err := s.UpdateMetadata(t.Context(), id, patch)
+		require.EqualError(t, err, "task not found")
+	}
 	for _, failure := range []error{nil, errors.New("commit failed")} {
-		s.runtime = legacy.Bindings{GetFunc: func(string) *dto.Task { return &dto.Task{ID: "7"} }, UpdateMetadataFunc: func(string, dto.TaskMetadataPatch) (*dto.Task, error) { return nil, failure }}
-		_, err := s.UpdateMetadata(t.Context(), "7", dto.TaskMetadataPatch{Pinned: ptr(false)})
+		store := mockdb.NewMockTaskStore(t)
+		registry := registryWithTask(t, "7")
+		expectMetadataCommit(t, registry, nil)
+		store.EXPECT().UpdateTask(int64(7), db.TaskPatch{Pinned: patch.Pinned}).Return(nil, failure).Once()
+		s := &service{registry: registry, tasks: store}
+		out, err := s.UpdateMetadata(t.Context(), "7", patch)
+		require.Nil(t, out)
 		if failure == nil {
 			require.EqualError(t, err, "task not found")
 		} else {

@@ -11,19 +11,11 @@ import (
 
 func bindings() Bindings {
 	return Bindings{
-		ActiveIDFunc:          func() string { return "7" },
-		SetActiveFunc:         func(string) bool { return false },
-		TaskQueuedFunc:        func(string) (bool, bool) { return false, false },
-		RunTaskFunc:           func(string) {},
-		ResolveReportTaskFunc: func(string) (dto.TaskReportSource, bool) { return dto.TaskReportSource{}, false },
-		ResolveAuditTaskFunc:  func(string) (AuditTask, bool) { return nil, false },
-		ListFunc:              func() []dto.Task { return nil },
-		GetFunc:               func(string) *dto.Task { return nil },
-		LastActivityFunc:      func(string) int64 { return 0 },
-		UpdateMetadataFunc:    func(string, dto.TaskMetadataPatch) (*dto.Task, error) { return nil, nil },
-		ValidateProfilesFunc:  func([]int64) error { return nil },
-		TaskExistsFunc:        func(string) bool { return false },
-		CreateTaskFunc:        func(context.Context, dto.TaskCreate) (dto.Task, error) { return dto.Task{}, nil },
+		RunTaskFunc:      func(string) {},
+		ListFunc:         func() []dto.Task { return nil },
+		GetFunc:          func(string) *dto.Task { return nil },
+		LastActivityFunc: func(string) int64 { return 7 },
+		CreateTaskFunc:   func(context.Context, dto.TaskCreate) (dto.Task, error) { return dto.Task{}, nil },
 		DeleteTaskFunc: func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 			return dto.TaskDeleteResult{}, nil
 		},
@@ -40,22 +32,10 @@ func bindings() Bindings {
 		SendWorkerMessageFunc: func(context.Context, string, int64, string, string) (dto.WorkerMessageResult, error) {
 			return dto.WorkerMessageResult{}, nil
 		},
-		TaskWorkFunc:   func(string) (dto.TaskWorkContext, bool) { return dto.TaskWorkContext{}, false },
-		NotifyTaskFunc: func(string) {},
 		ListGoalsFunc:  func(string) ([]dto.Goal, error) { return nil, nil },
 		AddGoalFunc:    func(string, string, string) (dto.Goal, error) { return dto.Goal{}, nil },
 		EditGoalFunc:   func(string, int64, string, string) (dto.Goal, error) { return dto.Goal{}, nil },
 		DeleteGoalFunc: func(string, int64) error { return nil },
-		ListConstraintsFunc: func(string) ([]dto.Constraint, error) {
-			return nil, nil
-		},
-		AddConstraintFunc: func(string, string, string) (dto.Constraint, error) {
-			return dto.Constraint{}, nil
-		},
-		EditConstraintFunc: func(string, int64, string, string) (dto.Constraint, error) {
-			return dto.Constraint{}, nil
-		},
-		DeleteConstraintFunc: func(string, int64) error { return nil },
 		ReplaceLLMFunc: func(context.Context, string, []int64, int64) (dto.TaskLLMUpdateResult, error) {
 			return dto.TaskLLMUpdateResult{}, nil
 		},
@@ -79,16 +59,16 @@ func TestBindingLifecycleAndIsolation(t *testing.T) {
 	_, err = Register(first, bindings())
 	require.ErrorContains(t, err, "already registered")
 	other := bindings()
-	other.ActiveIDFunc = func() string { return "8" }
+	other.LastActivityFunc = func(string) int64 { return 8 }
 	releaseOther, err := Register(second, other)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
 	one, err := Get(first)
 	require.NoError(t, err)
-	require.Equal(t, "7", one.ActiveID())
+	require.EqualValues(t, 7, one.LastActivity("task"))
 	two, err := Get(second)
 	require.NoError(t, err)
-	require.Equal(t, "8", two.ActiveID())
+	require.EqualValues(t, 8, two.LastActivity("task"))
 	release()
 	_, err = Get(first)
 	require.ErrorContains(t, err, "not initialized")
@@ -98,5 +78,5 @@ func TestBindingLifecycleAndIsolation(t *testing.T) {
 	release() // stale release must not remove a replacement registration
 	one, err = Get(first)
 	require.NoError(t, err)
-	require.Equal(t, "8", one.ActiveID())
+	require.EqualValues(t, 8, one.LastActivity("task"))
 }

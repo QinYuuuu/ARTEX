@@ -101,7 +101,7 @@ func normalizeArchiveIDs(ids []int64) ([]int64, error) {
 func (s *management) orderLiveTaskArchiveBatch(ids []string) []string {
 	sources := map[string][]string{}
 	for _, id := range ids {
-		for _, sourceID := range s.runtime.TaskSources(id) {
+		for _, sourceID := range s.registry.TaskSources(id) {
 			sources[id] = append(sources[id], strconv.FormatInt(sourceID, 10))
 		}
 	}

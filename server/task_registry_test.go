@@ -5,9 +5,21 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTaskRegistryWorkContextAndNotify(t *testing.T) {
+	task := &Task{ID: "7", ExpID: 70, CoverageEnabled: true, notify: make(chan struct{}, 1)}
+	registry := registryForTest(map[string]*Task{"7": task}, "7")
+	work, ok := registry.WorkContext("7")
+	require.True(t, ok)
+	require.Equal(t, dto.TaskWorkContext{ID: 7, ExplorationID: 70, CoverageEnabled: true}, work)
+	registry.Notify("7")
+	registry.Notify("7")
+	require.Len(t, task.notify, 1, "pending wakeups are coalesced")
+}
 
 func TestManagersShareRegistryWithoutResettingSelection(t *testing.T) {
 	first := &Task{ID: "1"}
@@ -15,10 +27,10 @@ func TestManagersShareRegistryWithoutResettingSelection(t *testing.T) {
 	registry := registryForTest(map[string]*Task{"1": first, "2": second}, "1")
 	a, b := &Manager{taskRuntime: registry}, &Manager{taskRuntime: registry}
 	require.Same(t, first, b.ActiveTask())
-	require.True(t, b.SetActive("2"))
+	require.True(t, b.taskRegistry().SelectActive("2"))
 	require.Same(t, second, a.ActiveTask())
-	require.False(t, a.SetActive("unknown"))
-	require.False(t, a.SetActive(""))
+	require.False(t, a.taskRegistry().SelectActive("unknown"))
+	require.False(t, a.taskRegistry().SelectActive(""))
 	require.Same(t, second, b.ActiveTask())
 	a.forgetTask("1", 1)
 	require.Equal(t, []*Task{second}, b.List())

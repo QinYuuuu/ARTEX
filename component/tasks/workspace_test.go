@@ -5,26 +5,23 @@ import (
 	"testing"
 
 	dbmock "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
 	"github.com/stretchr/testify/require"
 )
 
-func workspaceRuntime(ready bool) *legacy.Bindings {
-	return &legacy.Bindings{
-		GetFunc: func(string) *dto.Task { return &dto.Task{ID: "7"} },
-		TaskWorkFunc: func(string) (dto.TaskWorkContext, bool) {
-			return dto.TaskWorkContext{ID: 7, ExplorationID: 70, AssetsReady: ready}, true
-		},
-		NotifyTaskFunc: func(string) {},
-	}
+func workspaceRegistry(t *testing.T, coverage bool) *mockruntime.MockTaskRegistry {
+	t.Helper()
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().WorkContext("7").Return(dto.TaskWorkContext{ID: 7, ExplorationID: 70, CoverageEnabled: coverage}, true)
+	return registry
 }
 
 func TestAssetRefsUsesExplorationStore(t *testing.T) {
 	store := dbmock.NewMockExplorationStore(t)
-	s := &service{runtime: *workspaceRuntime(true), explorations: func(id int64) db.ExplorationStore {
+	s := &service{registry: workspaceRegistry(t, false), explorations: func(id int64) db.ExplorationStore {
 		require.Equal(t, int64(70), id)
 		return store
 	}}
@@ -49,24 +46,19 @@ func TestAssetRefsUsesExplorationStore(t *testing.T) {
 
 func TestCoverageDisabledAndReady(t *testing.T) {
 	store := dbmock.NewMockAssetStore(t)
-	s := &service{runtime: *workspaceRuntime(true), assets: store}
+	s := &service{registry: workspaceRegistry(t, false), assets: store}
 	out, err := s.Coverage(t.Context(), "7")
 	require.NoError(t, err)
 	require.Equal(t, dto.TaskCoverage{Enabled: false, ByType: []dto.CoverageByType{}}, out)
 
-	runtime := workspaceRuntime(true)
-	runtime.TaskWorkFunc = func(string) (dto.TaskWorkContext, bool) {
-		return dto.TaskWorkContext{ID: 7, ExplorationID: 70, CoverageEnabled: true, AssetsReady: true}, true
-	}
-	s.runtime = *runtime
+	s.registry = workspaceRegistry(t, true)
 	store.EXPECT().TaskCoverageWithSources(int64(7)).Return(&db.Coverage{ScopeRows: 1, Denominator: 2, Tested: 1, ByType: []db.CoverageByType{{Type: "domain", Total: 2, Tested: 1}}}, nil).Once()
 	out, err = s.Coverage(t.Context(), "7")
 	require.NoError(t, err)
 	require.True(t, out.Enabled)
 	require.Equal(t, []dto.CoverageByType{{Type: "domain", Total: 2, Tested: 1}}, out.ByType)
 
-	runtime = workspaceRuntime(false)
-	s.runtime = *runtime
+	s.assets = nil
 	_, err = s.Coverage(t.Context(), "7")
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
@@ -76,31 +68,30 @@ func TestCoverageDisabledAndReady(t *testing.T) {
 
 func TestAttachConflictAndBranches(t *testing.T) {
 	store := dbmock.NewMockAssetStore(t)
-	notified := 0
-	runtime := workspaceRuntime(true)
-	runtime.NotifyTaskFunc = func(string) { notified++ }
-	s := &service{runtime: *runtime, assets: store}
+	registry := workspaceRegistry(t, false)
+	s := &service{registry: registry, assets: store}
 
 	_, err := s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{
 		AssetIDs: []int64{1}, Scope: dto.CompanyScopeInputs{{Value: "x"}},
 	})
 	require.EqualError(t, err, "scope 与 asset_ids 不能同时提交")
 
-	store.EXPECT().RegisterTaskAssetScopes(int64(7), []db.ScopeInput{{Value: "x"}}).Return(db.TaskAssetScopeMutation{Requested: 1, ScopesAdded: 1}, nil).Once()
+	scope := store.EXPECT().RegisterTaskAssetScopes(int64(7), []db.ScopeInput{{Value: "x"}}).Return(db.TaskAssetScopeMutation{Requested: 1, ScopesAdded: 1}, nil).Once()
+	registry.EXPECT().Notify("7").Once().NotBefore(scope)
 	out, err := s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{Scope: dto.CompanyScopeInputs{{Value: "x"}}})
 	require.NoError(t, err)
 	require.Equal(t, &dto.TaskAssetScopeMutation{Requested: 1, ScopesAdded: 1}, out.Scope)
 
-	store.EXPECT().AttachAssetsToTask(int64(7), []int64{1, 2}, "src").Return(db.TaskAssetMutation{Requested: 2, Attached: 1, Existing: 1}, nil).Once()
+	attach := store.EXPECT().AttachAssetsToTask(int64(7), []int64{1, 2}, "src").Return(db.TaskAssetMutation{Requested: 2, Attached: 1, Existing: 1}, nil).Once()
+	registry.EXPECT().Notify("7").Once().NotBefore(attach)
 	out, err = s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{AssetIDs: []int64{1, 2}, SourceSummary: "  src  "})
 	require.NoError(t, err)
 	require.Equal(t, &dto.TaskAssetMutation{Requested: 2, Attached: 1, Existing: 1}, out.Mutation)
-	require.Equal(t, 2, notified)
 }
 
 func TestDetachAndScopeErrors(t *testing.T) {
 	store := dbmock.NewMockAssetStore(t)
-	s := &service{runtime: *workspaceRuntime(true), assets: store}
+	s := &service{registry: workspaceRegistry(t, false), assets: store}
 
 	store.EXPECT().DetachAssetFromTask(int64(7), int64(9)).Return(false, nil).Once()
 	_, err := s.DetachAsset(t.Context(), "7", 9)
@@ -125,7 +116,7 @@ func TestDetachAndScopeErrors(t *testing.T) {
 func TestIntentAssetsPreservesNil(t *testing.T) {
 	store := dbmock.NewMockAssetStore(t)
 	store.EXPECT().IntentAssets(int64(7)).Return(nil, nil).Once()
-	s := &service{runtime: *workspaceRuntime(true), assets: store}
+	s := &service{registry: workspaceRegistry(t, false), assets: store}
 	out, err := s.IntentAssets(t.Context(), "7")
 	require.NoError(t, err)
 	require.Nil(t, out)
@@ -134,4 +125,23 @@ func TestIntentAssetsPreservesNil(t *testing.T) {
 	out, err = s.IntentAssets(t.Context(), "7")
 	require.NoError(t, err)
 	require.Equal(t, []dto.IntentAsset{{IntentID: 1, AssetID: 2, Type: "domain"}}, out)
+}
+
+func TestAssetChangesNotifyOnlyAfterSuccessfulWrites(t *testing.T) {
+	store := dbmock.NewMockAssetStore(t)
+	registry := workspaceRegistry(t, false)
+	s := &service{registry: registry, assets: store}
+	failure := errors.New("write failed")
+	store.EXPECT().AttachAssetsToTask(int64(7), []int64{9}, "src").Return(db.TaskAssetMutation{}, failure).Once()
+	_, err := s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{AssetIDs: []int64{9}, SourceSummary: "src"})
+	require.ErrorIs(t, err, failure)
+	store.EXPECT().DetachAssetFromTask(int64(7), int64(9)).Return(false, failure).Once()
+	_, err = s.DetachAsset(t.Context(), "7", 9)
+	require.ErrorIs(t, err, failure)
+
+	detach := store.EXPECT().DetachAssetFromTask(int64(7), int64(9)).Return(true, nil).Once()
+	registry.EXPECT().Notify("7").Once().NotBefore(detach)
+	id, err := s.DetachAsset(t.Context(), "7", 9)
+	require.NoError(t, err)
+	require.EqualValues(t, 9, id)
 }

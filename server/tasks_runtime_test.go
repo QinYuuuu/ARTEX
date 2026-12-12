@@ -1,16 +1,15 @@
 package server
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	taskhandler "github.com/Autumn-27/artex/api/handler/tasks"
 	"github.com/Autumn-27/artex/common/dto"
+	taskcomponent "github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
 	"github.com/stretchr/testify/require"
@@ -27,7 +26,7 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	}
 	runtime, err := legacy.Get(cfg)
 	require.NoError(t, err)
-	require.Equal(t, "7", runtime.ActiveID())
+	require.Equal(t, "7", s.m.taskRegistry().ActiveID())
 	require.Len(t, runtime.List(), 1)
 	snapshot := runtime.Get("7")
 	require.Equal(t, "done", snapshot.Status)
@@ -72,60 +71,60 @@ func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 
 func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
 	pg := &db.DB{}
-	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{
+	registry := registryForTest(map[string]*Task{
 		"7": {ID: "7", Description: "first", Goal: "first goal", Store: pg.Exploration(70)},
 		"8": {ID: "8", Description: "second", Goal: "second goal", Store: pg.Exploration(80)},
-	}, "7"),
-	}}
-	runtime := s.tasksRuntime()
-	for _, id := range []string{"", "active", "7"} {
-		source, ok := runtime.ResolveReportTask(id)
+	}, "7")
+	m := &Manager{taskRuntime: registry}
+	for _, id := range []string{"7", "8"} {
+		require.True(t, registry.SelectActive(id))
+		source, ok := registry.ReportSource("")
 		require.True(t, ok)
-		require.Equal(t, dto.TaskReportSource{Description: "first", Goal: "first goal", ExplorationID: 70}, source)
+		task := m.ResolveTask("active")
+		require.Equal(t, id, task.ID)
+		require.Equal(t, dto.TaskReportSource{Description: task.Description, Goal: task.Goal, ExplorationID: task.Store.ID()}, source)
 	}
-	first, ok := runtime.ResolveReportTask("active")
-	require.True(t, ok)
-	require.True(t, runtime.SetActive("8"))
-	second, ok := runtime.ResolveReportTask("")
-	require.True(t, ok)
-	require.Equal(t, "second", second.Description)
-	require.EqualValues(t, 80, second.ExplorationID)
-	require.Equal(t, "first", first.Description, "a report keeps the task selected when it began")
-	for _, id := range []string{"missing", " 7 ", "007"} {
-		_, ok := runtime.ResolveReportTask(id)
-		require.False(t, ok)
-	}
-	clearActiveForTest(s.m)
-	_, ok = runtime.ResolveReportTask("active")
-	require.False(t, ok)
-	_, ok = runtime.ResolveReportTask("7")
-	require.True(t, ok, "explicit task selection does not require an active task")
 }
 
-func TestTasksMetadataCommitBeforePublication(t *testing.T) {
-	for _, failure := range []error{nil, errors.New("write failed")} {
-		store := mockdb.NewMockTaskStore(t)
-		task := &Task{ID: "7", Name: "before", Status: "done"}
-		m := &Manager{taskStore: store, taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}
-		s := &Server{m: m}
-		name, pinned := "after", true
-		now := time.Unix(100, 0)
-		store.EXPECT().UpdateTask(int64(7), db.TaskPatch{Name: &name, Pinned: &pinned}).Run(func(int64, db.TaskPatch) {
-			require.Equal(t, "before", task.lifecycleSnapshot().Name)
-			require.Zero(t, task.lifecycleSnapshot().PinnedAt)
-		}).Return(&db.Task{Name: name, PinnedAt: &now}, failure).Once()
-		out, err := s.tasksRuntime().UpdateMetadata("7", dto.TaskMetadataPatch{Name: &name, Pinned: &pinned})
-		if failure != nil {
-			require.ErrorIs(t, err, failure)
-			require.Nil(t, out)
-			require.Equal(t, "before", task.lifecycleSnapshot().Name)
-			require.Zero(t, task.lifecycleSnapshot().PinnedAt)
-		} else {
-			require.NoError(t, err)
-			require.Equal(t, name, out.Name)
-			require.True(t, out.Pinned)
-			require.EqualValues(t, 100, task.lifecycleSnapshot().PinnedAt)
-		}
-		require.Equal(t, "done", task.lifecycleSnapshot().Status)
-	}
+func TestTaskMetadataUpdatesOnlyDisplayFields(t *testing.T) {
+	task := &Task{ID: "7", Name: "before", Status: "done", CategoryName: "category", notify: make(chan struct{}, 1)}
+	task.SetMetadata(dto.TaskMetadata{Name: "after", PinnedAt: 100})
+	state := task.lifecycleSnapshot()
+	require.Equal(t, "after", state.Name)
+	require.EqualValues(t, 100, state.PinnedAt)
+	require.Equal(t, "done", state.Status)
+	require.Equal(t, "category", state.CategoryName)
+	snapshot := taskDTO(task, state.Status)
+	require.True(t, snapshot.Pinned)
+	require.Equal(t, time.Unix(100, 0).Format(time.RFC3339), snapshot.PinnedAt)
+	task.SetMetadata(dto.TaskMetadata{Name: "after"})
+	snapshot = taskDTO(task, state.Status)
+	require.False(t, snapshot.Pinned)
+	require.Empty(t, snapshot.PinnedAt)
+	require.Empty(t, task.notify)
+}
+
+func TestTaskConstraintsShareOperationBarrier(t *testing.T) {
+	task := &Task{ID: "7", ExpID: 70}
+	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}
+	s := &Server{m: m, ctx: t.Context(), engine: NewEngine(m)}
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	tasks, err := taskcomponent.New(cfg)
+	require.NoError(t, err)
+	expID, ok := m.taskRegistry().ExplorationID("7")
+	require.True(t, ok)
+	require.EqualValues(t, 70, expID)
+
+	release, err := tasks.PrepareConstraint(t.Context(), "7", "add")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, s.engine.inflightCount("7"))
+	require.True(t, s.engine.BeginDelete("7"))
+	defer s.engine.AbortDelete("7", false)
+	_, err = tasks.PrepareConstraint(t.Context(), "7", "edit")
+	require.EqualError(t, err, "任务正在删除,无法修改约束")
+	release()
+	require.Zero(t, s.engine.inflightCount("7"))
+	require.False(t, s.engine.Started("7"))
 }

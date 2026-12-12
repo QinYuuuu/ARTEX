@@ -1,4 +1,4 @@
-// Package exploration borrows task lookup, activity subscriptions and the
+// Package exploration borrows task status, activity subscriptions and the
 // narrow task operations used by finding follow-ups from the legacy runtime
 // owner. It owns no task registry, locks, channels or background work.
 package exploration
@@ -29,7 +29,6 @@ type TaskWork interface {
 type Runtime interface {
 	TaskStatus(string) (string, bool)
 	IsDeleting(string) bool
-	ResolveTask(string) (dto.ExplorationTask, bool)
 	Subscribe(string) (<-chan db.Activity, func())
 	TaskWork(string) (TaskWork, bool)
 	ChatAvailability() (ready bool, reason string)
@@ -40,7 +39,6 @@ type Runtime interface {
 type Bindings struct {
 	TaskStatusFunc        func(string) (string, bool)
 	IsDeletingFunc        func(string) bool
-	ResolveTaskFunc       func(string) (dto.ExplorationTask, bool)
 	SubscribeFunc         func(string) (<-chan db.Activity, func())
 	TaskWorkFunc          func(string) (TaskWork, bool)
 	ChatAvailabilityFunc  func() (bool, string)
@@ -48,8 +46,7 @@ type Bindings struct {
 	StartConversationFunc func(dto.Conversation, string)
 }
 
-func (b Bindings) ResolveTask(id string) (dto.ExplorationTask, bool) { return b.ResolveTaskFunc(id) }
-func (b Bindings) Subscribe(id string) (<-chan db.Activity, func())  { return b.SubscribeFunc(id) }
+func (b Bindings) Subscribe(id string) (<-chan db.Activity, func()) { return b.SubscribeFunc(id) }
 
 func (b Bindings) IsDeleting(id string) bool {
 	return b.IsDeletingFunc != nil && b.IsDeletingFunc(id)
@@ -85,7 +82,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("exploration runtime ID is required")
 	}
-	if b.ResolveTaskFunc == nil || b.SubscribeFunc == nil {
+	if b.SubscribeFunc == nil {
 		return nil, errors.New("exploration bindings are incomplete")
 	}
 	id, value := cfg.RuntimeID, &b

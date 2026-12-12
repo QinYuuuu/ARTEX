@@ -11,39 +11,34 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-func (s *service) taskWork(ctx context.Context, id string) (dto.TaskWorkContext, error) {
-	if err := s.CheckExists(ctx, id); err != nil {
-		return dto.TaskWorkContext{}, err
-	}
-	work, ok := s.runtime.TaskWork(id)
+func (s *service) taskWork(id string) (dto.TaskWorkContext, error) {
+	work, ok := s.registry.WorkContext(id)
 	if !ok {
 		return dto.TaskWorkContext{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
 	return work, nil
 }
 
-func (s *service) requireAssets(work dto.TaskWorkContext) error {
-	if !work.AssetsReady || s.assets == nil {
-		return apperrors.New(apperrors.Unavailable, "asset store 未启用")
+func (s *service) assetWork(id string) (dto.TaskWorkContext, error) {
+	work, err := s.taskWork(id)
+	if err != nil {
+		return dto.TaskWorkContext{}, err
 	}
-	return nil
+	if s.assets == nil {
+		return dto.TaskWorkContext{}, apperrors.New(apperrors.Unavailable, "asset store 未启用")
+	}
+	return work, nil
 }
 
-// PrepareAssets preserves the legacy readiness check before request decoding.
+// PrepareAssets preserves the readiness check before request decoding.
 func (s *service) PrepareAssets(ctx context.Context, id string) error {
-	work, err := s.taskWork(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.requireAssets(work)
+	_, err := s.assetWork(id)
+	return err
 }
 
 func (s *service) Coverage(ctx context.Context, id string) (dto.TaskCoverage, error) {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.assetWork(id)
 	if err != nil {
-		return dto.TaskCoverage{}, err
-	}
-	if err := s.requireAssets(work); err != nil {
 		return dto.TaskCoverage{}, err
 	}
 	if !work.CoverageEnabled {
@@ -59,11 +54,8 @@ func (s *service) Coverage(ctx context.Context, id string) (dto.TaskCoverage, er
 }
 
 func (s *service) CoverageGraph(ctx context.Context, id string) (dto.TaskCoverageGraph, error) {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.assetWork(id)
 	if err != nil {
-		return dto.TaskCoverageGraph{}, err
-	}
-	if err := s.requireAssets(work); err != nil {
 		return dto.TaskCoverageGraph{}, err
 	}
 	graph, err := s.assets.BuildCoverageGraph(work.ID, work.ExplorationID)
@@ -74,7 +66,7 @@ func (s *service) CoverageGraph(ctx context.Context, id string) (dto.TaskCoverag
 }
 
 func (s *service) AssetRefs(ctx context.Context, id string, assetID int64) (dto.TaskAssetRefs, error) {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.taskWork(id)
 	if err != nil {
 		return dto.TaskAssetRefs{}, err
 	}
@@ -109,11 +101,8 @@ func (s *service) AssetRefs(ctx context.Context, id string, assetID int64) (dto.
 }
 
 func (s *service) IntentAssets(ctx context.Context, id string) ([]dto.IntentAsset, error) {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.assetWork(id)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.requireAssets(work); err != nil {
 		return nil, err
 	}
 	rows, err := s.assets.IntentAssets(work.ID)
@@ -135,11 +124,8 @@ func (s *service) IntentAssets(ctx context.Context, id string) ([]dto.IntentAsse
 }
 
 func (s *service) AttachAssets(ctx context.Context, id string, in dto.TaskAssetAttachInput) (dto.TaskAssetAttachResult, error) {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.assetWork(id)
 	if err != nil {
-		return dto.TaskAssetAttachResult{}, err
-	}
-	if err := s.requireAssets(work); err != nil {
 		return dto.TaskAssetAttachResult{}, err
 	}
 	in.SourceSummary = strings.TrimSpace(in.SourceSummary)
@@ -155,7 +141,7 @@ func (s *service) AttachAssets(ctx context.Context, id string, in dto.TaskAssetA
 		if err != nil {
 			return dto.TaskAssetAttachResult{}, taskAssetError(err)
 		}
-		s.runtime.NotifyTask(id)
+		s.registry.Notify(id)
 		return dto.TaskAssetAttachResult{Scope: &dto.TaskAssetScopeMutation{
 			Requested: mutation.Requested, AssetsLinked: mutation.AssetsLinked,
 			AssetsExisting: mutation.AssetsExisting, ScopesAdded: mutation.ScopesAdded,
@@ -166,18 +152,15 @@ func (s *service) AttachAssets(ctx context.Context, id string, in dto.TaskAssetA
 	if err != nil {
 		return dto.TaskAssetAttachResult{}, taskAssetError(err)
 	}
-	s.runtime.NotifyTask(id)
+	s.registry.Notify(id)
 	return dto.TaskAssetAttachResult{Mutation: &dto.TaskAssetMutation{
 		Requested: mutation.Requested, Attached: mutation.Attached, Existing: mutation.Existing,
 	}}, nil
 }
 
 func (s *service) DetachAsset(ctx context.Context, id string, assetID int64) (int64, error) {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.assetWork(id)
 	if err != nil {
-		return 0, err
-	}
-	if err := s.requireAssets(work); err != nil {
 		return 0, err
 	}
 	detached, err := s.assets.DetachAssetFromTask(work.ID, assetID)
@@ -187,16 +170,13 @@ func (s *service) DetachAsset(ctx context.Context, id string, assetID int64) (in
 	if !detached {
 		return 0, apperrors.New(apperrors.NotFound, "asset is not associated with this task")
 	}
-	s.runtime.NotifyTask(id)
+	s.registry.Notify(id)
 	return assetID, nil
 }
 
 func (s *service) ListScope(ctx context.Context, id string) ([]dto.TaskScope, error) {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.assetWork(id)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.requireAssets(work); err != nil {
 		return nil, err
 	}
 	rows, err := s.assets.ListTaskScopeWithSources(work.ID)
@@ -214,11 +194,8 @@ func (s *service) ListScope(ctx context.Context, id string) ([]dto.TaskScope, er
 }
 
 func (s *service) AddScope(ctx context.Context, id string, in dto.TaskScopeAddInput) (dto.TaskScope, error) {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.assetWork(id)
 	if err != nil {
-		return dto.TaskScope{}, err
-	}
-	if err := s.requireAssets(work); err != nil {
 		return dto.TaskScope{}, err
 	}
 	row, err := s.assets.AddAgentScope(work.ID, in.Kind, in.Value, in.Reason, "manual")
@@ -229,11 +206,8 @@ func (s *service) AddScope(ctx context.Context, id string, in dto.TaskScopeAddIn
 }
 
 func (s *service) DeleteScope(ctx context.Context, id string, scopeID int64) error {
-	work, err := s.taskWork(ctx, id)
+	work, err := s.assetWork(id)
 	if err != nil {
-		return err
-	}
-	if err := s.requireAssets(work); err != nil {
 		return err
 	}
 	deleted, err := s.assets.DeleteTaskScope(work.ID, scopeID)

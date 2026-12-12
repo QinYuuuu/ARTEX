@@ -1,4 +1,4 @@
-// Package taskarchive forwards task metadata reads and worker notifications to
+// Package taskarchive forwards archive worker notifications and lifecycle operations to
 // the legacy owner. It owns no task state or background work.
 package taskarchive
 
@@ -11,7 +11,6 @@ import (
 )
 
 type Runtime interface {
-	TaskSources(string) []int64
 	NotifyWorker()
 }
 
@@ -33,12 +32,10 @@ type Bindings struct {
 	ForgetTaskFunc       func(string, int64)
 	LoadRestoredTaskFunc func(int64)
 
-	TaskSourcesFunc  func(string) []int64
 	NotifyWorkerFunc func()
 }
 
-func (b Bindings) TaskSources(id string) []int64 { return b.TaskSourcesFunc(id) }
-func (b Bindings) NotifyWorker()                 { b.NotifyWorkerFunc() }
+func (b Bindings) NotifyWorker() { b.NotifyWorkerFunc() }
 
 var runtimes sync.Map
 
@@ -46,7 +43,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task archive runtime ID is required")
 	}
-	if b.TaskSourcesFunc == nil || b.NotifyWorkerFunc == nil {
+	if b.NotifyWorkerFunc == nil {
 		return nil, errors.New("task archive bindings are incomplete")
 	}
 	id, value := cfg.RuntimeID, &b

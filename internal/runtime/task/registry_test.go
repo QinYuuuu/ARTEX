@@ -5,15 +5,57 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/require"
 )
 
 type fixtureHandle string
 
 func (h fixtureHandle) TaskID() string                         { return string(h) }
+func (h fixtureHandle) TaskExplorationID() int64               { return 70 }
+func (h fixtureHandle) SourceIDs() []int64                     { return nil }
+func (h fixtureHandle) TaskCoverageEnabled() bool              { return false }
+func (h fixtureHandle) AuditSnapshot() (dto.TaskAudit, bool)   { return dto.TaskAudit{}, false }
+func (h fixtureHandle) Notify()                                {}
+func (h fixtureHandle) IsQueued() bool                         { return false }
+func (h fixtureHandle) SetMetadata(dto.TaskMetadata)           {}
 func (h fixtureHandle) UpdateCompanyIDs(func([]int64) []int64) {}
 
+func (h fixtureHandle) ExplorationSnapshot() dto.ExplorationTask {
+	return dto.ExplorationTask{ID: h.TaskID(), ExplorationID: h.TaskExplorationID()}
+}
+
+func (h fixtureHandle) ReportSource() dto.TaskReportSource {
+	return dto.TaskReportSource{Description: h.TaskID(), ExplorationID: h.TaskExplorationID()}
+}
+
 func (h fixtureHandle) UpdateCategory(func(*int64, string) (*int64, string)) {}
+
+type sourceHandle struct {
+	fixtureHandle
+	read func() []int64
+}
+
+func (h sourceHandle) SourceIDs() []int64 { return h.read() }
+
+func TestTaskSourcesUseExactIDAndReleaseRegistryLock(t *testing.T) {
+	var registry Registry
+	task := sourceHandle{fixtureHandle: "7", read: func() []int64 {
+		require.True(t, registry.mu.TryLock(), "source snapshot must run outside the registry lock")
+		registry.mu.Unlock()
+		return []int64{3, 1}
+	}}
+	registry.Write(func(tasks Writer) {
+		tasks.Put(task)
+		tasks.SetActive("7")
+	})
+	for _, id := range []string{"", "active", "007", " 7 ", "missing"} {
+		require.Nil(t, registry.TaskSources(id))
+	}
+	require.Equal(t, []int64{3, 1}, registry.TaskSources("7"))
+	registry.Write(func(tasks Writer) { tasks.Delete("7") })
+	require.Nil(t, registry.TaskSources("7"))
+}
 
 func TestRegistryPublicationIsAtomic(t *testing.T) {
 	var r Registry

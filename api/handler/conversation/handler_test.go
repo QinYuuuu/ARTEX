@@ -88,6 +88,22 @@ func TestMutationProtocol(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateProfileInvalidBinding(t *testing.T) {
+	m := mocks.NewMockConversation(t)
+	h := &Handler{conversations: m}
+	c := dto.Conversation{ID: 7}
+	profileID := int64(9)
+	m.EXPECT().Ready(mock.Anything).Return(nil).Once()
+	m.EXPECT().Get(mock.Anything, c.ID).Return(c, nil).Once()
+	m.EXPECT().UpdateProfile(mock.Anything, c, &profileID).
+		Return(apperrors.New(apperrors.Invalid, "指定的 LLM 配置不存在或未设置 API Key")).Once()
+
+	w := request(h.UpdateProfile, http.MethodPatch, `{"llm_profile_id":9}`)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.JSONEq(t, `{"error":"指定的 LLM 配置不存在或未设置 API Key"}`, w.Body.String())
+}
+
 func TestListAndPagination(t *testing.T) {
 	t.Run("empty list", func(t *testing.T) {
 		m := mocks.NewMockConversation(t)

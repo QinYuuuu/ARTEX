@@ -11,7 +11,6 @@ import (
 func bindings() Bindings {
 	return Bindings{
 		RunningFunc:        func([]int64) map[int64]bool { return nil },
-		ProfileReadyFunc:   func(int64) bool { return true },
 		PrepareMessageFunc: func(_ dto.Conversation, msg string) (string, error) { return msg, nil },
 		AcquireFunc:        func(int64) bool { return true }, CancelFunc: func(int64) bool { return false }, CancelSideFunc: func(int64) {},
 		StartFunc: func(dto.Conversation, string, []dto.ChatAttachment, string) {},

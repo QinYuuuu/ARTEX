@@ -14,7 +14,7 @@ import (
 )
 
 // Create validates a task-create request, preserves the existing ordering of
-// source/company/profile/rule checks, then forwards the commit + launch sequence
+// profile/source/company/rule checks, then forwards the commit + launch sequence
 // to the runtime owner so publish-before-seed ordering stays unchanged.
 func (s *service) Create(ctx context.Context, in dto.TaskCreate) (*dto.Task, error) {
 	if strings.TrimSpace(in.Description) == "" {
@@ -23,8 +23,8 @@ func (s *service) Create(ctx context.Context, in dto.TaskCreate) (*dto.Task, err
 	if len(in.LLMProfileIDs) == 0 && in.LLMProfileID != nil {
 		in.LLMProfileIDs = []int64{*in.LLMProfileID}
 	}
-	if err := s.runtime.ValidateProfiles(in.LLMProfileIDs); err != nil {
-		return nil, apperrors.New(apperrors.Invalid, err.Error())
+	if err := s.validateProfiles(in.LLMProfileIDs); err != nil {
+		return nil, err
 	}
 	if in.TimeoutSeconds < 0 {
 		in.TimeoutSeconds = 0
@@ -39,7 +39,7 @@ func (s *service) Create(ctx context.Context, in dto.TaskCreate) (*dto.Task, err
 		if err != nil || id <= 0 || seenSources[id] {
 			return nil, apperrors.New(apperrors.Invalid, "关联任务 id 无效或重复")
 		}
-		if !s.runtime.TaskExists(strconv.FormatInt(id, 10)) {
+		if !s.registry.Exists(strconv.FormatInt(id, 10)) {
 			return nil, apperrors.New(apperrors.Invalid, fmt.Sprintf("关联任务 #%d 不存在", id))
 		}
 		seenSources[id] = true

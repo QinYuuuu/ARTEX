@@ -9,6 +9,7 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -102,15 +103,12 @@ func TestManagementQueryContract(t *testing.T) {
 
 func TestManagementQueueBatchOrderAndPartialFailure(t *testing.T) {
 	store := mockdb.NewMockTaskArchiveStore(t)
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().TaskSources("1").Return(nil).Once()
+	registry.EXPECT().TaskSources("2").Return([]int64{1, 99}).Once()
 	var calls []int64
 	wakes := 0
-	s := &management{store: store, runtime: legacy.Bindings{
-		TaskSourcesFunc: func(id string) []int64 {
-			if id == "2" {
-				return []int64{1}
-			}
-			return nil
-		},
+	s := &management{store: store, registry: registry, runtime: legacy.Bindings{
 		NotifyWorkerFunc: func() { require.Equal(t, []int64{2, 1}, calls); wakes++ },
 	}}
 	store.EXPECT().QueueTaskArchive(int64(2)).Run(func(id int64) { calls = append(calls, id) }).Return(&db.TaskArchive{ID: 12}, nil).Once()
@@ -191,7 +189,9 @@ func TestManagementBatchValidation(t *testing.T) {
 	// Live task limits apply after de-duplication; cold archive limits apply before it.
 	store := mockdb.NewMockTaskArchiveStore(t)
 	wakes := 0
-	s = &management{store: store, runtime: legacy.Bindings{TaskSourcesFunc: func(string) []int64 { return nil }, NotifyWorkerFunc: func() { wakes++ }}}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().TaskSources("1").Return(nil).Once()
+	s = &management{store: store, registry: registry, runtime: legacy.Bindings{NotifyWorkerFunc: func() { wakes++ }}}
 	for i := range ids {
 		ids[i] = "1"
 	}

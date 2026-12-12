@@ -46,12 +46,9 @@ func (s *service) ControlBatch(ctx context.Context, in dto.TaskControlBatchInput
 	items := make([]dto.TaskControlBatchItem, 0, len(parsed))
 	for _, entry := range parsed {
 		item := dto.TaskControlBatchItem{ID: entry.ID}
-		switch {
-		case !entry.Valid:
+		if !entry.Valid {
 			item.Error = "bad task id"
-		case !s.runtime.TaskExists(entry.ID):
-			item.Error = "task not found"
-		default:
+		} else {
 			result, err := s.Control(ctx, entry.ID, in.Action)
 			if err != nil {
 				item.Error = err.Error()

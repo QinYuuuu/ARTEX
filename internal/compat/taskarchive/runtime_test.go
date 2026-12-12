@@ -12,7 +12,7 @@ import (
 func TestRegistrationIdentityAndRelease(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	wakes := 0
-	b := Bindings{TaskSourcesFunc: func(string) []int64 { return []int64{7} }, NotifyWorkerFunc: func() { wakes++ }}
+	b := Bindings{NotifyWorkerFunc: func() { wakes++ }}
 	_, err := Register(nil, b)
 	require.Error(t, err)
 	_, err = Register(cfg, Bindings{})
@@ -25,7 +25,6 @@ func TestRegistrationIdentityAndRelease(t *testing.T) {
 	copy := *cfg
 	runtime, err := Get(&copy)
 	require.NoError(t, err)
-	require.Equal(t, []int64{7}, runtime.TaskSources("2"))
 	runtime.NotifyWorker()
 	require.Equal(t, 1, wakes)
 	_, err = Register(cfg, b)
@@ -43,7 +42,7 @@ func TestRegistrationIdentityAndRelease(t *testing.T) {
 
 func TestConcurrentRegistration(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	b := Bindings{TaskSourcesFunc: func(string) []int64 { return nil }, NotifyWorkerFunc: func() {}}
+	b := Bindings{NotifyWorkerFunc: func() {}}
 	var winners atomic.Int32
 	var wg sync.WaitGroup
 	for range 16 {

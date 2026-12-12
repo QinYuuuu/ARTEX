@@ -118,7 +118,7 @@ func (s *service) Findings(ctx context.Context, in dto.FindingQuery) (dto.Findin
 		out.Items, out.Total = s.findingDTOs(rows), total
 		return out, nil
 	}
-	task, ok := s.runtime.ResolveTask(in.Task)
+	task, ok := s.registry.ResolveExplorationTask(in.Task)
 	if !ok {
 		return out, nil
 	}
@@ -228,7 +228,7 @@ func (s *service) GetFinding(ctx context.Context, id int64, contextTask string) 
 	}
 	out := findingFromDB(row, s.resolveAssetIDs(row.AssetIDs))
 	if contextTask = strings.TrimSpace(contextTask); contextTask != "" {
-		task, ok := s.runtime.ResolveTask(contextTask)
+		task, ok := s.registry.ResolveExplorationTask(contextTask)
 		if !ok {
 			return out, apperrors.New(apperrors.NotFound, "context task not found")
 		}
