@@ -11,8 +11,7 @@ import (
 
 func bindings() Bindings {
 	return Bindings{
-		BeginOperationFunc: func(string) (func(), bool) { return func() {}, true },
-		ControlTaskFunc:    func(string, string) (dto.TaskControlResult, error) { return dto.TaskControlResult{}, nil },
+		ControlTaskFunc: func(string, string) (dto.TaskControlResult, error) { return dto.TaskControlResult{}, nil },
 		ControlIntentFunc: func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error) {
 			return dto.IntentControlResult{}, nil
 		},
@@ -23,10 +22,6 @@ func bindings() Bindings {
 		SendWorkerMessageFunc: func(context.Context, string, int64, string, string) (dto.WorkerMessageResult, error) {
 			return dto.WorkerMessageResult{}, nil
 		},
-		ListGoalsFunc:  func(string) ([]dto.Goal, error) { return nil, nil },
-		AddGoalFunc:    func(string, string, string) (dto.Goal, error) { return dto.Goal{}, nil },
-		EditGoalFunc:   func(string, int64, string, string) (dto.Goal, error) { return dto.Goal{}, nil },
-		DeleteGoalFunc: func(string, int64) error { return nil },
 		ReplaceLLMFunc: func(context.Context, string, []int64, int64) (dto.TaskLLMUpdateResult, error) {
 			return dto.TaskLLMUpdateResult{}, nil
 		},
@@ -50,18 +45,22 @@ func TestBindingLifecycleAndIsolation(t *testing.T) {
 	_, err = Register(first, bindings())
 	require.ErrorContains(t, err, "already registered")
 	other := bindings()
-	other.BeginOperationFunc = func(string) (func(), bool) { return nil, false }
+	other.ControlTaskFunc = func(id, action string) (dto.TaskControlResult, error) {
+		return dto.TaskControlResult{ID: id, Paused: action == "pause"}, nil
+	}
 	releaseOther, err := Register(second, other)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
 	one, err := Get(first)
 	require.NoError(t, err)
-	_, admitted := one.BeginOperation("7")
-	require.True(t, admitted)
+	result, err := one.ControlTask("7", "pause")
+	require.NoError(t, err)
+	require.Zero(t, result)
 	two, err := Get(second)
 	require.NoError(t, err)
-	_, admitted = two.BeginOperation("7")
-	require.False(t, admitted)
+	result, err = two.ControlTask("7", "pause")
+	require.NoError(t, err)
+	require.Equal(t, dto.TaskControlResult{ID: "7", Paused: true}, result)
 	release()
 	_, err = Get(first)
 	require.ErrorContains(t, err, "not initialized")
@@ -71,6 +70,7 @@ func TestBindingLifecycleAndIsolation(t *testing.T) {
 	release() // stale release must not remove a replacement registration
 	one, err = Get(first)
 	require.NoError(t, err)
-	_, admitted = one.BeginOperation("7")
-	require.False(t, admitted)
+	result, err = one.ControlTask("7", "pause")
+	require.NoError(t, err)
+	require.Equal(t, dto.TaskControlResult{ID: "7", Paused: true}, result)
 }

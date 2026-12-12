@@ -18,7 +18,7 @@ func (s *Server) taskExecution(ctx context.Context) taskruntime.Execution {
 		Context:     ctx,
 		Runner:      s.engine,
 		Storage:     s.m.taskStorage(),
-		Bootstrap:   s.taskBootstrap(),
+		Admission:   s.taskAdmission(),
 		BeginDelete: s.beginTaskDelete,
 		AbortDelete: s.abortTaskDelete,
 		Drain:       s.taskDrain(),
@@ -44,9 +44,8 @@ func (s *Server) taskDrain() taskruntime.Drain {
 	}
 }
 
-func (s *Server) taskBootstrap() taskruntime.Bootstrap {
-	return taskruntime.Bootstrap{
-		Begin: s.engine.beginOperation,
+func (s *Server) taskAdmission() taskruntime.Admission {
+	return taskruntime.Admission{
 		Prepare: func(h taskruntime.Handle, text string, first bool) {
 			task := taskHandle(h)
 			s.seed(task, text)
@@ -54,14 +53,15 @@ func (s *Server) taskBootstrap() taskruntime.Bootstrap {
 				s.seedFirstIntent(task)
 			}
 		},
-		Admit: func(h taskruntime.Handle) error {
-			_, err := s.admitTask(taskHandle(h), "bootstrap")
+		Admit: func(h taskruntime.Handle, mode string) error {
+			_, err := s.admitTask(taskHandle(h), mode)
 			return err
 		},
 	}
 }
 
-func (e *Engine) beginOperation(id string) (func(), bool) {
+// BeginOperation reserves an in-flight slot until the caller releases it.
+func (e *Engine) BeginOperation(id string) (func(), bool) {
 	if !e.beginTaskOperation(id) {
 		return nil, false
 	}

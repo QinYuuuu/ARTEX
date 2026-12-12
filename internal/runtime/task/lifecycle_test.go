@@ -22,10 +22,12 @@ func (s lifecycleStore) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskD
 }
 
 type lifecycleRunner struct {
-	run  func(context.Context, Handle)
-	stop func(string)
+	begin func(string) (func(), bool)
+	run   func(context.Context, Handle)
+	stop  func(string)
 }
 
+func (r lifecycleRunner) BeginOperation(id string) (func(), bool) { return r.begin(id) }
 func (r lifecycleRunner) RunHandle(ctx context.Context, h Handle) { r.run(ctx, h) }
 func (r lifecycleRunner) StopTask(id string)                      { r.stop(id) }
 
@@ -46,22 +48,23 @@ func TestCreationPublishesBeforeBootstrap(t *testing.T) {
 			events = append(events, "insert")
 			return fixtureHandle("7"), insertErr
 		}},
-		Bootstrap: Bootstrap{
-			Begin: func(id string) (func(), bool) {
-				require.True(t, r.state().companyMu.TryLock())
-				r.state().companyMu.Unlock()
-				require.Equal(t, "7", id)
-				require.Equal(t, id, r.ActiveID())
-				events = append(events, "begin")
-				return func() { events = append(events, "release") }, true
-			},
+		Runner: lifecycleRunner{begin: func(id string) (func(), bool) {
+			require.True(t, r.state().companyMu.TryLock())
+			r.state().companyMu.Unlock()
+			require.Equal(t, "7", id)
+			require.Equal(t, id, r.ActiveID())
+			events = append(events, "begin")
+			return func() { events = append(events, "release") }, true
+		}},
+		Admission: Admission{
 			Prepare: func(h Handle, text string, seed bool) {
 				require.Equal(t, fixtureHandle("7"), h)
 				require.Equal(t, "description goal", text)
 				require.True(t, seed)
 				events = append(events, "prepare")
 			},
-			Admit: func(h Handle) error {
+			Admit: func(h Handle, mode string) error {
+				require.Equal(t, "bootstrap", mode)
 				events = append(events, "admit")
 				return errors.New("admission failed after commit")
 			},
@@ -82,12 +85,12 @@ func TestCreationPublishesBeforeBootstrap(t *testing.T) {
 }
 
 func TestBootstrapRejectsDeletingTask(t *testing.T) {
-	b := Bootstrap{
-		Begin:   func(string) (func(), bool) { return nil, false },
+	runner := lifecycleRunner{begin: func(string) (func(), bool) { return nil, false }}
+	b := Admission{
 		Prepare: func(Handle, string, bool) { t.Fatal("prepared a deleting task") },
-		Admit:   func(Handle) error { t.Fatal("admitted a deleting task"); return nil },
+		Admit:   func(Handle, string) error { t.Fatal("admitted a deleting task"); return nil },
 	}
-	b.Launch(fixtureHandle("7"), "", false)
+	b.Launch(runner, fixtureHandle("7"), "", false)
 }
 
 func TestDeleteLifecycle(t *testing.T) {

@@ -17,7 +17,7 @@ type Execution struct {
 	Context     context.Context
 	Runner      Runner
 	Storage     Storage
-	Bootstrap   Bootstrap
+	Admission   Admission
 	BeginDelete func(string) bool
 	AbortDelete func(string)
 	Drain       Drain
@@ -31,11 +31,21 @@ type Storage interface {
 }
 
 type Runner interface {
+	BeginOperation(string) (release func(), ok bool)
 	RunHandle(context.Context, Handle)
 	StopTask(string)
 }
 
 var errExecutionUnavailable = apperrors.New(apperrors.Unavailable, "task execution is not initialized")
+
+// BeginOperation shares the engine deletion barrier with task bootstrap.
+// Callers check membership separately and must release each admitted operation.
+func (r *Registry) BeginOperation(id string) (release func(), ok bool) {
+	if r.execution == nil {
+		return nil, false
+	}
+	return r.execution.Runner.BeginOperation(id)
+}
 
 func (r *Registry) RunTask(id string) {
 	if r.execution == nil {
@@ -74,29 +84,35 @@ func (r *Registry) CreateTask(in dto.TaskCreate) (dto.Task, error) {
 		return dto.Task{}, err
 	}
 	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", task.TaskID(), in.Description, in.Goal)
-	r.execution.Bootstrap.Launch(task, in.Description+" "+in.Goal, in.SeedFirstIntent != nil && *in.SeedFirstIntent)
+	r.execution.Admission.Launch(r.execution.Runner, task, in.Description+" "+in.Goal, in.SeedFirstIntent != nil && *in.SeedFirstIntent)
 	return Snapshot(task, r.engine), nil
 }
 
-// Bootstrap is shared by HTTP creation and other task producers. Preparation
+// Admission uses the same scheduler for new tasks and follow-up work. Preparation
 // counts as in-flight work, but admission must run after releasing that slot.
-type Bootstrap struct {
-	Begin   func(string) (release func(), ok bool)
+type Admission struct {
 	Prepare func(Handle, string, bool)
-	Admit   func(Handle) error
+	Admit   func(task Handle, mode string) error
 }
 
-func (b Bootstrap) Launch(task Handle, text string, first bool) {
-	release, ok := b.Begin(task.TaskID())
+func (a Admission) Launch(runner Runner, task Handle, text string, first bool) {
+	release, ok := runner.BeginOperation(task.TaskID())
 	if !ok {
 		return
 	}
 	func() {
 		defer release()
-		b.Prepare(task, text, first)
+		a.Prepare(task, text, first)
 	}()
-	if err := b.Admit(task); err != nil {
+	if err := a.Admit(task, "bootstrap"); err != nil {
 		log.Printf("[concurrency] task %s 启动失败: %v", task.TaskID(), err)
+	}
+}
+
+// Revive is best effort because the goal write has already committed.
+func (a Admission) Revive(task Handle) {
+	if err := a.Admit(task, "resume"); err != nil {
+		log.Printf("[revive] task %s 恢复失败: %v", task.TaskID(), err)
 	}
 }
 

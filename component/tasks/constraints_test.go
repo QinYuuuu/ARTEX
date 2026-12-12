@@ -58,8 +58,7 @@ func TestConstraintOperationsUseTaskExploration(t *testing.T) {
 
 func TestConstraintValidationAndAdmission(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
-	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
-	s := &service{registry: registry, runtime: runtime}
+	s := &service{registry: registry}
 	_, err := s.AddConstraint(t.Context(), "7", dto.ConstraintInput{Text: " ", Kind: "allow"})
 	require.EqualError(t, err, "约束内容不能为空")
 	_, err = s.EditConstraint(t.Context(), "7", 3, dto.ConstraintInput{Text: "c", Kind: "maybe"})
@@ -73,7 +72,7 @@ func TestConstraintValidationAndAdmission(t *testing.T) {
 		require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
 	}
 	registry.EXPECT().Exists("7").Return(true).Times(3)
-	runtime.EXPECT().BeginOperation("7").Return(nil, false).Times(3)
+	registry.EXPECT().BeginOperation("7").Return(nil, false).Times(3)
 	for action, verb := range map[string]string{"add": "新增", "edit": "修改", "delete": "删除"} {
 		_, err = s.PrepareConstraint(t.Context(), "7", action)
 		require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除,无法"+verb+"约束"), err)

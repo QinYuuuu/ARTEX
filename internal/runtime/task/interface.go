@@ -9,6 +9,7 @@ import (
 // TaskRegistry exposes live task operations without granting components
 // access to task handles or registry locks.
 type TaskRegistry interface {
+	BeginOperation(string) (release func(), ok bool)
 	RunTask(string)
 	CreateTask(dto.TaskCreate) (dto.Task, error)
 	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
@@ -17,6 +18,9 @@ type TaskRegistry interface {
 	Exists(string) bool
 	TaskQueued(string) (queued, exists bool)
 	ExplorationID(string) (int64, bool)
+	GoalAdditionTarget(string) (explorationID int64, publish func(text string), ok bool)
+	GoalEditTarget(string) (explorationID int64, publish func(oldText, newText string), ok bool)
+	GoalDeletionTarget(string) (explorationID int64, notify func(string), ok bool)
 	TaskSources(string) []int64
 	WorkContext(string) (dto.TaskWorkContext, bool)
 
