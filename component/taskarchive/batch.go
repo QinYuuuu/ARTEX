@@ -41,7 +41,7 @@ func (s *management) QueueBatch(ctx context.Context, raw []string) (dto.TaskArch
 		}
 		items = append(items, item)
 	}
-	s.runtime.NotifyWorker()
+	s.notifyWorker()
 	return dto.TaskArchiveBatch{Items: items}, nil
 }
 
@@ -73,7 +73,7 @@ func (s *management) actionBatch(raw []int64, restore bool) (dto.TaskArchiveBatc
 		}
 		items = append(items, item)
 	}
-	s.runtime.NotifyWorker()
+	s.notifyWorker()
 	return dto.TaskArchiveBatch{Items: items}, nil
 }
 

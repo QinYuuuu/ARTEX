@@ -7,6 +7,11 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
+type binding struct {
+	queries  Queries
+	archives ArchiveSignal
+}
+
 // A distinct binding token prevents an old release from removing a later
 // binding, even when that binding publishes the same registry again.
 var bindings sync.Map
@@ -40,7 +45,10 @@ func bind(cfg *config.Config, registry *Registry, engine EngineReader, exec *Exe
 	if exec != nil || registry.execution != nil {
 		registry = &Registry{data: registry.state(), execution: exec, engine: engine}
 	}
-	id, value := cfg.RuntimeID, &Queries{registry: registry, engine: engine}
+	id, value := cfg.RuntimeID, &binding{
+		queries:  Queries{registry: registry, engine: engine},
+		archives: ArchiveSignal{wake: make(chan struct{}, 1)},
+	}
 	if _, loaded := bindings.LoadOrStore(id, value); loaded {
 		return nil, errors.New("task runtime is already registered")
 	}
@@ -59,6 +67,14 @@ func Lookup(cfg *config.Config) (*Registry, error) {
 
 // LookupQueries obtains both dependencies from the same application binding.
 func LookupQueries(cfg *config.Config) (*Queries, error) {
+	b, err := lookupBinding(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &b.queries, nil
+}
+
+func lookupBinding(cfg *config.Config) (*binding, error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task runtime ID is required")
 	}
@@ -66,7 +82,7 @@ func LookupQueries(cfg *config.Config) (*Queries, error) {
 	if !ok {
 		return nil, errors.New("task runtime is not initialized")
 	}
-	return value.(*Queries), nil
+	return value.(*binding), nil
 }
 
 // LookupExecution resolves both component interfaces from a single binding.

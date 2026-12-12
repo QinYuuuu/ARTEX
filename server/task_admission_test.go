@@ -491,45 +491,6 @@ func TestUnavailableTaskWaitsForActiveLLMCallBeforeParking(t *testing.T) {
 	}
 }
 
-func TestRerunAdmissionFailureRestoresIntentState(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	task, err := createTestTask(m, "failed rerun admission", "restore intent", nil, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
-	defer func() {
-		_, _ = m.pg.Exec(`UPDATE tasks SET deleted_at=NULL WHERE id=$1`, taskID)
-		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
-	}()
-	intentID, err := task.Store.AddIntent(map[string]any{"summary": "retry"}, 1, nil, "planner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := task.Store.SetIntentBlockedReason(intentID, "network_unavailable"); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.SetTaskStatus(task.ID, "done"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.pg.Exec(`UPDATE tasks SET deleted_at=now() WHERE id=$1`, taskID); err != nil {
-		t.Fatal(err)
-	}
-
-	s := newAdmissionTestServer(m, nil)
-	if _, err := s.rerunIntentCore(t.Context(), task.ID, intentID); err == nil {
-		t.Fatal("expected admission failure")
-	}
-	node, err := task.Store.GetNode(intentID)
-	if err != nil || node == nil || node.State != "blocked" || node.BlockedReason != "network_unavailable" {
-		t.Fatalf("rerun rollback: node=%+v err=%v", node, err)
-	}
-}
-
 func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 	m, err := newTestManager(t, t.TempDir(), "")
 	if err != nil {

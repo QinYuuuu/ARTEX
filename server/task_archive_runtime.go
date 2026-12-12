@@ -17,7 +17,6 @@ func (s *Server) taskArchiveRuntime() legacy.Bindings {
 			s.m.taskRegistry().Forget(id, numericID)
 		},
 		LoadRestoredTaskFunc: s.loadRestoredTask,
-		NotifyWorkerFunc:     s.notifyTaskArchiveWorker,
 	}
 }
 

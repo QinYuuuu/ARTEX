@@ -5,22 +5,25 @@ import (
 	"strconv"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/taskarchive"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-func (s *Server) archiveWorker() (component.TaskArchiveWorker, error) {
-	cfg, err := s.httpConfig()
-	if err != nil {
-		return nil, err
-	}
-	return taskarchive.NewWorker(cfg, s.m.dir)
-}
 func (s *Server) startTaskArchiveWorker() {
 	if s.m == nil || s.m.taskArchives == nil {
 		return
 	}
-	worker, err := s.archiveWorker()
+	cfg, err := s.httpConfig()
+	if err != nil {
+		log.Printf("[task-archive] initialize config: %v", err)
+		return
+	}
+	_, signal, err := taskruntime.LookupArchives(cfg)
+	if err != nil {
+		log.Printf("[task-archive] initialize notifications: %v", err)
+		return
+	}
+	worker, err := taskarchive.NewWorker(cfg, s.m.dir)
 	if err != nil {
 		log.Printf("[task-archive] initialize worker: %v", err)
 		return
@@ -28,24 +31,8 @@ func (s *Server) startTaskArchiveWorker() {
 	if !worker.Recover() {
 		return
 	}
-	s.m.cron.StartTaskArchives(s.ctx, s.archiveWake, func() error { return worker.RunOne(s.ctx) })
-	s.notifyTaskArchiveWorker()
-}
-func (s *Server) notifyTaskArchiveWorker() {
-	if s == nil || s.archiveWake == nil {
-		return
-	}
-	select {
-	case s.archiveWake <- struct{}{}:
-	default:
-	}
-}
-func (s *Server) runOneTaskArchiveJob() error {
-	worker, err := s.archiveWorker()
-	if err != nil {
-		return err
-	}
-	return worker.RunOne(s.ctx)
+	s.m.cron.StartTaskArchives(s.ctx, signal.Wake(), func() error { return worker.RunOne(s.ctx) })
+	signal.NotifyWorker()
 }
 
 func (s *Server) loadRestoredTask(taskID int64) {

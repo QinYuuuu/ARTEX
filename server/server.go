@@ -101,10 +101,7 @@ type Server struct {
 	taskAgentMu sync.Mutex
 	taskAgents  map[string]*taskAgentBundle
 
-	// Cold task archives run through one persistent FIFO worker. The buffered wake
-	// channel coalesces enqueue bursts; the database remains the source of truth.
-	archiveWake chan struct{}
-	side        *sideQuestionState
+	side *sideQuestionState
 }
 
 // triggeredRun is one queued P3 trigger fire awaiting its turn for an agent.
@@ -139,7 +136,7 @@ func New(ctx context.Context, m *Manager, skillDir string, key []byte) (*Server,
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
-		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+		taskAgents:     map[string]*taskAgentBundle{}}
 	s.skillSync = syncer
 	s.initSideQuestions()
 	// The periodic snapshot worker may stop before the final business write.
@@ -532,19 +529,6 @@ func (s *Server) chatAgentRef() *agent.ChatAgent {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	return s.chatAgent
-}
-
-// rerunIntent 重跑一条没跑成功的意图(blocked/exhausted/stopped):把它置回 open,worker
-// 会重新认领、从头再跑(已写回图谱的 fact/finding/asset 保留);若任务已终态/暂停则顺带复活。
-// 用于「出错的 work 点击继续运行」——网络/LLM 抖动导致 blocked 后可一键重试。
-func restoreRerunIntent(t *Task, before *db.Node) error {
-	if t == nil || before == nil {
-		return fmt.Errorf("missing intent rollback snapshot")
-	}
-	if before.State == "blocked" && before.BlockedReason != "" {
-		return t.Store.SetIntentBlockedReason(before.ID, before.BlockedReason)
-	}
-	return t.Store.SetIntentState(before.ID, before.State)
 }
 
 var (

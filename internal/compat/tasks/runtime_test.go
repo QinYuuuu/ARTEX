@@ -15,10 +15,6 @@ func bindings() Bindings {
 		ControlIntentFunc: func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error) {
 			return dto.IntentControlResult{}, nil
 		},
-		RerunIntentFunc: func(context.Context, string, int64) (dto.IntentRerunResult, error) {
-			return dto.IntentRerunResult{}, nil
-		},
-		RerunBlockedFunc: func(context.Context, string) (dto.IntentRerunResult, error) { return dto.IntentRerunResult{}, nil },
 		SendWorkerMessageFunc: func(context.Context, string, int64, string, string) (dto.WorkerMessageResult, error) {
 			return dto.WorkerMessageResult{}, nil
 		},

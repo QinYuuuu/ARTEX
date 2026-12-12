@@ -1,4 +1,4 @@
-// Package taskarchive forwards archive worker notifications and lifecycle operations to
+// Package taskarchive forwards archive worker lifecycle operations to
 // the legacy owner. It owns no task state or background work.
 package taskarchive
 
@@ -10,14 +10,9 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
-type Runtime interface {
-	NotifyWorker()
-}
-
 // WorkerRuntime exposes only runtime barriers and publication. Archive business
 // rules, persistence and file operations belong to component/taskarchive.
 type WorkerRuntime interface {
-	Runtime
 	BeginArchive(string) bool
 	AbortArchive(string)
 	DrainArchive(context.Context, string) error
@@ -31,11 +26,7 @@ type Bindings struct {
 	DrainArchiveFunc     func(context.Context, string) error
 	ForgetTaskFunc       func(string, int64)
 	LoadRestoredTaskFunc func(int64)
-
-	NotifyWorkerFunc func()
 }
-
-func (b Bindings) NotifyWorker() { b.NotifyWorkerFunc() }
 
 var runtimes sync.Map
 
@@ -43,8 +34,9 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task archive runtime ID is required")
 	}
-	if b.NotifyWorkerFunc == nil {
-		return nil, errors.New("task archive bindings are incomplete")
+	if b.BeginArchiveFunc == nil || b.AbortArchiveFunc == nil || b.DrainArchiveFunc == nil ||
+		b.ForgetTaskFunc == nil || b.LoadRestoredTaskFunc == nil {
+		return nil, errors.New("task archive worker bindings are incomplete")
 	}
 	id, value := cfg.RuntimeID, &b
 	if _, loaded := runtimes.LoadOrStore(id, value); loaded {
@@ -53,7 +45,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	return func() { runtimes.CompareAndDelete(id, value) }, nil
 }
 
-func Get(cfg *config.Config) (Runtime, error) {
+func GetWorker(cfg *config.Config) (WorkerRuntime, error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task archive runtime ID is required")
 	}
@@ -71,14 +63,3 @@ func (b Bindings) DrainArchive(ctx context.Context, id string) error {
 }
 func (b Bindings) ForgetTask(id string, n int64) { b.ForgetTaskFunc(id, n) }
 func (b Bindings) LoadRestoredTask(id int64)     { b.LoadRestoredTaskFunc(id) }
-func GetWorker(cfg *config.Config) (WorkerRuntime, error) {
-	runtime, err := Get(cfg)
-	if err != nil {
-		return nil, err
-	}
-	b := runtime.(Bindings)
-	if b.BeginArchiveFunc == nil || b.AbortArchiveFunc == nil || b.DrainArchiveFunc == nil || b.ForgetTaskFunc == nil || b.LoadRestoredTaskFunc == nil {
-		return nil, errors.New("task archive worker bindings are incomplete")
-	}
-	return b, nil
-}

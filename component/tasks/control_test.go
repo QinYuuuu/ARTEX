@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -64,29 +66,95 @@ func TestPrepareControlIntentPrecedesParse(t *testing.T) {
 	require.Equal(t, apperrors.Conflict, app.Kind)
 }
 
-func TestRerunIntentKeepsNonPositiveIDs(t *testing.T) {
-	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+func TestRerunIntentDelegatesParsedID(t *testing.T) {
 	registry := registryWithTask(t, "7")
+	store := mockdb.NewMockExplorationStore(t)
 	released := 0
 	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
-	runtime.EXPECT().RerunIntent(t.Context(), "7", int64(0)).Return(dto.IntentRerunResult{ID: "7"}, nil).Once()
-	s := &service{runtime: runtime, registry: registry}
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	registry.EXPECT().Admit("7", "resume").Return(true, nil).Once()
+	store.EXPECT().GetNode(int64(0)).Return(&db.Node{ID: 0, Kind: db.KindIntent}, nil).Once()
+	store.EXPECT().ReopenIntent(int64(0)).Return(true, nil).Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
 	out, err := s.RerunIntent(t.Context(), "7", "0")
 	require.NoError(t, err)
-	require.Zero(t, out.Reopened)
+	require.Equal(t, dto.IntentRerunResult{ID: "7", Queued: true}, out)
 	require.Equal(t, 1, released)
 	_, err = s.RerunIntent(t.Context(), "7", "x")
 	require.EqualError(t, err, "bad intent id")
 }
 
-func TestRerunBlockedReleasesOperationOnFailure(t *testing.T) {
-	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+func TestRerunIntentRejectsNonReopenableState(t *testing.T) {
 	registry := registryWithTask(t, "7")
-	s := &service{runtime: runtime, registry: registry}
+	registry.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store := mockdb.NewMockExplorationStore(t)
+	store.EXPECT().GetNode(int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "open"}, nil).Once()
+	store.EXPECT().ReopenIntent(int64(9)).Return(false, nil).Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	_, err := s.RerunIntent(t.Context(), "7", "9")
+	require.Equal(t, apperrors.New(apperrors.Conflict, "该意图不是可重跑状态(仅 blocked/exhausted/stopped 可重跑)"), err)
+}
+
+func TestRerunIntentRestoresBlockedReasonWhenAdmissionFails(t *testing.T) {
+	registry := registryWithTask(t, "7")
+	store := mockdb.NewMockExplorationStore(t)
 	released := 0
 	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().GetNode(int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "blocked", BlockedReason: "network_unavailable"}, nil).Once()
+	store.EXPECT().ReopenIntent(int64(9)).Return(true, nil).Once()
+	failure := errors.New("admission failed")
+	registry.EXPECT().Admit("7", "resume").Return(false, failure).Once()
+	store.EXPECT().SetIntentBlockedReason(int64(9), "network_unavailable").Return(nil).Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	_, err := s.RerunIntent(t.Context(), "7", "9")
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, 1, released)
+}
+
+func TestRerunBlockedReleasesOperationOnFailure(t *testing.T) {
+	registry := registryWithTask(t, "7")
+	store := mockdb.NewMockExplorationStore(t)
+	released := 0
+	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	failure := errors.New("rerun failed")
-	runtime.EXPECT().RerunBlocked(t.Context(), "7").Return(dto.IntentRerunResult{}, failure).Once()
+	store.EXPECT().ListByKind(db.KindIntent, 1000000).Return(nil, failure).Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	_, err := s.RerunBlocked(t.Context(), "7")
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, 1, released)
+}
+
+func TestRerunBlockedSkipsAdmissionWhenNothingReopened(t *testing.T) {
+	registry := registryWithTask(t, "7")
+	store := mockdb.NewMockExplorationStore(t)
+	registry.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().ListByKind(db.KindIntent, 1000000).Return([]*db.Node{{ID: 4, Kind: db.KindIntent, State: "open"}}, nil).Once()
+	store.EXPECT().ReopenBlockedIntents().Return(int64(0), nil).Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	out, err := s.RerunBlocked(t.Context(), "7")
+	require.NoError(t, err)
+	require.Equal(t, dto.IntentRerunResult{ID: "7"}, out)
+}
+
+func TestRerunBlockedRestoresIntentsWhenAdmissionFails(t *testing.T) {
+	registry := registryWithTask(t, "7")
+	store := mockdb.NewMockExplorationStore(t)
+	released := 0
+	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().ListByKind(db.KindIntent, 1000000).Return([]*db.Node{
+		{ID: 3, Kind: db.KindIntent, State: "blocked", BlockedReason: "network_unavailable"},
+		{ID: 4, Kind: db.KindIntent, State: "open"},
+	}, nil).Once()
+	store.EXPECT().ReopenBlockedIntents().Return(int64(1), nil).Once()
+	failure := errors.New("admission failed")
+	registry.EXPECT().Admit("7", "resume").Return(false, failure).Once()
+	store.EXPECT().SetIntentBlockedReason(int64(3), "network_unavailable").Return(nil).Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
 	_, err := s.RerunBlocked(t.Context(), "7")
 	require.ErrorIs(t, err, failure)
 	require.Equal(t, 1, released)

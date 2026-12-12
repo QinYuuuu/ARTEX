@@ -10,29 +10,24 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/taskid"
 )
 
 type management struct {
-	store    db.TaskArchiveStore
-	registry taskruntime.TaskRegistry
-	runtime  legacy.Runtime
+	store        db.TaskArchiveStore
+	registry     taskruntime.TaskRegistry
+	notifyWorker func()
 }
 
 // NewManagement borrows the pool, live registry and worker notification binding.
 // Repeated construction does not start or recover any jobs.
 func NewManagement(cfg *config.Config) (component.TaskArchives, error) {
-	runtime, err := legacy.Get(cfg)
+	registry, signal, err := taskruntime.LookupArchives(cfg)
 	if err != nil {
 		return nil, err
 	}
-	registry, err := taskruntime.Lookup(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &management{store: db.NewTaskArchiveStore(), registry: registry, runtime: runtime}, nil
+	return &management{store: db.NewTaskArchiveStore(), registry: registry, notifyWorker: signal.NotifyWorker}, nil
 }
 
 func (s *management) List(ctx context.Context, in dto.TaskArchiveQuery) (dto.TaskArchivePage, error) {
@@ -85,7 +80,7 @@ func (s *management) queued(item *db.TaskArchive, err error) (*dto.TaskArchive, 
 	if err != nil {
 		return nil, archiveError(err)
 	}
-	s.runtime.NotifyWorker()
+	s.notifyWorker()
 	return archiveDTO(item), nil
 }
 

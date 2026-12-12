@@ -12,11 +12,34 @@ import (
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/taskarchive"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+func TestManagementUsesTaskBindingWithoutLegacyWorker(t *testing.T) {
+	cfg := &config.Config{RuntimeID: t.Name()}
+	release, err := taskruntime.Bind(cfg, &taskruntime.Registry{}, nil)
+	require.NoError(t, err)
+	t.Cleanup(release)
+	_, signal, err := taskruntime.LookupArchives(cfg)
+	require.NoError(t, err)
+	for range 2 {
+		archives, err := NewManagement(cfg)
+		require.NoError(t, err)
+		require.Empty(t, signal.Wake())
+		// A valid batch wakes the worker even when all items fail validation.
+		_, err = archives.QueueBatch(t.Context(), []string{"bad"})
+		require.NoError(t, err)
+		require.Len(t, signal.Wake(), 1)
+		<-signal.Wake()
+	}
+	release()
+	_, err = NewManagement(cfg)
+	require.ErrorContains(t, err, "not initialized")
+}
 
 func TestManagementQueueErrorMappingAndWakeOrder(t *testing.T) {
 	for _, operation := range []string{"queue", "restore", "delete"} {
@@ -24,10 +47,10 @@ func TestManagementQueueErrorMappingAndWakeOrder(t *testing.T) {
 			t.Run(fmt.Sprint(operation, "/", failure), func(t *testing.T) {
 				store := mockdb.NewMockTaskArchiveStore(t)
 				committed, wakes := false, 0
-				s := &management{store: store, runtime: legacy.Bindings{NotifyWorkerFunc: func() {
+				s := &management{store: store, notifyWorker: func() {
 					require.True(t, committed, "wake only after the store returns successfully")
 					wakes++
-				}}}
+				}}
 				method := map[string]string{"queue": "QueueTaskArchive", "restore": "QueueTaskArchiveRestore", "delete": "QueueTaskArchiveDelete"}[operation]
 				store.On(method, int64(11)).Return(&db.TaskArchive{ID: 17, TaskID: 11, State: db.RestoreQueued}, failure).Run(func(mock.Arguments) { committed = failure == nil }).Once()
 				var out *dto.TaskArchive
@@ -108,9 +131,7 @@ func TestManagementQueueBatchOrderAndPartialFailure(t *testing.T) {
 	registry.EXPECT().TaskSources("2").Return([]int64{1, 99}).Once()
 	var calls []int64
 	wakes := 0
-	s := &management{store: store, registry: registry, runtime: legacy.Bindings{
-		NotifyWorkerFunc: func() { require.Equal(t, []int64{2, 1}, calls); wakes++ },
-	}}
+	s := &management{store: store, registry: registry, notifyWorker: func() { require.Equal(t, []int64{2, 1}, calls); wakes++ }}
 	store.EXPECT().QueueTaskArchive(int64(2)).Run(func(id int64) { calls = append(calls, id) }).Return(&db.TaskArchive{ID: 12}, nil).Once()
 	store.EXPECT().QueueTaskArchive(int64(1)).Run(func(id int64) { calls = append(calls, id) }).Return(nil, db.ErrTaskArchiveDependent).Once()
 	out, err := s.QueueBatch(t.Context(), []string{" 01 ", "bad", "+1", "02", "bad"})
@@ -134,7 +155,7 @@ func TestManagementColdBatchOrderAndLookupFailures(t *testing.T) {
 				order = []int64{11, 12, 99}
 				method = "QueueTaskArchiveRestore"
 			}
-			s := &management{store: store, runtime: legacy.Bindings{NotifyWorkerFunc: func() { require.Equal(t, order, calls); wakes++ }}}
+			s := &management{store: store, notifyWorker: func() { require.Equal(t, order, calls); wakes++ }}
 			for _, id := range []int64{11, 12, 99} {
 				var failure error
 				if id == 99 {
@@ -191,7 +212,7 @@ func TestManagementBatchValidation(t *testing.T) {
 	wakes := 0
 	registry := mockruntime.NewMockTaskRegistry(t)
 	registry.EXPECT().TaskSources("1").Return(nil).Once()
-	s = &management{store: store, registry: registry, runtime: legacy.Bindings{NotifyWorkerFunc: func() { wakes++ }}}
+	s = &management{store: store, registry: registry, notifyWorker: func() { wakes++ }}
 	for i := range ids {
 		ids[i] = "1"
 	}
