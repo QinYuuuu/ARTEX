@@ -675,26 +675,3 @@ func llmAuditProfileLabel(profile *llmAuditProfile) string {
 	}
 	return fmt.Sprintf("%s（%s）", name, strings.Join(detail, " / "))
 }
-
-func sameOptionalID(a, b *int64) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
-
-func (s *Server) emitManualTaskLLMSwitch(t *Task, previousID, nextID *int64) db.Activity {
-	previous := (*llmAuditProfile)(nil)
-	next := (*llmAuditProfile)(nil)
-	if previousID != nil {
-		previous = s.llmAuditProfile(*previousID)
-	}
-	if nextID != nil {
-		next = s.llmAuditProfile(*nextID)
-	}
-	summary := fmt.Sprintf("用户手动将任务 LLM 从 %s 切换到 %s", llmAuditProfileLabel(previous), llmAuditProfileLabel(next))
-	metadata, _ := json.Marshal(llmActivityMetadata{LLMTransition: llmTransitionAudit{
-		Mode: "manual", Reason: "用户手动切换任务 LLM", Previous: previous, Next: next,
-	}})
-	return s.engine.emitActivity(t, db.Activity{Worker: "system", Kind: "llm_switch", Summary: summary, Detail: summary, Metadata: metadata})
-}

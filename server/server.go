@@ -681,10 +681,6 @@ func (s *Server) cancelTaskChat(taskID string, cause error) bool {
 	return s.chatTurns.Cancel(taskID, cause)
 }
 
-func (s *Server) finishTaskChat(taskID string, cancel context.CancelCauseFunc) {
-	s.chatTurns.Finish(taskID, cancel, agent.AbortChatTurnFinished)
-}
-
 // fallbackChat is the no-LLM human-steering handler: simple命令 + 态势摘要.
 func (s *Server) fallbackChat(t *Task, msg string) string {
 	m := strings.TrimSpace(msg)

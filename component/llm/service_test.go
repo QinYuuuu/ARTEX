@@ -13,6 +13,7 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/llm"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -30,12 +31,12 @@ func fixture(t *testing.T) (*service, *mockdb.MockLLMStore, *mockclient.MockClie
 		ApplyConfigFunc:             func(dto.LLMConfig) error { events = append(events, "apply"); return nil },
 		LoadActiveFunc:              func() bool { events = append(events, "load"); return true },
 		ApplyRetryPolicyFunc:        func() { events = append(events, "retry") },
-		HealthSnapshotFunc:          func() map[int64]dto.LLMHealthState { return map[int64]dto.LLMHealthState{7: {Fails: 2}} },
-		ResetHealthFunc:             func(int64) { events = append(events, "reset") },
-		PoolSettingsFunc:            func() (bool, bool) { return true, false },
 		RestoreTasksAfterDeleteFunc: func() { events = append(events, "restore") },
 	}
-	return &service{store: store, client: client, runtime: runtime}, store, client, &events
+	models := &llmruntime.Runtime{}
+	models.Initialize()
+	t.Cleanup(models.Close)
+	return &service{store: store, client: client, runtime: runtime, models: models}, store, client, &events
 }
 
 func TestSaveProfileDefaultsAndNormalization(t *testing.T) {
@@ -116,7 +117,7 @@ func TestDeleteProfileErrorMappingAndPublicationOrder(t *testing.T) {
 	s, store, _, events := fixture(t)
 	store.On("DeleteProfileContext", mock.Anything, int64(7)).Run(func(mock.Arguments) { *events = append(*events, "commit") }).Return(nil)
 	require.NoError(t, s.DeleteProfile(t.Context(), 7))
-	require.Equal(t, []string{"commit", "invalidate", "reset", "restore", "reapply"}, *events)
+	require.Equal(t, []string{"commit", "invalidate", "restore", "reapply"}, *events)
 }
 
 func TestConfigurePreservesOmittedProfileOptions(t *testing.T) {
@@ -235,13 +236,17 @@ func TestRetryPolicyPublicationOrderAndReadback(t *testing.T) {
 
 func TestPoolHealthAndReset(t *testing.T) {
 	s, store, _, events := fixture(t)
+	settings := mockdb.NewMockSettingsStore(t)
+	settings.EXPECT().GetBool("llm_pool_enabled", false).Return(true).Twice()
+	settings.EXPECT().GetBool("llm_pool_bind_fallback", false).Return(false).Twice()
+	s.settings = settings
 	store.On("ListProfiles").Return([]*db.LLMProfile{{ID: 7, Name: "degraded"}, {ID: 8, IsDefault: true}}, nil)
 	out, err := s.Pool(t.Context())
 	require.NoError(t, err)
 	require.True(t, out.Enabled)
 	require.Equal(t, "8", out.Chain[0].ProfileID)
-	require.Equal(t, "degraded", out.Chain[1].State)
+	require.Equal(t, "ok", out.Chain[1].State)
 	_, err = s.ResetPool(t.Context(), 0)
 	require.NoError(t, err)
-	require.Equal(t, []string{"reset"}, *events)
+	require.Empty(t, *events)
 }

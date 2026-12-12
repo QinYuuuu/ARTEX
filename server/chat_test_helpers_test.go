@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Autumn-27/artex/agent"
 	chathandler "github.com/Autumn-27/artex/api/handler/chat"
 	"github.com/Autumn-27/artex/api/handler/conversation"
 	"github.com/Autumn-27/artex/common/dto"
@@ -29,6 +30,10 @@ func startChatForTest(t *testing.T, s *Server, id string, cancel context.CancelC
 		turns.Start(id, cancel)
 		return nil
 	}))
+}
+
+func (s *Server) finishTaskChat(taskID string, cancel context.CancelCauseFunc) {
+	s.chatTurns.Finish(taskID, cancel, agent.AbortChatTurnFinished)
 }
 
 func (s *Server) conversationHandlerForTest() *conversation.Handler {

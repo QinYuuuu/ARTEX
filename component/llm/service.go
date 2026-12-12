@@ -11,12 +11,15 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/llm"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 )
 
 type service struct {
-	store   db.LLMStore
-	runtime legacy.Runtime
-	client  llmclient.Client
+	store    db.LLMStore
+	settings db.SettingsStore
+	runtime  legacy.Runtime
+	models   *llmruntime.Runtime
+	client   llmclient.Client
 }
 
 func New(cfg *config.Config) (component.LLM, error) {
@@ -24,7 +27,11 @@ func New(cfg *config.Config) (component.LLM, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create LLM component: %w", err)
 	}
-	return &service{store: db.NewLLMStore(), runtime: runtime, client: llmclient.New()}, nil
+	models, err := llmruntime.Lookup(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create LLM component: %w", err)
+	}
+	return &service{store: db.NewLLMStore(), settings: db.NewSettingsStore(), runtime: runtime, models: models, client: llmclient.New()}, nil
 }
 
 func (s *service) Ready(context.Context) error {

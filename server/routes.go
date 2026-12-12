@@ -186,6 +186,12 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseLLM)
+		releaseModelRuntime, err := llmruntime.Bind(&cfg, s.m.modelRuntime())
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseModelRuntime)
 		releaseProfiles, err := llmruntime.BindProfileResolver(&cfg, taskProfileResolver{s: s})
 		if err != nil {
 			s.apiErr = err

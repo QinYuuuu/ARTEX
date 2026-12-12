@@ -1,13 +1,11 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 )
 
 // Retained as an alias while conversation and worker inputs migrate.
@@ -28,18 +26,6 @@ func composeAgentMessage(msg string, atts []chatAttachment, baseDir string) stri
 		fmt.Fprintf(&b, "\n- %s（%s）", filepath.Join(baseDir, a.Path), humanBytes(a.Size))
 	}
 	return b.String()
-}
-
-// userActivityWithAttachments builds the persisted 'user' activity. With attachments,
-// Detail holds JSON {text, attachments} so the transcript renders text + attachment
-// cards; Summary stays the plain text (the list payload omits Detail, lazy-loaded).
-func userActivityWithAttachments(worker, text string, atts []chatAttachment) db.Activity {
-	a := db.Activity{Worker: worker, Kind: "user", Summary: text}
-	if len(atts) > 0 {
-		blob, _ := json.Marshal(map[string]any{"text": text, "attachments": atts})
-		a.Detail = string(blob)
-	}
-	return a
 }
 
 func humanBytes(n int64) string {

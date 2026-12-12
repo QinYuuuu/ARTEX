@@ -94,7 +94,7 @@ func (s *service) DeleteProfile(ctx context.Context, id int64) error {
 		}
 	}
 	s.runtime.InvalidateProfiles()
-	s.runtime.ResetHealth(id)
+	s.models.ResetHealth(id)
 	s.runtime.RestoreTasksAfterDelete()
 	s.runtime.ReapplyActive()
 	return nil
