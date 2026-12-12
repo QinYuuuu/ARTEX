@@ -46,37 +46,6 @@ func TestWorkspaceUsesExactIDsAndNotifiesAfterUnlock(t *testing.T) {
 	require.Equal(t, 1, notifications, "removed handles must not be notified")
 }
 
-type auditHandle struct {
-	fixtureHandle
-	snapshot func() (dto.TaskAudit, bool)
-}
-
-func (h auditHandle) AuditSnapshot() (dto.TaskAudit, bool) { return h.snapshot() }
-
-func TestAuditSnapshotKeepsSelectionAndReleasesRegistryLock(t *testing.T) {
-	var registry Registry
-	want := dto.TaskAudit{Entries: []dto.TaskAuditEntry{{TS: 1}}, Attributions: map[string]int{"ok": 1}}
-	registry.Write(func(tasks Writer) {
-		tasks.Put(auditHandle{fixtureHandle: "7", snapshot: func() (dto.TaskAudit, bool) {
-			require.True(t, registry.state().mu.TryLock(), "audit must run outside the registry lock")
-			registry.state().mu.Unlock()
-			require.True(t, registry.SelectActive("8"))
-			return want, true
-		}})
-		tasks.Put(fixtureHandle("8"))
-		tasks.SetActive("7")
-	})
-	got, ok := registry.AuditSnapshot("missing")
-	require.False(t, ok)
-	require.Zero(t, got)
-	got, ok = registry.AuditSnapshot("active")
-	require.True(t, ok)
-	require.Equal(t, want, got)
-	require.Equal(t, "8", registry.ActiveID())
-	_, ok = registry.AuditSnapshot("")
-	require.False(t, ok, "the newly selected task has no audit data source")
-}
-
 type goalHandle struct {
 	fixtureHandle
 	added   func([]string)

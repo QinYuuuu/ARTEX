@@ -36,6 +36,16 @@ func (r *Registry) ResolveExplorationTask(id string) (dto.ExplorationTask, bool)
 	return task.ExplorationSnapshot(), true
 }
 
+// AuditSnapshot selects the task once and releases the registry lock before
+// the handle copies its audit entries and attribution counts.
+func (r *Registry) AuditSnapshot(id string) (dto.TaskAudit, bool) {
+	task := r.Resolve(id)
+	if task == nil {
+		return dto.TaskAudit{}, false
+	}
+	return task.AuditSnapshot()
+}
+
 // SelectActive only selects an existing task. Clearing the selection is
 // reserved for registry writers managing removal and restoration.
 func (r *Registry) SelectActive(id string) bool {

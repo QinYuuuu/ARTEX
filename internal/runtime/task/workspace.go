@@ -6,16 +6,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// AuditSnapshot selects the task once and releases the registry lock before
-// the handle copies its audit entries and attribution counts.
-func (r *Registry) AuditSnapshot(id string) (dto.TaskAudit, bool) {
-	task := r.Resolve(id)
-	if task == nil {
-		return dto.TaskAudit{}, false
-	}
-	return task.AuditSnapshot()
-}
-
 // WorkContext snapshots immutable task fields without resolving engine status.
 func (r *Registry) WorkContext(id string) (dto.TaskWorkContext, bool) {
 	task := r.exact(id)
