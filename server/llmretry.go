@@ -4,10 +4,6 @@ import (
 	"time"
 )
 
-// Provider retry overrides and circuit-breaker policy are owned by llmruntime.
-// Engine-specific replay and empty-turn limits remain with the execution loop.
-func (s *Server) applyRetryPolicy() { s.modelRuntime().ApplyRetryPolicy() }
-
 // modelErrorRetryPolicy resolves the intent-level replay knobs (layer ⑤): how
 // many times a model_error work is re-run and how long to back off between runs.
 func (e *Engine) modelErrorRetryPolicy() (retries int, backoff time.Duration) {

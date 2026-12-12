@@ -30,14 +30,20 @@ func fixture(t *testing.T) (*service, *mockdb.MockLLMStore, *mockclient.MockClie
 		ReapplyActiveFunc:           func() { events = append(events, "reapply") },
 		ApplyConfigFunc:             func(dto.LLMConfig) error { events = append(events, "apply"); return nil },
 		LoadActiveFunc:              func() bool { events = append(events, "load"); return true },
-		ApplyRetryPolicyFunc:        func() { events = append(events, "retry") },
 		RestoreTasksAfterDeleteFunc: func() { events = append(events, "restore") },
 	}
 	models := &llmruntime.Runtime{}
 	models.Initialize()
 	t.Cleanup(models.Close)
-	return &service{store: store, client: client, runtime: runtime, models: models}, store, client, &events
+	return &service{store: store, client: client, runtime: runtime, models: &testModelState{Runtime: models, events: &events}}, store, client, &events
 }
+
+type testModelState struct {
+	*llmruntime.Runtime
+	events *[]string
+}
+
+func (m *testModelState) ApplyRetryPolicy() { *m.events = append(*m.events, "retry") }
 
 func TestSaveProfileDefaultsAndNormalization(t *testing.T) {
 	no := false
@@ -227,11 +233,11 @@ func TestRetryPolicyPublicationOrderAndReadback(t *testing.T) {
 	s, store, _, events := fixture(t)
 	in := dto.LLMRetryPolicy{Connect: dto.RetryRule{Attempts: 999}}
 	store.On("SetLLMRetryPolicy", retryPolicyRecord(in)).Run(func(mock.Arguments) { *events = append(*events, "persist") }).Return(nil)
-	store.On("LLMRetryPolicy").Return(retryPolicyRecord(in).Clamped())
+	store.On("LLMRetryPolicy").Run(func(mock.Arguments) { *events = append(*events, "readback") }).Return(retryPolicyRecord(in).Clamped())
 	out, err := s.SaveRetryPolicy(t.Context(), in)
 	require.NoError(t, err)
 	require.Equal(t, 20, out.Connect.Attempts)
-	require.Equal(t, []string{"persist", "retry", "invalidate", "reapply"}, *events)
+	require.Equal(t, []string{"persist", "retry", "invalidate", "reapply", "readback"}, *events)
 }
 
 func TestPoolHealthAndReset(t *testing.T) {

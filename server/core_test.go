@@ -29,7 +29,7 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}
-	h := s.Handler()
+	h := s.Handler("dev")
 	tok, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatalf("sign jwt: %v", err)

@@ -15,8 +15,8 @@ func TestRuntimeRegistrationAndRelease(t *testing.T) {
 	_, err = Register(cfg, Bindings{})
 	require.ErrorContains(t, err, "incomplete")
 	bindings := Bindings{
-		SnapshotFunc:       func() dto.SettingsState { return dto.SettingsState{LLMRecord: true} },
-		PublishTrafficFunc: func(bool) {}, PublishRecordingFunc: func(bool) {},
+		SnapshotFunc:           func() dto.SettingsState { return dto.SettingsState{TrafficCapture: true} },
+		PublishTrafficFunc:     func(bool) {},
 		PublishGlobalProxyFunc: func(string) error { return nil }, PublishSearchFunc: func(dto.WebSearchUpdate) {},
 		InvalidateProfilesFunc: func() {}, RebuildFunc: func() error { return nil }, ReconcileConcurrencyFunc: func() {},
 	}
@@ -28,7 +28,7 @@ func TestRuntimeRegistrationAndRelease(t *testing.T) {
 	for range 2 {
 		runtime, err := Get(cfg)
 		require.NoError(t, err)
-		require.True(t, runtime.Snapshot().LLMRecord)
+		require.True(t, runtime.Snapshot().TrafficCapture)
 	}
 	release()
 	_, err = Get(cfg)

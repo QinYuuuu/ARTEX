@@ -10,6 +10,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -72,14 +73,25 @@ func TestSettingsPostgresRoundTrip(t *testing.T) {
 	releaseRuntime, err := legacy.Register(cfg, f.s.runtime.(legacy.Bindings))
 	require.NoError(t, err)
 	t.Cleanup(releaseRuntime)
-	for range 2 {
+	models := &llmruntime.Runtime{}
+	models.Initialize()
+	t.Cleanup(models.Close)
+	releaseModels, err := llmruntime.Bind(cfg, models)
+	require.NoError(t, err)
+	t.Cleanup(releaseModels)
+	for i := range 2 {
 		s, err := New(cfg)
 		require.NoError(t, err)
+		require.Same(t, models, s.(*service).models)
+		before, err := s.Get(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, i > 0, before.LLMRecord, "construction must preserve the shared recording state")
 		out, err := s.Update(t.Context(), dto.SettingsPatch{NotifyBaseURL: ptr(" https://example.com/// "), NotifyDigestMins: ptr(15), LLMRecord: ptr(true)})
 		require.NoError(t, err)
 		require.Equal(t, "https://example.com", out.NotifyBaseURL)
 		require.Equal(t, 15, out.NotifyDigestMins)
 		require.True(t, out.LLMRecord)
+		require.True(t, models.RecordingEnabled())
 	}
 	s, err := New(cfg)
 	require.NoError(t, err)

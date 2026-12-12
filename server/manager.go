@@ -418,11 +418,6 @@ func (m *Manager) TrafficEnabled() bool {
 	return m.trafficOn
 }
 
-// LLMRecordEnabled reports whether LLM request/response recording is on
-// (默认关；settings.llm_record). The recorder consults this per call, so the
-// toggle takes effect immediately without rebuilding agents.
-func (m *Manager) LLMRecordEnabled() bool { return m.modelRuntime().RecordingEnabled() }
-
 // NoaCompactionEnabled reports whether the experimental noa context-compression
 // mechanism is on (默认关；settings.noa_compaction). Read per agent run via the
 // injected resolver, so a toggle takes effect on the next run without rebuild.

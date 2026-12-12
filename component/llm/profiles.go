@@ -126,7 +126,7 @@ func (s *service) SaveRetryPolicy(ctx context.Context, p dto.LLMRetryPolicy) (dt
 	if err := s.store.SetLLMRetryPolicy(retryPolicyRecord(p)); err != nil {
 		return dto.LLMRetryPolicy{}, err
 	}
-	s.runtime.ApplyRetryPolicy()
+	s.models.ApplyRetryPolicy()
 	s.runtime.InvalidateProfiles()
 	s.runtime.ReapplyActive()
 	return retryPolicyDTO(s.store.LLMRetryPolicy()), nil

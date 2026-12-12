@@ -16,7 +16,6 @@ func testBindings() Bindings {
 		CurrentProfileNameFunc: func() string { return "" },
 		InvalidateProfilesFunc: func() {}, ReapplyActiveFunc: func() {},
 		ApplyConfigFunc: func(dto.LLMConfig) error { return nil }, LoadActiveFunc: func() bool { return false },
-		ApplyRetryPolicyFunc:        func() {},
 		RestoreTasksAfterDeleteFunc: func() {},
 	}
 }

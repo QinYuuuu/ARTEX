@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http/httptest"
 	"testing"
 
 	chathandler "github.com/Autumn-27/artex/api/handler/chat"
@@ -17,11 +18,15 @@ func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	startChatForTest(t, s, "7", nil)
-	for range 2 {
+	for _, version := range []string{"dev", "v1.2.3"} {
 		h, err := chathandler.New(cfg, s.m.dir)
 		require.NoError(t, err)
 		require.NotNil(t, h)
-		require.NotNil(t, s.Handler())
+		api := s.Handler(version)
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest("GET", "/api/health", nil))
+		require.Equal(t, 200, w.Code)
+		require.JSONEq(t, `{"ok":true,"service":"artex","version":"`+version+`"}`, w.Body.String())
 		state, err := chatruntime.Lookup(cfg)
 		require.NoError(t, err)
 		require.Same(t, &s.chatTurns, state)
