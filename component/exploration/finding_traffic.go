@@ -34,7 +34,7 @@ func (s *service) FindingTrafficAccess(ctx context.Context, id int64, contextTas
 		return err
 	}
 	if contextTask != "" {
-		task, ok := s.runtime.ResolveTask(contextTask)
+		task, ok := s.registry.ResolveExplorationTask(contextTask)
 		if !ok {
 			return apperrors.New(apperrors.NotFound, "context task not found")
 		}

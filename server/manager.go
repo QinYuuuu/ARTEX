@@ -735,29 +735,6 @@ func taskFromPG(pt *pgdb.Task, store pgdb.ExplorationStore, ic component.Interce
 	}
 }
 
-// UpdateTaskMetadata changes list-only task metadata without interrupting any
-// planner, main-agent, or worker call.
-func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task, error) {
-	defer m.taskRegistry().LockStateChange()()
-	id, err := strconv.ParseInt(taskID, 10, 64)
-	if err != nil || id <= 0 {
-		return nil, nil
-	}
-	updated, err := m.taskStore.UpdateTask(id, patch)
-	if err != nil || updated == nil {
-		return nil, err
-	}
-	task, _ := m.Task(taskID)
-	if task == nil {
-		return nil, nil
-	}
-	task.updateLifecycle(func(state *taskLifecycleState) {
-		state.Name = updated.Name
-		state.PinnedAt = unixOrZero(updated.PinnedAt)
-	})
-	return task, nil
-}
-
 func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.TaskCreateOptions) (*Task, error) {
 	if len(opts.CompanyIDs) > 0 {
 		defer m.taskRegistry().LockCompanyChange()()
@@ -1123,22 +1100,8 @@ func (m *Manager) ActiveTask() *Task {
 	return task
 }
 
-// SetActive switches the active task. Returns false if the id is unknown.
-func (m *Manager) SetActive(id string) bool {
-	if id == "" {
-		return false
-	}
-	var selected bool
-	m.taskRegistry().Write(func(tasks taskruntime.Writer) { selected = tasks.SetActive(id) })
-	return selected
-}
-
 func (m *Manager) ResolveTask(id string) *Task {
-	if id == "" || id == "active" {
-		return m.ActiveTask()
-	}
-	t, _ := m.Task(id)
-	return t
+	return taskHandle(m.taskRegistry().Resolve(id))
 }
 
 func (m *Manager) List() []*Task {

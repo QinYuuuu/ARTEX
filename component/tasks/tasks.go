@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/internal/llmprofile"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
@@ -20,13 +21,14 @@ import (
 const maxTaskNameRunes = 200
 
 type service struct {
-	tasks           db.TaskStore
-	archives        db.TaskArchiveStore
-	runtime         legacy.Runtime
-	assets          db.AssetStore
-	explorations    func(int64) db.ExplorationStore
-	categories      db.TaskCategoryStore
-	categoryRuntime categoryAssignmentRuntime
+	tasks        db.TaskStore
+	profiles     llmprofile.Reader
+	archives     db.TaskArchiveStore
+	runtime      legacy.Runtime
+	assets       db.AssetStore
+	explorations func(int64) db.ExplorationStore
+	categories   db.TaskCategoryStore
+	registry     taskruntime.TaskRegistry
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
@@ -39,18 +41,19 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		return nil, err
 	}
 	return &service{
-		tasks:           db.NewTaskStore(),
-		archives:        db.NewTaskArchiveStore(),
-		runtime:         runtime,
-		assets:          db.NewAssetStore(),
-		explorations:    db.NewExplorationStore,
-		categories:      db.NewTaskCategoryStore(),
-		categoryRuntime: registry,
+		tasks:        db.NewTaskStore(),
+		profiles:     db.NewLLMStore(),
+		archives:     db.NewTaskArchiveStore(),
+		runtime:      runtime,
+		assets:       db.NewAssetStore(),
+		explorations: db.NewExplorationStore,
+		categories:   db.NewTaskCategoryStore(),
+		registry:     registry,
 	}, nil
 }
 
 func (s *service) List(ctx context.Context) (dto.TaskList, error) {
-	active := s.runtime.ActiveID()
+	active := s.registry.ActiveID()
 	list := s.runtime.List()
 	metrics, _ := s.tasks.TaskListMetricsAll()
 	blockers, _ := s.archives.TaskArchiveBlockers()
@@ -71,16 +74,25 @@ func (s *service) List(ctx context.Context) (dto.TaskList, error) {
 }
 
 func (s *service) CheckExists(ctx context.Context, id string) error {
-	if s.runtime.Get(id) == nil {
+	if !s.registry.Exists(id) {
 		return apperrors.New(apperrors.NotFound, "task not found")
 	}
 	return nil
 }
 
-func (s *service) Get(ctx context.Context, id string) (*dto.Task, error) {
+// Writes return the live snapshot without the archive lookup used by GET.
+func (s *service) snapshot(id string) (*dto.Task, error) {
 	task := s.runtime.Get(id)
 	if task == nil {
 		return nil, apperrors.New(apperrors.NotFound, "task not found")
+	}
+	return task, nil
+}
+
+func (s *service) Get(ctx context.Context, id string) (*dto.Task, error) {
+	task, err := s.snapshot(id)
+	if err != nil {
+		return nil, err
 	}
 	blockers, _ := s.archives.TaskArchiveBlockers()
 	applyArchiveBlocker(task, blockers)
@@ -104,15 +116,28 @@ func (s *service) UpdateMetadata(ctx context.Context, id string, patch dto.TaskM
 		}
 		patch.Name = &name
 	}
-	// The legacy owner holds the metadata lock across persistence and publication.
-	task, err := s.runtime.UpdateMetadata(id, patch)
+	numeric, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || numeric <= 0 {
+		return nil, apperrors.New(apperrors.NotFound, "task not found")
+	}
+	published, err := s.registry.CommitMetadata(id, func() (*dto.TaskMetadata, error) {
+		row, err := s.tasks.UpdateTask(numeric, db.TaskPatch{Name: patch.Name, Pinned: patch.Pinned})
+		if err != nil || row == nil {
+			return nil, err
+		}
+		metadata := &dto.TaskMetadata{Name: row.Name}
+		if row.PinnedAt != nil {
+			metadata.PinnedAt = row.PinnedAt.Unix()
+		}
+		return metadata, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	if task == nil {
+	if !published {
 		return nil, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	return task, nil
+	return s.snapshot(id)
 }
 
 func applyArchiveBlocker(task *dto.Task, blockers map[int64]int64) {

@@ -16,6 +16,7 @@ import (
 )
 
 func TestCreateValidationAndDefaults(t *testing.T) {
+	profileID := int64(9)
 	for _, tt := range []struct {
 		name, key, title string
 		profile          *int64
@@ -24,18 +25,22 @@ func TestCreateValidationAndDefaults(t *testing.T) {
 	}{
 		{name: "empty key", key: " ", want: "agent_key 不能为空"},
 		{name: "long key", key: strings.Repeat("会", 121), want: "agent_key 最多 120 个字符"},
-		{name: "unknown agent", key: "missing", want: "agent 不存在"},
-		{name: "bad profile", key: "auto", agent: true, profile: new(int64), want: "指定的 LLM 配置不存在或未设置 API Key"},
+		{name: "unknown agent before profile", key: "missing", profile: &profileID, want: "agent 不存在"},
+		{name: "bad profile before title", key: "auto", agent: true, profile: &profileID, title: strings.Repeat("会", 201), want: "指定的 LLM 配置不存在或未设置 API Key"},
 		{name: "long title", key: "auto", agent: true, title: strings.Repeat("会", 201), want: "标题最多 200 个字符"},
 		{name: "default", key: " auto ", agent: true, title: " \n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := mocks.NewMockConversationStore(t)
-			s := &service{store: m, runtime: legacy.Bindings{ProfileReadyFunc: func(int64) bool { return false }}}
+			profiles := mocks.NewMockLLMStore(t)
+			s := &service{store: m, profiles: profiles}
 			if tt.key == "missing" {
 				m.On("GetAgentByKey", "missing").Return(nil, nil).Once()
 			} else if tt.agent {
 				m.On("GetAgentByKey", "auto").Return(&db.Agent{}, nil).Once()
+				if tt.profile != nil {
+					profiles.EXPECT().ProfileByID(*tt.profile).Return(nil, nil).Once()
+				}
 			}
 			if tt.want == "" {
 				m.On("CreateConversation", "auto", "新对话", (*int64)(nil)).Return(&db.Conversation{ID: 5, Title: "新对话"}, nil).Once()
@@ -50,7 +55,50 @@ func TestCreateValidationAndDefaults(t *testing.T) {
 		})
 	}
 }
-func TestRenamePinAndProfile(t *testing.T) {
+
+func TestConversationProfileBinding(t *testing.T) {
+	store := mocks.NewMockConversationStore(t)
+	profiles := mocks.NewMockLLMStore(t)
+	s := &service{store: store, profiles: profiles}
+	first, next := int64(9), int64(11)
+	row := &db.Conversation{ID: 7, AgentKey: "auto", Title: "新对话", LLMProfileID: &first}
+	mock.InOrder(
+		store.EXPECT().GetAgentByKey("auto").Return(&db.Agent{}, nil).Once(),
+		profiles.EXPECT().ProfileByID(first).Return(&db.LLMProfile{APIKey: " key "}, nil).Once(),
+		store.EXPECT().CreateConversation("auto", "新对话", &first).Return(row, nil).Once(),
+		profiles.EXPECT().ProfileByID(next).Return(&db.LLMProfile{APIKey: "key"}, nil).Once(),
+		store.EXPECT().UpdateConversationProfile(row.ID, &next).Return(nil).Once(),
+		store.EXPECT().UpdateConversationProfile(row.ID, (*int64)(nil)).Return(nil).Once(),
+	)
+	c, err := s.Create(t.Context(), dto.ConversationCreate{AgentKey: "auto", LLMProfileID: &first})
+	require.NoError(t, err)
+	require.Equal(t, &first, c.LLMProfileID)
+	require.NoError(t, s.UpdateProfile(t.Context(), c, &next))
+	require.NoError(t, s.UpdateProfile(t.Context(), c, nil))
+}
+
+func TestUpdateProfileRejectsUnusableProfileBeforeWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile *db.LLMProfile
+		err     error
+	}{
+		{"missing", nil, nil},
+		{"blank key", &db.LLMProfile{APIKey: " \t\n "}, nil},
+		{"read failure", nil, errors.New("read failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profiles := mocks.NewMockLLMStore(t)
+			s := &service{store: mocks.NewMockConversationStore(t), profiles: profiles}
+			id := int64(9)
+			profiles.EXPECT().ProfileByID(id).Return(tc.profile, tc.err).Once()
+			err := s.UpdateProfile(t.Context(), dto.Conversation{ID: 7}, &id)
+			require.Equal(t, apperrors.New(apperrors.Invalid, "指定的 LLM 配置不存在或未设置 API Key"), err)
+		})
+	}
+}
+
+func TestRenameAndPin(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
 	s := &service{store: m}
 	c := dto.Conversation{ID: 7}
@@ -68,8 +116,6 @@ func TestRenamePinAndProfile(t *testing.T) {
 	got, err := s.Rename(t.Context(), c, dto.ConversationPatch{Title: &title, Pinned: &pinned})
 	require.NoError(t, err)
 	require.Equal(t, normalized, got.Title)
-	m.On("UpdateConversationProfile", int64(7), (*int64)(nil)).Return(nil).Once()
-	require.NoError(t, s.UpdateProfile(t.Context(), c, nil))
 }
 func TestDeleteBatchValidationOrderAndMissing(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)

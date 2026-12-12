@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/internal/llmprofile"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/conversation"
@@ -24,8 +25,9 @@ const maxAgentKeyRunes = 120
 const maxDeleteBatch = 100
 
 type service struct {
-	store   db.ConversationStore
-	runtime legacy.Runtime
+	store    db.ConversationStore
+	profiles llmprofile.Reader
+	runtime  legacy.Runtime
 }
 
 func New(cfg *config.Config) (component.Conversation, error) {
@@ -33,7 +35,11 @@ func New(cfg *config.Config) (component.Conversation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
-	return &service{store: db.NewConversationStore(), runtime: runtime}, nil
+	return &service{
+		store:    db.NewConversationStore(),
+		profiles: db.NewLLMStore(),
+		runtime:  runtime,
+	}, nil
 }
 
 func (s *service) Ready(context.Context) error {
@@ -91,7 +97,7 @@ func (s *service) List(ctx context.Context) ([]dto.ConversationListItem, error) 
 }
 
 func (s *service) validateProfile(id *int64) error {
-	if id != nil && !s.runtime.ProfileReady(*id) {
+	if id != nil && !llmprofile.Ready(s.profiles, *id) {
 		return apperrors.New(apperrors.Invalid, "指定的 LLM 配置不存在或未设置 API Key")
 	}
 	return nil

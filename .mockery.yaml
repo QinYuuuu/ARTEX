@@ -399,3 +399,35 @@ packages:
           pkgname: mock_traffic
           structname: MockStore
           filename: store.go
+  github.com/Autumn-27/artex/internal/compat/tasks:
+    interfaces:
+      Runtime:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockLegacyTaskRuntime
+          filename: legacy_task_runtime.go
+  github.com/Autumn-27/artex/internal/runtime/task:
+    interfaces:
+      TaskRegistry:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockTaskRegistry
+          filename: task_registry.go
+  github.com/Autumn-27/artex/component/taskcategory:
+    interfaces:
+      categoryRuntime:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockCategoryRuntime
+          filename: category_runtime.go
+  github.com/Autumn-27/artex/component/company:
+    interfaces:
+      companyRuntime:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockCompanyRuntime
+          filename: company_runtime.go

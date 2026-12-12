@@ -203,5 +203,4 @@ type TaskWorkContext struct {
 	ID              int64
 	ExplorationID   int64
 	CoverageEnabled bool
-	AssetsReady     bool
 }

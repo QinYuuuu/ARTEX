@@ -10,7 +10,7 @@ import (
 )
 
 func (s *service) Report(ctx context.Context, id string) (string, error) {
-	source, ok := s.runtime.ResolveReportTask(id)
+	source, ok := s.registry.ReportSource(id)
 	if !ok {
 		return "", apperrors.New(apperrors.NotFound, "no active task")
 	}

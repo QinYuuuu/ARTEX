@@ -21,17 +21,7 @@ func (s *Server) taskArchiveRuntime() legacy.Bindings {
 			s.m.forgetTask(id, numericID)
 		},
 		LoadRestoredTaskFunc: s.loadRestoredTask,
-
-		TaskSourcesFunc: func(id string) []int64 {
-			if s.m == nil {
-				return nil
-			}
-			if task, ok := s.m.Task(id); ok {
-				return task.lifecycleSnapshot().SourceTaskIDs
-			}
-			return nil
-		},
-		NotifyWorkerFunc: s.notifyTaskArchiveWorker,
+		NotifyWorkerFunc:     s.notifyTaskArchiveWorker,
 	}
 }
 

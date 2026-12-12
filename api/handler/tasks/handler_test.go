@@ -80,12 +80,14 @@ func TestMetadataDecodeAndErrorPrecedence(t *testing.T) {
 }
 
 func TestMetadataPreservesPartialFieldsAndSingleDecode(t *testing.T) {
+	name := "  name  "
+	pinned := false
 	for _, tc := range []struct {
 		body  string
 		patch dto.TaskMetadataPatch
 	}{
-		{`{"pinned":false}`, dto.TaskMetadataPatch{Pinned: ptr(false)}},
-		{`{"name":"  name  "} {"ignored":true}`, dto.TaskMetadataPatch{Name: ptr("  name  ")}},
+		{`{"pinned":false}`, dto.TaskMetadataPatch{Pinned: &pinned}},
+		{`{"name":"  name  "} {"ignored":true}`, dto.TaskMetadataPatch{Name: &name}},
 		{`{"name":null,"pinned":null,"unknown":1}`, dto.TaskMetadataPatch{}},
 	} {
 		c := mockcomponent.NewMockTasks(t)
@@ -99,4 +101,41 @@ func TestMetadataPreservesPartialFieldsAndSingleDecode(t *testing.T) {
 	}
 }
 
-func ptr[T any](v T) *T { return &v }
+func TestMetadataWriteResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+		status  int
+	}{
+		{"updated", nil, http.StatusOK},
+		{"invalid", apperrors.New(apperrors.Invalid, "任务名称不能为空"), http.StatusBadRequest},
+		{"removed during write", apperrors.New(apperrors.NotFound, "task not found"), http.StatusNotFound},
+		{"storage failure", errors.New("write failed"), http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := mockcomponent.NewMockTasks(t)
+			name := "  name  "
+			pinned := true
+			patch := dto.TaskMetadataPatch{Name: &name, Pinned: &pinned}
+			c.EXPECT().CheckExists(mock.Anything, "7").Return(nil).Once()
+			var out *dto.Task
+			if tc.failure == nil {
+				out = &dto.Task{ID: "7", Name: "name", Pinned: true, PinnedAt: "2026-12-10T00:00:00Z"}
+			}
+			c.EXPECT().UpdateMetadata(mock.Anything, "7", patch).Return(out, tc.failure).Once()
+			r := httptest.NewRequest(http.MethodPatch, "/api/tasks/7", strings.NewReader(`{"name":"  name  ","pinned":true}`))
+			r.SetPathValue("id", "7")
+			w := httptest.NewRecorder()
+			(&Handler{tasks: c}).UpdateMetadata(w, r)
+			require.Equal(t, tc.status, w.Code)
+			require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+			if tc.failure != nil {
+				require.JSONEq(t, `{"error":"`+tc.failure.Error()+`"}`, w.Body.String())
+				return
+			}
+			require.Contains(t, w.Body.String(), `"name":"name"`)
+			require.Contains(t, w.Body.String(), `"pinned":true`)
+			require.Contains(t, w.Body.String(), `"pinned_at":"2026-12-10T00:00:00Z"`)
+		})
+	}
+}

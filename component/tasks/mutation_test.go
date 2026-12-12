@@ -2,49 +2,42 @@ package tasks
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func mutationRuntime() legacy.Bindings {
-	return legacy.Bindings{
-		GetFunc:              func(string) *dto.Task { return &dto.Task{ID: "7"} },
-		ValidateProfilesFunc: func([]int64) error { return nil },
-		TaskExistsFunc:       func(id string) bool { return id == "1" || id == "7" },
-		CreateTaskFunc:       func(context.Context, dto.TaskCreate) (dto.Task, error) { return dto.Task{ID: "7"}, nil },
-		DeleteTaskFunc: func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-			return dto.TaskDeleteResult{Deleted: "7"}, nil
-		},
-	}
-}
-
 func TestCreateValidation(t *testing.T) {
-	runtime := mutationRuntime()
-	s := &service{runtime: runtime}
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	registry := mockruntime.NewMockTaskRegistry(t)
+	runtime.EXPECT().CreateTask(t.Context(), mock.Anything).Return(dto.Task{ID: "7"}, nil).Once()
+	s := &service{runtime: runtime, registry: registry}
 
 	out, err := s.Create(t.Context(), dto.TaskCreate{})
 	require.NoError(t, err)
 	require.Equal(t, "7", out.ID)
 
-	runtime.ValidateProfilesFunc = func([]int64) error { return errors.New("bad profile") }
-	s.runtime = runtime
-	_, err = s.Create(t.Context(), dto.TaskCreate{Description: "d"})
-	require.EqualError(t, err, "bad profile")
+	// The explicit chain takes precedence over the legacy ID and is checked before sources.
+	profiles := mockdb.NewMockLLMStore(t)
+	profiles.EXPECT().ProfileByID(int64(9)).Return(nil, nil).Once()
+	s.profiles = profiles
+	legacyProfileID := int64(5)
+	_, err = s.Create(t.Context(), dto.TaskCreate{
+		LLMProfileID: &legacyProfileID, LLMProfileIDs: []int64{9}, SourceTaskIDs: []string{"bad"},
+	})
+	require.EqualError(t, err, "LLM 配置 #9 不存在或未设置 API Key")
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Invalid, app.Kind)
 
-	runtime.ValidateProfilesFunc = func([]int64) error { return nil }
-	s.runtime = runtime
+	registry.EXPECT().Exists("1").Return(true).Once()
+	registry.EXPECT().Exists("2").Return(false).Once()
 	for _, tc := range []struct {
 		name string
 		in   dto.TaskCreate
@@ -59,31 +52,31 @@ func TestCreateValidation(t *testing.T) {
 		require.EqualError(t, err, tc.want, tc.name)
 	}
 
-	runtime.CreateTaskFunc = func(context.Context, dto.TaskCreate) (dto.Task, error) {
-		return dto.Task{}, db.ErrTaskCategoryNotFound
-	}
-	s.runtime = runtime
+	runtime.EXPECT().CreateTask(t.Context(), mock.Anything).Return(dto.Task{}, db.ErrTaskCategoryNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "任务分类不存在或无效")
-	runtime.CreateTaskFunc = func(context.Context, dto.TaskCreate) (dto.Task, error) {
-		return dto.Task{}, db.ErrTaskCompanyNotFound
-	}
-	s.runtime = runtime
+	runtime.EXPECT().CreateTask(t.Context(), mock.Anything).Return(dto.Task{}, db.ErrTaskCompanyNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "关联企业不存在或无效")
 }
 
 func TestCreateNormalizesBeforeForwarding(t *testing.T) {
 	var got dto.TaskCreate
-	s := &service{runtime: legacy.Bindings{
-		GetFunc:              func(string) *dto.Task { return &dto.Task{ID: "7"} },
-		ValidateProfilesFunc: func([]int64) error { return nil },
-		TaskExistsFunc:       func(string) bool { return true },
-		CreateTaskFunc:       func(_ context.Context, in dto.TaskCreate) (dto.Task, error) { got = in; return dto.Task{ID: "7"}, nil },
-	}}
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	registry := mockruntime.NewMockTaskRegistry(t)
+	profiles := mockdb.NewMockLLMStore(t)
+	profileID := int64(5)
+	mock.InOrder(
+		profiles.EXPECT().ProfileByID(profileID).Return(&db.LLMProfile{APIKey: "key"}, nil).Once(),
+		registry.EXPECT().Exists("7").Return(true).Once(),
+	)
+	runtime.EXPECT().CreateTask(t.Context(), mock.Anything).Run(func(_ context.Context, in dto.TaskCreate) {
+		got = in
+	}).Return(dto.Task{ID: "7"}, nil).Once()
+	s := &service{runtime: runtime, registry: registry, profiles: profiles}
 	rule := dto.TaskAssetInterceptRuleInput{Kind: "exact_domain", Pattern: "  example.com  "}
 	_, err := s.Create(t.Context(), dto.TaskCreate{
-		Name: "  n  ", Description: " ", Goal: "g", LLMProfileID: ptr(int64(5)),
+		Name: "  n  ", Description: " ", Goal: "g", LLMProfileID: &profileID,
 		SourceTaskIDs: []string{"007"}, CompanyIDs: []int64{2}, InterceptRules: []dto.TaskAssetInterceptRuleInput{rule},
 	})
 	require.NoError(t, err)
@@ -97,11 +90,11 @@ func TestCreateNormalizesBeforeForwarding(t *testing.T) {
 }
 
 func TestCategoryValidationAndMapping(t *testing.T) {
-	runtime := mutationRuntime()
-	s := &service{runtime: runtime}
+	s := &service{registry: registryWithTask(t, "7")}
 	_, err := s.UpdateCategory(t.Context(), "7", dto.TaskCategoryPatch{})
 	require.EqualError(t, err, "category_id is required")
-	_, err = s.UpdateCategory(t.Context(), "7", dto.TaskCategoryPatch{Present: true, CategoryID: ptr(int64(0))})
+	invalidCategoryID := int64(0)
+	_, err = s.UpdateCategory(t.Context(), "7", dto.TaskCategoryPatch{Present: true, CategoryID: &invalidCategoryID})
 	require.EqualError(t, err, "任务分类 id 无效")
 
 	for failure, want := range map[error]string{
@@ -112,7 +105,9 @@ func TestCategoryValidationAndMapping(t *testing.T) {
 	} {
 		store := mockdb.NewMockTaskCategoryStore(t)
 		store.EXPECT().SetTask(mock.Anything, int64(7), (*int64)(nil)).Return(nil, failure).Once()
-		s.categories, s.categoryRuntime = store, &taskruntime.Registry{}
+		registry := registryWithTask(t, "7")
+		expectCategoryCommit(t, registry, nil, nil, "")
+		s.categories, s.registry = store, registry
 		_, err := s.UpdateCategory(t.Context(), "7", dto.TaskCategoryPatch{Present: true})
 		require.EqualError(t, err, want)
 	}
@@ -121,7 +116,11 @@ func TestCategoryValidationAndMapping(t *testing.T) {
 func TestCategoryBatchItems(t *testing.T) {
 	store := mockdb.NewMockTaskCategoryStore(t)
 	store.EXPECT().SetTasks(mock.Anything, []int64{7}, (*int64)(nil)).Return([]int64{7}, &db.TaskCategory{ID: 3, Name: "c"}, nil).Once()
-	s := &service{runtime: mutationRuntime(), categories: store, categoryRuntime: &taskruntime.Registry{}}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Exists("7").Return(true).Once()
+	registry.EXPECT().Exists("2").Return(false).Once()
+	expectCategoryCommit(t, registry, nil, []string{"7"}, "c")
+	s := &service{categories: store, registry: registry}
 	_, err := s.UpdateCategoryBatch(t.Context(), dto.TaskCategoryBatchInput{})
 	require.EqualError(t, err, "category_id is required")
 	_, err = s.UpdateCategoryBatch(t.Context(), dto.TaskCategoryBatchInput{Present: true, TaskIDs: []string{}})

@@ -62,8 +62,7 @@ func (w *fakeTaskWork) IntentState(int64) (string, bool) {
 
 func deepRuntime(work *fakeTaskWork) legacy.Bindings {
 	return legacy.Bindings{
-		ResolveTaskFunc: func(string) (dto.ExplorationTask, bool) { return dto.ExplorationTask{}, false },
-		SubscribeFunc:   func(string) (<-chan db.Activity, func()) { return nil, func() {} },
+		SubscribeFunc: func(string) (<-chan db.Activity, func()) { return nil, func() {} },
 		TaskWorkFunc: func(id string) (legacy.TaskWork, bool) {
 			if id != "7" || work == nil {
 				return nil, false

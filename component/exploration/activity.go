@@ -91,7 +91,7 @@ func (s *service) Detail(ctx context.Context, task string, seq int64) (string, e
 }
 
 func (s *service) PrepareStream(ctx context.Context, id string) (dto.ExplorationTask, error) {
-	task, ok := s.runtime.ResolveTask(id)
+	task, ok := s.registry.ResolveExplorationTask(id)
 	if !ok {
 		return task, apperrors.New(apperrors.NotFound, "task not found")
 	}

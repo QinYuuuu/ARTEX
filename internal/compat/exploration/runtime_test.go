@@ -3,7 +3,6 @@ package exploration
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
@@ -11,13 +10,11 @@ import (
 
 func TestRuntimeIdentityAndRelease(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	active := "one"
-	bindings := Bindings{ResolveTaskFunc: func(id string) (dto.ExplorationTask, bool) {
-		if id == "active" || id == "" {
-			id = active
-		}
-		return dto.ExplorationTask{ID: id}, true
-	}, SubscribeFunc: func(string) (<-chan db.Activity, func()) { return nil, func() {} }}
+	deleting := "one"
+	bindings := Bindings{
+		IsDeletingFunc: func(id string) bool { return id == deleting },
+		SubscribeFunc:  func(string) (<-chan db.Activity, func()) { return nil, func() {} },
+	}
 	_, err := Register(nil, bindings)
 	require.Error(t, err)
 	_, err = Register(cfg, Bindings{})
@@ -30,15 +27,12 @@ func TestRuntimeIdentityAndRelease(t *testing.T) {
 	require.NoError(t, err)
 	_, err = Register(cfg, bindings)
 	require.ErrorContains(t, err, "already registered")
-	task, ok := first.ResolveTask("active")
-	require.True(t, ok)
-	require.Equal(t, "one", task.ID)
-	active = "two"
+	require.True(t, first.IsDeleting("one"))
+	deleting = "two"
 	second, err := Get(cfg)
 	require.NoError(t, err)
-	task, ok = second.ResolveTask("")
-	require.True(t, ok)
-	require.Equal(t, "two", task.ID)
+	require.False(t, first.IsDeleting("one"))
+	require.True(t, second.IsDeleting("two"))
 	release()
 	_, err = Get(cfg)
 	require.ErrorContains(t, err, "not initialized")

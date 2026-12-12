@@ -7,17 +7,35 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
+func TestNewRequiresBoundTaskRegistry(t *testing.T) {
+	cfg := &config.Config{RuntimeID: t.Name()}
+	release, err := legacy.Register(cfg, legacy.Bindings{
+		SubscribeFunc: func(string) (<-chan db.Activity, func()) { return nil, func() {} },
+	})
+	require.NoError(t, err)
+	t.Cleanup(release)
+
+	_, err = New(cfg, t.TempDir())
+	require.ErrorContains(t, err, "task runtime is not initialized")
+}
+
 func testService(t *testing.T, store db.ExplorationStore) *service {
-	return &service{runtime: legacy.Bindings{ResolveTaskFunc: func(id string) (dto.ExplorationTask, bool) {
-		return dto.ExplorationTask{ID: "1", ExplorationID: 2}, true
-	}}, store: func(id int64) db.ExplorationStore { require.EqualValues(t, 2, id); return store }}
+	t.Helper()
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().ResolveExplorationTask(mock.Anything).Return(dto.ExplorationTask{ID: "1", ExplorationID: 2, Description: "current"}, true)
+	return &service{registry: registry, store: func(id int64) db.ExplorationStore {
+		require.EqualValues(t, 2, id)
+		return store
+	}}
 }
 
 func TestGraphHidesLiveSourceNodesAndDanglingEdges(t *testing.T) {
@@ -138,7 +156,9 @@ func TestStreamSubscribesBeforeReplayDeduplicatesAndReleases(t *testing.T) {
 	store.EXPECT().ActivityList(&id, int64(500), 500).Return([]db.Activity{{ID: 501, NodeID: &id}}, int64(501), nil).Once()
 	var ids []int64
 	flushes := 0
-	err := s.Stream(t.Context(), dto.ExplorationTask{ID: "1", ExplorationID: 2}, dto.ExplorationActivityQuery{Intent: &id}, func(a *dto.Activity) error {
+	task, err := s.PrepareStream(t.Context(), "active")
+	require.NoError(t, err)
+	err = s.Stream(t.Context(), task, dto.ExplorationActivityQuery{Intent: &id}, func(a *dto.Activity) error {
 		if a == nil {
 			flushes++
 		} else {
@@ -170,7 +190,9 @@ func TestStreamReleasesOnFailureAndCancellation(t *testing.T) {
 			} else {
 				store.EXPECT().ActivityList(mock.Anything, int64(0), 500).Return([]db.Activity{{ID: 1}}, int64(1), nil).Once()
 			}
-			err := s.Stream(ctx, dto.ExplorationTask{ID: "1", ExplorationID: 2}, dto.ExplorationActivityQuery{}, func(*dto.Activity) error { return failure })
+			task, err := s.PrepareStream(t.Context(), "active")
+			require.NoError(t, err)
+			err = s.Stream(ctx, task, dto.ExplorationActivityQuery{}, func(*dto.Activity) error { return failure })
 			if mode == "cancel" {
 				require.ErrorIs(t, err, context.Canceled)
 			} else {

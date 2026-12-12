@@ -2,12 +2,26 @@
 // It has no dependency on HTTP, persistence, or the legacy server package.
 package task
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/Autumn-27/artex/common/dto"
+)
 
 // Handle identifies a live task and exposes synchronized state publication.
 // The legacy server retains its task payload during migration.
 type Handle interface {
 	TaskID() string
+	TaskExplorationID() int64
+	// SourceIDs returns a detached snapshot under the handle's lifecycle lock.
+	SourceIDs() []int64
+	TaskCoverageEnabled() bool
+	AuditSnapshot() (dto.TaskAudit, bool)
+	Notify()
+	ReportSource() dto.TaskReportSource
+	ExplorationSnapshot() dto.ExplorationTask
+	IsQueued() bool
+	SetMetadata(dto.TaskMetadata)
 	// UpdateCompanyIDs runs update under the handle's state lock. The callback
 	// must not retain the input slice or re-enter the handle or registry.
 	UpdateCompanyIDs(update func([]int64) []int64)
@@ -34,6 +48,52 @@ var shared Registry
 
 // Get returns the process registry without resetting any live state.
 func Get() *Registry { return &shared }
+
+// exact returns the handle selected by the literal ID. Never substitute the
+// active task for a missing ID in a mutation or task-scoped query.
+func (r *Registry) exact(id string) Handle {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.entries.tasks[id]
+}
+
+func (r *Registry) Exists(id string) bool { return r.exact(id) != nil }
+
+// TaskSources reads the exact task after releasing the membership lock.
+// Unloaded tasks have no live ordering hints. The Store decides eligibility.
+func (r *Registry) TaskSources(id string) []int64 {
+	task := r.exact(id)
+	if task == nil {
+		return nil
+	}
+	return task.SourceIDs()
+}
+
+// ExplorationID resolves only exact task IDs. Return the immutable value so
+// callers never need to hold a registry lock during storage operations.
+func (r *Registry) ExplorationID(id string) (int64, bool) {
+	task := r.exact(id)
+	if task == nil {
+		return 0, false
+	}
+	return task.TaskExplorationID(), true
+}
+
+// CommitMetadata orders name and pin changes with other task state writes.
+// A missing row or a task removed during the commit leaves nothing to publish.
+func (r *Registry) CommitMetadata(id string, commit func() (*dto.TaskMetadata, error)) (bool, error) {
+	defer r.LockStateChange()()
+	metadata, err := commit()
+	if err != nil || metadata == nil {
+		return false, err
+	}
+	task := r.exact(id)
+	if task == nil {
+		return false, nil
+	}
+	task.SetMetadata(*metadata)
+	return true, nil
+}
 
 // LockStateChange orders a database commit and the following in-memory update.
 // Callers defer the returned unlock function. Acquire it before Read or Write.

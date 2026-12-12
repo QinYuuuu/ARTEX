@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/Autumn-27/artex/internal/explorationruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type service struct {
@@ -24,6 +25,7 @@ type service struct {
 	evidence        evidenceStore
 	bindingEvidence func() (evidenceBinder, error)
 	downloads       explorationruntime.Downloads
+	registry        taskruntime.TaskRegistry
 	runtime         legacy.Runtime
 	store           func(int64) db.ExplorationStore
 	assets          interface {
@@ -36,11 +38,23 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 	if err != nil {
 		return nil, err
 	}
+	registry, err := taskruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
 	evidence, err := newFindingEvidence(cfg, dataDir)
 	if err != nil {
 		return nil, err
 	}
-	s := &service{findings: db.NewFindingStore(), retests: db.NewFindingRetestStore(), downloads: explorationruntime.Get(), evidence: evidence, runtime: runtime, store: db.NewExplorationStore}
+	s := &service{
+		findings:  db.NewFindingStore(),
+		retests:   db.NewFindingRetestStore(),
+		downloads: explorationruntime.Get(),
+		evidence:  evidence,
+		registry:  registry,
+		runtime:   runtime,
+		store:     db.NewExplorationStore,
+	}
 	s.bindingEvidence = func() (evidenceBinder, error) { return evidence, nil }
 	if s.findings != nil {
 		s.statistics = db.NewStatisticsStore()
@@ -51,7 +65,7 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 }
 
 func (s *service) resolve(id string) (db.ExplorationStore, bool) {
-	task, ok := s.runtime.ResolveTask(id)
+	task, ok := s.registry.ResolveExplorationTask(id)
 	if !ok {
 		return nil, false
 	}

@@ -105,8 +105,9 @@ func TestUpdateCategoryProtocol(t *testing.T) {
 	h.UpdateCategory(w, r)
 	require.Equal(t, 200, w.Code)
 
+	categoryID := int64(3)
 	c.EXPECT().CheckExists(mock.Anything, "7").Return(nil).Once()
-	c.EXPECT().UpdateCategory(mock.Anything, "7", dto.TaskCategoryPatch{Present: true, CategoryID: ptr(int64(3))}).Return(nil, apperrors.New(apperrors.Conflict, "分类名称已存在")).Once()
+	c.EXPECT().UpdateCategory(mock.Anything, "7", dto.TaskCategoryPatch{Present: true, CategoryID: &categoryID}).Return(nil, apperrors.New(apperrors.Conflict, "分类名称已存在")).Once()
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodPatch, "/api/tasks/7/category", strings.NewReader(`{"category_id":3}`))
 	r.SetPathValue("id", "7")
@@ -122,7 +123,8 @@ func TestUpdateCategoryBatchProtocol(t *testing.T) {
 	require.Equal(t, 413, w.Code)
 	require.JSONEq(t, `{"error":"请求正文过大"}`, w.Body.String())
 
-	c.EXPECT().UpdateCategoryBatch(mock.Anything, dto.TaskCategoryBatchInput{TaskIDs: []string{"7"}, CategoryID: ptr(int64(3)), Present: true}).Return(dto.TaskCategoryBatchResult{
+	categoryID := int64(3)
+	c.EXPECT().UpdateCategoryBatch(mock.Anything, dto.TaskCategoryBatchInput{TaskIDs: []string{"7"}, CategoryID: &categoryID, Present: true}).Return(dto.TaskCategoryBatchResult{
 		Items:    []dto.TaskCategoryBatchItem{{ID: "7", OK: true}},
 		Category: &dto.TaskCategory{ID: 3, Name: "c"},
 	}, nil).Once()

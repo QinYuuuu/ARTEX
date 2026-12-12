@@ -14,18 +14,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/norma/hook"
 )
 
 // AuditEntry records one gated tool call.
-type AuditEntry struct {
-	TS      int64  `json:"ts"`
-	Tool    string `json:"tool"`
-	Action  string `json:"action"` // allow|block
-	Reason  string `json:"reason,omitempty"`
-	Command string `json:"command,omitempty"`
-}
+type AuditEntry = dto.TaskAuditEntry
 
 // Guard enforces the side-effect policy via agent-core hooks.
 type Guard struct {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -33,12 +34,11 @@ func TestNewMainSession(t *testing.T) {
 			if !tc.missing && !tc.deleting {
 				store.EXPECT().NewMainSession().Return(db.MainSession{Seq: 3, CreatedAt: time.Date(2026, 12, 11, 9, 10, 11, 123456000, time.FixedZone("CST", 8*60*60))}, tc.storeErr).Once()
 			}
+			registry := mockruntime.NewMockTaskRegistry(t)
+			registry.EXPECT().ResolveExplorationTask("active").Return(dto.ExplorationTask{ID: "7", ExplorationID: 42}, !tc.missing).Once()
 			s := &service{
+				registry: registry,
 				runtime: legacy.Bindings{
-					ResolveTaskFunc: func(id string) (dto.ExplorationTask, bool) {
-						require.Equal(t, "active", id)
-						return dto.ExplorationTask{ID: "7", ExplorationID: 42}, !tc.missing
-					},
 					IsDeletingFunc: func(id string) bool {
 						require.False(t, tc.missing)
 						require.Equal(t, "7", id)

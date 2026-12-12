@@ -12,10 +12,6 @@ import (
 	"github.com/Autumn-27/artex/internal/taskid"
 )
 
-type categoryAssignmentRuntime interface {
-	CommitCategoryAssignment(*int64, func() ([]string, string, error)) error
-}
-
 // UpdateCategory moves one live task into a category (nil clears it) and
 // returns the refreshed task snapshot.
 func (s *service) UpdateCategory(ctx context.Context, id string, patch dto.TaskCategoryPatch) (*dto.Task, error) {
@@ -28,7 +24,7 @@ func (s *service) UpdateCategory(ctx context.Context, id string, patch dto.TaskC
 	if patch.CategoryID != nil && *patch.CategoryID <= 0 {
 		return nil, apperrors.New(apperrors.Invalid, "任务分类 id 无效")
 	}
-	err := s.categoryRuntime.CommitCategoryAssignment(patch.CategoryID, func() ([]string, string, error) {
+	err := s.registry.CommitCategoryAssignment(patch.CategoryID, func() ([]string, string, error) {
 		numeric, err := strconv.ParseInt(id, 10, 64)
 		if err != nil || numeric <= 0 {
 			return nil, "", db.ErrTaskCategoryTaskNotFound
@@ -42,11 +38,7 @@ func (s *service) UpdateCategory(ctx context.Context, id string, patch dto.TaskC
 	if err != nil {
 		return nil, taskCategoryError(err)
 	}
-	out := s.runtime.Get(id)
-	if out == nil {
-		return nil, apperrors.New(apperrors.NotFound, "task not found")
-	}
-	return out, nil
+	return s.snapshot(id)
 }
 
 // UpdateCategoryBatch validates ids, reports per-task errors, and applies the
@@ -69,7 +61,7 @@ func (s *service) UpdateCategoryBatch(ctx context.Context, in dto.TaskCategoryBa
 		switch {
 		case !entry.Valid:
 			item.Error = "bad task id"
-		case !s.runtime.TaskExists(entry.ID):
+		case !s.registry.Exists(entry.ID):
 			item.Error = "task not found"
 		default:
 			pending = append(pending, entry.ID)
@@ -79,7 +71,7 @@ func (s *service) UpdateCategoryBatch(ctx context.Context, in dto.TaskCategoryBa
 	var category *dto.TaskCategory
 	if len(pending) > 0 {
 		updated := make(map[string]bool, len(pending))
-		err := s.categoryRuntime.CommitCategoryAssignment(in.CategoryID, func() ([]string, string, error) {
+		err := s.registry.CommitCategoryAssignment(in.CategoryID, func() ([]string, string, error) {
 			numeric := make([]int64, 0, len(pending))
 			for _, id := range pending {
 				n, err := strconv.ParseInt(id, 10, 64)

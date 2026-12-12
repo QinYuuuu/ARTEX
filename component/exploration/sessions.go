@@ -11,7 +11,7 @@ import (
 // exploration graph, assets and goal.
 func (s *service) NewMainSession(ctx context.Context, id string) (dto.ExplorationNewMainSession, error) {
 	out := dto.ExplorationNewMainSession{}
-	task, ok := s.runtime.ResolveTask(id)
+	task, ok := s.registry.ResolveExplorationTask(id)
 	if !ok {
 		return out, apperrors.New(apperrors.NotFound, "task not found")
 	}
