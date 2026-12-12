@@ -40,8 +40,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 	pg := tests.InitSharedTestDB(t)
 	td := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{ctx: ctx, m: &Manager{pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, taskRuntime: registryForTest(map[string]*Task{}, "")},
-		chatBusy: map[string]bool{}, chatCancel: map[string]context.CancelCauseFunc{}}
+	s := &Server{ctx: ctx, m: &Manager{pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, taskRuntime: registryForTest(map[string]*Task{}, "")}}
 	if err := s.seedFindingRetester(); err != nil {
 		t.Fatal(err)
 	}
@@ -83,10 +82,7 @@ func waitRetestIdle(t *testing.T, s *Server) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		s.chatMu.Lock()
-		n := len(s.chatBusy)
-		s.chatMu.Unlock()
-		if n == 0 {
+		if s.conversationTurns.Idle() {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

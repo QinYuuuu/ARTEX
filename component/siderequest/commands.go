@@ -60,7 +60,7 @@ func (s *service) Submit(ctx context.Context, prepared dto.SideRequestContext, i
 	if snap == nil {
 		return out, apperrors.New(apperrors.Conflict, "尚无上下文快照，请先运行主 Agent")
 	}
-	provider, err := s.Runtime.Provider(snap.Model)
+	provider, err := s.executor.Provider(snap.Model)
 	if err != nil {
 		return out, apperrors.New(apperrors.Conflict, err.Error())
 	}
@@ -85,7 +85,7 @@ func (s *service) Submit(ctx context.Context, prepared dto.SideRequestContext, i
 	if created {
 		detached = true
 		s.runs.Start(runParent, 120*time.Second, e.ID, p, finish, func(runCtx context.Context, cancel context.CancelFunc) {
-			s.Runtime.Run(runCtx, cancel, *e, p, provider, *snap, agentQuestion)
+			s.executor.Run(runCtx, cancel, *e, p, provider, *snap, agentQuestion)
 		})
 	}
 	return dto.SideRequestSubmission{Request: e}, nil

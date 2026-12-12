@@ -9,7 +9,7 @@ import (
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
-	legacy "github.com/Autumn-27/artex/internal/compat/siderequest"
+	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -62,10 +62,10 @@ func TestHistoryPaginationAndSnapshot(t *testing.T) {
 				return current, nil
 			}).Once()
 			s := &service{
-				Runtime: legacy.Bindings{CheckModelFunc: func(model dto.SideQuestionModel) error {
+				executor: fakeExecutor{ProviderFunc: func(model dto.SideQuestionModel) (llm.Provider, error) {
 					calls = append(calls, "model")
 					require.Equal(t, prepared.Snapshot.Model, model)
-					return tc.modelErr
+					return nil, tc.modelErr
 				}},
 				store: store,
 			}

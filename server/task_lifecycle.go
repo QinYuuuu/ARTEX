@@ -42,10 +42,15 @@ func (s *Server) evictTaskAgents(id string) {
 
 func (s *Server) taskDrain() taskruntime.Drain {
 	return taskruntime.Drain{
-		CancelChat:    func(id string) { s.cancelTaskChat(id, agent.AbortTaskDeleted) },
-		PauseChat:     func(id string) { s.cancelTaskChat(id, agent.AbortChatPausedWithTask) },
-		WaitIdle:      s.waitTaskQuiescent,
-		SideQuestions: s.drainTaskSideQuestions,
+		CancelChat: func(id string) { s.cancelTaskChat(id, agent.AbortTaskDeleted) },
+		PauseChat:  func(id string) { s.cancelTaskChat(id, agent.AbortChatPausedWithTask) },
+		WaitIdle:   s.waitTaskQuiescent,
+		SideQuestions: func(ctx context.Context, id string) error {
+			if s.sideMaintenance == nil {
+				return nil
+			}
+			return s.sideMaintenance.DrainTask(ctx, id)
+		},
 	}
 }
 

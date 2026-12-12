@@ -531,3 +531,10 @@ type TaskTemplates interface {
 	Update(context.Context, int64, dto.TaskTemplatePatch) (*dto.TaskTemplate, error)
 	Delete(context.Context, int64) error
 }
+
+// SideRequestMaintenance is invoked by startup, shutdown and task archival.
+type SideRequestMaintenance interface {
+	Recover(context.Context) error
+	Flush()
+	DrainTask(context.Context, string) error
+}

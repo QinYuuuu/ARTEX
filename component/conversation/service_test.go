@@ -14,6 +14,9 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/conversation"
+	"github.com/Autumn-27/artex/internal/lifecycle"
+	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -123,10 +126,11 @@ func TestRenameAndPin(t *testing.T) {
 func TestDeleteBatchValidationOrderAndMissing(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
 	var events []string
-	s := &service{store: m, runtime: legacy.Bindings{
-		CancelFunc:     func(int64) bool { events = append(events, "cancel"); return true },
-		CancelSideFunc: func(int64) { events = append(events, "side") },
-	}}
+	turns := &convruntime.State{}
+	for _, id := range []int64{7, 8, 9} {
+		turns.SetCancel(id, func(error) { events = append(events, "cancel") })
+	}
+	s := &service{store: m, turns: turns}
 	for _, ids := range [][]int64{nil, {0}, {-1}} {
 		_, err := s.DeleteBatch(t.Context(), ids)
 		require.Error(t, err)
@@ -138,17 +142,120 @@ func TestDeleteBatchValidationOrderAndMissing(t *testing.T) {
 	_, err := s.DeleteBatch(t.Context(), many)
 	require.Error(t, err)
 	require.Empty(t, events)
-	m.On("DeleteConversations", []int64{7, 8}).Run(func(mock.Arguments) { require.Equal(t, []string{"cancel", "side", "cancel", "side"}, events) }).Return([]int64{7}, nil).Once()
+	m.On("DeleteConversations", []int64{7, 8}).Run(func(mock.Arguments) { require.Equal(t, []string{"cancel", "cancel"}, events) }).Return([]int64{7}, nil).Once()
 	got, err := s.DeleteBatch(t.Context(), []int64{7, 8, 7})
 	require.NoError(t, err)
 	require.Equal(t, []dto.ConversationDeleteItem{{ID: 7, OK: true}, {ID: 8, Error: "conversation not found"}}, got)
-	m.On("DeleteConversation", int64(9)).Run(func(mock.Arguments) { require.Len(t, events, 6) }).Return(errors.New("delete failed")).Once()
+	m.On("DeleteConversation", int64(9)).Run(func(mock.Arguments) { require.Len(t, events, 3) }).Return(errors.New("delete failed")).Once()
 	require.EqualError(t, s.Delete(t.Context(), dto.Conversation{ID: 9}), "delete failed")
 }
+func TestDeleteCancelsOnlySelectedSideRequestsBeforePersistence(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		for _, fail := range []bool{false, true} {
+			name := "single"
+			if batch {
+				name = "batch"
+			}
+			if fail {
+				name += " storage failure"
+			}
+			t.Run(name, func(t *testing.T) {
+				state := newSideRuns(t)
+				first := startSideRun(t, state, "first", dto.SideQuestionParent{ConversationID: 7})
+				second := startSideRun(t, state, "second", dto.SideQuestionParent{ConversationID: 8})
+				other := startSideRun(t, state, "other", dto.SideQuestionParent{ConversationID: 9})
+				task := startSideRun(t, state, "task", dto.SideQuestionParent{TaskID: 7})
+				var canceled []int64
+				store := mocks.NewMockConversationStore(t)
+				turns := &convruntime.State{}
+				for _, id := range []int64{7, 8} {
+					turns.SetCancel(id, func(cause error) {
+						require.ErrorIs(t, cause, apperrors.AbortChatStoppedByUser)
+						canceled = append(canceled, id)
+						if id == 7 {
+							require.NoError(t, first.Err(), "cancel conversation before its side requests")
+						} else {
+							require.ErrorIs(t, first.Err(), context.Canceled)
+							require.NoError(t, second.Err())
+						}
+					})
+				}
+				s := &service{store: store, sideRuns: state, turns: turns}
+				if batch {
+					_, err := s.DeleteBatch(t.Context(), []int64{7, 0})
+					require.Error(t, err)
+					require.Empty(t, canceled)
+					require.NoError(t, first.Err(), "validate the entire batch before cancellation")
+				}
+				check := func() {
+					require.ErrorIs(t, first.Err(), context.Canceled)
+					if batch {
+						require.Equal(t, []int64{7, 8}, canceled)
+						require.ErrorIs(t, second.Err(), context.Canceled)
+					} else {
+						require.Equal(t, []int64{7}, canceled)
+						require.NoError(t, second.Err())
+					}
+					require.NoError(t, other.Err())
+					require.NoError(t, task.Err())
+				}
+				var storageErr, err error
+				if fail {
+					storageErr = errors.New("delete failed")
+				}
+				if batch {
+					store.EXPECT().DeleteConversations([]int64{7, 8}).Run(func([]int64) { check() }).Return([]int64{7}, storageErr).Once()
+					_, err = s.DeleteBatch(t.Context(), []int64{7, 8, 7})
+				} else {
+					store.EXPECT().DeleteConversation(int64(7)).Run(func(int64) { check() }).Return(storageErr).Once()
+					err = s.Delete(t.Context(), dto.Conversation{ID: 7})
+				}
+				require.ErrorIs(t, err, storageErr)
+				require.ErrorIs(t, first.Err(), context.Canceled, "storage failure must not undo cancellation")
+			})
+		}
+	}
+}
+
+func TestStopKeepsConversationBusyUntilRunnerFinishes(t *testing.T) {
+	turns := &convruntime.State{}
+	s := &service{turns: turns}
+	c := dto.Conversation{ID: 7}
+	status, err := s.Stop(t.Context(), c)
+	require.NoError(t, err)
+	require.Equal(t, "idle", status)
+	require.True(t, turns.Acquire(c.ID))
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	turns.SetCancel(c.ID, cancel)
+	status, err = s.Stop(t.Context(), c)
+	require.NoError(t, err)
+	require.Equal(t, "stopping", status)
+	require.ErrorIs(t, context.Cause(ctx), apperrors.AbortChatStoppedByUser)
+	require.True(t, turns.Running([]int64{c.ID})[c.ID])
+	require.False(t, turns.Acquire(c.ID))
+	turns.Finish(c.ID, cancel, apperrors.AbortChatTurnFinished)
+	status, err = s.Stop(t.Context(), c)
+	require.NoError(t, err)
+	require.Equal(t, "idle", status)
+}
+
+func TestDeletingIdleConversationStillCancelsSideRequests(t *testing.T) {
+	state := newSideRuns(t)
+	ctx := startSideRun(t, state, "request", dto.SideQuestionParent{ConversationID: 7})
+	store := mocks.NewMockConversationStore(t)
+	s := &service{store: store, turns: &convruntime.State{}, sideRuns: state}
+	store.EXPECT().DeleteConversation(int64(7)).Run(func(int64) {
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+	}).Return(nil).Once()
+	require.NoError(t, s.Delete(t.Context(), dto.Conversation{ID: 7}))
+}
+
 func TestMessagesPaginationAndValues(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
 	c := dto.Conversation{ID: 7}
-	s := &service{store: m, runtime: legacy.Bindings{RunningFunc: func([]int64) map[int64]bool { return map[int64]bool{7: true} }}}
+	s := &service{store: m, turns: &convruntime.State{}}
+	s.turns.MarkBusy(7)
 	since := int64(12)
 	now := time.Date(2026, 1, 2, 3, 4, 5, 123, time.UTC)
 	zero := 0
@@ -184,13 +291,12 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 		require.NoError(t, ctx.Err(), "reference preparation must retain the application context")
 		events = append(events, "mentions")
 	}).Return("expanded", nil).Once()
-	s := &service{store: m, mentions: mentions, ctx: t.Context(), runtime: legacy.Bindings{
+	s := &service{store: m, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, runtime: legacy.Bindings{
 		CheckModelFunc: func(got dto.Conversation) error {
 			require.Equal(t, c, got)
 			events = append(events, "model")
 			return nil
 		},
-		AcquireFunc: func(int64) bool { events = append(events, "acquire"); return true },
 		StartFunc: func(got dto.Conversation, msg string, a []dto.ChatAttachment, original string) {
 			require.Equal(t, c, got)
 			require.Equal(t, "expanded", msg)
@@ -205,11 +311,14 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 		require.Equal(t, "auto", a.Worker)
 		require.JSONEq(t, `{"text":"hello\nworld","attachments":[{"name":"x","path":"uploads/x","size":1}]}`, a.Detail)
 		return true
-	})).Run(func(mock.Arguments) { events = append(events, "append") }).Return(int64(0), errors.New("write failed")).Once()
+	})).Run(func(mock.Arguments) {
+		require.True(t, s.turns.Running([]int64{c.ID})[c.ID])
+		events = append(events, "append")
+	}).Return(int64(0), errors.New("write failed")).Once()
 	m.On("RenameConversation", int64(7), "hello").Run(func(mock.Arguments) { events = append(events, "title") }).Return(errors.New("write failed")).Once()
 	m.On("TouchConversation", int64(7)).Run(func(mock.Arguments) { events = append(events, "touch") }).Return(nil).Once()
 	require.NoError(t, s.Send(request, c, dto.ChatInput{Message: " hello\nworld ", Attachments: atts}))
-	require.Equal(t, []string{"mentions", "model", "acquire", "append", "title", "touch", "start"}, events)
+	require.Equal(t, []string{"mentions", "model", "append", "title", "touch", "start"}, events)
 }
 func TestRejectedSendHasNoWrites(t *testing.T) {
 	for _, tc := range []struct {
@@ -220,7 +329,7 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 		{"empty", apperrors.New(apperrors.Invalid, "消息不能为空"), nil},
 		{"mention", apperrors.New(apperrors.Invalid, "bad mention"), []string{"mentions"}},
 		{"model", apperrors.New(apperrors.Unavailable, "model unavailable"), []string{"mentions", "model"}},
-		{"busy", apperrors.New(apperrors.Conflict, "该会话正在处理上一条消息，请稍候"), []string{"mentions", "model", "acquire"}},
+		{"busy", apperrors.New(apperrors.Conflict, "该会话正在处理上一条消息，请稍候"), []string{"mentions", "model"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := mocks.NewMockConversationStore(t)
@@ -235,7 +344,7 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 					events = append(events, "mentions")
 				}).Return("expanded", composeErr).Once()
 			}
-			s := &service{store: m, mentions: mentions, ctx: t.Context(), runtime: legacy.Bindings{
+			s := &service{store: m, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, runtime: legacy.Bindings{
 				CheckModelFunc: func(dto.Conversation) error {
 					events = append(events, "model")
 					if tc.name == "model" {
@@ -243,8 +352,10 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 					}
 					return nil
 				},
-				AcquireFunc: func(int64) bool { events = append(events, "acquire"); return false },
 			}}
+			if tc.name == "busy" {
+				s.turns.MarkBusy(7)
+			}
 			msg := "hello"
 			if tc.name == "empty" {
 				msg = " "
@@ -252,6 +363,7 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 			err := s.Send(t.Context(), dto.Conversation{ID: 7}, dto.ChatInput{Message: msg})
 			require.Equal(t, tc.want, err)
 			require.Equal(t, tc.events, events)
+			require.Equal(t, tc.name == "busy", s.turns.Running([]int64{7})[7])
 		})
 	}
 }
@@ -263,9 +375,8 @@ func TestSendAttachmentsOnly(t *testing.T) {
 	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
 	mentions.EXPECT().Compose(t.Context(), "").Return("", nil).Once()
 	started := false
-	s := &service{store: store, mentions: mentions, ctx: t.Context(), runtime: legacy.Bindings{
+	s := &service{store: store, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, runtime: legacy.Bindings{
 		CheckModelFunc: func(dto.Conversation) error { return nil },
-		AcquireFunc:    func(int64) bool { return true },
 		StartFunc: func(got dto.Conversation, message string, attachments []dto.ChatAttachment, original string) {
 			require.Equal(t, c, got)
 			require.Empty(t, message)
@@ -293,20 +404,34 @@ func TestNewBorrowsApplicationContextWithoutInitializingDatabase(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	release, err := legacy.Register(cfg, ctx, legacy.Bindings{
-		RunningFunc:    func([]int64) map[int64]bool { return nil },
 		CheckModelFunc: func(dto.Conversation) error { return nil },
-		AcquireFunc:    func(int64) bool { return false },
-		CancelFunc:     func(int64) bool { return false },
-		CancelSideFunc: func(int64) {},
 		StartFunc:      func(dto.Conversation, string, []dto.ChatAttachment, string) {},
 	})
 	require.NoError(t, err)
 	t.Cleanup(release)
+	_, err = New(cfg)
+	require.ErrorContains(t, err, "conversation state is not initialized")
+	turns := &convruntime.State{}
+	turns.MarkBusy(7)
+	releaseState, err := convruntime.Bind(cfg, turns)
+	require.NoError(t, err)
+	t.Cleanup(releaseState)
+	_, err = New(cfg)
+	require.ErrorContains(t, err, "side request runtime is not initialized")
+	state := newSideRuns(t)
+	registerSideRuns(t, cfg, state)
+	startSideRun(t, state, "existing", dto.SideQuestionParent{ConversationID: 7})
 	for range 2 {
 		component, err := New(cfg)
 		require.NoError(t, err)
 		s := component.(*service)
 		require.Same(t, ctx, s.ctx)
+		require.Same(t, state, s.sideRuns)
+		require.Same(t, turns, s.turns)
+		require.True(t, s.turns.Running([]int64{7})[7])
+		count, busy := s.sideRuns.Occupancy(dto.SideQuestionParent{ConversationID: 7}.Key())
+		require.Equal(t, 1, count)
+		require.True(t, busy, "construction must preserve existing side requests")
 		require.NotNil(t, s.mentions)
 		require.Nil(t, db.GetDB())
 		cancel()
@@ -318,7 +443,8 @@ func TestNewBorrowsApplicationContextWithoutInitializingDatabase(t *testing.T) {
 }
 func TestListEmptyAndRuntimeSnapshot(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
-	s := &service{store: m, runtime: legacy.Bindings{RunningFunc: func(ids []int64) map[int64]bool { return map[int64]bool{2: true} }}}
+	s := &service{store: m, turns: &convruntime.State{}}
+	s.turns.MarkBusy(2)
 	m.On("ListConversations").Return([]*db.Conversation{}, nil).Once()
 	items, err := s.List(t.Context())
 	require.NoError(t, err)
@@ -330,4 +456,47 @@ func TestListEmptyAndRuntimeSnapshot(t *testing.T) {
 	require.False(t, items[0].Running)
 	require.True(t, items[1].Running)
 	require.Error(t, (&service{}).Ready(t.Context()))
+}
+
+func newSideRuns(t *testing.T) *sideruntime.State {
+	t.Helper()
+	users := &lifecycle.Group{}
+	state := sideruntime.New(t.Context(), users)
+	t.Cleanup(func() {
+		state.CancelWhere(func(dto.SideQuestionParent) bool { return true })
+		users.Wait()
+	})
+	return state
+}
+
+func startSideRun(t *testing.T, state *sideruntime.State, id string, parent dto.SideQuestionParent) context.Context {
+	t.Helper()
+	ctx, finish, ok := state.Begin()
+	require.True(t, ok)
+	started := make(chan context.Context, 1)
+	cleanup := make(chan struct{})
+	// Keep canceled requests registered until test cleanup, proving deletion
+	// does not wait for the worker's final persistence and cleanup.
+	t.Cleanup(func() { close(cleanup) })
+	unlock := state.LockCommands()
+	state.Start(ctx, time.Minute, id, parent, finish, func(ctx context.Context, _ context.CancelFunc) {
+		started <- ctx
+		<-ctx.Done()
+		<-cleanup
+	})
+	unlock()
+	select {
+	case ctx := <-started:
+		return ctx
+	case <-time.After(time.Second):
+		t.Fatal("side request did not start")
+		return nil
+	}
+}
+
+func registerSideRuns(t *testing.T, cfg *config.Config, state *sideruntime.State) {
+	t.Helper()
+	release, err := sideruntime.Bind(cfg, t.Context(), state)
+	require.NoError(t, err)
+	t.Cleanup(release)
 }

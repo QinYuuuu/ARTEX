@@ -3,50 +3,25 @@ package server
 import (
 	"path/filepath"
 
-	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/conversation"
-	"github.com/Autumn-27/artex/sidequestion"
 )
 
-// conversationRuntime borrows the same lock, busy markers, cancellation handles
-// and runner used by standalone conversations and the trigger queue. Task chat
-// owns its state separately in chatruntime.
+// conversationRuntime forwards model resolution and execution only.
 func (s *Server) conversationRuntime() legacy.Bindings {
 	return legacy.Bindings{
-		RunningFunc: func(ids []int64) map[int64]bool {
-			s.chatMu.Lock()
-			defer s.chatMu.Unlock()
-			out := make(map[int64]bool, len(ids))
-			for _, id := range ids {
-				out[id] = s.chatBusy[s.convBusyKey(id)]
-			}
-			return out
-		},
 		CheckModelFunc: func(c dto.Conversation) error {
 			if s.resolveChatAgent(conversationRecord(c)) == nil {
 				return apperrors.New(apperrors.Unavailable, s.chatUnavailableReason())
 			}
 			return nil
 		},
-		AcquireFunc: func(id int64) bool {
-			s.chatMu.Lock()
-			defer s.chatMu.Unlock()
-			key := s.convBusyKey(id)
-			if s.chatBusy[key] {
-				return false
-			}
-			s.chatBusy[key] = true
-			return true
-		},
-		CancelFunc:     s.cancelConversation,
-		CancelSideFunc: func(id int64) { s.cancelSideWhere(func(p sidequestion.Parent) bool { return p.ConversationID == id }) },
 		StartFunc: func(c dto.Conversation, msg string, atts []dto.ChatAttachment, original string) {
 			key := s.convBusyKey(c.ID)
 			baseDir := filepath.Join(s.m.dir, "sessions", key)
-			s.runConversation(conversationRecord(c), composeAgentMessage(msg, atts, baseDir), key, original)
+			s.runConversation(conversationRecord(c), composeAgentMessage(msg, atts, baseDir), original)
 		},
 	}
 }
@@ -62,15 +37,4 @@ func conversationRecord(c dto.Conversation) *db.Conversation {
 		CreatedAt:    c.CreatedAt,
 		UpdatedAt:    c.UpdatedAt,
 	}
-}
-
-func (s *Server) cancelConversation(id int64) bool {
-	s.chatMu.Lock()
-	cancel := s.chatCancel[s.convBusyKey(id)]
-	s.chatMu.Unlock()
-	if cancel == nil {
-		return false
-	}
-	cancel(agent.AbortChatStoppedByUser)
-	return true
 }

@@ -6,49 +6,33 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
-	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/require"
 )
 
-func testBindings(marker string) Bindings {
-	return Bindings{
-		ReadyFunc: func() bool { return true },
-		LatestSnapshotFunc: func(dto.SideQuestionParent) *dto.SideQuestionSnapshot {
-			return &dto.SideQuestionSnapshot{Model: dto.SideQuestionModel{Name: marker}}
-		},
-		CheckModelFunc: func(dto.SideQuestionModel) error { return nil },
-		RunsFunc:       func() *sideruntime.State { return nil },
-		ProviderFunc:   func(dto.SideQuestionModel) (llm.Provider, error) { return nil, nil },
-		RunFunc: func(context.Context, context.CancelFunc, dto.SideRequest, dto.SideQuestionParent, llm.Provider, dto.SideQuestionSnapshot, string) {
-		},
-	}
-}
-
 func TestRuntimeIsolationAndRelease(t *testing.T) {
 	r := &runtimeRegistry{entries: make(map[string]*runtimeEntry)}
+	firstState := &State{}
+	secondState := &State{}
 	first := &config.Config{RuntimeID: "first"}
 	second := &config.Config{RuntimeID: "second"}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	releaseFirst, err := r.register(first, ctx, testBindings("one"))
+	releaseFirst, err := r.register(first, ctx, firstState)
 	require.NoError(t, err)
 	defer releaseFirst()
-	releaseSecond, err := r.register(second, t.Context(), testBindings("two"))
+	releaseSecond, err := r.register(second, t.Context(), secondState)
 	require.NoError(t, err)
 	defer releaseSecond()
 
-	_, err = r.register(first, t.Context(), testBindings("replacement"))
+	_, err = r.register(first, t.Context(), &State{})
 	require.ErrorContains(t, err, "already registered")
-	for cfg, want := range map[*config.Config]string{first: "one", second: "two"} {
+	for cfg, want := range map[*config.Config]*State{first: firstState, second: secondState} {
 		// Copying configuration does not create a separate runtime.
 		copy := *cfg
 		entry, err := r.lookup(&copy)
 		require.NoError(t, err)
-		got := entry.requests.LatestSnapshot(dto.SideQuestionParent{})
-		require.Equal(t, want, got.Model.Name)
+		require.Same(t, want, entry.state)
 	}
 	cancel()
 	entry, err := r.lookup(first)
@@ -61,7 +45,7 @@ func TestRuntimeIsolationAndRelease(t *testing.T) {
 	require.NoError(t, err)
 
 	// Cleanup from a previous owner must not delete a later registration.
-	releaseNew, err := r.register(first, t.Context(), testBindings("new"))
+	releaseNew, err := r.register(first, t.Context(), &State{})
 	require.NoError(t, err)
 	defer releaseNew()
 	releaseFirst()
@@ -71,12 +55,13 @@ func TestRuntimeIsolationAndRelease(t *testing.T) {
 
 func TestConcurrentRegistrationPublishesOnlyOnce(t *testing.T) {
 	r := &runtimeRegistry{entries: make(map[string]*runtimeEntry)}
+	firstState := &State{}
 	cfg := &config.Config{RuntimeID: "shared"}
 	var winners atomic.Int32
 	var wg sync.WaitGroup
 	for range 16 {
 		wg.Go(func() {
-			release, err := r.register(cfg, t.Context(), testBindings("one"))
+			release, err := r.register(cfg, t.Context(), firstState)
 			if err == nil {
 				winners.Add(1)
 				t.Cleanup(release)
@@ -98,17 +83,16 @@ func TestConcurrentRegistrationPublishesOnlyOnce(t *testing.T) {
 
 func TestRuntimeRequiresExplicitInitialization(t *testing.T) {
 	r := &runtimeRegistry{entries: make(map[string]*runtimeEntry)}
+	firstState := &State{}
 	for _, cfg := range []*config.Config{nil, {}, {RuntimeID: "missing"}} {
 		_, err := r.lookup(cfg)
 		require.Error(t, err)
 	}
 	cfg := &config.Config{RuntimeID: "new"}
-	_, err := r.register(cfg, nil, testBindings("one"))
-	require.Error(t, err)
-	_, err = r.register(cfg, t.Context(), Bindings{})
+	_, err := r.register(cfg, nil, firstState)
 	require.Error(t, err)
 	// A failed initialization does not reserve the ID or prevent retry.
-	release, err := r.register(cfg, t.Context(), testBindings("one"))
+	release, err := r.register(cfg, t.Context(), firstState)
 	require.NoError(t, err)
 	defer release()
 }

@@ -326,6 +326,197 @@ func (_c *MockSideRequestStore_History_Call) RunAndReturn(run func(context1 cont
 	return _c
 }
 
+// Interrupt provides a mock function for the type MockSideRequestStore
+func (_mock *MockSideRequestStore) Interrupt(context1 context.Context) error {
+	ret := _mock.Called(context1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Interrupt")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) error); ok {
+		r0 = returnFunc(context1)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockSideRequestStore_Interrupt_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Interrupt'
+type MockSideRequestStore_Interrupt_Call struct {
+	*mock.Call
+}
+
+// Interrupt is a helper method to define mock.On call
+//   - context1 context.Context
+func (_e *MockSideRequestStore_Expecter) Interrupt(context1 any) *MockSideRequestStore_Interrupt_Call {
+	return &MockSideRequestStore_Interrupt_Call{Call: _e.mock.On("Interrupt", context1)}
+}
+
+func (_c *MockSideRequestStore_Interrupt_Call) Run(run func(context1 context.Context)) *MockSideRequestStore_Interrupt_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSideRequestStore_Interrupt_Call) Return(err error) *MockSideRequestStore_Interrupt_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockSideRequestStore_Interrupt_Call) RunAndReturn(run func(context1 context.Context) error) *MockSideRequestStore_Interrupt_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Memory provides a mock function for the type MockSideRequestStore
+func (_mock *MockSideRequestStore) Memory(context1 context.Context, sideRequest dto.SideRequest) (dto.SideQuestionMemory, error) {
+	ret := _mock.Called(context1, sideRequest)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Memory")
+	}
+
+	var r0 dto.SideQuestionMemory
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequest) (dto.SideQuestionMemory, error)); ok {
+		return returnFunc(context1, sideRequest)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequest) dto.SideQuestionMemory); ok {
+		r0 = returnFunc(context1, sideRequest)
+	} else {
+		r0 = ret.Get(0).(dto.SideQuestionMemory)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.SideRequest) error); ok {
+		r1 = returnFunc(context1, sideRequest)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockSideRequestStore_Memory_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Memory'
+type MockSideRequestStore_Memory_Call struct {
+	*mock.Call
+}
+
+// Memory is a helper method to define mock.On call
+//   - context1 context.Context
+//   - sideRequest dto.SideRequest
+func (_e *MockSideRequestStore_Expecter) Memory(context1 any, sideRequest any) *MockSideRequestStore_Memory_Call {
+	return &MockSideRequestStore_Memory_Call{Call: _e.mock.On("Memory", context1, sideRequest)}
+}
+
+func (_c *MockSideRequestStore_Memory_Call) Run(run func(context1 context.Context, sideRequest dto.SideRequest)) *MockSideRequestStore_Memory_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.SideRequest
+		if args[1] != nil {
+			arg1 = args[1].(dto.SideRequest)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSideRequestStore_Memory_Call) Return(sideQuestionMemory dto.SideQuestionMemory, err error) *MockSideRequestStore_Memory_Call {
+	_c.Call.Return(sideQuestionMemory, err)
+	return _c
+}
+
+func (_c *MockSideRequestStore_Memory_Call) RunAndReturn(run func(context1 context.Context, sideRequest dto.SideRequest) (dto.SideQuestionMemory, error)) *MockSideRequestStore_Memory_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ReplayPage provides a mock function for the type MockSideRequestStore
+func (_mock *MockSideRequestStore) ReplayPage(context1 context.Context, sideRequest dto.SideRequest, n int64) ([]dto.SideRequest, error) {
+	ret := _mock.Called(context1, sideRequest, n)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReplayPage")
+	}
+
+	var r0 []dto.SideRequest
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequest, int64) ([]dto.SideRequest, error)); ok {
+		return returnFunc(context1, sideRequest, n)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequest, int64) []dto.SideRequest); ok {
+		r0 = returnFunc(context1, sideRequest, n)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]dto.SideRequest)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.SideRequest, int64) error); ok {
+		r1 = returnFunc(context1, sideRequest, n)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockSideRequestStore_ReplayPage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReplayPage'
+type MockSideRequestStore_ReplayPage_Call struct {
+	*mock.Call
+}
+
+// ReplayPage is a helper method to define mock.On call
+//   - context1 context.Context
+//   - sideRequest dto.SideRequest
+//   - n int64
+func (_e *MockSideRequestStore_Expecter) ReplayPage(context1 any, sideRequest any, n any) *MockSideRequestStore_ReplayPage_Call {
+	return &MockSideRequestStore_ReplayPage_Call{Call: _e.mock.On("ReplayPage", context1, sideRequest, n)}
+}
+
+func (_c *MockSideRequestStore_ReplayPage_Call) Run(run func(context1 context.Context, sideRequest dto.SideRequest, n int64)) *MockSideRequestStore_ReplayPage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.SideRequest
+		if args[1] != nil {
+			arg1 = args[1].(dto.SideRequest)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSideRequestStore_ReplayPage_Call) Return(sideRequests []dto.SideRequest, err error) *MockSideRequestStore_ReplayPage_Call {
+	_c.Call.Return(sideRequests, err)
+	return _c
+}
+
+func (_c *MockSideRequestStore_ReplayPage_Call) RunAndReturn(run func(context1 context.Context, sideRequest dto.SideRequest, n int64) ([]dto.SideRequest, error)) *MockSideRequestStore_ReplayPage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Request provides a mock function for the type MockSideRequestStore
 func (_mock *MockSideRequestStore) Request(context1 context.Context, s string) (*dto.SideRequest, error) {
 	ret := _mock.Called(context1, s)
@@ -390,6 +581,69 @@ func (_c *MockSideRequestStore_Request_Call) Return(sideRequest *dto.SideRequest
 }
 
 func (_c *MockSideRequestStore_Request_Call) RunAndReturn(run func(context1 context.Context, s string) (*dto.SideRequest, error)) *MockSideRequestStore_Request_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SaveMemory provides a mock function for the type MockSideRequestStore
+func (_mock *MockSideRequestStore) SaveMemory(context1 context.Context, sideRequest dto.SideRequest, sideQuestionMemory dto.SideQuestionMemory) error {
+	ret := _mock.Called(context1, sideRequest, sideQuestionMemory)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SaveMemory")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequest, dto.SideQuestionMemory) error); ok {
+		r0 = returnFunc(context1, sideRequest, sideQuestionMemory)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockSideRequestStore_SaveMemory_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SaveMemory'
+type MockSideRequestStore_SaveMemory_Call struct {
+	*mock.Call
+}
+
+// SaveMemory is a helper method to define mock.On call
+//   - context1 context.Context
+//   - sideRequest dto.SideRequest
+//   - sideQuestionMemory dto.SideQuestionMemory
+func (_e *MockSideRequestStore_Expecter) SaveMemory(context1 any, sideRequest any, sideQuestionMemory any) *MockSideRequestStore_SaveMemory_Call {
+	return &MockSideRequestStore_SaveMemory_Call{Call: _e.mock.On("SaveMemory", context1, sideRequest, sideQuestionMemory)}
+}
+
+func (_c *MockSideRequestStore_SaveMemory_Call) Run(run func(context1 context.Context, sideRequest dto.SideRequest, sideQuestionMemory dto.SideQuestionMemory)) *MockSideRequestStore_SaveMemory_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.SideRequest
+		if args[1] != nil {
+			arg1 = args[1].(dto.SideRequest)
+		}
+		var arg2 dto.SideQuestionMemory
+		if args[2] != nil {
+			arg2 = args[2].(dto.SideQuestionMemory)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSideRequestStore_SaveMemory_Call) Return(err error) *MockSideRequestStore_SaveMemory_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockSideRequestStore_SaveMemory_Call) RunAndReturn(run func(context1 context.Context, sideRequest dto.SideRequest, sideQuestionMemory dto.SideQuestionMemory) error) *MockSideRequestStore_SaveMemory_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -601,6 +855,72 @@ func (_c *MockSideRequestStore_Start_Call) Return(sideRequest *dto.SideRequest, 
 }
 
 func (_c *MockSideRequestStore_Start_Call) RunAndReturn(run func(context1 context.Context, sideQuestionSnapshot dto.SideQuestionSnapshot, s string, s1 string) (*dto.SideRequest, bool, error)) *MockSideRequestStore_Start_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Update provides a mock function for the type MockSideRequestStore
+func (_mock *MockSideRequestStore) Update(context1 context.Context, sideRequest dto.SideRequest) (bool, error) {
+	ret := _mock.Called(context1, sideRequest)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Update")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequest) (bool, error)); ok {
+		return returnFunc(context1, sideRequest)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequest) bool); ok {
+		r0 = returnFunc(context1, sideRequest)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.SideRequest) error); ok {
+		r1 = returnFunc(context1, sideRequest)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockSideRequestStore_Update_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Update'
+type MockSideRequestStore_Update_Call struct {
+	*mock.Call
+}
+
+// Update is a helper method to define mock.On call
+//   - context1 context.Context
+//   - sideRequest dto.SideRequest
+func (_e *MockSideRequestStore_Expecter) Update(context1 any, sideRequest any) *MockSideRequestStore_Update_Call {
+	return &MockSideRequestStore_Update_Call{Call: _e.mock.On("Update", context1, sideRequest)}
+}
+
+func (_c *MockSideRequestStore_Update_Call) Run(run func(context1 context.Context, sideRequest dto.SideRequest)) *MockSideRequestStore_Update_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.SideRequest
+		if args[1] != nil {
+			arg1 = args[1].(dto.SideRequest)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSideRequestStore_Update_Call) Return(b bool, err error) *MockSideRequestStore_Update_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockSideRequestStore_Update_Call) RunAndReturn(run func(context1 context.Context, sideRequest dto.SideRequest) (bool, error)) *MockSideRequestStore_Update_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -9,11 +9,10 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
-	legacy "github.com/Autumn-27/artex/internal/compat/siderequest"
 	"github.com/Autumn-27/artex/internal/lifecycle"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,17 +27,9 @@ func TestNewRequiresInitializedRuntime(t *testing.T) {
 func TestNewBorrowsExistingTaskRegistryAndSnapshotState(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	runs := sideruntime.New(t.Context(), &lifecycle.Group{})
-	ready := true
 	snapshot := &dto.SideQuestionSnapshot{RunID: 1}
-	release, err := legacy.Register(cfg, t.Context(), legacy.Bindings{
-		ReadyFunc:          func() bool { return ready },
-		LatestSnapshotFunc: func(dto.SideQuestionParent) *dto.SideQuestionSnapshot { return snapshot },
-		CheckModelFunc:     func(dto.SideQuestionModel) error { return nil },
-		RunsFunc:           func() *sideruntime.State { return runs },
-		ProviderFunc:       func(dto.SideQuestionModel) (llm.Provider, error) { return nil, nil },
-		RunFunc: func(context.Context, context.CancelFunc, dto.SideRequest, dto.SideQuestionParent, llm.Provider, dto.SideQuestionSnapshot, string) {
-		},
-	})
+	runs.PublishSnapshot(*snapshot)
+	release, err := sideruntime.Bind(cfg, t.Context(), runs)
 	require.NoError(t, err)
 	t.Cleanup(release)
 	_, err = New(cfg)
@@ -47,6 +38,11 @@ func TestNewBorrowsExistingTaskRegistryAndSnapshotState(t *testing.T) {
 	releaseTasks, err := taskruntime.Bind(cfg, registry, nil)
 	require.NoError(t, err)
 	t.Cleanup(releaseTasks)
+	models := &llmruntime.Runtime{}
+	models.Initialize()
+	releaseModels, err := llmruntime.Bind(cfg, models)
+	require.NoError(t, err)
+	t.Cleanup(releaseModels)
 	first, err := New(cfg)
 	require.NoError(t, err)
 	second, err := New(cfg)
@@ -54,14 +50,12 @@ func TestNewBorrowsExistingTaskRegistryAndSnapshotState(t *testing.T) {
 	for _, component := range []*service{first.(*service), second.(*service)} {
 		require.Same(t, registry, component.registry)
 		require.Same(t, runs, component.runs)
-		require.True(t, component.Runtime.Ready())
-		require.Same(t, snapshot, component.Runtime.LatestSnapshot(dto.SideQuestionParent{}))
+		require.Equal(t, snapshot, component.runs.LatestSnapshot(dto.SideQuestionParent{}))
 	}
-	ready = false
 	snapshot = &dto.SideQuestionSnapshot{RunID: 2}
+	runs.PublishSnapshot(*snapshot)
 	for _, component := range []*service{first.(*service), second.(*service)} {
-		require.False(t, component.Runtime.Ready())
-		require.Same(t, snapshot, component.Runtime.LatestSnapshot(dto.SideQuestionParent{}))
+		require.Equal(t, snapshot, component.runs.LatestSnapshot(dto.SideQuestionParent{}))
 	}
 }
 

@@ -9,13 +9,11 @@ import (
 )
 
 type runtimeEntry struct {
-	requests Runtime
-	ctx      context.Context
+	state *State
+	ctx   context.Context
 }
 
-// runtimeRegistry publishes only the legacy side-request boundary. The Server
-// publishes the existing snapshot/model adapters and shared run state. Different application
-// instances never overwrite each other's bindings.
+// runtimeRegistry publishes state initialized by the application lifecycle.
 type runtimeRegistry struct {
 	mu      sync.RWMutex
 	entries map[string]*runtimeEntry
@@ -23,28 +21,24 @@ type runtimeRegistry struct {
 
 var runtimes = &runtimeRegistry{entries: make(map[string]*runtimeEntry)}
 
-// Register publishes an initialized owner's bindings once. Constructors only
+// Bind publishes the application state once (nil means unavailable). Constructors only
 // look them up; they never register dependencies or start background workers.
 // The owner calls release before closing its resources, including after partial
 // startup. Cancellation stops work through ctx without replacing that context
 // or preventing access to other HTTP routes while shutdown is in progress.
-func Register(cfg *config.Config, ctx context.Context, bindings Bindings) (func(), error) {
-	return runtimes.register(cfg, ctx, bindings)
+func Bind(cfg *config.Config, ctx context.Context, state *State) (func(), error) {
+	return runtimes.register(cfg, ctx, state)
 }
 
-func (r *runtimeRegistry) register(cfg *config.Config, ctx context.Context, bindings Bindings) (func(), error) {
+func (r *runtimeRegistry) register(cfg *config.Config, ctx context.Context, state *State) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("side request runtime ID is required")
 	}
 	if ctx == nil {
 		return nil, errors.New("side request lifecycle context is required")
 	}
-	if bindings.ReadyFunc == nil || bindings.LatestSnapshotFunc == nil || bindings.CheckModelFunc == nil || bindings.RunsFunc == nil ||
-		bindings.ProviderFunc == nil || bindings.RunFunc == nil {
-		return nil, errors.New("side request bindings are incomplete")
-	}
 	id := cfg.RuntimeID
-	entry := &runtimeEntry{requests: bindings, ctx: ctx}
+	entry := &runtimeEntry{state: state, ctx: ctx}
 	r.mu.Lock()
 	if _, exists := r.entries[id]; exists {
 		r.mu.Unlock()
@@ -75,13 +69,13 @@ func (r *runtimeRegistry) lookup(cfg *config.Config) (*runtimeEntry, error) {
 	return entry, nil
 }
 
-// Get borrows the published use cases without changing their lifecycle.
-func Get(cfg *config.Config) (Runtime, error) {
+// Lookup borrows the published state without changing its lifecycle.
+func Lookup(cfg *config.Config) (*State, error) {
 	entry, err := runtimes.lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return entry.requests, nil
+	return entry.state, nil
 }
 
 // Context returns the existing owner's context for HTTP stream shutdown.

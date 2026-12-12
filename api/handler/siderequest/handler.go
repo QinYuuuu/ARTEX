@@ -14,7 +14,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	siderequestcomponent "github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/config"
-	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
 
 type Handler struct {
@@ -29,7 +29,7 @@ func New(cfg *config.Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	applicationCtx, err := sidecompat.Context(cfg)
+	applicationCtx, err := sideruntime.Context(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create side request handler: %w", err)
 	}

@@ -29,10 +29,12 @@ type Database struct {
 type Config struct {
 	// RuntimeID identifies non-database runtime resources published by this application instance.
 	// It is assigned at startup and never read from or written to config.json.
-	RuntimeID      string         `json:"-"`
-	Database       Database       `json:"database"`
-	SkillDir       string         `json:"skill_dir"`
-	SkillGitSource SkillGitSource `json:"skill_git_source"`
+	RuntimeID string `json:"-"`
+	// SideRequestOutputTokens is the validated ARTEX_BTW_MAX_OUTPUT_TOKENS value.
+	SideRequestOutputTokens int            `json:"-"`
+	Database                Database       `json:"database"`
+	SkillDir                string         `json:"skill_dir"`
+	SkillGitSource          SkillGitSource `json:"skill_git_source"`
 }
 
 // SkillGitSource configures skill distribution and optional bot pushes. URL
@@ -135,6 +137,9 @@ func Path() string {
 // Config (so callers fall back to defaults) rather than an error.
 func Load() Config {
 	var c Config
+	if n, err := strconv.Atoi(os.Getenv("ARTEX_BTW_MAX_OUTPUT_TOKENS")); err == nil && n >= 256 && n <= 32768 {
+		c.SideRequestOutputTokens = n
+	}
 	b, err := os.ReadFile(Path())
 	if err != nil {
 		return c
