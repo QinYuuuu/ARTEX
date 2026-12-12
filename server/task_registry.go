@@ -9,6 +9,33 @@ func (t *Task) TaskID() string           { return t.ID }
 func (t *Task) TaskExplorationID() int64 { return t.ExpID }
 func (t *Task) SourceIDs() []int64       { return t.lifecycleSnapshot().SourceTaskIDs }
 
+func (t *Task) LifecycleState() taskruntime.LifecycleState {
+	state := t.lifecycleSnapshot()
+	return taskruntime.LifecycleState{
+		Status:   state.Status,
+		Paused:   state.Paused,
+		Queued:   state.Queued,
+		Terminal: isTerminalStatus(state.Status),
+	}
+}
+
+func (t *Task) TaskLLMState() taskruntime.LLMState {
+	state := t.llmStateSnapshot()
+	return taskruntime.LLMState{
+		ProfileID:      state.ProfileID,
+		ProfileIDs:     state.ProfileIDs,
+		ActiveID:       state.ActiveID,
+		ChainRevision:  state.ChainRevision,
+		FailoverState:  state.FailoverState,
+		FailoverReason: state.FailoverReason,
+	}
+}
+
+func (t *Task) SetTaskLLMState(state taskruntime.LLMState) {
+	t.setLLMState(state.ProfileID, state.ActiveID, state.ProfileIDs,
+		state.ChainRevision, state.FailoverState, state.FailoverReason)
+}
+
 func (t *Task) RemoveSource(id int64) {
 	t.updateLifecycle(func(state *taskLifecycleState) {
 		kept := state.SourceTaskIDs[:0]

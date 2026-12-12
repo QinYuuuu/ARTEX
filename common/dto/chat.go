@@ -23,8 +23,9 @@ type ChatResult struct {
 // ChatUploadTarget keeps a task operation admitted until FinishUpload is called.
 // The operation itself and its synchronization remain with the runtime owner.
 type ChatUploadTarget struct {
-	Directory string
-	TaskKey   string
+	Directory   string
+	TaskKey     string
+	OperationID string
 }
 
 // ChatUploadFile refers to a temporary file owned by the HTTP request decoder.

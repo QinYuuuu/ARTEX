@@ -14,7 +14,6 @@ import (
 	statuscomponent "github.com/Autumn-27/artex/component/status"
 	taskcomponent "github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
@@ -49,8 +48,6 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	_, err = taskruntime.LookupQueries(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	_, _, err = taskruntime.LookupExecution(cfg)
-	require.ErrorContains(t, err, "not initialized")
-	_, err = legacy.Get(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }
 

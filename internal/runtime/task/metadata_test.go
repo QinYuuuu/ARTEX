@@ -313,3 +313,43 @@ func TestCompanyDeletionWaitsForTaskCreationPublication(t *testing.T) {
 	require.NoError(t, <-finished)
 	require.Equal(t, []int64{8}, task.ids, "delete must see the newly published task")
 }
+
+func TestCompanyDeletionsPublishInCommitOrder(t *testing.T) {
+	task := &companyHandle{fixtureHandle: "1", ids: []int64{7, 8}}
+	registry := &Registry{}
+	registry.Write(func(tasks Writer) { tasks.Put(task) })
+	entered, finish, starting := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var finishOnce sync.Once
+	unblock := func() { finishOnce.Do(func() { close(finish) }) }
+	t.Cleanup(unblock)
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := registry.CommitCompanyDeletion(7, func() (int64, error) {
+			close(entered)
+			<-finish
+			return 0, nil
+		})
+		first <- err
+	}()
+	<-entered
+	observed := make(chan []int64, 1)
+	go func() {
+		close(starting)
+		_, err := registry.CommitCompanyDeletion(8, func() (int64, error) {
+			observed <- task.ids
+			return 0, nil
+		})
+		second <- err
+	}()
+	<-starting
+	select {
+	case <-observed:
+		t.Fatal("second commit ran before the first publication")
+	case <-time.After(30 * time.Millisecond):
+	}
+	unblock()
+	require.NoError(t, <-first)
+	require.NoError(t, <-second)
+	require.Equal(t, []int64{8}, <-observed)
+	require.Empty(t, task.ids)
+}

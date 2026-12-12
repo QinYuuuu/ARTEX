@@ -329,20 +329,21 @@ func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.engine.Pause(task.ID, agent.AbortPausedByUser)
+	tasks := taskComponentForTest(t, s)
 
-	first, err := s.applyTaskControl(task, "resume")
+	first, err := tasks.Control(t.Context(), task.ID, "resume")
 	if err != nil || !first.Queued || task.QueuedAt == 0 {
 		t.Fatalf("first resume: result=%+v task=%+v err=%v", first, task, err)
 	}
 	firstQueuedAt := task.QueuedAt
-	if _, err := s.applyTaskControl(task, "pause"); err != nil {
+	if _, err := tasks.Control(t.Context(), task.ID, "pause"); err != nil {
 		t.Fatal(err)
 	}
 	if !task.Paused || task.Queued || task.QueuedAt != 0 {
 		t.Fatalf("pause did not leave queue: %+v", task)
 	}
 	time.Sleep(2 * time.Millisecond)
-	second, err := s.applyTaskControl(task, "resume")
+	second, err := tasks.Control(t.Context(), task.ID, "resume")
 	if err != nil || !second.Queued {
 		t.Fatalf("second resume: result=%+v task=%+v err=%v", second, task, err)
 	}
@@ -520,11 +521,12 @@ func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 		_ = m.pg.DeleteProfile(profileID)
 	}()
 
-	s := &Server{m: m}
-	got, err := s.resolveTaskRoleLLM(task, "worker")
+	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	roles, err := taskComponentForTest(t, s).LLMResolution(t.Context(), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	got := roles.Worker
 	if got.Available || got.Source != "task_chain" || got.ProfileID == nil || *got.ProfileID != profileID {
 		t.Fatalf("resolution=%+v, want unavailable explicit task profile", got)
 	}
@@ -570,31 +572,32 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 		_ = m.pg.DeleteProfile(chainID)
 	}()
 
-	s := &Server{m: m}
-	got, err := s.resolveTaskRoleLLM(task, "worker")
+	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	tasks := taskComponentForTest(t, s)
+	roles, err := tasks.LLMResolution(t.Context(), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Source != "task_chain" || got.Model != "chain-model" {
+	if got := roles.Worker; got.Source != "task_chain" || got.Model != "chain-model" {
 		t.Fatalf("resolution=%+v, want the task chain while no binding exists", got)
 	}
 
 	if err := m.pg.SetAgentLLMProfile("worker", &boundID); err != nil {
 		t.Fatal(err)
 	}
-	got, err = s.resolveTaskRoleLLM(task, "worker")
+	roles, err = tasks.LLMResolution(t.Context(), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Available || got.Source != "agent_binding" || got.Model != "bound-model" {
+	if got := roles.Worker; !got.Available || got.Source != "agent_binding" || got.Model != "bound-model" {
 		t.Fatalf("resolution=%+v, want the agent binding to outrank the task chain", got)
 	}
 
-	got, err = s.resolveTaskRoleLLM(task, "planner")
+	roles, err = tasks.LLMResolution(t.Context(), task.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Source != "task_chain" || got.Model != "chain-model" {
+	if got := roles.Planner; got.Source != "task_chain" || got.Model != "chain-model" {
 		t.Fatalf("resolution=%+v, want an unbound role to keep using the task chain", got)
 	}
 }
@@ -609,12 +612,13 @@ func TestTaskLLMResolutionReportsDatabaseFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	tasks := taskComponentForTest(t, s)
 	if err := m.pg.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	s := &Server{m: m}
-	if _, err := s.resolveLLMBinding(task.ID); err == nil {
+	if _, err := tasks.LLMResolution(t.Context(), task.ID); err == nil {
 		t.Fatal("expected database failure")
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -337,7 +338,8 @@ func (s *Server) toolPauseTask() actool.CoreTool {
 			if !ok {
 				return actool.Errorf("task 不存在: " + a.TaskID), nil
 			}
-			if _, err := s.applyTaskControlWithCause(t, "pause", agent.AbortPausedByOrchestrator); err != nil {
+			exec := s.taskExecution(s.ctx)
+			if _, err := taskruntime.PauseTask(s.m.taskRegistry(), &exec, t.ID, taskruntime.PauseByOrchestrator); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("task paused: " + a.TaskID), nil

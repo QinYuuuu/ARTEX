@@ -15,6 +15,20 @@ type TaskRegistry interface {
 	CreateTask(dto.TaskCreate) (dto.Task, error)
 	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 
+	// Execution control keeps live lifecycle, engine state, the deletion
+	// barrier and scheduling side effects with the runtime owner.
+	PauseTask(string) (dto.TaskControlResult, error)
+	ResumeTask(string) (dto.TaskControlResult, error)
+	WorkerGate(string) error
+	RunDetachedIntent(context.Context, string, int64, string, string, string) error
+	ControlWork(context.Context, int64, string) error
+	CancelWorkerSide(string, int64, int64)
+	NotifyCancelled(string, int64, string, string)
+	TaskLLMState(string) (LLMState, bool)
+	CommitTaskLLMState(string, LLMState) bool
+	EmitActivity(string, Activity) (dto.Activity, error)
+	Reconcile()
+
 	// Exact task IDs only.
 	Exists(string) bool
 	TaskQueued(string) (queued, exists bool)

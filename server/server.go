@@ -20,6 +20,7 @@ import (
 	toolcomponent "github.com/Autumn-27/artex/component/tool"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/chatruntime"
 	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/norma/llm"
@@ -61,11 +62,9 @@ type Server struct {
 	llmOn     bool
 	llmProf   string // active LLM profile name (for llmrec tagging)
 
-	// chatBusy guards the per-task main-agent run: the chat handler launches the
-	// agent on the server's background ctx (not the request ctx) and returns
-	// immediately, so a page reload / proxy timeout can't abort a live run. This
-	// map serializes turns per task — one main-agent run at a time per task, so
-	// concurrent messages don't corrupt the shared exp<id>-main transcript.
+	// Task turns own their state separately from standalone conversations.
+	chatTurns chatruntime.State
+	// chatMu and its maps belong only to standalone conversation runs.
 	chatMu   sync.Mutex
 	chatBusy map[string]bool
 	// chatCancel holds the cancel func for each in-flight conversation run (keyed by
@@ -679,21 +678,11 @@ func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTas
 }
 
 func (s *Server) cancelTaskChat(taskID string, cause error) bool {
-	s.chatMu.Lock()
-	cancel := s.chatCancel[taskID]
-	if cancel != nil {
-		cancel(cause)
-	}
-	s.chatMu.Unlock()
-	return cancel != nil
+	return s.chatTurns.Cancel(taskID, cause)
 }
 
 func (s *Server) finishTaskChat(taskID string, cancel context.CancelCauseFunc) {
-	cancel(agent.AbortChatTurnFinished)
-	s.chatMu.Lock()
-	delete(s.chatBusy, taskID)
-	delete(s.chatCancel, taskID)
-	s.chatMu.Unlock()
+	s.chatTurns.Finish(taskID, cancel, agent.AbortChatTurnFinished)
 }
 
 // fallbackChat is the no-LLM human-steering handler: simple命令 + 态势摘要.

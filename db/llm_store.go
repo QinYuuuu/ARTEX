@@ -7,6 +7,7 @@ import "context"
 type LLMStore interface {
 	ListProfiles() ([]*LLMProfile, error)
 	ProfileByID(id int64) (*LLMProfile, error)
+	ActiveProfile() (*LLMProfile, error)
 	SaveProfile(p *LLMProfile) (int64, error)
 	SetActiveProfile(id int64) error
 	DeleteProfileContext(ctx context.Context, id int64) error
@@ -34,6 +35,8 @@ func (d *DB) LLM() LLMStore {
 func (s *llmStore) ListProfiles() ([]*LLMProfile, error) { return s.db.ListProfiles() }
 
 func (s *llmStore) ProfileByID(id int64) (*LLMProfile, error) { return s.db.ProfileByID(id) }
+
+func (s *llmStore) ActiveProfile() (*LLMProfile, error) { return s.db.ActiveProfile() }
 
 func (s *llmStore) SaveProfile(p *LLMProfile) (int64, error) { return s.db.SaveProfile(p) }
 

@@ -399,14 +399,6 @@ packages:
           pkgname: mock_traffic
           structname: MockStore
           filename: store.go
-  github.com/Autumn-27/artex/internal/compat/tasks:
-    interfaces:
-      Runtime:
-        config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
-          pkgname: mock_runtime
-          structname: MockLegacyTaskRuntime
-          filename: legacy_task_runtime.go
   github.com/Autumn-27/artex/internal/runtime/task:
     interfaces:
       TaskReader:

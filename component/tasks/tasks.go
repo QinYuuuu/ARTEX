@@ -11,10 +11,11 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/internal/llmprofile"
+	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
+	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -22,33 +23,44 @@ const maxTaskNameRunes = 200
 
 type service struct {
 	tasks        db.TaskStore
-	profiles     llmprofile.Reader
+	profiles     db.LLMStore
 	archives     db.TaskArchiveStore
-	runtime      legacy.Runtime
 	assets       db.AssetStore
 	explorations func(int64) db.ExplorationStore
 	categories   db.TaskCategoryStore
+	agents       db.AgentStore
+	providers    profileProvider
+	llmEnv       llmEnvironment
+	mentions     component.ChatMentions
 	registry     taskruntime.TaskRegistry
 	queries      taskruntime.TaskReader
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
-	runtime, err := legacy.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	registry, queries, err := taskruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, err
 	}
+	mentions, err := chatmentions.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	providers, err := llmruntime.LookupProfileResolver(cfg)
+	if err != nil {
+		return nil, err
+	}
+	llmEnv, _ := llmcompat.Get(cfg)
 	return &service{
 		tasks:        db.NewTaskStore(),
 		profiles:     db.NewLLMStore(),
 		archives:     db.NewTaskArchiveStore(),
-		runtime:      runtime,
 		assets:       db.NewAssetStore(),
 		explorations: db.NewExplorationStore,
 		categories:   db.NewTaskCategoryStore(),
+		agents:       db.NewAgentStore(),
+		providers:    providers,
+		llmEnv:       llmEnv,
+		mentions:     mentions,
 		registry:     registry,
 		queries:      queries,
 	}, nil

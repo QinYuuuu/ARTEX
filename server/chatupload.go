@@ -1,99 +1,17 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
-	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 )
 
-// safeChatID guards the workspace path segment against traversal.
-var safeChatID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
 // Retained as an alias while conversation and worker inputs migrate.
 type chatAttachment = dto.ChatAttachment
-
-func (s *Server) prepareChatUpload(_ context.Context, scope, id string) (dto.ChatUploadTarget, error) {
-	var sub string
-	switch scope {
-	case "task":
-		sub = "tasks"
-	case "session":
-		sub = "sessions"
-	case "staging":
-		sub = "drafts"
-	default:
-		return dto.ChatUploadTarget{}, apperrors.New(apperrors.Invalid, "scope 必须是 task / session / staging")
-	}
-	if !safeChatID.MatchString(id) {
-		return dto.ChatUploadTarget{}, apperrors.New(apperrors.Invalid, "非法 id")
-	}
-	target := dto.ChatUploadTarget{Directory: filepath.Join(s.m.dir, sub, id, "uploads")}
-	if scope == "task" {
-		if s.m.ResolveTask(id) == nil {
-			return dto.ChatUploadTarget{}, apperrors.New(apperrors.NotFound, "task not found")
-		}
-		if !s.engine.beginTaskOperation(id) {
-			return dto.ChatUploadTarget{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法上传附件")
-		}
-		target.TaskKey = id
-	}
-	if err := os.MkdirAll(target.Directory, 0o755); err != nil {
-		s.finishChatUpload(context.Background(), target)
-		return dto.ChatUploadTarget{}, fmt.Errorf("建目录失败: %w", err)
-	}
-	return target, nil
-}
-
-func (s *Server) finishChatUpload(_ context.Context, target dto.ChatUploadTarget) {
-	if target.TaskKey != "" {
-		s.engine.decInflight(target.TaskKey)
-	}
-}
-
-func (s *Server) saveChatUpload(_ context.Context, target dto.ChatUploadTarget, file dto.ChatUploadFile) (dto.ChatAttachment, error) {
-	dest := uniqueUploadPath(target.Directory, file.Name)
-	src, err := os.Open(file.TempPath)
-	if err != nil {
-		return dto.ChatAttachment{}, err
-	}
-	defer src.Close()
-	out, err := os.Create(dest)
-	if err != nil {
-		return dto.ChatAttachment{}, err
-	}
-	defer out.Close()
-	if _, err := io.Copy(out, src); err != nil {
-		return dto.ChatAttachment{}, err
-	}
-	base := filepath.Base(dest)
-	return dto.ChatAttachment{Name: base, Path: "uploads/" + base, Size: file.Size, Abs: dest}, nil
-}
-
-// uniqueUploadPath returns dir/name, or dir/name-1, dir/name-2… when it already exists,
-// so re-uploading the same filename never clobbers a prior attachment.
-func uniqueUploadPath(dir, name string) string {
-	dest := filepath.Join(dir, name)
-	if _, err := os.Stat(dest); os.IsNotExist(err) {
-		return dest
-	}
-	ext := filepath.Ext(name)
-	stem := strings.TrimSuffix(name, ext)
-	for i := 1; ; i++ {
-		cand := filepath.Join(dir, fmt.Sprintf("%s-%d%s", stem, i, ext))
-		if _, err := os.Stat(cand); os.IsNotExist(err) {
-			return cand
-		}
-	}
-}
 
 // composeAgentMessage appends an attachment manifest to the user's message so the agent
 // knows which files were uploaded and where to Read them. baseDir is the agent's working

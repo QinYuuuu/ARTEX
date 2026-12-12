@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	taskcomponent "github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -128,9 +130,19 @@ func TestChatMentionWorkerReceivesServerDetails(t *testing.T) {
 	s.engine.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
 		return nil, worker
 	})
+	cfg, err := s.httpConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := taskcomponent.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	send := func(message string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		result, err := s.sendWorkerMessageCore(t.Context(), task.ID, iid, strings.TrimSpace(message), "worker-mention-test")
+		result, err := tasks.SendWorkerMessage(t.Context(), task.ID, iid, dto.WorkerMessageInput{
+			Message: strings.TrimSpace(message), RequestID: "worker-mention-test",
+		})
 		if err != nil {
 			status := http.StatusInternalServerError
 			var app *apperrors.Error

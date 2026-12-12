@@ -137,6 +137,7 @@ type EngineState struct {
 
 // Observation stays bound to the same task while statistics are being read.
 type Observation interface {
+	TaskID() string
 	Info() TaskInfo
 	Ready() bool
 	State() EngineState
@@ -156,6 +157,9 @@ func (q *Queries) ResolveTask(id string) (Observation, bool) {
 	}
 	return observation{task: task, engine: q.engine}, true
 }
+
+// TaskID reads identity without collecting report data or accessing storage.
+func (o observation) TaskID() string { return o.task.TaskID() }
 
 func (o observation) Info() TaskInfo {
 	source := o.task.ReportSource()
