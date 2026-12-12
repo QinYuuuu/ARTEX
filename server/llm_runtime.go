@@ -21,19 +21,11 @@ func (s *Server) llmRuntime() legacy.Bindings {
 			defer s.cfgMu.Unlock()
 			return s.llmProf
 		},
-		InvalidateProfilesFunc: s.invalidateProfileAgents,
-		ReapplyActiveFunc:      s.reapplyActiveProfile,
-		ApplyRetryPolicyFunc:   s.applyRetryPolicy,
-		LoadActiveFunc:         func() bool { _, ok := s.loadLLMConfig(); return ok },
-		ApplyConfigFunc:        func(in dto.LLMConfig) error { return s.applyLLM(llmruntime.ConfigFrom(in)) },
-		HealthSnapshotFunc:     func() map[int64]dto.LLMHealthState { return s.modelRuntime().HealthSnapshot() },
-		ResetHealthFunc:        func(id int64) { s.modelRuntime().ResetHealth(id) },
-		PoolSettingsFunc: func() (bool, bool) {
-			if s.m == nil {
-				return false, false
-			}
-			return s.m.LLMPoolEnabled(), s.m.LLMPoolBindFallback()
-		},
+		InvalidateProfilesFunc:      s.invalidateProfileAgents,
+		ReapplyActiveFunc:           s.reapplyActiveProfile,
+		ApplyRetryPolicyFunc:        s.applyRetryPolicy,
+		LoadActiveFunc:              func() bool { _, ok := s.loadLLMConfig(); return ok },
+		ApplyConfigFunc:             func(in dto.LLMConfig) error { return s.applyLLM(llmruntime.ConfigFrom(in)) },
 		RestoreTasksAfterDeleteFunc: func() { s.restoreTasksAfterProfileDelete(s.m.pg) },
 	}
 }

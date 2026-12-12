@@ -59,10 +59,6 @@ func registryForTest(tasks map[string]*Task, active string) *taskruntime.Registr
 	return registry
 }
 
-func clearActiveForTest(m *Manager) {
-	m.taskRegistry().Write(func(entries taskruntime.Writer) { entries.SetActive("") })
-}
-
 func registerTaskForTest(m *Manager, task *Task) {
 	m.taskRegistry().Write(func(entries taskruntime.Writer) { entries.Put(task) })
 }

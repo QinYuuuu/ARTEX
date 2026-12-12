@@ -28,15 +28,15 @@
 | `internal/compat/` | 迁移期转发与类型适配，迁移完成后删除 |
 | `_mocks/`、`internal/testutil/` | 生成 mock、测试辅助设施 |
 
-现有 `agent/`、`guard/` 等模块先收窄依赖，再按需要调整位置；拦截业务统一放在 `component/intercept/`，共享缓存、锁、待审批通道和调用追踪由 `internal/interceptruntime/` 管理，`guard/` 通过组件窄接口调用；`web/` 前端保持现有目录布局。
+现有 `agent/`、`guard/` 等模块先减少依赖，再按需要调整位置；拦截业务统一放在 `component/intercept/`，共享缓存、锁、待审批通道和调用追踪由 `internal/interceptruntime/` 管理；`web/` 前端保持现有目录布局。
 
 ## 依赖与构造约定
 
 - Handler 通过组件接口完成业务操作，不直接使用 Store、执行 SQL、持有整个 Manager 或启动后台循环。JSON、路径参数和响应处理属于 API，业务校验与权限判断属于 Component。
-- Component 可以依赖 `db` / `builder` 的接口和构造函数，以及运行模块的窄接口；不依赖 API、HTTP 类型或完整的 `Server` / `Manager`。
+- Component 可以依赖 `db` / `builder` 的接口和构造函数，以及运行模块的接口或具体实现；不依赖 API、HTTP 类型或完整的 `Server` / `Manager`。
 - `db` / `builder` 不反向依赖 Component、API 或运行管理模块。`common` 不承载业务实现、连接初始化或后台任务。
 - Router 内部创建 Handler，Handler 内部创建 Component，Component 内部创建 Store / 客户端。目标生产构造函数只接收必要配置和值，不公开注入下层服务、客户端或工厂函数；现有注入入口随所属模块迁移逐步收敛。
-- `cmd/artex` 负责共享资源和应用生命周期，不逐层装配业务依赖。组件之间的协作通过明确的窄接口表达，不新增包含所有服务的全局容器或全能 Manager。
+- `cmd/artex` 负责共享资源和应用生命周期，不逐层装配业务依赖。组件之间的协作应明确依赖关系，不新增包含所有服务的全局容器或全能 Manager。
 
 ## 类型与存储边界
 
@@ -44,7 +44,7 @@
 - Component 负责将持久化记录转换成业务结果，不能向 Handler 暴露数据库连接、事务或记录结构。语义和字段完全一致的纯值类型可以复用，不强制为每层复制结构。
 - Store 采用接口、私有实现和构造函数的形式，封装查询、记录映射、数据库约束及持久化错误转换。业务规则和结果组装归 Component；数据库保留保证并发一致性的约束。
 - PostgreSQL 统一使用 `db.DB` 管理的 Bun / pgx 共享连接池，迁移查询优先使用 Bun 构造器；事务内部使用当前事务执行器，不因拆分 Store 另开连接或事务。既有原生 SQL 按模块逐步迁移。
-- Component 定义操作的原子性要求，由 Store 提供完整原子操作；确需跨 Store 的单库事务时，在 `db` 内提供窄协调接口，不把 `*sql.Tx` 等事务对象传到上层。
+- Component 定义操作的原子性要求，由 Store 提供完整原子操作；确需跨 Store 的单库事务时，在 `db` 内提供事务协调入口，不把 `*sql.Tx` 等事务对象传到上层。
 - 保留数据库提交、内存状态发布和文件操作的既有顺序，以及锁顺序、失败清理和恢复语义；跨存储操作不能视为一个数据库事务。
 
 ## 共享状态与生命周期

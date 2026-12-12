@@ -16,8 +16,8 @@ func testBindings() Bindings {
 		CurrentProfileNameFunc: func() string { return "" },
 		InvalidateProfilesFunc: func() {}, ReapplyActiveFunc: func() {},
 		ApplyConfigFunc: func(dto.LLMConfig) error { return nil }, LoadActiveFunc: func() bool { return false },
-		ApplyRetryPolicyFunc: func() {}, HealthSnapshotFunc: func() map[int64]dto.LLMHealthState { return nil },
-		ResetHealthFunc: func(int64) {}, PoolSettingsFunc: func() (bool, bool) { return false, false }, RestoreTasksAfterDeleteFunc: func() {},
+		ApplyRetryPolicyFunc:        func() {},
+		RestoreTasksAfterDeleteFunc: func() {},
 	}
 }
 
@@ -25,7 +25,7 @@ func TestBindingsShareOneOwnerAndReleaseSafely(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	var count atomic.Int32
 	b := testBindings()
-	b.ResetHealthFunc = func(int64) { count.Add(1) }
+	b.InvalidateProfilesFunc = func() { count.Add(1) }
 	release, err := Register(cfg, b)
 	require.NoError(t, err)
 	t.Cleanup(release)
@@ -33,7 +33,7 @@ func TestBindingsShareOneOwnerAndReleaseSafely(t *testing.T) {
 	require.ErrorContains(t, err, "already registered")
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Go(func() { runtime, err := Get(cfg); require.NoError(t, err); runtime.ResetHealth(7) })
+		wg.Go(func() { runtime, err := Get(cfg); require.NoError(t, err); runtime.InvalidateProfiles() })
 	}
 	wg.Wait()
 	require.EqualValues(t, 16, count.Load())

@@ -1,10 +1,60 @@
 package llm
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
+	"github.com/stretchr/testify/require"
 )
+
+func TestPoolSettingsPreservedWhenProfilesUnavailable(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		for _, fallback := range []bool{false, true} {
+			for _, listErr := range []error{nil, errors.New("profiles unavailable")} {
+				t.Run(fmt.Sprintf("enabled=%t/fallback=%t/list-error=%t", enabled, fallback, listErr != nil), func(t *testing.T) {
+					s, store, _, _ := fixture(t)
+					s.runtime = nil // Status queries no longer use Server callbacks.
+					settings := mockdb.NewMockSettingsStore(t)
+					settings.EXPECT().GetBool("llm_pool_enabled", false).Return(enabled).Once()
+					settings.EXPECT().GetBool("llm_pool_bind_fallback", false).Return(fallback).Once()
+					s.settings = settings
+					store.EXPECT().ListProfiles().Return([]*db.LLMProfile(nil), listErr).Once()
+
+					out, err := s.Pool(t.Context())
+					require.NoError(t, err)
+					require.Equal(t, dto.LLMPoolStatus{
+						Enabled: enabled, BindFallback: fallback, Chain: []dto.LLMPoolMemberStatus{},
+					}, out)
+				})
+			}
+		}
+	}
+}
+
+func TestPoolReadsUpdatedSettings(t *testing.T) {
+	s, store, _, _ := fixture(t)
+	s.runtime = nil
+	settings := mockdb.NewMockSettingsStore(t)
+	settings.EXPECT().GetBool("llm_pool_enabled", false).Return(false).Once()
+	settings.EXPECT().GetBool("llm_pool_bind_fallback", false).Return(false).Once()
+	settings.EXPECT().GetBool("llm_pool_enabled", false).Return(true).Once()
+	settings.EXPECT().GetBool("llm_pool_bind_fallback", false).Return(true).Once()
+	s.settings = settings
+	store.EXPECT().ListProfiles().Return([]*db.LLMProfile(nil), nil).Twice()
+
+	before, err := s.Pool(t.Context())
+	require.NoError(t, err)
+	require.False(t, before.Enabled)
+	require.False(t, before.BindFallback)
+	after, err := s.ResetPool(t.Context(), 7)
+	require.NoError(t, err)
+	require.True(t, after.Enabled)
+	require.True(t, after.BindFallback)
+}
 
 // The status list drives the "轮询顺序" strip in the UI, so it has to match the
 // order PoolProfiles actually runs: active first, then priority DESC, then id ASC

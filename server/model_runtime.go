@@ -17,8 +17,6 @@ type modelRuntime interface {
 	PoolForBinding(int64, llm.Provider, dto.ModelConfig) llm.Provider
 	Invalidate()
 	ApplyRetryPolicy()
-	HealthSnapshot() map[int64]dto.LLMHealthState
-	ResetHealth(int64)
 }
 
 func (s *Server) modelRuntime() modelRuntime {

@@ -13,13 +13,14 @@ func (s *service) Pool(ctx context.Context) (dto.LLMPoolStatus, error) {
 		return dto.LLMPoolStatus{}, err
 	}
 	out := dto.LLMPoolStatus{Chain: []dto.LLMPoolMemberStatus{}}
-	out.Enabled, out.BindFallback = s.runtime.PoolSettings()
+	out.Enabled = s.settings.GetBool("llm_pool_enabled", false)
+	out.BindFallback = s.settings.GetBool("llm_pool_bind_fallback", false)
 	all, err := s.store.ListProfiles()
 	// Preserve best-effort status: a failed list still reports the switches.
 	if err != nil {
 		return out, nil
 	}
-	health := s.runtime.HealthSnapshot()
+	health := s.models.HealthSnapshot()
 	now := time.Now()
 	for _, p := range all {
 		st := health[p.ID]
@@ -45,10 +46,10 @@ func (s *service) ResetPool(ctx context.Context, id int64) (dto.LLMPoolStatus, e
 		return dto.LLMPoolStatus{}, err
 	}
 	if id > 0 {
-		s.runtime.ResetHealth(id)
+		s.models.ResetHealth(id)
 	} else {
-		for id := range s.runtime.HealthSnapshot() {
-			s.runtime.ResetHealth(id)
+		for id := range s.models.HealthSnapshot() {
+			s.models.ResetHealth(id)
 		}
 	}
 	return s.Pool(ctx)
