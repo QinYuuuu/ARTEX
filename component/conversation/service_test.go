@@ -1,14 +1,17 @@
 package conversation
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/conversation"
 	"github.com/stretchr/testify/mock"
@@ -171,15 +174,21 @@ func TestMessagesPaginationAndValues(t *testing.T) {
 }
 func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
+	mentions := mockcomponent.NewMockChatMentions(t)
 	var events []string
 	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
 	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
-	s := &service{store: m, runtime: legacy.Bindings{
-		PrepareMessageFunc: func(got dto.Conversation, msg string) (string, error) {
+	request, cancel := context.WithCancel(t.Context())
+	cancel()
+	mentions.EXPECT().Compose(t.Context(), "hello\nworld").Run(func(ctx context.Context, _ string) {
+		require.NoError(t, ctx.Err(), "reference preparation must retain the application context")
+		events = append(events, "mentions")
+	}).Return("expanded", nil).Once()
+	s := &service{store: m, mentions: mentions, ctx: t.Context(), runtime: legacy.Bindings{
+		CheckModelFunc: func(got dto.Conversation) error {
 			require.Equal(t, c, got)
-			require.Equal(t, "hello\nworld", msg)
-			events = append(events, "prepare")
-			return "expanded", nil
+			events = append(events, "model")
+			return nil
 		},
 		AcquireFunc: func(int64) bool { events = append(events, "acquire"); return true },
 		StartFunc: func(got dto.Conversation, msg string, a []dto.ChatAttachment, original string) {
@@ -199,35 +208,113 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 	})).Run(func(mock.Arguments) { events = append(events, "append") }).Return(int64(0), errors.New("write failed")).Once()
 	m.On("RenameConversation", int64(7), "hello").Run(func(mock.Arguments) { events = append(events, "title") }).Return(errors.New("write failed")).Once()
 	m.On("TouchConversation", int64(7)).Run(func(mock.Arguments) { events = append(events, "touch") }).Return(nil).Once()
-	require.NoError(t, s.Send(t.Context(), c, dto.ChatInput{Message: " hello\nworld ", Attachments: atts}))
-	require.Equal(t, []string{"prepare", "acquire", "append", "title", "touch", "start"}, events)
+	require.NoError(t, s.Send(request, c, dto.ChatInput{Message: " hello\nworld ", Attachments: atts}))
+	require.Equal(t, []string{"mentions", "model", "acquire", "append", "title", "touch", "start"}, events)
 }
 func TestRejectedSendHasNoWrites(t *testing.T) {
-	for _, kind := range []string{"empty", "prepare", "busy"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		want   error
+		events []string
+	}{
+		{"empty", apperrors.New(apperrors.Invalid, "消息不能为空"), nil},
+		{"mention", apperrors.New(apperrors.Invalid, "bad mention"), []string{"mentions"}},
+		{"model", apperrors.New(apperrors.Unavailable, "model unavailable"), []string{"mentions", "model"}},
+		{"busy", apperrors.New(apperrors.Conflict, "该会话正在处理上一条消息，请稍候"), []string{"mentions", "model", "acquire"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			m := mocks.NewMockConversationStore(t)
-			s := &service{store: m, runtime: legacy.Bindings{
-				PrepareMessageFunc: func(dto.Conversation, string) (string, error) {
-					if kind == "prepare" {
-						return "", apperrors.New(apperrors.Invalid, "bad mention")
+			mentions := mockcomponent.NewMockChatMentions(t)
+			var events []string
+			if tc.name != "empty" {
+				var composeErr error
+				if tc.name == "mention" {
+					composeErr = tc.want
+				}
+				mentions.EXPECT().Compose(t.Context(), "hello").Run(func(context.Context, string) {
+					events = append(events, "mentions")
+				}).Return("expanded", composeErr).Once()
+			}
+			s := &service{store: m, mentions: mentions, ctx: t.Context(), runtime: legacy.Bindings{
+				CheckModelFunc: func(dto.Conversation) error {
+					events = append(events, "model")
+					if tc.name == "model" {
+						return tc.want
 					}
-					return "hello", nil
+					return nil
 				},
-				AcquireFunc: func(int64) bool { return false },
+				AcquireFunc: func(int64) bool { events = append(events, "acquire"); return false },
 			}}
 			msg := "hello"
-			if kind == "empty" {
+			if tc.name == "empty" {
 				msg = " "
 			}
 			err := s.Send(t.Context(), dto.Conversation{ID: 7}, dto.ChatInput{Message: msg})
-			require.Error(t, err)
-			if kind == "busy" {
-				var app *apperrors.Error
-				require.ErrorAs(t, err, &app)
-				require.Equal(t, apperrors.Conflict, app.Kind)
-			}
+			require.Equal(t, tc.want, err)
+			require.Equal(t, tc.events, events)
 		})
 	}
+}
+
+func TestSendAttachmentsOnly(t *testing.T) {
+	store := mocks.NewMockConversationStore(t)
+	mentions := mockcomponent.NewMockChatMentions(t)
+	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
+	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
+	mentions.EXPECT().Compose(t.Context(), "").Return("", nil).Once()
+	started := false
+	s := &service{store: store, mentions: mentions, ctx: t.Context(), runtime: legacy.Bindings{
+		CheckModelFunc: func(dto.Conversation) error { return nil },
+		AcquireFunc:    func(int64) bool { return true },
+		StartFunc: func(got dto.Conversation, message string, attachments []dto.ChatAttachment, original string) {
+			require.Equal(t, c, got)
+			require.Empty(t, message)
+			require.Empty(t, original)
+			require.Equal(t, atts, attachments)
+			started = true
+		},
+	}}
+	store.EXPECT().AppendConvActivity(c.ID, mock.MatchedBy(func(a db.Activity) bool {
+		require.Empty(t, a.Summary)
+		require.JSONEq(t, `{"text":"","attachments":[{"name":"x","path":"uploads/x","size":1}]}`, a.Detail)
+		return a.Kind == "user"
+	})).Return(int64(1), nil).Once()
+	store.EXPECT().RenameConversation(c.ID, "附件消息").Return(nil).Once()
+	store.EXPECT().TouchConversation(c.ID).Return(nil).Once()
+	require.NoError(t, s.Send(t.Context(), c, dto.ChatInput{Message: " \n", Attachments: atts}))
+	require.True(t, started)
+}
+
+func TestNewBorrowsApplicationContextWithoutInitializingDatabase(t *testing.T) {
+	require.Nil(t, db.GetDB())
+	cfg := &config.Config{RuntimeID: t.Name()}
+	_, err := New(cfg)
+	require.ErrorContains(t, err, "conversation runtime is not initialized")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release, err := legacy.Register(cfg, ctx, legacy.Bindings{
+		RunningFunc:    func([]int64) map[int64]bool { return nil },
+		CheckModelFunc: func(dto.Conversation) error { return nil },
+		AcquireFunc:    func(int64) bool { return false },
+		CancelFunc:     func(int64) bool { return false },
+		CancelSideFunc: func(int64) {},
+		StartFunc:      func(dto.Conversation, string, []dto.ChatAttachment, string) {},
+	})
+	require.NoError(t, err)
+	t.Cleanup(release)
+	for range 2 {
+		component, err := New(cfg)
+		require.NoError(t, err)
+		s := component.(*service)
+		require.Same(t, ctx, s.ctx)
+		require.NotNil(t, s.mentions)
+		require.Nil(t, db.GetDB())
+		cancel()
+		require.ErrorIs(t, s.ctx.Err(), context.Canceled)
+	}
+	release()
+	_, err = New(cfg)
+	require.ErrorContains(t, err, "conversation runtime is not initialized")
 }
 func TestListEmptyAndRuntimeSnapshot(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)

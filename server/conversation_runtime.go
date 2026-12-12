@@ -12,7 +12,8 @@ import (
 )
 
 // conversationRuntime borrows the same lock, busy markers, cancellation handles
-// and runner used by task chat and the trigger queue. No second registry exists.
+// and runner used by standalone conversations and the trigger queue. Task chat
+// owns its state separately in chatruntime.
 func (s *Server) conversationRuntime() legacy.Bindings {
 	return legacy.Bindings{
 		RunningFunc: func(ids []int64) map[int64]bool {
@@ -24,15 +25,11 @@ func (s *Server) conversationRuntime() legacy.Bindings {
 			}
 			return out
 		},
-		PrepareMessageFunc: func(c dto.Conversation, msg string) (string, error) {
-			message, err := s.composeChatMentionMessage(s.ctx, msg)
-			if err != nil {
-				return "", err
-			}
+		CheckModelFunc: func(c dto.Conversation) error {
 			if s.resolveChatAgent(conversationRecord(c)) == nil {
-				return "", apperrors.New(apperrors.Unavailable, s.chatUnavailableReason())
+				return apperrors.New(apperrors.Unavailable, s.chatUnavailableReason())
 			}
-			return message, nil
+			return nil
 		},
 		AcquireFunc: func(id int64) bool {
 			s.chatMu.Lock()

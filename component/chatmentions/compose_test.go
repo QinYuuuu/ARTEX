@@ -38,7 +38,9 @@ func TestComposeClassifiesMissingMismatchedAndUnavailableRecords(t *testing.T) {
 		require.ErrorAs(t, err, &app)
 		require.Equal(t, apperrors.Invalid, app.Kind)
 	}
-	s := &service{store: (*db.DB)(nil).ChatMentions()}
+	store := mockdb.NewMockChatMentionStore(t)
+	store.EXPECT().Finding(int64(1)).Return(nil, db.ErrChatMentionUnavailable).Once()
+	s := &service{store: store}
 	out, err := s.Compose(t.Context(), "普通消息")
 	require.NoError(t, err)
 	require.Equal(t, "普通消息", out)
@@ -46,6 +48,36 @@ func TestComposeClassifiesMissingMismatchedAndUnavailableRecords(t *testing.T) {
 	require.EqualError(t, err, "引用数据暂不可用")
 	var app *apperrors.Error
 	require.False(t, errors.As(err, &app), "database absence must retain the existing HTTP 500 classification")
+}
+
+func TestComposeAssetKindsPreserveRecordDetails(t *testing.T) {
+	for _, tc := range []struct{ label, kind string }{
+		{"域名", "root_domain"}, {"子域名", "subdomain"}, {"IP", "ip"},
+		{"应用", "app"}, {"服务", "service"}, {"接口", "endpoint"}, {"资产", "ip"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			store := mockdb.NewMockChatMentionStore(t)
+			store.EXPECT().Assets([]int64{7}).Return([]*db.Asset{{
+				ID: 7, Type: tc.kind, Domain: "reference.example", IP: "192.0.2.81",
+				AppName: "引用测试应用", URL: "https://reference.example/path", Method: "GET",
+				Extra: map[string]any{"note": "参数和扩展信息"},
+			}}, nil).Once()
+			message := fmt.Sprintf("分析 @[%s#7 客户端标题]", tc.label)
+			out, err := (&service{store: store}).Compose(t.Context(), message)
+			require.NoError(t, err)
+			require.True(t, strings.HasPrefix(out, message))
+			for _, want := range []string{`"id":7`, `"type":"` + tc.kind + `"`, "reference.example", "192.0.2.81", "引用测试应用", "参数和扩展信息"} {
+				require.Contains(t, out, want)
+			}
+		})
+	}
+}
+
+func TestComposeMissingFinding(t *testing.T) {
+	store := mockdb.NewMockChatMentionStore(t)
+	store.EXPECT().Finding(int64(42)).Return(nil, nil).Once()
+	_, err := (&service{store: store}).Compose(t.Context(), "@[漏洞#42]")
+	require.Equal(t, apperrors.New(apperrors.Invalid, "引用的漏洞 #42 不存在或类型不匹配，请移除后重新选择"), err)
 }
 
 func TestComposeGenericAssetIncludesCompanyAndCompanyScope(t *testing.T) {

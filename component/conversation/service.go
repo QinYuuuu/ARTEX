@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/component/internal/llmprofile"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
@@ -28,10 +29,16 @@ type service struct {
 	store    db.ConversationStore
 	profiles llmprofile.Reader
 	runtime  legacy.Runtime
+	mentions component.ChatMentions
+	ctx      context.Context
 }
 
 func New(cfg *config.Config) (component.Conversation, error) {
-	runtime, err := legacy.Get(cfg)
+	runtime, ctx, err := legacy.Get(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create conversation component: %w", err)
+	}
+	mentions, err := chatmentions.New(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
@@ -39,6 +46,8 @@ func New(cfg *config.Config) (component.Conversation, error) {
 		store:    db.NewConversationStore(),
 		profiles: db.NewLLMStore(),
 		runtime:  runtime,
+		mentions: mentions,
+		ctx:      ctx,
 	}, nil
 }
 
@@ -283,8 +292,13 @@ func (s *service) Send(ctx context.Context, c dto.Conversation, in dto.ChatInput
 	if msg == "" && len(in.Attachments) == 0 {
 		return apperrors.New(apperrors.Invalid, "消息不能为空")
 	}
-	agentMessage, err := s.runtime.PrepareMessage(c, msg)
+	// Reference preparation keeps the existing application context; request
+	// cancellation must not change the lifetime of a detached conversation turn.
+	agentMessage, err := s.mentions.Compose(s.ctx, msg)
 	if err != nil {
+		return err
+	}
+	if err := s.runtime.CheckModel(c); err != nil {
 		return err
 	}
 	if !s.runtime.Acquire(c.ID) {

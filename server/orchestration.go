@@ -293,7 +293,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			// LLM profile resolution: explicit id > inherit parent's pin > active(nil).
 			var pin *int64
 			if id := parseProfileID(a.LLMProfileID); id > 0 {
-				if _, ok := s.loadProfileConfig(id); !ok {
+				if _, ok := s.modelRuntime().LoadProfileConfig(id); !ok {
 					return actool.Errorf(fmt.Sprintf("LLM 配置 #%d 不存在或未设置 API Key", id)), nil
 				}
 				pin = &id

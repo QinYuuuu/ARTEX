@@ -15,7 +15,7 @@ func (s *Server) chatGuard() *guard.Guard {
 // selection, sends no request and interprets no review decision.
 func (s *Server) wireInterceptModels() {
 	s.m.interceptModels.SetResolver(func(id int64) (llm.Provider, bool) {
-		provider, _, ok := s.providerForProfile(id)
+		provider, _, ok := s.modelRuntime().ProviderForProfile(id)
 		return provider, ok
 	})
 }

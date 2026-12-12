@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
@@ -236,4 +237,33 @@ func TestSendWorkerMessageValidation(t *testing.T) {
 	out, err := s.SendWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: "  hi  ", RequestID: "abc-1"})
 	require.NoError(t, err)
 	require.Equal(t, "running", out.State)
+}
+
+func TestSendWorkerMessagePreparesReferencesBeforeStarting(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("invalid_reference=%v", fail), func(t *testing.T) {
+			registry := registryWithTask(t, "7")
+			store := mockdb.NewMockExplorationStore(t)
+			mentions := mockcomponent.NewMockChatMentions(t)
+			registry.EXPECT().WorkerGate("7").Return(nil).Once()
+			registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+			store.EXPECT().GetNode(int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "paused"}, nil).Once()
+			message := "请查看 @[资产#42]"
+			var composeErr error
+			if fail {
+				composeErr = apperrors.New(apperrors.Invalid, "引用不存在")
+			} else {
+				registry.EXPECT().RunDetachedIntent(t.Context(), "7", int64(9), "request-1", message, "expanded reference").Return(nil).Once()
+			}
+			mentions.EXPECT().Compose(t.Context(), message).Return("expanded reference", composeErr).Once()
+			s := &service{registry: registry, mentions: mentions, explorations: func(int64) db.ExplorationStore { return store }}
+			out, err := s.SendWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: " " + message + " ", RequestID: "request-1"})
+			if fail {
+				require.Equal(t, composeErr, err)
+			} else {
+				require.NoError(t, err)
+				require.True(t, out.Accepted)
+			}
+		})
+	}
 }

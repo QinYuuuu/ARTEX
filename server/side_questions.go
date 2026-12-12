@@ -151,11 +151,11 @@ func (s *Server) sideProvider(model sidequestion.Model) (llm.Provider, error) {
 	var ok bool
 	if model.ProfileID > 0 {
 		// Validate the persisted reference even if a previous provider is cached.
-		current, exists := s.loadProfileConfig(model.ProfileID)
+		current, exists := s.modelRuntime().LoadProfileConfig(model.ProfileID)
 		if !exists || sidequestion.ModelForConfig(current, model.ProfileID, model.Name).Identity != model.Identity {
 			return nil, errors.New("模型配置已删除或变化，请先运行主 Agent 更新上下文")
 		}
-		p, cfg, ok = s.providerForProfile(model.ProfileID)
+		p, cfg, ok = s.modelRuntime().ProviderForProfile(model.ProfileID)
 	} else {
 		s.cfgMu.Lock()
 		p, cfg, ok = s.llmDirect, s.llmCfg, s.llmOn
