@@ -12,7 +12,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/taskruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 

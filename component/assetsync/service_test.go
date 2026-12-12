@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	clientmock "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/scopesentry"
+	clientmock "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/mcpclient"
 	dbmock "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/builder/scopesentry"
+	"github.com/Autumn-27/artex/builder/mcpclient"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -60,8 +60,8 @@ func TestStatusProbeAndCachedTools(t *testing.T) {
 			sources.EXPECT().List(mock.Anything).Return(rows, nil).Once()
 			var probeCtx context.Context
 			if mode == "unreachable" || mode == "probe failure" || mode == "reachable" {
-				client := clientmock.NewMockClient(t)
-				expectClient(t, s, dto.MCPServer(*row), func(ctx context.Context, _ dto.MCPServer) (scopesentry.Client, error) {
+				client := clientmock.NewMockScopeSentryClient(t)
+				expectClient(t, s, dto.MCPServer(*row), func(ctx context.Context, _ dto.MCPServer) (mcpclient.ScopeSentryClient, error) {
 					assertDeadline(t, ctx, 12*time.Second)
 					probeCtx = ctx
 					if mode == "unreachable" {
@@ -146,9 +146,9 @@ func TestListFailuresCloseClientsAndClassifyErrors(t *testing.T) {
 		row := sourceRow()
 		row.Enabled = false
 		sources.EXPECT().List(mock.Anything).Return([]*db.MCPServer{row}, nil).Once()
-		client := clientmock.NewMockClient(t)
+		client := clientmock.NewMockScopeSentryClient(t)
 		var requestCtx context.Context
-		expectClient(t, s, dto.MCPServer(*row), func(ctx context.Context, _ dto.MCPServer) (scopesentry.Client, error) {
+		expectClient(t, s, dto.MCPServer(*row), func(ctx context.Context, _ dto.MCPServer) (mcpclient.ScopeSentryClient, error) {
 			assertDeadline(t, ctx, time.Minute)
 			requestCtx = ctx
 			return client, nil
@@ -201,9 +201,9 @@ func TestValidationAndUnavailable(t *testing.T) {
 	assertKind(t, err, apperrors.Unavailable)
 }
 
-func expectClient(t *testing.T, s *service, want dto.MCPServer, connect func(context.Context, dto.MCPServer) (scopesentry.Client, error)) {
+func expectClient(t *testing.T, s *service, want dto.MCPServer, connect func(context.Context, dto.MCPServer) (mcpclient.ScopeSentryClient, error)) {
 	t.Helper()
 	factory := clientmock.NewMockFactory(t)
 	s.factory = factory
-	factory.EXPECT().Connect(mock.Anything, want).RunAndReturn(connect).Once()
+	factory.EXPECT().ConnectScopeSentry(mock.Anything, want).RunAndReturn(connect).Once()
 }

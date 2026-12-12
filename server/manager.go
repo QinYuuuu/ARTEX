@@ -27,7 +27,7 @@ import (
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	"github.com/Autumn-27/artex/internal/llmruntime"
-	"github.com/Autumn-27/artex/internal/taskruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/server/cron"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
@@ -239,7 +239,6 @@ type Manager struct {
 	dir                    string
 	pg                     *pgdb.DB // borrowed; the application owns the pool's lifetime
 	assets                 pgdb.AssetStore
-	taskCategories         pgdb.TaskCategoryStore
 	taskStore              pgdb.TaskStore
 	taskArchives           pgdb.TaskArchiveStore
 	traffic                *traffic.Traffic // process-wide recording proxy (may be nil)
@@ -367,13 +366,12 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 		return nil, err
 	}
 	m := &Manager{
-		dir:            dir,
-		pg:             pg,
-		assets:         pg.Assets(),
-		taskCategories: pgdb.NewTaskCategoryStoreWithDB(pg),
-		taskStore:      pgdb.NewTaskStoreWithDB(pg),
-		taskArchives:   pgdb.NewTaskArchiveStoreWithDB(pg),
-		taskRuntime:    registry,
+		dir:          dir,
+		pg:           pg,
+		assets:       pg.Assets(),
+		taskStore:    pgdb.NewTaskStoreWithDB(pg),
+		taskArchives: pgdb.NewTaskArchiveStoreWithDB(pg),
+		taskRuntime:  registry,
 	}
 	if err := m.initRuntimeBindings(); err != nil {
 		return nil, err
@@ -774,72 +772,6 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 		tasks.SetActive(t.ID)
 	})
 	return t, nil
-}
-
-// SetTaskCategory updates one live task without interrupting its runtime.
-func (m *Manager) SetTaskCategory(ctx context.Context, taskID string, categoryID *int64) (*pgdb.TaskCategory, error) {
-	defer m.taskRegistry().LockStateChange()()
-	id, err := strconv.ParseInt(taskID, 10, 64)
-	if err != nil || id <= 0 {
-		return nil, pgdb.ErrTaskCategoryTaskNotFound
-	}
-	category, err := m.taskCategories.SetTask(ctx, id, categoryID)
-	if err != nil {
-		return nil, err
-	}
-	task, _ := m.Task(taskID)
-	if task != nil {
-		task.updateLifecycle(func(state *taskLifecycleState) {
-			state.CategoryID = cloneInt64Ptr(categoryID)
-			state.CategoryName = ""
-			if category != nil {
-				state.CategoryName = category.Name
-			}
-		})
-	}
-	return category, nil
-}
-
-// SetTasksCategory applies one category change to several tasks at once. The
-// database write and in-memory refresh share the registry publication lock, so
-// a concurrent single-task update cannot interleave and leave a live DTO stale. The returned
-// set holds the ids that were actually moved; callers report the rest as gone.
-func (m *Manager) SetTasksCategory(ctx context.Context, taskIDs []string, categoryID *int64) (map[string]bool, *pgdb.TaskCategory, error) {
-	defer m.taskRegistry().LockStateChange()()
-	numeric := make([]int64, 0, len(taskIDs))
-	for _, taskID := range taskIDs {
-		id, err := strconv.ParseInt(taskID, 10, 64)
-		if err != nil || id <= 0 {
-			return nil, nil, pgdb.ErrTaskCategoryTaskNotFound
-		}
-		numeric = append(numeric, id)
-	}
-	updatedIDs, category, err := m.taskCategories.SetTasks(ctx, numeric, categoryID)
-	if err != nil {
-		return nil, nil, err
-	}
-	categoryName := ""
-	if category != nil {
-		categoryName = category.Name
-	}
-	updated := make(map[string]bool, len(updatedIDs))
-	tasks := make([]*Task, 0, len(updatedIDs))
-	m.taskRegistry().Read(func(view taskruntime.View) {
-		for _, id := range updatedIDs {
-			taskID := strconv.FormatInt(id, 10)
-			updated[taskID] = true
-			if task := taskHandle(view.Get(taskID)); task != nil {
-				tasks = append(tasks, task)
-			}
-		}
-	})
-	for _, task := range tasks {
-		task.updateLifecycle(func(state *taskLifecycleState) {
-			state.CategoryID = cloneInt64Ptr(categoryID)
-			state.CategoryName = categoryName
-		})
-	}
-	return updated, category, nil
 }
 
 // ReplaceTaskLLMProfiles resets a task's ordered provider chain and mirrors the

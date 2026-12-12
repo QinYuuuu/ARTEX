@@ -1,5 +1,4 @@
-// Package scopesentry adapts the ScopeSentry MCP read protocol.
-package scopesentry
+package mcpclient
 
 import (
 	"context"
@@ -7,15 +6,10 @@ import (
 	"fmt"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/mcphttp"
 )
 
-// Factory opens request-scoped clients using the latest source configuration.
-type Factory interface {
-	Connect(context.Context, dto.MCPServer) (Client, error)
-}
-
-type Client interface {
+// ScopeSentryClient adapts the ScopeSentry MCP read protocol.
+type ScopeSentryClient interface {
 	Probe(context.Context) error
 	Projects(context.Context, dto.AssetSyncQuery) (dto.AssetSyncProjects, error)
 	Tasks(context.Context, dto.AssetSyncQuery) (dto.AssetSyncTasks, error)
@@ -24,31 +18,16 @@ type Client interface {
 	Close() error
 }
 
-type factory struct{}
+type scopeSentryClient struct{ remote *httpClient }
 
-type client struct{ remote *mcphttp.Client }
+var _ ScopeSentryClient = (*scopeSentryClient)(nil)
 
-var _ Client = (*client)(nil)
+func (c *scopeSentryClient) Close() error { return c.remote.Close() }
 
-func NewFactory() Factory { return &factory{} }
-
-// Connect opens one HTTP client; the caller closes it after the last use.
-func (f *factory) Connect(ctx context.Context, in dto.MCPServer) (Client, error) {
-	headers := map[string]string{}
-	if len(in.Env) > 0 {
-		_ = json.Unmarshal(in.Env, &headers)
-	}
-	// ScopeSentry historically always uses HTTP, regardless of the stored transport.
-	remote, err := mcphttp.New(ctx, in.Name, in.URL, headers, in.Insecure)
-	if err != nil {
-		return nil, err
-	}
-	return &client{remote: remote}, nil
+func (c *scopeSentryClient) Probe(ctx context.Context) error {
+	_, err := c.remote.Tools(ctx)
+	return err
 }
-
-func (c *client) Close() error { return c.remote.Close() }
-
-func (c *client) Probe(ctx context.Context) error { _, err := c.remote.Tools(ctx); return err }
 
 func listArgs(in dto.AssetSyncQuery) map[string]any {
 	args := map[string]any{"pageIndex": in.Page, "pageSize": in.Size}
@@ -58,7 +37,7 @@ func listArgs(in dto.AssetSyncQuery) map[string]any {
 	return args
 }
 
-func (c *client) Projects(ctx context.Context, in dto.AssetSyncQuery) (dto.AssetSyncProjects, error) {
+func (c *scopeSentryClient) Projects(ctx context.Context, in dto.AssetSyncQuery) (dto.AssetSyncProjects, error) {
 	text, err := c.remote.Call(ctx, "list_projects_data", listArgs(in))
 	if err != nil {
 		return dto.AssetSyncProjects{}, fmt.Errorf("list_projects_data 失败: %w", err)
@@ -77,7 +56,7 @@ func (c *client) Projects(ctx context.Context, in dto.AssetSyncQuery) (dto.Asset
 	return dto.AssetSyncProjects{Projects: projects, Tag: env.Tag}, nil
 }
 
-func (c *client) Tasks(ctx context.Context, in dto.AssetSyncQuery) (dto.AssetSyncTasks, error) {
+func (c *scopeSentryClient) Tasks(ctx context.Context, in dto.AssetSyncQuery) (dto.AssetSyncTasks, error) {
 	text, err := c.remote.Call(ctx, "list_tasks", listArgs(in))
 	if err != nil {
 		return dto.AssetSyncTasks{}, fmt.Errorf("list_tasks 失败: %w", err)
@@ -95,7 +74,7 @@ func (c *client) Tasks(ctx context.Context, in dto.AssetSyncQuery) (dto.AssetSyn
 	return dto.AssetSyncTasks{Tasks: tasks}, nil
 }
 
-func (c *client) Project(ctx context.Context, id string) (dto.ScopeSentryProject, error) {
+func (c *scopeSentryClient) Project(ctx context.Context, id string) (dto.ScopeSentryProject, error) {
 	text, err := c.remote.Call(ctx, "get_project", map[string]any{"id": id})
 	if err != nil {
 		return dto.ScopeSentryProject{}, err
@@ -107,7 +86,7 @@ func (c *client) Project(ctx context.Context, id string) (dto.ScopeSentryProject
 	return out, nil
 }
 
-func (c *client) Assets(ctx context.Context, in dto.ScopeSentryAssetQuery) ([]json.RawMessage, error) {
+func (c *scopeSentryClient) Assets(ctx context.Context, in dto.ScopeSentryAssetQuery) ([]json.RawMessage, error) {
 	args := map[string]any{"asset_type": in.Type, "pageIndex": in.Page, "pageSize": in.Size}
 	if len(in.Filter) > 0 {
 		args["filter"] = in.Filter

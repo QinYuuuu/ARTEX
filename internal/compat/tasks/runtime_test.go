@@ -27,10 +27,7 @@ func bindings() Bindings {
 		DeleteTaskFunc: func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 			return dto.TaskDeleteResult{}, nil
 		},
-		SetTaskCategoryFunc: func(context.Context, string, *int64) (*dto.TaskCategory, error) { return nil, nil },
-		SetTasksCategoryFunc: func(context.Context, []string, *int64) (map[string]bool, *dto.TaskCategory, error) {
-			return nil, nil, nil
-		},
+
 		BeginOperationFunc: func(string) (func(), bool) { return func() {}, true },
 		ControlTaskFunc:    func(string, string) (dto.TaskControlResult, error) { return dto.TaskControlResult{}, nil },
 		ControlIntentFunc: func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error) {

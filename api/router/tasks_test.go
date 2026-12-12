@@ -22,18 +22,25 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
-	categorycompat "github.com/Autumn-27/artex/internal/compat/taskcategory"
 	taskscompat "github.com/Autumn-27/artex/internal/compat/tasks"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
-func taskAPI(t *testing.T, pg *db.DB, runtime taskscompat.Bindings) (http.Handler, string) {
+func taskAPI(t *testing.T, pg *db.DB, runtime taskscompat.Bindings, registries ...*taskruntime.Registry) (http.Handler, string) {
 	t.Helper()
 	require.Equal(t, pg, db.GetDB(), "fixture must use the application database")
 	cfg := &config.Config{RuntimeID: t.Name()}
 	release, err := taskscompat.Register(cfg, runtime)
 	require.NoError(t, err)
 	t.Cleanup(release)
+	registry := &taskruntime.Registry{}
+	if len(registries) > 0 {
+		registry = registries[0]
+	}
+	releaseRegistry, err := taskruntime.Bind(cfg, registry)
+	require.NoError(t, err)
+	t.Cleanup(releaseRegistry)
 	h, err := taskhandler.New(cfg)
 	require.NoError(t, err)
 	mux := http.NewServeMux()
@@ -62,10 +69,7 @@ func emptyTaskRuntime() taskscompat.Bindings {
 		DeleteTaskFunc: func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 			panic("unexpected write")
 		},
-		SetTaskCategoryFunc: func(context.Context, string, *int64) (*dto.TaskCategory, error) { panic("unexpected write") },
-		SetTasksCategoryFunc: func(context.Context, []string, *int64) (map[string]bool, *dto.TaskCategory, error) {
-			panic("unexpected write")
-		},
+
 		BeginOperationFunc: func(string) (func(), bool) { return func() {}, true },
 		ControlTaskFunc:    func(string, string) (dto.TaskControlResult, error) { panic("unexpected write") },
 		ControlIntentFunc: func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error) {
@@ -250,58 +254,27 @@ func TestTaskCategoryRoutesPostgres(t *testing.T) {
 	firstID := strconv.FormatInt(first.ID, 10)
 	secondID := strconv.FormatInt(second.ID, 10)
 
-	current := map[string]dto.Task{
-		firstID:  {ID: firstID, ExplorationID: first.ExplorationID, LLMProfileIDs: []int64{}, SourceTaskIDs: []string{}},
-		secondID: {ID: secondID, ExplorationID: second.ExplorationID, LLMProfileIDs: []int64{}, SourceTaskIDs: []string{}},
+	current := map[string]*categoryRouteTask{
+		firstID:  {Task: dto.Task{ID: firstID, ExplorationID: first.ExplorationID, LLMProfileIDs: []int64{}, SourceTaskIDs: []string{}}},
+		secondID: {Task: dto.Task{ID: secondID, ExplorationID: second.ExplorationID, LLMProfileIDs: []int64{}, SourceTaskIDs: []string{}}},
 	}
+	registry := &taskruntime.Registry{}
+	registry.Write(func(tasks taskruntime.Writer) {
+		for _, task := range current {
+			tasks.Put(task)
+		}
+	})
 	runtime := emptyTaskRuntime()
 	runtime.TaskExistsFunc = func(id string) bool { _, ok := current[id]; return ok }
 	runtime.GetFunc = func(id string) *dto.Task {
-		task, ok := current[id]
-		if !ok {
+		task := current[id]
+		if task == nil {
 			return nil
 		}
-		copy := task
+		copy := task.Task
 		return &copy
 	}
-	runtime.SetTaskCategoryFunc = func(ctx context.Context, id string, categoryID *int64) (*dto.TaskCategory, error) {
-		taskID, _ := strconv.ParseInt(id, 10, 64)
-		moved, err := categories.SetTask(ctx, taskID, categoryID)
-		if err != nil {
-			return nil, err
-		}
-		task := current[id]
-		task.CategoryID, task.CategoryName = categoryID, ""
-		if moved != nil {
-			task.CategoryName = moved.Name
-		}
-		current[id] = task
-		return taskCategoryDTOForTest(moved), nil
-	}
-	runtime.SetTasksCategoryFunc = func(ctx context.Context, ids []string, categoryID *int64) (map[string]bool, *dto.TaskCategory, error) {
-		numeric := make([]int64, 0, len(ids))
-		for _, id := range ids {
-			taskID, _ := strconv.ParseInt(id, 10, 64)
-			numeric = append(numeric, taskID)
-		}
-		updated, moved, err := categories.SetTasks(ctx, numeric, categoryID)
-		if err != nil {
-			return nil, nil, err
-		}
-		out := make(map[string]bool, len(updated))
-		for _, taskID := range updated {
-			key := strconv.FormatInt(taskID, 10)
-			out[key] = true
-			task := current[key]
-			task.CategoryID, task.CategoryName = categoryID, ""
-			if moved != nil {
-				task.CategoryName = moved.Name
-			}
-			current[key] = task
-		}
-		return out, taskCategoryDTOForTest(moved), nil
-	}
-	api, token := taskAPI(t, pg, runtime)
+	api, token := taskAPI(t, pg, runtime, registry)
 	call := func(method, path, body string, want int) string {
 		t.Helper()
 		w := visibilityRequest(api, token, method, path, body)
@@ -325,11 +298,14 @@ func TestTaskCategoryRoutesPostgres(t *testing.T) {
 	call("POST", "/api/tasks/category/batch", `{"task_ids":[],"category_id":null}`, 400)
 }
 
-func taskCategoryDTOForTest(in *db.TaskCategory) *dto.TaskCategory {
-	if in == nil {
-		return nil
-	}
-	return &dto.TaskCategory{ID: in.ID, Name: in.Name, TaskCount: in.TaskCount, CreatedAt: in.CreatedAt, UpdatedAt: in.UpdatedAt}
+type categoryRouteTask struct{ dto.Task }
+
+func (t *categoryRouteTask) TaskID() string { return t.ID }
+func (t *categoryRouteTask) UpdateCompanyIDs(update func([]int64) []int64) {
+	t.CompanyIDs = update(t.CompanyIDs)
+}
+func (t *categoryRouteTask) UpdateCategory(update func(*int64, string) (*int64, string)) {
+	t.CategoryID, t.CategoryName = update(t.CategoryID, t.CategoryName)
 }
 
 func TestTaskQueryAndMetadataRoutesPostgres(t *testing.T) {
@@ -407,7 +383,7 @@ func categoryAPI(t *testing.T, pg *db.DB) (http.Handler, string) {
 	t.Helper()
 	require.Equal(t, pg, db.GetDB(), "fixture must use the application database")
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := categorycompat.Register(cfg, categorycompat.Bindings{CommitChangeFunc: func(_ int64, commit func() (*dto.TaskCategory, error)) error { _, err := commit(); return err }})
+	release, err := taskruntime.Bind(cfg, &taskruntime.Registry{})
 	require.NoError(t, err)
 	t.Cleanup(release)
 	h, err := categoryhandler.New(cfg)

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/builder/scopesentry"
+	"github.com/Autumn-27/artex/builder/mcpclient"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
@@ -25,7 +25,7 @@ type service struct {
 	sources   db.MCPStore
 	assets    db.AssetStore
 	companies db.CompanyStore
-	factory   scopesentry.Factory
+	factory   mcpclient.Factory
 	discover  func(context.Context, dto.MCPServer) error
 }
 
@@ -36,7 +36,7 @@ func New(cfg *config.Config) (component.AssetSync, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &service{sources: db.NewMCPStore(), assets: db.NewAssetStore(), companies: db.NewCompanyStore(), factory: scopesentry.NewFactory(), discover: mcp.Discover}
+	s := &service{sources: db.NewMCPStore(), assets: db.NewAssetStore(), companies: db.NewCompanyStore(), factory: mcpclient.NewFactory(), discover: mcp.Discover}
 	return s, nil
 }
 
@@ -60,7 +60,7 @@ func (s *service) source(ctx context.Context) (*db.MCPServer, error) {
 	return nil, nil
 }
 
-func (s *service) connect(ctx context.Context) (scopesentry.Client, error) {
+func (s *service) connect(ctx context.Context) (mcpclient.ScopeSentryClient, error) {
 	m, err := s.source(ctx)
 	if err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func (s *service) connect(ctx context.Context) (scopesentry.Client, error) {
 	if m.URL == "" {
 		return nil, fmt.Errorf("数据源 %s 未配置 URL，请先配置", scopeSentryMCPName)
 	}
-	return s.factory.Connect(ctx, dto.MCPServer(*m))
+	return s.factory.ConnectScopeSentry(ctx, dto.MCPServer(*m))
 }
 
 func envHasValue(raw json.RawMessage) bool {
@@ -109,7 +109,7 @@ func (s *service) Status(ctx context.Context) (dto.AssetSyncStatus, error) {
 	if out.Configured && m.Enabled {
 		probeCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 		defer cancel()
-		if client, err := s.factory.Connect(probeCtx, dto.MCPServer(*m)); err == nil {
+		if client, err := s.factory.ConnectScopeSentry(probeCtx, dto.MCPServer(*m)); err == nil {
 			defer client.Close()
 			out.Reachable = client.Probe(probeCtx) == nil
 		}

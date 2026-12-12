@@ -7,7 +7,7 @@ import (
 	"time"
 
 	companyhandler "github.com/Autumn-27/artex/api/handler/company"
-	"github.com/Autumn-27/artex/internal/taskruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 

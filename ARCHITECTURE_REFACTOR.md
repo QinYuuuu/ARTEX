@@ -2,6 +2,10 @@
 
 状态：设计草案。日期：2026 年 12 月 10 日。
 
+任务归类写操作进一步退出 Server：`component/tasks` 内部创建 `db.TaskCategoryStore`，单任务和批量归类直接调用 Store 并组装 DTO；`internal/runtime/task.Registry.CommitCategoryAssignment` 复用 `stateMu`，在数据库提交成功后查找已加载句柄，释放注册表读锁，再发布分类字段，保留原锁顺序与失败不发布语义。批量操作仅发布 Store 返回的成功任务 ID，继续保留缺失任务逐项报错、ID 规范化去重、清空分类的 null 响应和原 HTTP 契约。`Manager.SetTaskCategory` / `SetTasksCategory`、`taskCategories` 字段及 `internal/compat/tasks` 对应两个写回调已删除；任务查询等尚未迁移的操作仍沿用现有窄适配。测试覆盖 mock Store、成功提交后的响应快照、批量部分成功、错误不发布、与分类改名的提交顺序，以及两个组件复用同一已发布注册表。
+
+任务分类管理已消除对旧 Server 的运行时回调依赖：`component/taskcategory` 通过 `internal/runtime/task.Lookup` 获取现有共享注册表，调用窄接口 `CommitCategoryChange` 完成提交顺序协调和内存发布；`internal/compat/taskcategory`、`Manager.commitTaskCategoryChange` 及独立分类绑定已删除。注册表复用原 `stateMu`，保持数据库提交、注册表读锁、任务状态锁的顺序，与任务重新归类和其他元数据写入继续串行。旧 Task 仅通过 `UpdateCategory` 提供锁内字段适配。校验、Store 调用及错误映射仍归组件；失败不发布，改名保留分类 ID，删除清空 ID 和名称。测试覆盖无 Server 的运行模块、失败保持原状态、并发归类顺序、重复构造及绑定释放，HTTP 和存储格式不变。
+
 技能 Git 同步完成一轮以旧依赖退出为验收标准的迁移：`component/skill` 不再经 `internal/compat/skill` 回调 Server，改为通过 `component.SkillSource` 访问 `internal/skillsyncruntime` 发布的同一个同步服务；旧兼容包及 Server 的三项转发回调已删除。`internal/skillsyncruntime.State` 唯一管理当前快照、同步状态、最近配置、同步／推送互斥锁、取消函数及完成通道；`component/skillsync` 保留配置与内容校验、Git 用例及文件提交，通过运行模块在检查点提交成功后发布快照。生产构造改为 `skillsync.New(root)`，Git 客户端与配置读取内部创建，测试替换入口收为包内私有函数。应用启动仍创建一份同步服务，Server 仅发布该实例，`server/cron` 唯一负责轮询并在退出时停止、等待；重复创建管理组件或 Handler 不重新恢复快照、不启动任务。手动同步继续使用应用 context，显式推送继续使用请求 context，保留同步与推送各自的互斥范围、超时、HTTP 状态码和磁盘格式。验证覆盖共享实例、独立应用、重复获取、失败不发布、快照值隔离、并发准入、取消等待，以及 Manager 关闭后绑定释放。
 
 `api/httpbase` 统一提供 JSON 响应编码与业务错误到 HTTP 状态码的映射。已迁移 Handler 的重复错误映射改为调用 `WriteError`，通过错误类别参数保留各接口既有映射范围，未识别错误仍返回 500；特殊成功状态码、正文限制、流式响应和错误消息保持原样。
@@ -26,7 +30,7 @@
 
 其余 34 条 `/api/tasks` 子路由也已迁入同一分层：`api/router/tasks.go` 注册任务创建/删除、分类、执行控制、意图干预、资产/覆盖度/范围、目标、约束和任务 LLM 路由，同一文件注册任务级拦截规则路由。`api/handler/tasks` 按子域拆文件承载协议，`component/tasks` 的 `service` 实现扩展后的 `component.Tasks`，负责请求归一化、名称/ID/kind/message 校验、批量逐项结果与 DTO 转换；任务级拦截规则归入 `component/intercept`（`component.TaskAssetRules`、`NewTaskAssetRules`），复用 `NormalizeAssetRule` 与 `db.AssetStore`。公开值类型扩展于 `common/dto/tasks.go`、`common/dto/task_workspace.go`。运行态仍由原所有者唯一持有并通过 `internal/compat/tasks` 绑定转发：创建后的 `launchTask`、准入/FIFO、暂停提交顺序、删除屏障与 drain、`beginTaskOperation`/`ControlWork`/`runDetachedIntent`、目标的 `NotifyGoal*` 与 `reviveTask`、资产变更的 `Task.Notify`、LLM 链替换与角色解析。`resolvedTaskStatus` 只经快照绑定获取。任务级拦截规则在 `component/intercept` 中调用 `db.AssetStore` 的 task 规则方法，Handler 在路径解析前执行 503 就绪检查。保留创建校验顺序与 201、删除的 ID 规范化/可选正文/409 屏障/提交后 cleanup_warning、分类 `category_id` 显式 null 与批量逐项结果、控制与意图的 400/404/409 顺序与回滚、覆盖度关闭 `{enabled:false,by_type:[]}`、资产 attach 的 scope/asset_ids 分支与 `scope` 显式 null、目标 `human` 来源与复活、约束不通知 planner、拦截规则的 `{"rules":[]}`/`{"deleted":bool}`/`{"ok":true}` 形状、LLM 链 400 与解析 500。全部旧 Server HTTP 方法、`legacyhttp` 任务字段及对应旧测试已删除；新 Handler/Component 测试使用 mock，路由与 Store 测试使用隔离 PostgreSQL，Server 运行时测试覆盖提交后发布、通知/复活顺序和删除/控制屏障。
 
-`/api/task-categories` 的查询、创建、改名和删除四条路由已迁入 `api/router/tasks.go` → `api/handler/taskcategory` → `component/taskcategory`。`component.TaskCategories` 负责名称校验、空白归一化、持久化错误分类和 `dto.TaskCategory` 组装，复用现有 `db.TaskCategoryStore`，不变更 schema 或存储格式。`internal/compat/taskcategory` 仅转发原任务状态所有者的 `CommitChange` 临界区；组件在锁内调用 Store，成功后由原所有者同步已加载任务，继续复用 `taskStateMu` 保持与归类操作的顺序，失败不发布内存状态。绑定随 Manager 释放，重复构造不重置任务状态或启动后台工作。保留 16 KiB 正文限制、先校验修剪后的 Unicode 长度再合并空白、大小写不敏感冲突、列表排序与 `[]`、原状态码和时间字段。旧 Server HTTP 方法、Manager 分类 CRUD 入口及 legacyhttp 字段已删除；Handler/Component 使用 mock 测试，路由集成测试使用隔离 PostgreSQL，运行时测试覆盖提交顺序、失败不发布和生命周期。
+`/api/task-categories` 的查询、创建、改名和删除四条路由已迁入 `api/router/tasks.go` → `api/handler/taskcategory` → `component/taskcategory`。`component.TaskCategories` 负责名称校验、空白归一化、持久化错误分类和 `dto.TaskCategory` 组装，复用现有 `db.TaskCategoryStore`，不变更 schema 或存储格式。`component/taskcategory` 直接使用 `internal/runtime/task.Registry.CommitCategoryChange`；组件在锁内调用 Store，成功后由注册表通过任务窄接口同步已加载状态，复用注册表的 `stateMu` 保持与归类操作的顺序，失败不发布内存状态。旧 `internal/compat/taskcategory` 已删除。绑定随 Manager 释放，重复构造不重置任务状态或启动后台工作。保留 16 KiB 正文限制、先校验修剪后的 Unicode 长度再合并空白、大小写不敏感冲突、列表排序与 `[]`、原状态码和时间字段。旧 Server HTTP 方法、Manager 分类 CRUD 入口及 legacyhttp 字段已删除；Handler/Component 使用 mock 测试，路由集成测试使用隔离 PostgreSQL，运行时测试覆盖提交顺序、失败不发布和生命周期。
 
 `/api/task-templates` 的查询、创建、更新和删除四条路由已迁入 `api/router/tasks.go` → `api/handler/tasktemplate` → `component/tasktemplate`。`component.TaskTemplates` 使用 `common/dto/task_templates.go` 中的纯值契约，负责文本归一化、长度与必填校验、拦截规则校验、错误分类和结果转换；规则继续复用 `component/intercept.NormalizeTaskAssetRule`。组件通过 `db.NewTaskTemplateStore()` 创建 Store，由 Store 内部获取已初始化的共享连接，没有新增运行态或后台任务，Manager 的模板 Store 字段与旧 HTTP/规则适配实现已移除。保留数据库不可用时优先返回 503、512 KiB 正文限制、校验顺序、名称大小写不敏感唯一性、文本 null 视为省略、分类与规则显式 null 清空、空数组与时间字段、列表按更新时间和 ID 倒序排列。PATCH 继续通过 Store 单条语句仅更新给定列，保持并发不同字段修改不会互相覆盖；schema 与存储格式不变。Handler/Component 使用 mock 测试，旧模板 HTTP 测试迁为隔离 PostgreSQL 路由测试，覆盖 CRUD、可选字段及并发更新。
 
@@ -46,7 +50,7 @@
 
 任务删除时的工作目录与 transcript 暂存、提交和回滚已迁至 `builder/file/task`；Manager 仅持有不暴露路径集合的删除句柄，维持文件暂存、流量准备、数据库提交、最终清理及失败逆序恢复的既有顺序。文件边界测试随实现迁移，跨数据库与流量回滚测试继续留在 Server。重复的资产 Store、MCP 连接／启动和证据预览转发已清除；通知和 MCP 后台入口复用同一配置身份。Manager 的资源释放列表统一命名为 `resourceReleases`，关闭标记为 `closed`，不再沿用仅描述旁路请求的字段名。
 
-内存任务注册表已迁入 `internal/taskruntime.Registry`，统一拥有任务索引、当前选中任务、注册表读写锁、状态提交顺序锁和企业关联变更顺序锁。生产 `NewManager` 借用 `taskruntime.Get()` 的进程级实例；重复获取不清空任务或改变选中项，测试使用独立 Registry，不替换共享实例。旧 `Task` 暂通过提供任务 ID 和企业关联字段同步更新的窄 `Handle` 接口登记，`server/task_registry.go` 仅承接类型与锁内字段更新适配；运行模块不导入 server、Component、Store 或 HTTP。读写回调封装注册表的临界区，保留数据库提交后发布内存状态、批量分类更新、企业解绑、删除后的来源清理和选中项回退语义。Manager 的原 `mu` 只保护设置和资源绑定，不再保护任务集合。Task 内部业务字段与锁、通知通道，以及 Engine 的执行句柄和取消机制仍在原模块，后续单独拆分。
+内存任务注册表已迁入 `internal/runtime/task.Registry`，统一拥有任务索引、当前选中任务、注册表读写锁、状态提交顺序锁和企业关联变更顺序锁。生产 `NewManager` 借用 `taskruntime.Get()` 的进程级实例；重复获取不清空任务或改变选中项，测试使用独立 Registry，不替换共享实例。旧 `Task` 暂通过提供任务 ID 和企业关联字段同步更新的窄 `Handle` 接口登记，`server/task_registry.go` 仅承接类型与锁内字段更新适配；运行模块不导入 server、Component、Store 或 HTTP。读写回调封装注册表的临界区，保留数据库提交后发布内存状态、批量分类更新、企业解绑、删除后的来源清理和选中项回退语义。Manager 的原 `mu` 只保护设置和资源绑定，不再保护任务集合。Task 内部业务字段与锁、通知通道，以及 Engine 的执行句柄和取消机制仍在原模块，后续单独拆分。
 
 任务持久化已拆为 `db.TaskStore` 接口与私有 `taskStoreImpl`，定义集中于 `db/tasks.go`，通过 `NewTaskStoreWithDB` 借用连接。接口仅保留业务使用的 17 个方法，来源任务 ID 和公司 ID 查询作为私有方法；测试使用实际业务入口，不再保留仅供测试使用的兼容接口。任务查询和更新通过 Bun 模型映射，列表保持批量加载；创建、状态更新、模型链和删除统一通过 Bun 执行，事务复用 `DB.RunInTx`，回调内统一使用 `op.Core`，保留事务边界与锁顺序，共用 PostgreSQL 连接池。Manager 原有的准入、暂停和入队 SQL 也归 Store，Manager 暂保留业务校验和提交后的内存同步，通过 taskruntime 的顺序锁完成串行发布。不涉及物理分库或数据迁移，分类、模板、归档和资产持久化保持各自边界。
 
@@ -174,7 +178,7 @@ builder/
     traffic/                  SQLite 流量索引及配套文件适配
   gitclient/                  已有 Git 客户端
   llmclient/                  外部模型协议适配
-  mcpclient/                  MCP 协议适配
+  mcpclient/                  MCP 客户端、HTTP/SSE 传输及 ScopeSentry 协议适配
   notifyclient/               通知渠道传输
   configstore/                配置文件持久化
   updateclient/               发布元数据查询与 selfupdate 安装协议适配
@@ -201,7 +205,7 @@ scripts/                      分层检查及测试入口
 flowchart TD
     CMD[cmd/artex] --> API[api/router 与 handler]
     CMD --> BUILD[builder 与 db 基础设施]
-    CMD --> RUN[internal/taskruntime 与现有运行模块]
+    CMD --> RUN[internal/runtime/task 与现有运行模块]
     API --> COMP[component 业务组件]
     COMP --> BUILD
     RUN --> BUILD
@@ -310,15 +314,15 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 `/api/companies` 的列表、创建、详情、删除、范围更新和重新归属六条路由已迁入 `api/handler/company`，由 `api/router/companies.go` 注册。`component.Company` 统一业务接口，`component/company` 负责名称校验、范围输入长度检查、结果 DTO 转换、错误分类和提交后的警告组装；`db.CompanyStore` 改为接口、私有实现及借用共享连接的构造函数，保留现有原子写入、归属查询和 advisory lock。范围分类、规范化及部分有效规则的存储处理仍复用既有 DB 实现，后续按调用方逐步迁移。兼容字符串／结构化范围输入的 JSON 解码按当前约定先放在 `common/dto.CompanyScopeInputs`，企业与任务资产登记共用。
 
-企业删除由组件调用 Store，通过 `internal/taskruntime.Registry.CommitCompanyDeletion` 持有注册表自身的企业关联锁，先提交数据库，再清理实时任务的企业关联；与任务创建共用同一临界区，提交失败不发布内存状态。`component/company` 通过应用身份获取已发布的同一个 Registry，不再经 Server / Manager 回调，`internal/compat/company` 和 `Manager.commitCompanyDeletion` 已删除。Server 只绑定现有 Registry，绑定随 Manager 释放；重复获取不清空任务，旧释放函数不能删除后来重新建立的绑定。Task 的窄适配仅在其原生命周期锁内更新企业 ID 字段，不承载删除编排。旧 Server 企业 HTTP 实现和路由绑定已删除；保留 2 MiB 创建／范围请求限制、删除可选正文、错误优先级、状态码、空数组与 `null`。协议及组件测试使用 mock，企业 Store 和 HTTP 集成测试使用隔离 PostgreSQL 容器，覆盖唯一约束、回滚、归属和并发锁。
+企业删除由组件调用 Store，通过 `internal/runtime/task.Registry.CommitCompanyDeletion` 持有注册表自身的企业关联锁，先提交数据库，再清理实时任务的企业关联；与任务创建共用同一临界区，提交失败不发布内存状态。`component/company` 通过应用身份获取已发布的同一个 Registry，不再经 Server / Manager 回调，`internal/compat/company` 和 `Manager.commitCompanyDeletion` 已删除。Server 只绑定现有 Registry，绑定随 Manager 释放；重复获取不清空任务，旧释放函数不能删除后来重新建立的绑定。Task 的窄适配仅在其原生命周期锁内更新企业 ID 字段，不承载删除编排。旧 Server 企业 HTTP 实现和路由绑定已删除；保留 2 MiB 创建／范围请求限制、删除可选正文、错误优先级、状态码、空数组与 `null`。协议及组件测试使用 mock，企业 Store 和 HTTP 集成测试使用隔离 PostgreSQL 容器，覆盖唯一约束、回滚、归属和并发锁。
 
 `/api/mcp` 的列表、保存、删除、缓存工具查询和刷新五条路由已迁入 `api/handler/mcp`，由 `api/router/mcp.go` 注册。`component.MCP` 使用 `common/dto` 值类型，`component/mcp` 负责保存后发现、手动刷新、启动补全和缓存编排。`db.MCPStore` 集中在 `db/mcp.go`，采用接口、私有实现和共享连接构造函数，以 Bun 构造器执行配置查询及事务；原 DB 方法只转发。缓存替换与删除可见性／服务记录分别保持原有原子事务，schema、缓存格式和数据库错误状态不变。
 
-`builder/mcpclient` 使用工厂模式：`Factory.Connect(ctx, 配置)` 按 stdio、HTTP 或 SSE 创建 `Client`，客户端统一提供 `Tools` 和 `Close`。组件在工具列表持久化后关闭客户端，失败路径也释放连接；不另设 Session 或 Connection 包装。新增且启用的服务才在保存后自动发现，失败仅记日志；更新不自动重连，手动刷新保留 45 秒超时及 502 错误。工具查询的空数组和刷新后尽力读取的 `null` 行为均保留。启动补全仍由 Server 生命周期入口调用一次并串行执行，每个服务限时 90 秒；退出时取消并等待发现结束后再关闭数据库。Handler／组件使用 mock，工厂使用本地 HTTP、SSE 和 stdio 服务测试，Store 及 HTTP／退出清理集成测试使用隔离 PostgreSQL 容器。
+`builder/mcpclient` 使用工厂模式：统一的 `Factory` 由 `NewFactory` 创建，`Factory.Connect(ctx, 配置)` 按 stdio、HTTP 或 SSE 创建通用 `Client`（提供 `Tools` 和 `Close`），`Factory.ConnectScopeSentry(ctx, 配置)` 创建带有项目、任务和资产查询接口的 `ScopeSentryClient`。组件在工具列表持久化后关闭客户端，失败路径也释放连接；不另设 Session 或 Connection 包装。新增且启用的服务才在保存后自动发现，失败仅记日志；更新不自动重连，手动刷新保留 45 秒超时及 502 错误。工具查询的空数组和刷新后尽力读取的 `null` 行为均保留。启动补全仍由 Server 生命周期入口调用一次并串行执行，每个服务限时 90 秒；退出时取消并等待发现结束后再关闭数据库。Handler／组件使用 mock，工厂使用本地 HTTP、SSE 和 stdio 服务测试，Store 及 HTTP／退出清理集成测试使用隔离 PostgreSQL 容器。
 
 `/api/sync/scopesentry` 的状态、数据源配置、项目列表、任务列表和同步五条路由已迁入 `api/handler/assetsync`，由 `api/router/sync.go` 注册。`component.AssetSync` 使用 `common/dto` 值类型；`component/assetsync` 负责配置、同步校验、分页上限、资产映射、公司范围及导入后的归属重算，复用现有 `MCPStore`、`AssetStore` 和 `CompanyStore`，不修改 schema 或存储格式。启用的数据源配置保存后复用 MCP 组件的 `Discover` 方法缓存工具，保留 30 秒超时及失败不影响保存的行为。
 
-`builder/scopesentry` 封装 HTTP MCP 参数和响应解析。组件初始化时创建 `Factory`，请求读取最新数据源配置后通过 `Factory.Connect` 创建独立 `Client`；一次同步的项目及分页共用该客户端，结束或失败时关闭。重复构造不建立连接或启动后台任务。保留状态探测 12 秒、列表查询 60 秒、同步 10 分钟超时、每目标每类型 5000 条上限、逐项写入及部分成功、空数组与 `null` 契约。旧 Server 同步实现和路由绑定已删除；协议和业务测试使用 mock，客户端测试使用本地 MCP 服务，HTTP 集成测试使用隔离 PostgreSQL 容器验证缓存、入库、归属和连接释放。
+`builder/mcpclient/scopesentry.go` 封装 ScopeSentry HTTP MCP 参数和响应解析，与通用 MCP 客户端共用包内 HTTP/SSE 传输实现（原根目录 `mcphttp` 已合入）。组件初始化时创建同一个 `Factory` 类型，请求读取最新数据源配置后通过 `Factory.ConnectScopeSentry` 创建独立 `ScopeSentryClient`；一次同步的项目及分页共用该客户端，结束或失败时关闭。重复构造不建立连接或启动后台任务。保留状态探测 12 秒、列表查询 60 秒、同步 10 分钟超时、每目标每类型 5000 条上限、逐项写入及部分成功、空数组与 `null` 契约。旧 Server 同步实现和路由绑定已删除；协议和业务测试使用 mock，客户端测试使用本地 MCP 服务，HTTP 集成测试使用隔离 PostgreSQL 容器验证缓存、入库、归属和连接释放。
 
 `/api/workspace` 的目录列表、文件读取、文本写入、创建目录、删除、下载和上传七条路由已迁入 `api/handler/workspace`，由 `api/router/workspace.go` 注册。`component.Workspace` 使用 `common/dto` 纯值类型，`component/workspace` 负责路径规范化、根目录操作限制、目录优先排序、文本识别及结果组装，`builder/file/workspace` 封装本地文件访问，不依赖数据库。Router 接收原 Manager 已解析的工作目录值，内部创建 Handler、组件和 Store；重复构造不修改目录或启动后台任务。旧 `server/workspace.go` 及 legacy HTTP 绑定已删除。
 
@@ -350,7 +354,7 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 | 初始化共享资源、启动和关闭 | `cmd/artex` | 明确所有权，部分启动失败也能清理资源 |
 | 配置管理和管理类用例 | 对应 Component | 同一个业务规则可供不同入口调用 |
 | 数据库持久化 | 各 Store | 组件与运行模块不再访问原始数据库连接 |
-| 内存注册表、锁及生命周期状态 | `internal/taskruntime` 等对应模块 | 每份可变状态只由一个模块管理 |
+| 内存注册表、锁及生命周期状态 | `internal/runtime/task` 等对应模块 | 每份可变状态只由一个模块管理 |
 | 运行模块的内部构造 | 各运行模块的初始化入口 | Handler 不直接创建运行对象，重复获取不启动第二份后台任务 |
 | 静态资源服务 | `api/webui` | 同步迁移嵌入路径和打包脚本 |
 
@@ -443,7 +447,7 @@ PR CI 分别执行单测、集成测试和适用的构建检查；发布流程�
 go test -race ./api/handler/update ./component/update ./internal/updateruntime ./component/release ./builder/updateclient ./selfupdate
 ```
 
-任务分类四条管理路由已完成分层，实施情况见文首。任务归类路由已归入 `component/tasks`；数据库和任务状态仍借用既有生命周期所有者，通过窄适配器保持共享连接与锁边界。以下表格和代码保留为原设计示意，实际接口以当前代码为准。
+任务分类四条管理路由已完成分层，实施情况见文首。任务归类路由已归入 `component/tasks`，归类写操作直接使用共享数据库上的 Store 和 `internal/runtime/task` 的提交发布接口，已删除对应 Server 回调。任务查询等剩余功能仍逐步迁移。以下表格和代码保留为原设计示意，实际接口以当前代码为准。
 
 | 当前实现 | 迁移目标 | 应保留的行为 |
 | --- | --- | --- |

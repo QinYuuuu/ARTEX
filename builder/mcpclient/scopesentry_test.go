@@ -1,4 +1,4 @@
-package scopesentry
+package mcpclient
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestHTTPProtocolAndRawEnvelopes(t *testing.T) {
+func TestScopeSentryHTTPProtocolAndRawEnvelopes(t *testing.T) {
 	var mu sync.Mutex
 	payload := `{"result":{"All":[{"id":"project","custom":true}]},"tag":{"all":1}}`
 	fail := false
@@ -63,7 +63,7 @@ func TestHTTPProtocolAndRawEnvelopes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	// The source protocol remains HTTP even if the MCP row's transport differs.
-	client, err := NewFactory().Connect(ctx, dto.MCPServer{Name: "ScopeSentry", Transport: "sse", URL: endpoint.URL, Env: json.RawMessage(`{"X-API-Key":"key"}`)})
+	client, err := NewFactory().ConnectScopeSentry(ctx, dto.MCPServer{Name: "ScopeSentry", Transport: "sse", URL: endpoint.URL, Env: json.RawMessage(`{"X-API-Key":"key"}`)})
 	require.NoError(t, err)
 	require.NoError(t, client.Probe(ctx))
 	require.EqualValues(t, 1, probed.Load())
@@ -126,7 +126,7 @@ func TestHTTPProtocolAndRawEnvelopes(t *testing.T) {
 	require.NoError(t, client.Close())
 	require.EqualValues(t, 1, closed.Load())
 }
-func TestConnectFailure(t *testing.T) {
-	_, err := NewFactory().Connect(t.Context(), dto.MCPServer{URL: ":bad"})
+func TestScopeSentryConnectFailure(t *testing.T) {
+	_, err := NewFactory().ConnectScopeSentry(t.Context(), dto.MCPServer{URL: ":bad"})
 	require.Error(t, err)
 }

@@ -115,3 +115,71 @@ func (_c *MockFactory_Connect_Call) RunAndReturn(run func(context1 context.Conte
 	_c.Call.Return(run)
 	return _c
 }
+
+// ConnectScopeSentry provides a mock function for the type MockFactory
+func (_mock *MockFactory) ConnectScopeSentry(context1 context.Context, mCPServer dto.MCPServer) (mcpclient.ScopeSentryClient, error) {
+	ret := _mock.Called(context1, mCPServer)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ConnectScopeSentry")
+	}
+
+	var r0 mcpclient.ScopeSentryClient
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.MCPServer) (mcpclient.ScopeSentryClient, error)); ok {
+		return returnFunc(context1, mCPServer)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.MCPServer) mcpclient.ScopeSentryClient); ok {
+		r0 = returnFunc(context1, mCPServer)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(mcpclient.ScopeSentryClient)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.MCPServer) error); ok {
+		r1 = returnFunc(context1, mCPServer)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFactory_ConnectScopeSentry_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ConnectScopeSentry'
+type MockFactory_ConnectScopeSentry_Call struct {
+	*mock.Call
+}
+
+// ConnectScopeSentry is a helper method to define mock.On call
+//   - context1 context.Context
+//   - mCPServer dto.MCPServer
+func (_e *MockFactory_Expecter) ConnectScopeSentry(context1 any, mCPServer any) *MockFactory_ConnectScopeSentry_Call {
+	return &MockFactory_ConnectScopeSentry_Call{Call: _e.mock.On("ConnectScopeSentry", context1, mCPServer)}
+}
+
+func (_c *MockFactory_ConnectScopeSentry_Call) Run(run func(context1 context.Context, mCPServer dto.MCPServer)) *MockFactory_ConnectScopeSentry_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.MCPServer
+		if args[1] != nil {
+			arg1 = args[1].(dto.MCPServer)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFactory_ConnectScopeSentry_Call) Return(scopeSentryClient mcpclient.ScopeSentryClient, err error) *MockFactory_ConnectScopeSentry_Call {
+	_c.Call.Return(scopeSentryClient, err)
+	return _c
+}
+
+func (_c *MockFactory_ConnectScopeSentry_Call) RunAndReturn(run func(context1 context.Context, mCPServer dto.MCPServer) (mcpclient.ScopeSentryClient, error)) *MockFactory_ConnectScopeSentry_Call {
+	_c.Call.Return(run)
+	return _c
+}

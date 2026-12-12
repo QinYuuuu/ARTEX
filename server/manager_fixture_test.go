@@ -5,7 +5,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/taskruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 // createTestTask keeps the fixture shorthand out of the production Manager API.

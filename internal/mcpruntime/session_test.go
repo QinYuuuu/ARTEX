@@ -28,6 +28,10 @@ func (f sessionFactory) Connect(_ context.Context, server dto.MCPServer) (mcpcli
 	return nil, errors.New("connection failed")
 }
 
+func (f sessionFactory) ConnectScopeSentry(context.Context, dto.MCPServer) (mcpclient.ScopeSentryClient, error) {
+	return nil, errors.New("unexpected ScopeSentry connection")
+}
+
 func TestSessionRetainsAndClosesEveryOpenedClient(t *testing.T) {
 	failed := &sessionClient{err: errors.New("tools/list failed")}
 	ready := &sessionClient{}

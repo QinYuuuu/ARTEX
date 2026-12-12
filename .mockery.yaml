@@ -372,18 +372,11 @@ packages:
           pkgname: mock_mcpclient
           structname: MockClient
           filename: client.go
-  github.com/Autumn-27/artex/builder/scopesentry:
-    interfaces:
-      Factory:
+      ScopeSentryClient:
         config:
-          pkgname: mock_scopesentry
-          structname: MockFactory
-          filename: factory.go
-      Client:
-        config:
-          pkgname: mock_scopesentry
-          structname: MockClient
-          filename: client.go
+          pkgname: mock_mcpclient
+          structname: MockScopeSentryClient
+          filename: scopesentry_client.go
   github.com/Autumn-27/artex/builder/file/workspace:
     interfaces:
       Store:
