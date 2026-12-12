@@ -104,6 +104,32 @@ func TestUpdateProfileInvalidBinding(t *testing.T) {
 	require.JSONEq(t, `{"error":"指定的 LLM 配置不存在或未设置 API Key"}`, w.Body.String())
 }
 
+func TestSendMapsComponentFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, message string
+		kind          apperrors.Kind
+		status        int
+	}{
+		{"empty", "消息不能为空", apperrors.Invalid, http.StatusBadRequest},
+		{"reference", "引用不存在或类型不匹配", apperrors.Invalid, http.StatusBadRequest},
+		{"model", "LLM 未就绪", apperrors.Unavailable, http.StatusServiceUnavailable},
+		{"busy", "会话正在处理上一条消息", apperrors.Conflict, http.StatusConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := mocks.NewMockConversation(t)
+			h := &Handler{conversations: m}
+			c := dto.Conversation{ID: 7}
+			m.EXPECT().Ready(mock.Anything).Return(nil).Once()
+			m.EXPECT().Get(mock.Anything, c.ID).Return(c, nil).Once()
+			m.EXPECT().Send(mock.Anything, c, dto.ChatInput{Message: "hello"}).
+				Return(apperrors.New(tc.kind, tc.message)).Once()
+			w := request(h.Send, http.MethodPost, `{"message":"hello"}`)
+			require.Equal(t, tc.status, w.Code)
+			require.JSONEq(t, `{"error":"`+tc.message+`"}`, w.Body.String())
+		})
+	}
+}
+
 func TestListAndPagination(t *testing.T) {
 	t.Run("empty list", func(t *testing.T) {
 		m := mocks.NewMockConversation(t)

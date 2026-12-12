@@ -134,7 +134,7 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 			return sel, &taskLLMError{taskID: r.taskID, chainExhausted: true, cause: errors.New("all selected profiles are quota exhausted")}
 		}
 		sel.profileID = *pt.ActiveLLMProfileID
-		prov, cfg, ok := r.s.providerForProfile(sel.profileID)
+		prov, cfg, ok := r.s.modelRuntime().ProviderForProfile(sel.profileID)
 		if !ok {
 			return sel, fmt.Errorf("LLM profile #%d is missing or invalid", sel.profileID)
 		}
@@ -167,7 +167,7 @@ func (r *taskLLMRuntime) activeCfg() (dto.ModelConfig, bool) {
 		return cfg, true
 	}
 	if len(pt.LLMProfileIDs) > 0 && pt.ActiveLLMProfileID != nil {
-		if _, cfg, ok := r.s.providerForProfile(*pt.ActiveLLMProfileID); ok {
+		if _, cfg, ok := r.s.modelRuntime().ProviderForProfile(*pt.ActiveLLMProfileID); ok {
 			return cfg, true
 		}
 	}
@@ -476,7 +476,7 @@ func (r *taskLLMRuntime) CompactionWindow() int {
 	}
 	minimum := 0
 	for _, entry := range chain {
-		if cfg, ok := r.s.loadProfileConfig(entry.ProfileID); ok {
+		if cfg, ok := r.s.modelRuntime().LoadProfileConfig(entry.ProfileID); ok {
 			window := cfg.CompactionWindow()
 			if minimum == 0 || window < minimum {
 				minimum = window
@@ -499,7 +499,7 @@ func (s *Server) agentBindingProvider(agentKey string) (llm.Provider, dto.ModelC
 	if id == nil {
 		return nil, dto.ModelConfig{}, false
 	}
-	prov, cfg, ok := s.providerForProfile(*id)
+	prov, cfg, ok := s.modelRuntime().ProviderForProfile(*id)
 	if !ok {
 		return nil, dto.ModelConfig{}, false
 	}
@@ -530,7 +530,7 @@ func (s *Server) taskRuntimeAvailable(t *Task, agentKeys ...string) bool {
 	unboundReady := false
 	if len(state.ProfileIDs) > 0 {
 		if state.ActiveID != nil {
-			_, _, unboundReady = s.providerForProfile(*state.ActiveID)
+			_, _, unboundReady = s.modelRuntime().ProviderForProfile(*state.ActiveID)
 		}
 	} else {
 		_, _, unboundReady = s.globalProvider()

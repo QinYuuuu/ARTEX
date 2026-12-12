@@ -27,6 +27,8 @@
 
 会话、任务和 Agent 在绑定模型配置前共用 `component/internal/llmprofile.Ready`。它通过 Store 的 `ProfileByID` 检查配置是否存在、API Key 去除首尾空白后是否非空。读取失败仍按配置不可用处理，各组件保留原有错误消息。会话创建和切换配置通过 `db.LLMStore` 校验，清除绑定时跳过查询。已删除 Server 和 `internal/compat/conversation` 的 `ProfileReady` 回调。消息发送时的模型解析和会话执行仍由原运行模块负责。
 
+独立会话发送前的引用解析由 `component/conversation` 直接调用 `component/chatmentions`，删除 `Server.composeChatMentionMessage` 及 `server/chat_mentions.go`。会话兼容层的 `PrepareMessage` 收敛为只检查模型可用性的 `CheckModel`；同一注册项同时提供原应用 context，保持引用解析不绑定请求取消。发送仍按引用解析、模型检查、忙碌准入、活动写入及启动的顺序执行，历史保留用户原文与附件，模型接收展开后的引用快照。测试按层隔离：Handler 使用 mock Component 验证发送响应；Component 使用已有 mock 验证引用快照、发送顺序、失败无写入、附件消息及 context；引用目录、分页和持久化记录读取由 `db` 的隔离 PostgreSQL 测试验证，Store 接口与实现统一在 `db/chat_mentions.go`，测试统一在 `db/chat_mentions_test.go`。移除 Server 中串联 HTTP、组件、数据库和模型执行的对应引用／会话测试；会话运行状态与取消在所有者包内单独验证。
+
 任务创建和更新模型链共用 `component/tasks` 的配置校验。组件按请求顺序逐项检查 ID 是否为正数、是否重复及配置是否可用，空链无需查库。保留旧字段 `llm_profile_id` 的兼容处理、首个错误的优先级和原有错误响应。`Server.validateTaskProfileIDs` 和 `internal/compat/tasks` 的 `ValidateProfiles` 回调已删除。模型链替换经 `internal/runtime/task.TaskRegistry` 暴露，运行状态发布和调度仍由 Server 侧执行资源负责。
 
 任务启动、创建和删除由 `internal/runtime/task.Registry` 实现，三个方法统一归入 `TaskRegistry` 接口。`component/tasks` 通过 `LookupExecution` 一次取得同一应用的 `TaskRegistry` 和 `TaskReader`。每个应用的注册表视图各自持有执行资源和引擎引用，底层任务集合、当前选择及配套锁由同一份 `registryState` 管理。释放一个应用的绑定不影响其他应用。`internal/compat/tasks` 中的 `RunTask`、`CreateTask`、`DeleteTask` 三个回调已删除。启动按精确 ID 重新获取任务，释放注册表读锁后使用应用 context 运行。创建时 `Registry.CommitCreation` 在关联企业时与企业删除共用锁，持久化成功后一起发布句柄和当前选择，解锁后启动。HTTP 与其他创建路径共用 `Admission.Launch`，先完成初始化并释放操作计数，再申请调度准入。
@@ -50,6 +52,8 @@
 静态资源统一在 `api/webui`：普通构建保留开发提示，`embedui` 从 `api/webui/dist` 嵌入，保持文件、目录页面、HTML 和 SPA 回退顺序。Router 内部创建 Handler，构建脚本、Docker 和 Release 使用同一路径；两种构建均有静态响应和鉴权测试。旧 `server/webui_*.go` 与 `internal/compat/legacyhttp` 已删除，`Server.Handler` 仅调用 Router。
 
 已清理无调用的 `Manager.Enrich` / `DequeueTask`、仅旧测试使用的 `SetTaskPaused` / `Engine.SetAgentResolver`，测试改用现行暂停／模型解析入口；Server 中的 Task／Goal／Constraint／Activity DTO 别名已收敛为 `common/dto` 类型，仍被调用的值转换函数和运行时适配保留。
+
+Server 包内的遗留职责进一步归拢：`routes.go` 仅保留 HTTP Handler 入口，应用资源绑定集中在 `http_runtime.go`；模型配置、Agent 缓存、模型池适配与配置删除后的任务同步集中在 `model_runtime.go`，删除仅转发的模型配置／Provider 查询方法及 `llmpool.go`。删除屏障与等待退出归入 `task_lifecycle.go`，移除 `server_mgmt.go`。附件消息组装和约束注入配置分别命名为 `chat_attachments.go`、`constraints_runtime.go`，附件直接复用 `dto.ChatAttachment`。这些调整只清理包内组织和冗余转发，保留共享状态所有权、锁顺序、资源绑定／释放顺序及既有调用行为。
 
 任务相关路由定义统一集中在 `api/router/tasks.go`，涵盖任务管理、分类、模板、归档、任务聊天、任务拦截、活跃任务、报告和审计入口。按 Handler 保留分组注册函数，其他业务的路由入口转调相应任务注册函数，HTTP 路径不变。任务侧问路由保留在 `api/router/side_questions.go`。
 

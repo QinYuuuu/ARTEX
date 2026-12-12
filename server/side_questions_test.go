@@ -89,7 +89,7 @@ func TestSideRejectsDeletedOrChangedCachedProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.m.pg.DeleteProfile(id) })
-	cfg, ok := f.s.loadProfileConfig(id)
+	cfg, ok := f.s.modelRuntime().LoadProfileConfig(id)
 	if !ok {
 		t.Fatal("profile unavailable")
 	}
