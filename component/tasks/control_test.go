@@ -15,12 +15,11 @@ import (
 )
 
 func TestControlBatchDedupesAndLimits(t *testing.T) {
-	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
 	registry.EXPECT().Exists("7").Return(true).Once()
 	registry.EXPECT().Exists("8").Return(false).Once()
-	runtime.EXPECT().ControlTask("7", "pause").Return(dto.TaskControlResult{ID: "7", Status: "pause"}, nil).Once()
-	s := &service{runtime: runtime, registry: registry}
+	registry.EXPECT().PauseTask("7").Return(dto.TaskControlResult{ID: "7", Status: "pause"}, nil).Once()
+	s := &service{registry: registry}
 
 	out, err := s.ControlBatch(t.Context(), dto.TaskControlBatchInput{
 		TaskIDs: []string{" 0007 ", "7", " x ", "x", "8"}, Action: "pause",
@@ -160,10 +159,62 @@ func TestRerunBlockedRestoresIntentsWhenAdmissionFails(t *testing.T) {
 	require.Equal(t, 1, released)
 }
 
-func TestSendWorkerMessageValidation(t *testing.T) {
-	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+func TestControlIntentResumesPausedIntent(t *testing.T) {
+	registry := mockruntime.NewMockTaskRegistry(t)
+	store := mockdb.NewMockExplorationStore(t)
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().GetNode(int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "paused"}, nil).Once()
+	store.EXPECT().CompareAndSetIntentState(int64(9), "paused", "open").Return(true, nil).Once()
+	registry.EXPECT().Notify("7").Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	out, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{Action: "resume"})
+	require.NoError(t, err)
+	require.Equal(t, dto.IntentControlResult{ID: 9, State: "open"}, out)
+}
+
+func TestControlIntentCancelHardDeletesAndNotifies(t *testing.T) {
+	registry := mockruntime.NewMockTaskRegistry(t)
+	store := mockdb.NewMockExplorationStore(t)
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().GetNode(int64(9)).Return(&db.Node{
+		ID: 9, Kind: db.KindIntent, State: "running", Payload: []byte(`{"summary":"方向"}`),
+	}, nil).Once()
+	registry.EXPECT().ControlWork(t.Context(), int64(9), "cancel").Return(nil).Once()
+	store.EXPECT().CancelIntent(int64(9)).Return(db.IntentCleanup{Intents: 1, Facts: 2, Findings: 3, Activities: 4}, nil).Once()
+	registry.EXPECT().CancelWorkerSide("7", int64(70), int64(9)).Once()
+	registry.EXPECT().NotifyCancelled("7", int64(9), "方向", "错误方向").Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	out, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{Action: "cancel", Reason: " 错误方向 ", Mode: "hard"})
+	require.NoError(t, err)
+	require.Empty(t, out.State)
+	require.Equal(t, &dto.IntentCleanup{Intents: 1, Facts: 2, Findings: 3, Activities: 4}, out.Deleted)
+}
+
+func TestControlIntentRejectsInheritedNode(t *testing.T) {
+	registry := mockruntime.NewMockTaskRegistry(t)
+	store := mockdb.NewMockExplorationStore(t)
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().GetNode(int64(9)).Return(nil, nil).Once()
+	store.EXPECT().GetNodeWithSources(int64(9)).Return(&db.Node{ID: 9, Inherited: true}, nil).Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	_, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{Action: "pause"})
+	require.Equal(t, apperrors.New(apperrors.Conflict, "继承意图为只读，不能控制"), err)
+}
+
+func TestSendWorkerMessageRejectsNonPausedIntent(t *testing.T) {
 	registry := registryWithTask(t, "7")
-	s := &service{runtime: runtime, registry: registry}
+	store := mockdb.NewMockExplorationStore(t)
+	registry.EXPECT().WorkerGate("7").Return(nil).Once()
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().GetNode(int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "running"}, nil).Once()
+	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	_, err := s.SendWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: "hi", RequestID: "r"})
+	require.Equal(t, apperrors.New(apperrors.Conflict, "仅已暂停的 Worker 可以发送消息，请先暂停"), err)
+}
+
+func TestSendWorkerMessageValidation(t *testing.T) {
+	registry := registryWithTask(t, "7")
+	s := &service{registry: registry}
 	for _, tc := range []struct {
 		in   dto.WorkerMessageInput
 		want string
@@ -175,7 +226,13 @@ func TestSendWorkerMessageValidation(t *testing.T) {
 		_, err := s.SendWorkerMessage(t.Context(), "7", 9, tc.in)
 		require.EqualError(t, err, tc.want)
 	}
-	runtime.EXPECT().SendWorkerMessage(t.Context(), "7", int64(9), "hi", "abc-1").Return(dto.WorkerMessageResult{ID: 9, State: "running", Accepted: true, RequestID: "abc-1"}, nil).Once()
+
+	store := mockdb.NewMockExplorationStore(t)
+	registry.EXPECT().WorkerGate("7").Return(nil).Once()
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().GetNode(int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "paused"}, nil).Once()
+	registry.EXPECT().RunDetachedIntent(t.Context(), "7", int64(9), "abc-1", "hi", "hi").Return(nil).Once()
+	s = &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
 	out, err := s.SendWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: "  hi  ", RequestID: "abc-1"})
 	require.NoError(t, err)
 	require.Equal(t, "running", out.State)

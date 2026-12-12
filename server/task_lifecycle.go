@@ -19,6 +19,8 @@ func (s *Server) taskExecution(ctx context.Context) taskruntime.Execution {
 		Runner:      s.engine,
 		Storage:     s.m.taskStorage(),
 		Admission:   s.taskAdmission(),
+		Engine:      taskEngineControl{s: s},
+		Scheduler:   taskScheduler{s: s},
 		BeginDelete: s.beginTaskDelete,
 		AbortDelete: s.abortTaskDelete,
 		Drain:       s.taskDrain(),
@@ -39,6 +41,7 @@ func (s *Server) evictTaskAgents(id string) {
 func (s *Server) taskDrain() taskruntime.Drain {
 	return taskruntime.Drain{
 		CancelChat:    func(id string) { s.cancelTaskChat(id, agent.AbortTaskDeleted) },
+		PauseChat:     func(id string) { s.cancelTaskChat(id, agent.AbortChatPausedWithTask) },
 		WaitIdle:      s.waitTaskQuiescent,
 		SideQuestions: s.drainTaskSideQuestions,
 	}
@@ -55,6 +58,9 @@ func (s *Server) taskAdmission() taskruntime.Admission {
 		},
 		Admit: func(h taskruntime.Handle, mode string) (bool, error) {
 			return s.admitTask(taskHandle(h), mode)
+		},
+		ResumePaused: func(h taskruntime.Handle) (bool, error) {
+			return s.admitPausedTask(taskHandle(h))
 		},
 	}
 }
@@ -75,10 +81,16 @@ type taskStorage struct {
 	interceptor component.InterceptPolicy
 	cfg         *config.Config
 	dir         string
+	manager     *Manager
 }
 
 func (m *Manager) taskStorage() taskStorage {
-	return taskStorage{tasks: m.taskStore, pg: m.pg, interceptor: m.interceptor, cfg: m.resourceConfig, dir: m.dir}
+	return taskStorage{tasks: m.taskStore, pg: m.pg, interceptor: m.interceptor, cfg: m.resourceConfig, dir: m.dir, manager: m}
+}
+
+// ApplyPause keeps the existing commit-then-publish ordering in the manager.
+func (store taskStorage) ApplyPause(id string) error {
+	return store.manager.ApplyTaskPause(id)
 }
 
 func (store taskStorage) Insert(in dto.TaskCreate) (taskruntime.Handle, error) {

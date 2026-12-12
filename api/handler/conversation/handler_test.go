@@ -143,13 +143,20 @@ func TestDecodingAndErrorPrecedence(t *testing.T) {
 	}{
 		{"malformed", "{", 400}, {"oversized", `{"title":"` + strings.Repeat("x", maxRequestBytes) + `"}`, 413},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			m := mocks.NewMockConversation(t)
-			h := &Handler{conversations: m}
-			m.On("Ready", mock.Anything).Return(nil).Once()
-			w := request(h.Create, "POST", tt.body)
-			require.Equal(t, tt.code, w.Code)
-		})
+		for _, action := range []string{"create", "rename"} {
+			t.Run(action+"/"+tt.name, func(t *testing.T) {
+				m := mocks.NewMockConversation(t)
+				h := &Handler{conversations: m}
+				m.On("Ready", mock.Anything).Return(nil).Once()
+				fn, method := h.Create, http.MethodPost
+				if action == "rename" {
+					m.On("Get", mock.Anything, int64(7)).Return(dto.Conversation{ID: 7}, nil).Once()
+					fn, method = h.Rename, http.MethodPatch
+				}
+				w := request(fn, method, tt.body)
+				require.Equal(t, tt.code, w.Code)
+			})
+		}
 	}
 	t.Run("unavailable before path and JSON", func(t *testing.T) {
 		m := mocks.NewMockConversation(t)

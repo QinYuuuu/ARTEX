@@ -16,6 +16,11 @@ func (s *Server) llmRuntime() legacy.Bindings {
 				RatePerSecond: c.RatePerSecond, RatePerMinute: c.RatePerMinute, ContextWindowK: c.ContextWindowK,
 				ThinkingType: c.ThinkingType, ReasoningEffort: c.ReasoningEffort, Streaming: c.Stream, SessionHeaderKey: c.SessionHeaderKey}, s.llmOn
 		},
+		CurrentProfileNameFunc: func() string {
+			s.cfgMu.Lock()
+			defer s.cfgMu.Unlock()
+			return s.llmProf
+		},
 		InvalidateProfilesFunc: s.invalidateProfileAgents,
 		ReapplyActiveFunc:      s.reapplyActiveProfile,
 		ApplyRetryPolicyFunc:   s.applyRetryPolicy,

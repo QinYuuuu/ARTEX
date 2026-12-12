@@ -47,6 +47,61 @@ func (_m *MockLLMStore) EXPECT() *MockLLMStore_Expecter {
 	return &MockLLMStore_Expecter{mock: &_m.Mock}
 }
 
+// ActiveProfile provides a mock function for the type MockLLMStore
+func (_mock *MockLLMStore) ActiveProfile() (*db.LLMProfile, error) {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for ActiveProfile")
+	}
+
+	var r0 *db.LLMProfile
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func() (*db.LLMProfile, error)); ok {
+		return returnFunc()
+	}
+	if returnFunc, ok := ret.Get(0).(func() *db.LLMProfile); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*db.LLMProfile)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func() error); ok {
+		r1 = returnFunc()
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockLLMStore_ActiveProfile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ActiveProfile'
+type MockLLMStore_ActiveProfile_Call struct {
+	*mock.Call
+}
+
+// ActiveProfile is a helper method to define mock.On call
+func (_e *MockLLMStore_Expecter) ActiveProfile() *MockLLMStore_ActiveProfile_Call {
+	return &MockLLMStore_ActiveProfile_Call{Call: _e.mock.On("ActiveProfile")}
+}
+
+func (_c *MockLLMStore_ActiveProfile_Call) Run(run func()) *MockLLMStore_ActiveProfile_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockLLMStore_ActiveProfile_Call) Return(lLMProfile *db.LLMProfile, err error) *MockLLMStore_ActiveProfile_Call {
+	_c.Call.Return(lLMProfile, err)
+	return _c
+}
+
+func (_c *MockLLMStore_ActiveProfile_Call) RunAndReturn(run func() (*db.LLMProfile, error)) *MockLLMStore_ActiveProfile_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // DeleteLLMRecords provides a mock function for the type MockLLMStore
 func (_mock *MockLLMStore) DeleteLLMRecords(task string) (int64, error) {
 	ret := _mock.Called(task)

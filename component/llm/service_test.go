@@ -24,6 +24,7 @@ func fixture(t *testing.T) (*service, *mockdb.MockLLMStore, *mockclient.MockClie
 	var events []string
 	runtime := legacy.Bindings{
 		CurrentFunc:                 func() (dto.LLMConfig, bool) { return dto.LLMConfig{Provider: "openai", APIKey: "global-key"}, true },
+		CurrentProfileNameFunc:      func() string { return "global-key" },
 		InvalidateProfilesFunc:      func() { events = append(events, "invalidate") },
 		ReapplyActiveFunc:           func() { events = append(events, "reapply") },
 		ApplyConfigFunc:             func(dto.LLMConfig) error { events = append(events, "apply"); return nil },

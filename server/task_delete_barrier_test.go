@@ -106,13 +106,14 @@ func TestTaskLifecycleRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 	task := &Task{ID: "42", notify: make(chan struct{}, 1)}
 	m := &Manager{taskRuntime: registryForTest(map[string]*Task{task.ID: task}, "")}
 	s := &Server{m: m, engine: NewEngine(m)}
+	tasks := taskComponentForTest(t, s)
 
 	s.concMu.Lock()
 	started := make(chan struct{})
 	pauseDone := make(chan error, 1)
 	go func() {
 		close(started)
-		_, err := s.applyTaskControl(task, "pause")
+		_, err := tasks.Control(context.Background(), task.ID, "pause")
 		pauseDone <- err
 	}()
 	<-started
@@ -231,10 +232,9 @@ func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
 	e := NewEngine(nil)
 	chatCtx, chatCancel := context.WithCancelCause(context.Background())
 	s := &Server{
-		engine:     e,
-		chatBusy:   map[string]bool{"7": true},
-		chatCancel: map[string]context.CancelCauseFunc{"7": chatCancel},
+		engine: e,
 	}
+	startChatForTest(t, s, "7", chatCancel)
 	if !e.beginTaskOperation("7") {
 		t.Fatal("task operation should be admitted")
 	}
@@ -276,10 +276,9 @@ func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
 
 func TestWaitTaskQuiescentHonorsContext(t *testing.T) {
 	s := &Server{
-		engine:     NewEngine(nil),
-		chatBusy:   map[string]bool{"9": true},
-		chatCancel: map[string]context.CancelCauseFunc{},
+		engine: NewEngine(nil),
 	}
+	startChatForTest(t, s, "9", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if err := s.waitTaskQuiescent(ctx, "9"); !errors.Is(err, context.DeadlineExceeded) {
@@ -290,10 +289,9 @@ func TestWaitTaskQuiescentHonorsContext(t *testing.T) {
 func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
 	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{
-		m:          m,
-		chatBusy:   map[string]bool{"7": true},
-		chatCancel: map[string]context.CancelCauseFunc{},
+		m: m,
 	}
+	startChatForTest(t, s, "7", nil)
 	req := httptest.NewRequest(http.MethodGet, "/api/tasks/7/chat/status", nil)
 	req.SetPathValue("id", "7")
 	rec := httptest.NewRecorder()

@@ -22,6 +22,7 @@ type testTask struct {
 	state taskruntime.EngineState
 }
 
+func (t testTask) TaskID() string                 { return t.info.ID }
 func (t testTask) Info() taskruntime.TaskInfo     { return t.info }
 func (t testTask) Ready() bool                    { return t.state.Ready }
 func (t testTask) State() taskruntime.EngineState { return t.state }

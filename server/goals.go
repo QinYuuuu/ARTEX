@@ -17,6 +17,25 @@ type goalSpec struct {
 	VulnClass string
 }
 
+// resumeAdmissionMode preserves the original first-run mode across repeated
+// admissions. Legacy queued rows have no queue_mode, so their graph decides.
+func (s *Server) resumeAdmissionMode(t *Task) string {
+	if t == nil {
+		return "resume"
+	}
+	lifecycle := t.lifecycleSnapshot()
+	if lifecycle.QueueMode == "bootstrap" {
+		return "bootstrap"
+	}
+	if lifecycle.FirstRunAt == 0 {
+		goals, err := t.Store.ListByKind(db.KindGoal, 1)
+		if err == nil && len(goals) == 0 {
+			return "bootstrap"
+		}
+	}
+	return "resume"
+}
+
 func (s *Server) startTaskEngine(t *Task) {
 	ctx := s.engine.execContextFor(s.ctx, t.ID)
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {

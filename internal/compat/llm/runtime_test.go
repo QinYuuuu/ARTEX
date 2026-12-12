@@ -13,6 +13,7 @@ import (
 func testBindings() Bindings {
 	return Bindings{
 		CurrentFunc:            func() (dto.LLMConfig, bool) { return dto.LLMConfig{}, false },
+		CurrentProfileNameFunc: func() string { return "" },
 		InvalidateProfilesFunc: func() {}, ReapplyActiveFunc: func() {},
 		ApplyConfigFunc: func(dto.LLMConfig) error { return nil }, LoadActiveFunc: func() bool { return false },
 		ApplyRetryPolicyFunc: func() {}, HealthSnapshotFunc: func() map[int64]dto.LLMHealthState { return nil },

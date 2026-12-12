@@ -16,12 +16,20 @@ type Handle interface {
 	DisplayState() DisplayState
 	TaskSnapshot(status string) dto.Task
 	TaskExplorationID() int64
+	// LifecycleState returns the live pause/queue/terminal flags used by control.
+	LifecycleState() LifecycleState
+	// TaskLLMState returns a detached provider-chain snapshot.
+	TaskLLMState() LLMState
+	// SetTaskLLMState publishes a committed chain; revision ordering is enforced
+	// by the handle.
+	SetTaskLLMState(LLMState)
 	// SourceIDs returns a detached snapshot under the handle's lifecycle lock.
 	SourceIDs() []int64
 	RemoveSource(int64)
 	TaskCoverageEnabled() bool
 	AuditSnapshot() (dto.TaskAudit, bool)
 	Notify()
+	NotifyCancelled(int64, string, string)
 	NotifyGoal([]string)
 	NotifyGoalEdited(oldText, newText string)
 	NotifyGoalDeleted(string)

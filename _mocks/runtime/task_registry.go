@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/internal/runtime/task"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -279,6 +280,58 @@ func (_c *MockTaskRegistry_BeginOperation_Call) RunAndReturn(run func(s string) 
 	return _c
 }
 
+// CancelWorkerSide provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) CancelWorkerSide(s string, n int64, n1 int64) {
+	_mock.Called(s, n, n1)
+	return
+}
+
+// MockTaskRegistry_CancelWorkerSide_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CancelWorkerSide'
+type MockTaskRegistry_CancelWorkerSide_Call struct {
+	*mock.Call
+}
+
+// CancelWorkerSide is a helper method to define mock.On call
+//   - s string
+//   - n int64
+//   - n1 int64
+func (_e *MockTaskRegistry_Expecter) CancelWorkerSide(s any, n any, n1 any) *MockTaskRegistry_CancelWorkerSide_Call {
+	return &MockTaskRegistry_CancelWorkerSide_Call{Call: _e.mock.On("CancelWorkerSide", s, n, n1)}
+}
+
+func (_c *MockTaskRegistry_CancelWorkerSide_Call) Run(run func(s string, n int64, n1 int64)) *MockTaskRegistry_CancelWorkerSide_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_CancelWorkerSide_Call) Return() *MockTaskRegistry_CancelWorkerSide_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockTaskRegistry_CancelWorkerSide_Call) RunAndReturn(run func(s string, n int64, n1 int64)) *MockTaskRegistry_CancelWorkerSide_Call {
+	_c.Run(run)
+	return _c
+}
+
 // CommitCategoryAssignment provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) CommitCategoryAssignment(n *int64, fn func() ([]string, string, error)) error {
 	ret := _mock.Called(n, fn)
@@ -402,6 +455,126 @@ func (_c *MockTaskRegistry_CommitMetadata_Call) RunAndReturn(run func(s string, 
 	return _c
 }
 
+// CommitTaskLLMState provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) CommitTaskLLMState(s string, lLMState task.LLMState) bool {
+	ret := _mock.Called(s, lLMState)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CommitTaskLLMState")
+	}
+
+	var r0 bool
+	if returnFunc, ok := ret.Get(0).(func(string, task.LLMState) bool); ok {
+		r0 = returnFunc(s, lLMState)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	return r0
+}
+
+// MockTaskRegistry_CommitTaskLLMState_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CommitTaskLLMState'
+type MockTaskRegistry_CommitTaskLLMState_Call struct {
+	*mock.Call
+}
+
+// CommitTaskLLMState is a helper method to define mock.On call
+//   - s string
+//   - lLMState task.LLMState
+func (_e *MockTaskRegistry_Expecter) CommitTaskLLMState(s any, lLMState any) *MockTaskRegistry_CommitTaskLLMState_Call {
+	return &MockTaskRegistry_CommitTaskLLMState_Call{Call: _e.mock.On("CommitTaskLLMState", s, lLMState)}
+}
+
+func (_c *MockTaskRegistry_CommitTaskLLMState_Call) Run(run func(s string, lLMState task.LLMState)) *MockTaskRegistry_CommitTaskLLMState_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 task.LLMState
+		if args[1] != nil {
+			arg1 = args[1].(task.LLMState)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_CommitTaskLLMState_Call) Return(b bool) *MockTaskRegistry_CommitTaskLLMState_Call {
+	_c.Call.Return(b)
+	return _c
+}
+
+func (_c *MockTaskRegistry_CommitTaskLLMState_Call) RunAndReturn(run func(s string, lLMState task.LLMState) bool) *MockTaskRegistry_CommitTaskLLMState_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ControlWork provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) ControlWork(context1 context.Context, n int64, s string) error {
+	ret := _mock.Called(context1, n, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ControlWork")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, string) error); ok {
+		r0 = returnFunc(context1, n, s)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTaskRegistry_ControlWork_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ControlWork'
+type MockTaskRegistry_ControlWork_Call struct {
+	*mock.Call
+}
+
+// ControlWork is a helper method to define mock.On call
+//   - context1 context.Context
+//   - n int64
+//   - s string
+func (_e *MockTaskRegistry_Expecter) ControlWork(context1 any, n any, s any) *MockTaskRegistry_ControlWork_Call {
+	return &MockTaskRegistry_ControlWork_Call{Call: _e.mock.On("ControlWork", context1, n, s)}
+}
+
+func (_c *MockTaskRegistry_ControlWork_Call) Run(run func(context1 context.Context, n int64, s string)) *MockTaskRegistry_ControlWork_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_ControlWork_Call) Return(err error) *MockTaskRegistry_ControlWork_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_ControlWork_Call) RunAndReturn(run func(context1 context.Context, n int64, s string) error) *MockTaskRegistry_ControlWork_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CreateTask provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) CreateTask(taskCreate dto.TaskCreate) (dto.Task, error) {
 	ret := _mock.Called(taskCreate)
@@ -452,8 +625,8 @@ func (_c *MockTaskRegistry_CreateTask_Call) Run(run func(taskCreate dto.TaskCrea
 	return _c
 }
 
-func (_c *MockTaskRegistry_CreateTask_Call) Return(task dto.Task, err error) *MockTaskRegistry_CreateTask_Call {
-	_c.Call.Return(task, err)
+func (_c *MockTaskRegistry_CreateTask_Call) Return(task1 dto.Task, err error) *MockTaskRegistry_CreateTask_Call {
+	_c.Call.Return(task1, err)
 	return _c
 }
 
@@ -530,6 +703,72 @@ func (_c *MockTaskRegistry_DeleteTask_Call) Return(taskDeleteResult dto.TaskDele
 }
 
 func (_c *MockTaskRegistry_DeleteTask_Call) RunAndReturn(run func(context1 context.Context, s string, taskDeleteOptions dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)) *MockTaskRegistry_DeleteTask_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// EmitActivity provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) EmitActivity(s string, activity task.Activity) (dto.Activity, error) {
+	ret := _mock.Called(s, activity)
+
+	if len(ret) == 0 {
+		panic("no return value specified for EmitActivity")
+	}
+
+	var r0 dto.Activity
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(string, task.Activity) (dto.Activity, error)); ok {
+		return returnFunc(s, activity)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string, task.Activity) dto.Activity); ok {
+		r0 = returnFunc(s, activity)
+	} else {
+		r0 = ret.Get(0).(dto.Activity)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string, task.Activity) error); ok {
+		r1 = returnFunc(s, activity)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_EmitActivity_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'EmitActivity'
+type MockTaskRegistry_EmitActivity_Call struct {
+	*mock.Call
+}
+
+// EmitActivity is a helper method to define mock.On call
+//   - s string
+//   - activity task.Activity
+func (_e *MockTaskRegistry_Expecter) EmitActivity(s any, activity any) *MockTaskRegistry_EmitActivity_Call {
+	return &MockTaskRegistry_EmitActivity_Call{Call: _e.mock.On("EmitActivity", s, activity)}
+}
+
+func (_c *MockTaskRegistry_EmitActivity_Call) Run(run func(s string, activity task.Activity)) *MockTaskRegistry_EmitActivity_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 task.Activity
+		if args[1] != nil {
+			arg1 = args[1].(task.Activity)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_EmitActivity_Call) Return(activity1 dto.Activity, err error) *MockTaskRegistry_EmitActivity_Call {
+	_c.Call.Return(activity1, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_EmitActivity_Call) RunAndReturn(run func(s string, activity task.Activity) (dto.Activity, error)) *MockTaskRegistry_EmitActivity_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -889,6 +1128,157 @@ func (_c *MockTaskRegistry_Notify_Call) RunAndReturn(run func(s string)) *MockTa
 	return _c
 }
 
+// NotifyCancelled provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) NotifyCancelled(s string, n int64, s1 string, s2 string) {
+	_mock.Called(s, n, s1, s2)
+	return
+}
+
+// MockTaskRegistry_NotifyCancelled_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NotifyCancelled'
+type MockTaskRegistry_NotifyCancelled_Call struct {
+	*mock.Call
+}
+
+// NotifyCancelled is a helper method to define mock.On call
+//   - s string
+//   - n int64
+//   - s1 string
+//   - s2 string
+func (_e *MockTaskRegistry_Expecter) NotifyCancelled(s any, n any, s1 any, s2 any) *MockTaskRegistry_NotifyCancelled_Call {
+	return &MockTaskRegistry_NotifyCancelled_Call{Call: _e.mock.On("NotifyCancelled", s, n, s1, s2)}
+}
+
+func (_c *MockTaskRegistry_NotifyCancelled_Call) Run(run func(s string, n int64, s1 string, s2 string)) *MockTaskRegistry_NotifyCancelled_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_NotifyCancelled_Call) Return() *MockTaskRegistry_NotifyCancelled_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockTaskRegistry_NotifyCancelled_Call) RunAndReturn(run func(s string, n int64, s1 string, s2 string)) *MockTaskRegistry_NotifyCancelled_Call {
+	_c.Run(run)
+	return _c
+}
+
+// PauseTask provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) PauseTask(s string) (dto.TaskControlResult, error) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PauseTask")
+	}
+
+	var r0 dto.TaskControlResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(string) (dto.TaskControlResult, error)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) dto.TaskControlResult); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(dto.TaskControlResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) error); ok {
+		r1 = returnFunc(s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_PauseTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PauseTask'
+type MockTaskRegistry_PauseTask_Call struct {
+	*mock.Call
+}
+
+// PauseTask is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) PauseTask(s any) *MockTaskRegistry_PauseTask_Call {
+	return &MockTaskRegistry_PauseTask_Call{Call: _e.mock.On("PauseTask", s)}
+}
+
+func (_c *MockTaskRegistry_PauseTask_Call) Run(run func(s string)) *MockTaskRegistry_PauseTask_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_PauseTask_Call) Return(taskControlResult dto.TaskControlResult, err error) *MockTaskRegistry_PauseTask_Call {
+	_c.Call.Return(taskControlResult, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_PauseTask_Call) RunAndReturn(run func(s string) (dto.TaskControlResult, error)) *MockTaskRegistry_PauseTask_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Reconcile provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) Reconcile() {
+	_mock.Called()
+	return
+}
+
+// MockTaskRegistry_Reconcile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Reconcile'
+type MockTaskRegistry_Reconcile_Call struct {
+	*mock.Call
+}
+
+// Reconcile is a helper method to define mock.On call
+func (_e *MockTaskRegistry_Expecter) Reconcile() *MockTaskRegistry_Reconcile_Call {
+	return &MockTaskRegistry_Reconcile_Call{Call: _e.mock.On("Reconcile")}
+}
+
+func (_c *MockTaskRegistry_Reconcile_Call) Run(run func()) *MockTaskRegistry_Reconcile_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_Reconcile_Call) Return() *MockTaskRegistry_Reconcile_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockTaskRegistry_Reconcile_Call) RunAndReturn(run func()) *MockTaskRegistry_Reconcile_Call {
+	_c.Run(run)
+	return _c
+}
+
 // ReportSource provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) ReportSource(s string) (dto.TaskReportSource, bool) {
 	ret := _mock.Called(s)
@@ -1009,6 +1399,147 @@ func (_c *MockTaskRegistry_ResolveExplorationTask_Call) RunAndReturn(run func(s 
 	return _c
 }
 
+// ResumeTask provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) ResumeTask(s string) (dto.TaskControlResult, error) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ResumeTask")
+	}
+
+	var r0 dto.TaskControlResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(string) (dto.TaskControlResult, error)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) dto.TaskControlResult); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(dto.TaskControlResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) error); ok {
+		r1 = returnFunc(s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_ResumeTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ResumeTask'
+type MockTaskRegistry_ResumeTask_Call struct {
+	*mock.Call
+}
+
+// ResumeTask is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) ResumeTask(s any) *MockTaskRegistry_ResumeTask_Call {
+	return &MockTaskRegistry_ResumeTask_Call{Call: _e.mock.On("ResumeTask", s)}
+}
+
+func (_c *MockTaskRegistry_ResumeTask_Call) Run(run func(s string)) *MockTaskRegistry_ResumeTask_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_ResumeTask_Call) Return(taskControlResult dto.TaskControlResult, err error) *MockTaskRegistry_ResumeTask_Call {
+	_c.Call.Return(taskControlResult, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_ResumeTask_Call) RunAndReturn(run func(s string) (dto.TaskControlResult, error)) *MockTaskRegistry_ResumeTask_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RunDetachedIntent provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) RunDetachedIntent(context1 context.Context, s string, n int64, s1 string, s2 string, s3 string) error {
+	ret := _mock.Called(context1, s, n, s1, s2, s3)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunDetachedIntent")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, string, string, string) error); ok {
+		r0 = returnFunc(context1, s, n, s1, s2, s3)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTaskRegistry_RunDetachedIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunDetachedIntent'
+type MockTaskRegistry_RunDetachedIntent_Call struct {
+	*mock.Call
+}
+
+// RunDetachedIntent is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - n int64
+//   - s1 string
+//   - s2 string
+//   - s3 string
+func (_e *MockTaskRegistry_Expecter) RunDetachedIntent(context1 any, s any, n any, s1 any, s2 any, s3 any) *MockTaskRegistry_RunDetachedIntent_Call {
+	return &MockTaskRegistry_RunDetachedIntent_Call{Call: _e.mock.On("RunDetachedIntent", context1, s, n, s1, s2, s3)}
+}
+
+func (_c *MockTaskRegistry_RunDetachedIntent_Call) Run(run func(context1 context.Context, s string, n int64, s1 string, s2 string, s3 string)) *MockTaskRegistry_RunDetachedIntent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		var arg5 string
+		if args[5] != nil {
+			arg5 = args[5].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+			arg5,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_RunDetachedIntent_Call) Return(err error) *MockTaskRegistry_RunDetachedIntent_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_RunDetachedIntent_Call) RunAndReturn(run func(context1 context.Context, s string, n int64, s1 string, s2 string, s3 string) error) *MockTaskRegistry_RunDetachedIntent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RunTask provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) RunTask(s string) {
 	_mock.Called(s)
@@ -1096,6 +1627,66 @@ func (_c *MockTaskRegistry_SelectActive_Call) Return(b bool) *MockTaskRegistry_S
 }
 
 func (_c *MockTaskRegistry_SelectActive_Call) RunAndReturn(run func(s string) bool) *MockTaskRegistry_SelectActive_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// TaskLLMState provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) TaskLLMState(s string) (task.LLMState, bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for TaskLLMState")
+	}
+
+	var r0 task.LLMState
+	var r1 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (task.LLMState, bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) task.LLMState); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(task.LLMState)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) bool); ok {
+		r1 = returnFunc(s)
+	} else {
+		r1 = ret.Get(1).(bool)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_TaskLLMState_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'TaskLLMState'
+type MockTaskRegistry_TaskLLMState_Call struct {
+	*mock.Call
+}
+
+// TaskLLMState is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) TaskLLMState(s any) *MockTaskRegistry_TaskLLMState_Call {
+	return &MockTaskRegistry_TaskLLMState_Call{Call: _e.mock.On("TaskLLMState", s)}
+}
+
+func (_c *MockTaskRegistry_TaskLLMState_Call) Run(run func(s string)) *MockTaskRegistry_TaskLLMState_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_TaskLLMState_Call) Return(lLMState task.LLMState, b bool) *MockTaskRegistry_TaskLLMState_Call {
+	_c.Call.Return(lLMState, b)
+	return _c
+}
+
+func (_c *MockTaskRegistry_TaskLLMState_Call) RunAndReturn(run func(s string) (task.LLMState, bool)) *MockTaskRegistry_TaskLLMState_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1269,6 +1860,57 @@ func (_c *MockTaskRegistry_WorkContext_Call) Return(taskWorkContext dto.TaskWork
 }
 
 func (_c *MockTaskRegistry_WorkContext_Call) RunAndReturn(run func(s string) (dto.TaskWorkContext, bool)) *MockTaskRegistry_WorkContext_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// WorkerGate provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) WorkerGate(s string) error {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for WorkerGate")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(string) error); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTaskRegistry_WorkerGate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WorkerGate'
+type MockTaskRegistry_WorkerGate_Call struct {
+	*mock.Call
+}
+
+// WorkerGate is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) WorkerGate(s any) *MockTaskRegistry_WorkerGate_Call {
+	return &MockTaskRegistry_WorkerGate_Call{Call: _e.mock.On("WorkerGate", s)}
+}
+
+func (_c *MockTaskRegistry_WorkerGate_Call) Run(run func(s string)) *MockTaskRegistry_WorkerGate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_WorkerGate_Call) Return(err error) *MockTaskRegistry_WorkerGate_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_WorkerGate_Call) RunAndReturn(run func(s string) error) *MockTaskRegistry_WorkerGate_Call {
 	_c.Call.Return(run)
 	return _c
 }

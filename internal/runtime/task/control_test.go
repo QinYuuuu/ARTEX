@@ -1,0 +1,235 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/config"
+	"github.com/stretchr/testify/require"
+)
+
+type controlHandle struct {
+	fixtureHandle
+	state     LifecycleState
+	llm       LLMState
+	cancelled []string
+}
+
+func (h *controlHandle) LifecycleState() LifecycleState { return h.state }
+func (h *controlHandle) TaskLLMState() LLMState         { return h.llm }
+func (h *controlHandle) SetTaskLLMState(state LLMState) { h.llm = state }
+func (h *controlHandle) NotifyCancelled(iid int64, summary, reason string) {
+	h.cancelled = append(h.cancelled, summary+"/"+reason)
+}
+
+type controlEngine struct {
+	deleting, paused, settling bool
+	pauses                     []PauseCause
+	resumes                    int
+	worked                     string
+	detached                   string
+	cancelledSide              bool
+	activity                   dto.Activity
+}
+
+func (e *controlEngine) IsDeleting(string) bool { return e.deleting }
+func (e *controlEngine) IsPaused(string) bool   { return e.paused }
+func (e *controlEngine) Settling(string) bool   { return e.settling }
+func (e *controlEngine) Pause(_ string, cause PauseCause) {
+	e.pauses = append(e.pauses, cause)
+}
+func (e *controlEngine) Resume(Handle) { e.resumes++ }
+func (e *controlEngine) ControlWork(_ context.Context, _ int64, action string) error {
+	e.worked = action
+	return nil
+}
+func (e *controlEngine) RunDetachedIntent(_ context.Context, _ Handle, _ int64, _, _, agentMessage string) error {
+	e.detached = agentMessage
+	return nil
+}
+func (e *controlEngine) CancelWorkerSide(string, int64, int64) { e.cancelledSide = true }
+func (e *controlEngine) EmitActivity(Handle, Activity) dto.Activity {
+	return e.activity
+}
+
+type controlScheduler struct {
+	reconciled int
+}
+
+func (s *controlScheduler) WithLock(run func() error) error { return run() }
+func (s *controlScheduler) Reconcile()                      { s.reconciled++ }
+
+type controlStore struct {
+	pauseErr error
+	paused   int
+}
+
+func (s *controlStore) Insert(dto.TaskCreate) (Handle, error) { return nil, nil }
+func (s *controlStore) Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
+	return dto.TaskDeleteResult{}, nil
+}
+func (s *controlStore) ApplyPause(string) error {
+	s.paused++
+	return s.pauseErr
+}
+
+func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngine, *controlScheduler, *controlStore) {
+	t.Helper()
+	engine := &controlEngine{}
+	scheduler := &controlScheduler{}
+	store := &controlStore{}
+	registry := &Registry{execution: &Execution{
+		Engine:    engine,
+		Scheduler: scheduler,
+		Storage:   store,
+		Runner:    lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }},
+		Drain:     Drain{PauseChat: func(string) {}},
+		Admission: Admission{ResumePaused: func(Handle) (bool, error) { return false, nil }},
+	}}
+	registry.Write(func(w Writer) { w.Put(task); w.SetActive(task.TaskID()) })
+	return registry, engine, scheduler, store
+}
+
+func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
+	task := &controlHandle{fixtureHandle: "7"}
+	registry, engine, scheduler, store := controlRegistry(t, task)
+	out, err := registry.PauseTask("7")
+	require.NoError(t, err)
+	require.Equal(t, dto.TaskControlResult{ID: "7", Paused: true, Status: "paused"}, out)
+	require.Equal(t, []PauseCause{PauseByUser}, engine.pauses)
+	require.Equal(t, 1, store.paused)
+	require.Equal(t, 1, scheduler.reconciled)
+}
+
+func TestPauseTaskCompensatesWhenCommitFails(t *testing.T) {
+	task := &controlHandle{fixtureHandle: "7"}
+	registry, engine, scheduler, store := controlRegistry(t, task)
+	failure := errors.New("pause failed")
+	store.pauseErr = failure
+	_, err := registry.PauseTask("7")
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, 1, engine.resumes)
+	require.Zero(t, scheduler.reconciled)
+}
+
+func TestPauseTaskKeepsExistingEnginePause(t *testing.T) {
+	task := &controlHandle{fixtureHandle: "7"}
+	registry, engine, _, store := controlRegistry(t, task)
+	engine.paused = true
+	store.pauseErr = errors.New("pause failed")
+	_, err := registry.PauseTask("7")
+	require.Error(t, err)
+	require.Zero(t, engine.resumes, "an already paused engine must not be resumed by compensation")
+}
+
+func TestPauseTaskRejectsTerminalAndPausedStates(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state LifecycleState
+		want  string
+	}{
+		{"terminal", LifecycleState{Status: "done", Terminal: true}, "终态任务不能执行暂停"},
+		{"paused", LifecycleState{Paused: true}, "任务已经暂停"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &controlHandle{fixtureHandle: "7", state: tc.state}
+			registry, engine, _, _ := controlRegistry(t, task)
+			_, err := registry.PauseTask("7")
+			require.EqualError(t, err, tc.want)
+			require.Empty(t, engine.pauses)
+		})
+	}
+}
+
+func TestResumeTaskUsesAdmissionResult(t *testing.T) {
+	task := &controlHandle{fixtureHandle: "7"}
+	registry, _, _, _ := controlRegistry(t, task)
+	registry.execution.Admission.ResumePaused = func(Handle) (bool, error) { return true, nil }
+	out, err := registry.ResumeTask("7")
+	require.NoError(t, err)
+	require.Equal(t, dto.TaskControlResult{ID: "7", Queued: true, Status: "queued"}, out)
+}
+
+func TestWorkerGatePreservesConflictOrder(t *testing.T) {
+	task := &controlHandle{fixtureHandle: "7", state: LifecycleState{Queued: true}}
+	registry, engine, _, _ := controlRegistry(t, task)
+	engine.deleting = true
+	err := registry.WorkerGate("7")
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除，无法向 Worker 发送消息"), err)
+
+	engine.deleting = false
+	err = registry.WorkerGate("7")
+	require.Equal(t, apperrors.New(apperrors.Conflict, "排队中的任务无法向 Worker 发送消息"), err)
+
+	engine.paused = true
+	err = registry.WorkerGate("7")
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务已暂停，请先恢复任务再向 Worker 发送消息"), err)
+}
+
+func TestWorkerGateRejectsSettlingAndMissing(t *testing.T) {
+	task := &controlHandle{fixtureHandle: "7"}
+	registry, engine, _, _ := controlRegistry(t, task)
+	engine.settling = true
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在收尾，无法向 Worker 发送消息"), registry.WorkerGate("7"))
+	_, err := registry.ResumeTask("missing")
+	require.EqualError(t, err, "task not found")
+}
+
+func TestLLMStatePublicationAndActivity(t *testing.T) {
+	task := &controlHandle{fixtureHandle: "7"}
+	registry, engine, _, _ := controlRegistry(t, task)
+	profile := int64(4)
+	registry.CommitTaskLLMState("7", LLMState{ProfileIDs: []int64{4}, ActiveID: &profile})
+	state, ok := registry.TaskLLMState("7")
+	require.True(t, ok)
+	require.Equal(t, []int64{4}, state.ProfileIDs)
+	require.Equal(t, &profile, state.ActiveID)
+
+	engine.activity = dto.Activity{Kind: "llm_switch"}
+	out, err := registry.EmitActivity("7", Activity{Kind: "llm_switch"})
+	require.NoError(t, err)
+	require.Equal(t, "llm_switch", out.Kind)
+	_, err = registry.EmitActivity("missing", Activity{})
+	require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
+}
+
+func TestExecutionBindingRequiresControlResources(t *testing.T) {
+	control := func() Execution {
+		return Execution{
+			Context:     context.Background(),
+			Runner:      lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }, run: func(context.Context, Handle) {}, stop: func(string) {}},
+			Storage:     &controlStore{},
+			Admission:   Admission{Prepare: func(Handle, string, bool) {}, Admit: func(Handle, string) (bool, error) { return false, nil }, ResumePaused: func(Handle) (bool, error) { return false, nil }},
+			Engine:      &controlEngine{},
+			Scheduler:   &controlScheduler{},
+			BeginDelete: func(string) bool { return true },
+			AbortDelete: func(string) {},
+			EvictAgents: func(string) {},
+			Drain: Drain{
+				CancelChat:    func(string) {},
+				PauseChat:     func(string) {},
+				WaitIdle:      func(context.Context, string) error { return nil },
+				SideQuestions: func(context.Context, string) error { return nil },
+			},
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*Execution)
+	}{
+		{"engine", func(e *Execution) { e.Engine = nil }},
+		{"scheduler", func(e *Execution) { e.Scheduler = nil }},
+		{"pause", func(e *Execution) { e.Drain.PauseChat = nil }},
+		{"resume", func(e *Execution) { e.Admission.ResumePaused = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exec := control()
+			tc.edit(&exec)
+			_, err := BindExecution(&config.Config{RuntimeID: t.Name()}, &Registry{}, nil, exec)
+			require.ErrorContains(t, err, "task execution resources are incomplete")
+		})
+	}
+}

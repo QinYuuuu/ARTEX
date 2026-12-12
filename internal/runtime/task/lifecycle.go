@@ -18,6 +18,8 @@ type Execution struct {
 	Runner      Runner
 	Storage     Storage
 	Admission   Admission
+	Engine      EngineControl
+	Scheduler   Scheduler
 	BeginDelete func(string) bool
 	AbortDelete func(string)
 	Drain       Drain
@@ -28,6 +30,8 @@ type Execution struct {
 type Storage interface {
 	Insert(dto.TaskCreate) (Handle, error)
 	Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
+	// ApplyPause persists the user pause and publishes the committed lifecycle.
+	ApplyPause(string) error
 }
 
 type Runner interface {
@@ -107,6 +111,9 @@ func (r *Registry) CreateTask(in dto.TaskCreate) (dto.Task, error) {
 type Admission struct {
 	Prepare func(Handle, string, bool)
 	Admit   func(task Handle, mode string) (queued bool, err error)
+	// ResumePaused runs the paused-task admission path. It rechecks the paused
+	// precondition under the scheduler lock before committing.
+	ResumePaused func(Handle) (queued bool, err error)
 }
 
 func (a Admission) Launch(runner Runner, task Handle, text string, first bool) {
@@ -133,6 +140,7 @@ func (a Admission) Revive(task Handle) {
 // Drain gives execution, chat and side questions one shared time budget.
 type Drain struct {
 	CancelChat    func(string)
+	PauseChat     func(string)
 	WaitIdle      func(context.Context, string) error
 	SideQuestions func(context.Context, string) error
 }

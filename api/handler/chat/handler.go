@@ -17,12 +17,12 @@ type Handler struct {
 	chat     component.Chat
 }
 
-func New(cfg *config.Config) (*Handler, error) {
+func New(cfg *config.Config, workDir string) (*Handler, error) {
 	service, err := mentions.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	chat, err := chatcomponent.New(cfg)
+	chat, err := chatcomponent.New(cfg, workDir)
 	if err != nil {
 		return nil, err
 	}

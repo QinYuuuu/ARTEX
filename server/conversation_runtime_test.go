@@ -86,9 +86,18 @@ func TestConversationHTTPIntegration(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &c))
 	require.Equal(t, "test", c.Title)
 	id := strconv.FormatInt(c.ID, 10)
-	w = call(h.Rename, "PATCH", id, "", "/", `{"title":"renamed","pinned":true}`)
+	w = call(h.Rename, "PATCH", id, "", "/", `{"title":"  renamed  ","pinned":true}`)
 	require.Equal(t, 200, w.Code)
-	require.Contains(t, w.Body.String(), `"pinned":true`)
+	var updated struct {
+		Title    string  `json:"title"`
+		Pinned   bool    `json:"pinned"`
+		PinnedAt *string `json:"pinned_at"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &updated))
+	require.Equal(t, "renamed", updated.Title)
+	require.True(t, updated.Pinned)
+	require.NotNil(t, updated.PinnedAt)
+	require.NotEmpty(t, *updated.PinnedAt)
 	w = call(h.UpdateProfile, "PATCH", id, "", "/", `{"llm_profile_id":null}`)
 	require.Equal(t, 200, w.Code)
 	a, err := pg.AppendConvActivity(c.ID, db.Activity{Kind: "user", Summary: "summary", Detail: "full message"})

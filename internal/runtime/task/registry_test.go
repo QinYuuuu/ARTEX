@@ -19,6 +19,10 @@ func (h fixtureHandle) TaskSnapshot(status string) dto.Task {
 
 func (h fixtureHandle) TaskID() string                         { return string(h) }
 func (h fixtureHandle) TaskExplorationID() int64               { return 70 }
+func (h fixtureHandle) LifecycleState() LifecycleState         { return LifecycleState{} }
+func (h fixtureHandle) TaskLLMState() LLMState                 { return LLMState{} }
+func (h fixtureHandle) SetTaskLLMState(LLMState)               {}
+func (h fixtureHandle) NotifyCancelled(int64, string, string)  {}
 func (h fixtureHandle) SourceIDs() []int64                     { return nil }
 func (h fixtureHandle) TaskCoverageEnabled() bool              { return false }
 func (h fixtureHandle) AuditSnapshot() (dto.TaskAudit, bool)   { return dto.TaskAudit{}, false }

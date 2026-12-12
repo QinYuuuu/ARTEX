@@ -15,7 +15,7 @@ import (
 
 func TestNewRequiresRuntime(t *testing.T) {
 	for _, cfg := range []*config.Config{nil, {}, {RuntimeID: t.Name()}} {
-		h, err := New(cfg)
+		h, err := New(cfg, t.TempDir())
 		require.Nil(t, h)
 		require.ErrorContains(t, err, "create chat component")
 	}

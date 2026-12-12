@@ -67,7 +67,7 @@ func New(cfg *config.Config, workDir string, version string, key []byte) (http.H
 	if err != nil {
 		return nil, err
 	}
-	chatHandler, err := chat.New(cfg)
+	chatHandler, err := chat.New(cfg, workDir)
 	if err != nil {
 		return nil, err
 	}

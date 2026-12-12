@@ -4,17 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
 // AbortCause names why an agent run's context was cancelled. Every cancellation
 // site should attach one so the activity trace can report the real initiator.
-type AbortCause struct {
-	Code  string
-	Short string
-	Text  string
-}
-
-func (c *AbortCause) Error() string { return c.Text }
+type AbortCause = apperrors.AbortCause
 
 func cause(code, short, text string) *AbortCause {
 	return &AbortCause{Code: code, Short: short, Text: text}
@@ -53,12 +49,10 @@ var (
 		"任务处于暂停状态时，引擎拒绝发出新的执行 context，用于防止 claim 与暂停之间的竞态导致 Worker 继续启动；已领取的意图会退回 frontier")
 
 	// Main Agent and standalone conversation contexts.
-	AbortChatStoppedByUser = cause("chat_stopped_by_user", "用户停止了本轮对话",
-		"用户点击了停止，主动中止本轮主 Agent 或会话 Agent 运行。已经产生的活动记录会保留，可以继续发送下一条消息")
+	AbortChatStoppedByUser  = apperrors.AbortChatStoppedByUser
 	AbortChatPausedWithTask = cause("chat_paused_with_task", "任务暂停并中止了主 Agent 对话",
 		"用户暂停任务时，正在运行的主 Agent 对话也被同步取消。已经产生的活动记录会保留；恢复任务后不会自动重放本轮消息")
-	AbortChatTurnFinished = cause("chat_turn_finished", "本轮对话已正常结束并释放 context",
-		"本轮对话已正常结束，服务端正在释放该轮 context 资源。这不是运行中断；若它出现在中断消息中，说明取消与收场事件发生了竞态")
+	AbortChatTurnFinished = apperrors.AbortChatTurnFinished
 
 	// Process-level and per-run hard backstop.
 	AbortShutdown = cause("shutdown", "后端进程正在关闭",

@@ -8,15 +8,14 @@ import (
 	"github.com/Autumn-27/artex/api/router"
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/internal/chatruntime"
 	agentscompat "github.com/Autumn-27/artex/internal/compat/agents"
-	chatcompat "github.com/Autumn-27/artex/internal/compat/chat"
 	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
 	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
 	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
-	taskscompat "github.com/Autumn-27/artex/internal/compat/tasks"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
@@ -90,12 +89,6 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releases = append(releases, releaseNotify)
 
-		releaseTasks, err := taskscompat.Register(&cfg, s.tasksRuntime())
-		if err != nil {
-			s.apiErr = err
-			return
-		}
-		releases = append(releases, releaseTasks)
 		releaseArchives, err := archivecompat.Register(&cfg, s.taskArchiveRuntime())
 		if err != nil {
 			s.apiErr = err
@@ -156,20 +149,12 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releases = append(releases, releaseRegistry)
 
-		releaseChat, err := chatcompat.Register(&cfg, chatcompat.Bindings{
-			PrepareTask:   s.prepareChat,
-			SendMessage:   s.sendChat,
-			TaskStatus:    s.chatStatus,
-			StopTask:      s.stopTaskChat,
-			BeginUpload:   s.prepareChatUpload,
-			SaveFile:      s.saveChatUpload,
-			ReleaseUpload: s.finishChatUpload,
-		})
+		releaseChatState, err := chatruntime.Bind(&cfg, &s.chatTurns, s.chatExecution())
 		if err != nil {
 			s.apiErr = err
 			return
 		}
-		releases = append(releases, releaseChat)
+		releases = append(releases, releaseChatState)
 		releaseConversations, err := convcompat.Register(&cfg, s.conversationRuntime())
 		if err != nil {
 			s.apiErr = err
@@ -201,6 +186,12 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseLLM)
+		releaseProfiles, err := llmruntime.BindProfileResolver(&cfg, taskProfileResolver{s: s})
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseProfiles)
 		releaseSettings, err := settingscompat.Register(&cfg, s.settingsRuntime())
 		if err != nil {
 			s.apiErr = err
