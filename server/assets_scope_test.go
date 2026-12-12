@@ -73,7 +73,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete company status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if dto := taskDTO(task, "created"); len(dto.CompanyIDs) != 0 {
+	if dto := task.TaskSnapshot("created"); len(dto.CompanyIDs) != 0 {
 		t.Fatalf("live task DTO retained deleted company: %+v", dto.CompanyIDs)
 	}
 	persisted, err := m.taskStore.GetTask(mustTaskID(t, task.ID))

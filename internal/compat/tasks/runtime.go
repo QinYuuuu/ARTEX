@@ -1,4 +1,4 @@
-// Package tasks forwards task snapshots and execution operations to their existing
+// Package tasks forwards execution operations to their existing
 // owner. It does not own task state, locks, or background work.
 package tasks
 
@@ -12,13 +12,6 @@ import (
 )
 
 type Runtime interface {
-	// RunTask uses the runtime owner's application context, not a request context.
-	RunTask(string)
-	List() []dto.Task
-	Get(string) *dto.Task
-	LastActivity(string) int64
-	CreateTask(context.Context, dto.TaskCreate) (dto.Task, error)
-	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 	BeginOperation(string) (func(), bool)
 	ControlTask(string, string) (dto.TaskControlResult, error)
 	ControlIntent(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error)
@@ -34,12 +27,6 @@ type Runtime interface {
 }
 
 type Bindings struct {
-	RunTaskFunc           func(string)
-	ListFunc              func() []dto.Task
-	GetFunc               func(string) *dto.Task
-	LastActivityFunc      func(string) int64
-	CreateTaskFunc        func(context.Context, dto.TaskCreate) (dto.Task, error)
-	DeleteTaskFunc        func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 	BeginOperationFunc    func(string) (func(), bool)
 	ControlTaskFunc       func(string, string) (dto.TaskControlResult, error)
 	ControlIntentFunc     func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error)
@@ -52,22 +39,6 @@ type Bindings struct {
 	DeleteGoalFunc        func(string, int64) error
 	ReplaceLLMFunc        func(context.Context, string, []int64, int64) (dto.TaskLLMUpdateResult, error)
 	ResolveLLMFunc        func(string) (dto.TaskLLMRoles, error)
-}
-
-func (b Bindings) RunTask(id string) { b.RunTaskFunc(id) }
-
-func (b Bindings) List() []dto.Task { return b.ListFunc() }
-
-func (b Bindings) Get(id string) *dto.Task { return b.GetFunc(id) }
-
-func (b Bindings) LastActivity(id string) int64 { return b.LastActivityFunc(id) }
-
-func (b Bindings) CreateTask(ctx context.Context, in dto.TaskCreate) (dto.Task, error) {
-	return b.CreateTaskFunc(ctx, in)
-}
-
-func (b Bindings) DeleteTask(ctx context.Context, id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-	return b.DeleteTaskFunc(ctx, id, opts)
 }
 
 func (b Bindings) BeginOperation(id string) (func(), bool) { return b.BeginOperationFunc(id) }
@@ -118,10 +89,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task runtime ID is required")
 	}
-	if b.RunTaskFunc == nil ||
-		b.ListFunc == nil || b.GetFunc == nil || b.LastActivityFunc == nil ||
-		b.CreateTaskFunc == nil || b.DeleteTaskFunc == nil ||
-		b.BeginOperationFunc == nil ||
+	if b.BeginOperationFunc == nil ||
 		b.ControlTaskFunc == nil || b.ControlIntentFunc == nil || b.RerunIntentFunc == nil ||
 		b.RerunBlockedFunc == nil || b.SendWorkerMessageFunc == nil ||
 		b.ListGoalsFunc == nil || b.AddGoalFunc == nil || b.EditGoalFunc == nil || b.DeleteGoalFunc == nil ||

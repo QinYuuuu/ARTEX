@@ -19,8 +19,8 @@ func TestActiveSelectionAndQueueLookup(t *testing.T) {
 	require.Empty(t, registry.ActiveID())
 	registry.Write(func(tasks Writer) {
 		tasks.Put(queueHandle{fixtureHandle: "7", queued: func() bool {
-			require.True(t, registry.mu.TryLock(), "queue lookup must release the registry lock before reading the handle")
-			registry.mu.Unlock()
+			require.True(t, registry.state().mu.TryLock(), "queue lookup must release the registry lock before reading the handle")
+			registry.state().mu.Unlock()
 			return true
 		}})
 	})
@@ -52,8 +52,8 @@ func TestResolveExplorationTaskKeepsSelectedHandle(t *testing.T) {
 	first := dto.ExplorationTask{ID: "7", ExplorationID: 17, Description: "first", SourceTaskIDs: []int64{3}}
 	registry.Write(func(tasks Writer) {
 		tasks.Put(explorationHandle{fixtureHandle: "7", snapshot: func() dto.ExplorationTask {
-			require.True(t, registry.mu.TryLock(), "snapshot must run outside the registry lock")
-			registry.mu.Unlock()
+			require.True(t, registry.state().mu.TryLock(), "snapshot must run outside the registry lock")
+			registry.state().mu.Unlock()
 			require.True(t, registry.SelectActive("8"))
 			return first
 		}})
@@ -80,4 +80,71 @@ func TestResolveExplorationTaskKeepsSelectedHandle(t *testing.T) {
 	task, ok = registry.ResolveExplorationTask("7")
 	require.True(t, ok)
 	require.Equal(t, first, task)
+}
+
+func TestReportSourceSelection(t *testing.T) {
+	var registry Registry
+	registry.Write(func(tasks Writer) {
+		tasks.Put(fixtureHandle("7"))
+		tasks.Put(fixtureHandle("8"))
+		tasks.SetActive("7")
+	})
+	for _, id := range []string{"", "active", "7"} {
+		source, ok := registry.ReportSource(id)
+		require.True(t, ok)
+		require.Equal(t, "7", source.Description)
+	}
+	for _, id := range []string{"missing", " 7 ", "007", "ACTIVE"} {
+		source, ok := registry.ReportSource(id)
+		require.False(t, ok)
+		require.Zero(t, source)
+	}
+	registry.Write(func(tasks Writer) { tasks.SetActive("") })
+	for _, id := range []string{"", "active"} {
+		_, ok := registry.ReportSource(id)
+		require.False(t, ok)
+	}
+	source, ok := registry.ReportSource("8")
+	require.True(t, ok)
+	require.Equal(t, "8", source.Description)
+}
+
+type reportHandle struct {
+	fixtureHandle
+	read func() dto.TaskReportSource
+}
+
+func (h reportHandle) ReportSource() dto.TaskReportSource { return h.read() }
+
+func TestReportSourceRetainsSelectedHandleDuringSwitch(t *testing.T) {
+	var registry Registry
+	first := dto.TaskReportSource{Description: "first", Goal: "original", ExplorationID: 17}
+	reading, resume := make(chan struct{}), make(chan struct{})
+	registry.Write(func(tasks Writer) {
+		tasks.Put(reportHandle{fixtureHandle: "7", read: func() dto.TaskReportSource {
+			close(reading)
+			<-resume
+			return first
+		}})
+		tasks.Put(fixtureHandle("8"))
+		tasks.SetActive("7")
+	})
+	done := make(chan dto.TaskReportSource, 1)
+	go func() {
+		source, _ := registry.ReportSource("active")
+		done <- source
+	}()
+	<-reading
+	if !registry.state().mu.TryLock() {
+		close(resume)
+		t.Fatal("reading the selected task must not block a selection change")
+	}
+	registry.state().mu.Unlock()
+	switched := registry.SelectActive("8")
+	close(resume)
+	require.True(t, switched)
+	require.Equal(t, first, <-done)
+	next, ok := registry.ReportSource("")
+	require.True(t, ok)
+	require.Equal(t, "8", next.Description)
 }

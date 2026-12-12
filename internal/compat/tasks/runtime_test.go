@@ -11,15 +11,6 @@ import (
 
 func bindings() Bindings {
 	return Bindings{
-		RunTaskFunc:      func(string) {},
-		ListFunc:         func() []dto.Task { return nil },
-		GetFunc:          func(string) *dto.Task { return nil },
-		LastActivityFunc: func(string) int64 { return 7 },
-		CreateTaskFunc:   func(context.Context, dto.TaskCreate) (dto.Task, error) { return dto.Task{}, nil },
-		DeleteTaskFunc: func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-			return dto.TaskDeleteResult{}, nil
-		},
-
 		BeginOperationFunc: func(string) (func(), bool) { return func() {}, true },
 		ControlTaskFunc:    func(string, string) (dto.TaskControlResult, error) { return dto.TaskControlResult{}, nil },
 		ControlIntentFunc: func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error) {
@@ -59,16 +50,18 @@ func TestBindingLifecycleAndIsolation(t *testing.T) {
 	_, err = Register(first, bindings())
 	require.ErrorContains(t, err, "already registered")
 	other := bindings()
-	other.LastActivityFunc = func(string) int64 { return 8 }
+	other.BeginOperationFunc = func(string) (func(), bool) { return nil, false }
 	releaseOther, err := Register(second, other)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
 	one, err := Get(first)
 	require.NoError(t, err)
-	require.EqualValues(t, 7, one.LastActivity("task"))
+	_, admitted := one.BeginOperation("7")
+	require.True(t, admitted)
 	two, err := Get(second)
 	require.NoError(t, err)
-	require.EqualValues(t, 8, two.LastActivity("task"))
+	_, admitted = two.BeginOperation("7")
+	require.False(t, admitted)
 	release()
 	_, err = Get(first)
 	require.ErrorContains(t, err, "not initialized")
@@ -78,5 +71,6 @@ func TestBindingLifecycleAndIsolation(t *testing.T) {
 	release() // stale release must not remove a replacement registration
 	one, err = Get(first)
 	require.NoError(t, err)
-	require.EqualValues(t, 8, one.LastActivity("task"))
+	_, admitted = one.BeginOperation("7")
+	require.False(t, admitted)
 }

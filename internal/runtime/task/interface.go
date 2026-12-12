@@ -1,10 +1,18 @@
 package task
 
-import "github.com/Autumn-27/artex/common/dto"
+import (
+	"context"
+
+	"github.com/Autumn-27/artex/common/dto"
+)
 
 // TaskRegistry exposes live task operations without granting components
 // access to task handles or registry locks.
 type TaskRegistry interface {
+	RunTask(string)
+	CreateTask(dto.TaskCreate) (dto.Task, error)
+	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
+
 	// Exact task IDs only.
 	Exists(string) bool
 	TaskQueued(string) (queued, exists bool)
@@ -25,3 +33,17 @@ type TaskRegistry interface {
 }
 
 var _ TaskRegistry = (*Registry)(nil)
+
+// TaskReader provides task snapshots and live engine observations.
+// Only ResolveTask accepts "" and "active" as aliases for the selected task.
+type TaskReader interface {
+	List() []dto.Task
+	Get(string) *dto.Task
+	LastActivity(string) int64
+	IsDeleting(string) bool
+	TaskStatus(string) (string, bool)
+	Ready() bool
+	ResolveTask(string) (Observation, bool)
+}
+
+var _ TaskReader = (*Queries)(nil)

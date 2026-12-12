@@ -15,7 +15,7 @@ func (s *service) NewMainSession(ctx context.Context, id string) (dto.Exploratio
 	if !ok {
 		return out, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	if s.runtime.IsDeleting(task.ID) {
+	if s.queries.IsDeleting(task.ID) {
 		return out, apperrors.New(apperrors.Conflict, "任务正在删除，无法新建会话")
 	}
 	session, err := s.store(task.ExplorationID).NewMainSession()

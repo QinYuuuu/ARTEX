@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
 func TestEngineDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
@@ -330,14 +329,5 @@ func TestTaskChatUploadRejectsDeleteBarrierBeforeCreatingDirectory(t *testing.T)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "tasks", "7")); !os.IsNotExist(err) {
 		t.Fatalf("upload must not recreate task directory, stat err=%v", err)
-	}
-}
-
-func TestCommittedTaskDeleteReturnsSuccessWithCleanupWarning(t *testing.T) {
-	result := DeleteTaskResult{Deleted: "7", FilesDeleted: true}
-	err := &apperrors.TaskDeleteCommittedError{Cause: errors.New("remove staged task files: permission denied")}
-	result = committedTaskDeleteResult(result, err)
-	if result.Deleted != "7" || !result.FilesDeleted || !strings.Contains(result.CleanupWarning, "cleanup incomplete") {
-		t.Fatalf("unexpected result: %+v", result)
 	}
 }

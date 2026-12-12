@@ -80,7 +80,7 @@ func TestCompanyRuntimeLifecycle(t *testing.T) {
 	}
 	runtime, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, s.m.taskRegistry(), runtime)
+	require.Same(t, s.m.ResolveTask("1"), runtime.Resolve("1"))
 	_, err = runtime.CommitCompanyDeletion(7, func() (int64, error) { return 0, nil })
 	require.NoError(t, err)
 	require.Equal(t, []int64{8}, s.m.ResolveTask("1").lifecycleSnapshot().CompanyIDs)

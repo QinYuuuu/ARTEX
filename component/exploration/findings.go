@@ -157,7 +157,7 @@ func (s *service) FindingGroups(ctx context.Context, in dto.FindingQuery) (dto.F
 	}
 	for _, row := range rows {
 		if row.TaskID != nil {
-			if status, ok := s.runtime.TaskStatus(i64s(*row.TaskID)); ok {
+			if status, ok := s.queries.TaskStatus(i64s(*row.TaskID)); ok {
 				row.TaskStatus = status
 			}
 		}

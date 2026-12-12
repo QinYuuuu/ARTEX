@@ -5,6 +5,8 @@
 package mock_runtime
 
 import (
+	"context"
+
 	"github.com/Autumn-27/artex/common/dto"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -268,6 +270,138 @@ func (_c *MockTaskRegistry_CommitMetadata_Call) Return(published bool, err error
 }
 
 func (_c *MockTaskRegistry_CommitMetadata_Call) RunAndReturn(run func(s string, fn func() (*dto.TaskMetadata, error)) (bool, error)) *MockTaskRegistry_CommitMetadata_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CreateTask provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) CreateTask(taskCreate dto.TaskCreate) (dto.Task, error) {
+	ret := _mock.Called(taskCreate)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateTask")
+	}
+
+	var r0 dto.Task
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreate) (dto.Task, error)); ok {
+		return returnFunc(taskCreate)
+	}
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreate) dto.Task); ok {
+		r0 = returnFunc(taskCreate)
+	} else {
+		r0 = ret.Get(0).(dto.Task)
+	}
+	if returnFunc, ok := ret.Get(1).(func(dto.TaskCreate) error); ok {
+		r1 = returnFunc(taskCreate)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_CreateTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateTask'
+type MockTaskRegistry_CreateTask_Call struct {
+	*mock.Call
+}
+
+// CreateTask is a helper method to define mock.On call
+//   - taskCreate dto.TaskCreate
+func (_e *MockTaskRegistry_Expecter) CreateTask(taskCreate any) *MockTaskRegistry_CreateTask_Call {
+	return &MockTaskRegistry_CreateTask_Call{Call: _e.mock.On("CreateTask", taskCreate)}
+}
+
+func (_c *MockTaskRegistry_CreateTask_Call) Run(run func(taskCreate dto.TaskCreate)) *MockTaskRegistry_CreateTask_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 dto.TaskCreate
+		if args[0] != nil {
+			arg0 = args[0].(dto.TaskCreate)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_CreateTask_Call) Return(task dto.Task, err error) *MockTaskRegistry_CreateTask_Call {
+	_c.Call.Return(task, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_CreateTask_Call) RunAndReturn(run func(taskCreate dto.TaskCreate) (dto.Task, error)) *MockTaskRegistry_CreateTask_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteTask provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) DeleteTask(context1 context.Context, s string, taskDeleteOptions dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
+	ret := _mock.Called(context1, s, taskDeleteOptions)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteTask")
+	}
+
+	var r0 dto.TaskDeleteResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)); ok {
+		return returnFunc(context1, s, taskDeleteOptions)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, dto.TaskDeleteOptions) dto.TaskDeleteResult); ok {
+		r0 = returnFunc(context1, s, taskDeleteOptions)
+	} else {
+		r0 = ret.Get(0).(dto.TaskDeleteResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, dto.TaskDeleteOptions) error); ok {
+		r1 = returnFunc(context1, s, taskDeleteOptions)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_DeleteTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteTask'
+type MockTaskRegistry_DeleteTask_Call struct {
+	*mock.Call
+}
+
+// DeleteTask is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - taskDeleteOptions dto.TaskDeleteOptions
+func (_e *MockTaskRegistry_Expecter) DeleteTask(context1 any, s any, taskDeleteOptions any) *MockTaskRegistry_DeleteTask_Call {
+	return &MockTaskRegistry_DeleteTask_Call{Call: _e.mock.On("DeleteTask", context1, s, taskDeleteOptions)}
+}
+
+func (_c *MockTaskRegistry_DeleteTask_Call) Run(run func(context1 context.Context, s string, taskDeleteOptions dto.TaskDeleteOptions)) *MockTaskRegistry_DeleteTask_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 dto.TaskDeleteOptions
+		if args[2] != nil {
+			arg2 = args[2].(dto.TaskDeleteOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_DeleteTask_Call) Return(taskDeleteResult dto.TaskDeleteResult, err error) *MockTaskRegistry_DeleteTask_Call {
+	_c.Call.Return(taskDeleteResult, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_DeleteTask_Call) RunAndReturn(run func(context1 context.Context, s string, taskDeleteOptions dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)) *MockTaskRegistry_DeleteTask_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -540,6 +674,46 @@ func (_c *MockTaskRegistry_ResolveExplorationTask_Call) Return(explorationTask d
 
 func (_c *MockTaskRegistry_ResolveExplorationTask_Call) RunAndReturn(run func(s string) (dto.ExplorationTask, bool)) *MockTaskRegistry_ResolveExplorationTask_Call {
 	_c.Call.Return(run)
+	return _c
+}
+
+// RunTask provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) RunTask(s string) {
+	_mock.Called(s)
+	return
+}
+
+// MockTaskRegistry_RunTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunTask'
+type MockTaskRegistry_RunTask_Call struct {
+	*mock.Call
+}
+
+// RunTask is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) RunTask(s any) *MockTaskRegistry_RunTask_Call {
+	return &MockTaskRegistry_RunTask_Call{Call: _e.mock.On("RunTask", s)}
+}
+
+func (_c *MockTaskRegistry_RunTask_Call) Run(run func(s string)) *MockTaskRegistry_RunTask_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_RunTask_Call) Return() *MockTaskRegistry_RunTask_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockTaskRegistry_RunTask_Call) RunAndReturn(run func(s string)) *MockTaskRegistry_RunTask_Call {
+	_c.Run(run)
 	return _c
 }
 

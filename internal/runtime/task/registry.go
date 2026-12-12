@@ -12,9 +12,13 @@ import (
 // The legacy server retains its task payload during migration.
 type Handle interface {
 	TaskID() string
+	PinnedUnix() int64
+	DisplayState() DisplayState
+	TaskSnapshot(status string) dto.Task
 	TaskExplorationID() int64
 	// SourceIDs returns a detached snapshot under the handle's lifecycle lock.
 	SourceIDs() []int64
+	RemoveSource(int64)
 	TaskCoverageEnabled() bool
 	AuditSnapshot() (dto.TaskAudit, bool)
 	Notify()
@@ -35,13 +39,30 @@ type entries struct {
 	active string
 }
 
-// Registry owns both the handles and the locks protecting their publication.
-// The zero value is usable for an isolated application or test fixture.
+// Registry shares task membership and publication locks across application
+// bindings. Only the bound view holds its application's execution resources.
 type Registry struct {
+	once      sync.Once
+	data      *registryState
+	execution *Execution
+	engine    EngineReader
+}
+
+type registryState struct {
 	mu        sync.RWMutex
 	stateMu   sync.Mutex
 	companyMu sync.Mutex
 	entries   entries
+}
+
+// Keep the zero value usable, even when first accessed concurrently.
+func (r *Registry) state() *registryState {
+	r.once.Do(func() {
+		if r.data == nil {
+			r.data = &registryState{}
+		}
+	})
+	return r.data
 }
 
 var shared Registry
@@ -52,9 +73,10 @@ func Get() *Registry { return &shared }
 // exact returns the handle selected by the literal ID. Never substitute the
 // active task for a missing ID in a mutation or task-scoped query.
 func (r *Registry) exact(id string) Handle {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.entries.tasks[id]
+	state := r.state()
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	return state.entries.tasks[id]
 }
 
 func (r *Registry) Exists(id string) bool { return r.exact(id) != nil }
@@ -98,15 +120,17 @@ func (r *Registry) CommitMetadata(id string, commit func() (*dto.TaskMetadata, e
 // LockStateChange orders a database commit and the following in-memory update.
 // Callers defer the returned unlock function. Acquire it before Read or Write.
 func (r *Registry) LockStateChange() func() {
-	r.stateMu.Lock()
-	return r.stateMu.Unlock
+	state := r.state()
+	state.stateMu.Lock()
+	return state.stateMu.Unlock
 }
 
 // LockCompanyChange orders task creation with company unlink publication.
 // Acquire it before Read or Write, preserving the existing lock order.
 func (r *Registry) LockCompanyChange() func() {
-	r.companyMu.Lock()
-	return r.companyMu.Unlock
+	state := r.state()
+	state.companyMu.Lock()
+	return state.companyMu.Unlock
 }
 
 // View is valid only during its Read/Write callback. Handles have their own
@@ -147,13 +171,15 @@ func (w Writer) SetActive(id string) bool {
 }
 
 func (r *Registry) Read(read func(View)) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	read(View{entries: &r.entries})
+	state := r.state()
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	read(View{entries: &state.entries})
 }
 
 func (r *Registry) Write(write func(Writer)) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	write(Writer{View{entries: &r.entries}})
+	state := r.state()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	write(Writer{View{entries: &state.entries}})
 }

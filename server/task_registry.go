@@ -9,6 +9,18 @@ func (t *Task) TaskID() string           { return t.ID }
 func (t *Task) TaskExplorationID() int64 { return t.ExpID }
 func (t *Task) SourceIDs() []int64       { return t.lifecycleSnapshot().SourceTaskIDs }
 
+func (t *Task) RemoveSource(id int64) {
+	t.updateLifecycle(func(state *taskLifecycleState) {
+		kept := state.SourceTaskIDs[:0]
+		for _, source := range state.SourceTaskIDs {
+			if source != id {
+				kept = append(kept, source)
+			}
+		}
+		state.SourceTaskIDs = kept
+	})
+}
+
 func (t *Task) TaskCoverageEnabled() bool { return t.CoverageEnabled }
 
 func (t *Task) AuditSnapshot() (dto.TaskAudit, bool) {
@@ -30,6 +42,29 @@ func (t *Task) ExplorationSnapshot() dto.ExplorationTask {
 		Description:   t.Description,
 		SourceTaskIDs: t.SourceIDs(),
 	}
+}
+
+func (t *Task) PinnedUnix() int64 {
+	t.lifecycleMu.RLock()
+	defer t.lifecycleMu.RUnlock()
+	return t.PinnedAt
+}
+
+func (t *Task) DisplayState() taskruntime.DisplayState {
+	t.lifecycleMu.RLock()
+	state := taskruntime.DisplayState{Queued: t.Queued, Paused: t.Paused}
+	if isTerminalStatus(t.Status) {
+		state.TerminalStatus = t.Status
+	}
+	t.lifecycleMu.RUnlock()
+	t.llmMu.RLock()
+	state.ChainExhausted = t.LLMFailoverState == "chain_exhausted"
+	t.llmMu.RUnlock()
+	return state
+}
+
+func (e *Engine) ReadyForTask(handle taskruntime.Handle) bool {
+	return e.ReadyFor(taskHandle(handle))
 }
 
 func (t *Task) IsQueued() bool { return t.lifecycleSnapshot().Queued }

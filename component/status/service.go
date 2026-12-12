@@ -11,20 +11,20 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/status"
 	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type service struct {
 	version string
-	runtime legacy.Runtime
+	runtime taskruntime.TaskReader
 	traffic func() trafficstore.Store
 	assets  db.AssetStore
 	store   func(int64) db.ExplorationStore
 }
 
 func New(cfg *config.Config, version string) (component.Status, error) {
-	runtime, err := legacy.Get(cfg)
+	runtime, err := taskruntime.LookupQueries(cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -9,19 +9,38 @@ import (
 
 // A distinct binding token prevents an old release from removing a later
 // binding, even when that binding publishes the same registry again.
-type binding struct{ registry *Registry }
-
 var bindings sync.Map
 
-// Bind publishes the owner's existing registry without creating or resetting it.
-func Bind(cfg *config.Config, registry *Registry) (func(), error) {
+// Bind publishes the existing registry and engine together. Registry-only
+// owners can omit the engine by passing nil.
+func Bind(cfg *config.Config, registry *Registry, engine EngineReader) (func(), error) {
+	return bind(cfg, registry, engine, nil)
+}
+
+// BindExecution publishes the lifecycle and its read side as one binding.
+func BindExecution(cfg *config.Config, registry *Registry, engine EngineReader, exec Execution) (func(), error) {
+	if exec.Context == nil || exec.Runner == nil || exec.Storage == nil ||
+		exec.Bootstrap.Begin == nil || exec.Bootstrap.Prepare == nil || exec.Bootstrap.Admit == nil ||
+		exec.BeginDelete == nil || exec.AbortDelete == nil || exec.EvictAgents == nil ||
+		exec.Drain.CancelChat == nil || exec.Drain.WaitIdle == nil || exec.Drain.SideQuestions == nil {
+		return nil, errors.New("task execution resources are incomplete")
+	}
+	return bind(cfg, registry, engine, &exec)
+}
+
+func bind(cfg *config.Config, registry *Registry, engine EngineReader, exec *Execution) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task runtime ID is required")
 	}
 	if registry == nil {
 		return nil, errors.New("task runtime registry is required")
 	}
-	id, value := cfg.RuntimeID, &binding{registry: registry}
+	// Never attach application resources to the process registry or inherit
+	// them when publishing an existing bound view under another identity.
+	if exec != nil || registry.execution != nil {
+		registry = &Registry{data: registry.state(), execution: exec, engine: engine}
+	}
+	id, value := cfg.RuntimeID, &Queries{registry: registry, engine: engine}
 	if _, loaded := bindings.LoadOrStore(id, value); loaded {
 		return nil, errors.New("task runtime is already registered")
 	}
@@ -31,6 +50,15 @@ func Bind(cfg *config.Config, registry *Registry) (func(), error) {
 // Lookup resolves an initialized application registry. Unlike Get, it never
 // falls back to the process registry when an application binding is missing.
 func Lookup(cfg *config.Config) (*Registry, error) {
+	q, err := LookupQueries(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return q.registry, nil
+}
+
+// LookupQueries obtains both dependencies from the same application binding.
+func LookupQueries(cfg *config.Config) (*Queries, error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task runtime ID is required")
 	}
@@ -38,5 +66,17 @@ func Lookup(cfg *config.Config) (*Registry, error) {
 	if !ok {
 		return nil, errors.New("task runtime is not initialized")
 	}
-	return value.(*binding).registry, nil
+	return value.(*Queries), nil
+}
+
+// LookupExecution resolves both component interfaces from a single binding.
+func LookupExecution(cfg *config.Config) (TaskRegistry, TaskReader, error) {
+	q, err := LookupQueries(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	if q.registry.execution == nil {
+		return nil, nil, errExecutionUnavailable
+	}
+	return q.registry, q, nil
 }

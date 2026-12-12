@@ -10,7 +10,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,15 +35,13 @@ func TestNewMainSession(t *testing.T) {
 			}
 			registry := mockruntime.NewMockTaskRegistry(t)
 			registry.EXPECT().ResolveExplorationTask("active").Return(dto.ExplorationTask{ID: "7", ExplorationID: 42}, !tc.missing).Once()
+			queries := mockruntime.NewMockTaskReader(t)
+			if !tc.missing {
+				queries.EXPECT().IsDeleting("7").Return(tc.deleting).Once()
+			}
 			s := &service{
 				registry: registry,
-				runtime: legacy.Bindings{
-					IsDeletingFunc: func(id string) bool {
-						require.False(t, tc.missing)
-						require.Equal(t, "7", id)
-						return tc.deleting
-					},
-				},
+				queries:  queries,
 				store: func(id int64) db.ExplorationStore {
 					require.False(t, tc.missing || tc.deleting)
 					require.EqualValues(t, 42, id)

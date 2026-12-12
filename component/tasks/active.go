@@ -13,7 +13,7 @@ func (s *service) SetActive(ctx context.Context, id string) error {
 	// Selection precedes execution. Queued tasks remain available for viewing
 	// while the scheduler retains responsibility for admitting them.
 	if queued, exists := s.registry.TaskQueued(id); exists && !queued {
-		s.runtime.RunTask(id)
+		s.registry.RunTask(id)
 	}
 	return nil
 }

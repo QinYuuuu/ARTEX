@@ -25,12 +25,12 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 	require.Empty(t, s.archiveWake, "constructing handlers must not wake or start archive jobs")
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, s.m.taskRegistry(), registry)
+	require.Same(t, s.m.ResolveTask("2"), registry.Resolve("2"))
 	sources := registry.TaskSources("2")
 	require.Equal(t, []int64{1}, sources)
 	sources[0] = 99
 	require.Equal(t, []int64{1}, registry.TaskSources("2"))
-	s.m.forgetTask("1", 1)
+	s.m.taskRegistry().Forget("1", 1)
 	require.Empty(t, registry.TaskSources("2"))
 
 	runtime, err := legacy.Get(cfg)

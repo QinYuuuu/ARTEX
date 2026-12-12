@@ -10,10 +10,10 @@ import (
 
 func TestRuntimeIdentityAndRelease(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	deleting := "one"
+	stopping := false
 	bindings := Bindings{
-		IsDeletingFunc: func(id string) bool { return id == deleting },
-		SubscribeFunc:  func(string) (<-chan db.Activity, func()) { return nil, func() {} },
+		StoppingFunc:  func() bool { return stopping },
+		SubscribeFunc: func(string) (<-chan db.Activity, func()) { return nil, func() {} },
 	}
 	_, err := Register(nil, bindings)
 	require.Error(t, err)
@@ -27,12 +27,12 @@ func TestRuntimeIdentityAndRelease(t *testing.T) {
 	require.NoError(t, err)
 	_, err = Register(cfg, bindings)
 	require.ErrorContains(t, err, "already registered")
-	require.True(t, first.IsDeleting("one"))
-	deleting = "two"
+	require.False(t, first.Stopping())
+	stopping = true
 	second, err := Get(cfg)
 	require.NoError(t, err)
-	require.False(t, first.IsDeleting("one"))
-	require.True(t, second.IsDeleting("two"))
+	require.True(t, first.Stopping())
+	require.True(t, second.Stopping())
 	release()
 	_, err = Get(cfg)
 	require.ErrorContains(t, err, "not initialized")
