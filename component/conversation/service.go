@@ -19,6 +19,8 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/conversation"
+	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
 
 const maxTitleRunes = 200
@@ -29,6 +31,8 @@ type service struct {
 	store    db.ConversationStore
 	profiles llmprofile.Reader
 	runtime  legacy.Runtime
+	turns    *convruntime.State
+	sideRuns *sideruntime.State
 	mentions component.ChatMentions
 	ctx      context.Context
 }
@@ -38,7 +42,15 @@ func New(cfg *config.Config) (component.Conversation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
+	turns, err := convruntime.Lookup(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create conversation component: %w", err)
+	}
 	mentions, err := chatmentions.New(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create conversation component: %w", err)
+	}
+	requests, err := sideruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
@@ -46,6 +58,8 @@ func New(cfg *config.Config) (component.Conversation, error) {
 		store:    db.NewConversationStore(),
 		profiles: db.NewLLMStore(),
 		runtime:  runtime,
+		turns:    turns,
+		sideRuns: requests,
 		mentions: mentions,
 		ctx:      ctx,
 	}, nil
@@ -97,7 +111,7 @@ func (s *service) List(ctx context.Context) ([]dto.ConversationListItem, error) 
 	for i, c := range cs {
 		ids[i] = c.ID
 	}
-	running := s.runtime.Running(ids)
+	running := s.turns.Running(ids)
 	items := make([]dto.ConversationListItem, 0, len(cs))
 	for _, c := range cs {
 		items = append(items, dto.ConversationListItem{Conversation: conversation(c), Running: running[c.ID]})
@@ -179,9 +193,15 @@ func (s *service) UpdateProfile(ctx context.Context, c dto.Conversation, id *int
 }
 
 func (s *service) Delete(ctx context.Context, c dto.Conversation) error {
-	s.runtime.Cancel(c.ID)
-	s.runtime.CancelSide(c.ID)
+	s.turns.Cancel(c.ID, apperrors.AbortChatStoppedByUser)
+	s.cancelSide(c.ID)
 	return s.store.DeleteConversation(c.ID)
+}
+
+func (s *service) cancelSide(id int64) {
+	if s.sideRuns != nil {
+		s.sideRuns.CancelWhere(func(p dto.SideQuestionParent) bool { return p.ConversationID == id })
+	}
 }
 
 func (s *service) DeleteBatch(ctx context.Context, in []int64) ([]dto.ConversationDeleteItem, error) {
@@ -203,8 +223,8 @@ func (s *service) DeleteBatch(ctx context.Context, in []int64) ([]dto.Conversati
 		return nil, apperrors.New(apperrors.Invalid, fmt.Sprintf("ids 数量必须为 1-%d", maxDeleteBatch))
 	}
 	for _, id := range ids {
-		s.runtime.Cancel(id)
-		s.runtime.CancelSide(id)
+		s.turns.Cancel(id, apperrors.AbortChatStoppedByUser)
+		s.cancelSide(id)
 	}
 	deleted, err := s.store.DeleteConversations(ids)
 	if err != nil {
@@ -226,7 +246,7 @@ func (s *service) DeleteBatch(ctx context.Context, in []int64) ([]dto.Conversati
 }
 
 func (s *service) Messages(ctx context.Context, c dto.Conversation, q dto.ConversationMessageQuery) (dto.ConversationMessages, error) {
-	out := dto.ConversationMessages{Running: s.runtime.Running([]int64{c.ID})[c.ID]}
+	out := dto.ConversationMessages{Running: s.turns.Running([]int64{c.ID})[c.ID]}
 	var items []db.Activity
 	var err error
 	if q.Since != nil {
@@ -281,7 +301,7 @@ func (s *service) Detail(ctx context.Context, c dto.Conversation, seq int64) (st
 }
 
 func (s *service) Stop(ctx context.Context, c dto.Conversation) (string, error) {
-	if s.runtime.Cancel(c.ID) {
+	if s.turns.Cancel(c.ID, apperrors.AbortChatStoppedByUser) {
 		return "stopping", nil
 	}
 	return "idle", nil
@@ -301,7 +321,7 @@ func (s *service) Send(ctx context.Context, c dto.Conversation, in dto.ChatInput
 	if err := s.runtime.CheckModel(c); err != nil {
 		return err
 	}
-	if !s.runtime.Acquire(c.ID) {
+	if !s.turns.Acquire(c.ID) {
 		return apperrors.New(apperrors.Conflict, "该会话正在处理上一条消息，请稍候")
 	}
 	ua := db.Activity{Worker: c.AgentKey, Kind: "user", Summary: firstLine(msg, 200), Detail: msg}

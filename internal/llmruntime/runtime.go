@@ -19,6 +19,9 @@ import (
 )
 
 type Runtime struct {
+	directMu      sync.RWMutex
+	direct        llm.Provider
+	directConfig  dto.ModelConfig
 	init          sync.Once
 	pg            *db.DB
 	store         db.ModelRuntimeStore
@@ -330,4 +333,16 @@ func (r *Runtime) ProviderForProfile(id int64) (llm.Provider, dto.ModelConfig, b
 	}
 	r.provCacheMu.Unlock()
 	return prov, cfg, true
+}
+
+// SetDirectProvider publishes the concrete fallback, before any failover pool.
+func (r *Runtime) SetDirectProvider(provider llm.Provider, cfg dto.ModelConfig) {
+	r.directMu.Lock()
+	defer r.directMu.Unlock()
+	r.direct, r.directConfig = provider, cfg
+}
+func (r *Runtime) DirectProvider() (llm.Provider, dto.ModelConfig, bool) {
+	r.directMu.RLock()
+	defer r.directMu.RUnlock()
+	return r.direct, r.directConfig, r.direct != nil
 }

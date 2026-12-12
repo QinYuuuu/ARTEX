@@ -38,7 +38,7 @@ func (c taskEngineControl) RunDetachedIntent(ctx context.Context, h taskruntime.
 }
 
 func (c taskEngineControl) CancelWorkerSide(taskID string, expID, iid int64) {
-	c.s.cancelWorkerSide(taskID, expID, iid)
+	c.s.side.CancelWorker(taskID, expID, iid)
 }
 
 func (c taskEngineControl) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.Activity {

@@ -6,7 +6,6 @@ package startup
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -20,10 +19,4 @@ func RecoverInterruptedRetests(ctx context.Context) error {
 		return fmt.Errorf("recover finding retests: %w", err)
 	}
 	return nil
-}
-
-func RecoverSideRequests(ctx context.Context, pg *db.DB) {
-	if err := pg.InterruptSideRequests(ctx); err != nil {
-		slog.Warn("recover side requests", "error", err)
-	}
 }

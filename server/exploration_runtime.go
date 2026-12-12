@@ -34,11 +34,8 @@ func (s *Server) explorationRuntime() explorationcompat.Bindings {
 		StoppingFunc: func() bool { return s.ctx != nil && s.ctx.Err() != nil },
 		StartConversationFunc: func(c dto.Conversation, message string) {
 			conversation := conversationRecord(c)
-			busyKey := s.convBusyKey(conversation.ID)
-			s.chatMu.Lock()
-			s.chatBusy[busyKey] = true
-			s.chatMu.Unlock()
-			s.runConversation(conversation, message, busyKey)
+			s.conversationTurns.MarkBusy(conversation.ID)
+			s.runConversation(conversation, message)
 		},
 	}
 }

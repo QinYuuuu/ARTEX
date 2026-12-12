@@ -20,12 +20,12 @@ func (s *Server) convBusyKey(id int64) string { return "conv-" + strconv.FormatI
 // runConversation runs ONE agent turn on a conversation in a background goroutine
 // (each conversation is independent → parallel). Steps stream to
 // conversation_activities. Shared by the chat HTTP handler and the P3 scheduler.
-// busyKey clears when the run ends (best-effort in-flight marker).
-func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMessage ...string) {
-	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+// The busy marker clears when the run ends.
+func (s *Server) runConversation(c *db.Conversation, msg string, userMessage ...string) {
+	ctx, cancel := s.conversationRunContext(c.ID)
 	ctx, finish, ok := s.m.users.Begin(ctx)
 	if !ok {
-		s.finishConversation(busyKey, cancel)
+		s.conversationTurns.Finish(c.ID, cancel, agent.AbortChatTurnFinished)
 		return
 	}
 	// Only the human-message handler supplies this field, before adding the
@@ -35,47 +35,35 @@ func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMe
 	}
 	go func() {
 		defer finish()
-		s.runConversationTurn(ctx, cancel, c, msg, busyKey)
+		s.runConversationTurn(ctx, cancel, c, msg)
 	}()
 }
 
 // runConversationSync runs ONE agent turn on a conversation and BLOCKS until the
-// run ends (clearing busyKey). runConversation wraps it in a goroutine for the
+// run ends (clearing the busy marker). runConversation wraps it in a goroutine for the
 // fire-and-forget chat path; the P3 trigger queue calls it directly so it can wait
 // for completion before starting the next queued fire for the same agent.
-func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string) {
-	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+func (s *Server) runConversationSync(c *db.Conversation, msg string) {
+	ctx, cancel := s.conversationRunContext(c.ID)
 	ctx, finish, ok := s.m.users.Begin(ctx)
 	if !ok {
-		s.finishConversation(busyKey, cancel)
+		s.conversationTurns.Finish(c.ID, cancel, agent.AbortChatTurnFinished)
 		return
 	}
 	defer finish()
-	s.runConversationTurn(ctx, cancel, c, msg, busyKey)
+	s.runConversationTurn(ctx, cancel, c, msg)
 }
 
 // Register cancellation before returning 202, so an immediate stop/delete cannot
 // miss a background goroutine which has not started yet.
-func (s *Server) conversationRunContext(id int64, busyKey string) (context.Context, context.CancelCauseFunc) {
-	// Per-run cancellable context so a manual stop can abort
-	// just this session. Registered under chatMu so the stop handler can find it.
+func (s *Server) conversationRunContext(id int64) (context.Context, context.CancelCauseFunc) {
 	ctx, cancel := context.WithCancelCause(interceptruntime.WithConvID(s.ctx, id))
-	s.chatMu.Lock()
-	s.chatCancel[busyKey] = cancel
-	s.chatMu.Unlock()
+	s.conversationTurns.SetCancel(id, cancel)
 	return ctx, cancel
 }
 
-func (s *Server) finishConversation(busyKey string, cancel context.CancelCauseFunc) {
-	cancel(agent.AbortChatTurnFinished)
-	s.chatMu.Lock()
-	delete(s.chatBusy, busyKey)
-	delete(s.chatCancel, busyKey)
-	s.chatMu.Unlock()
-}
-
-func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string) {
-	defer s.finishConversation(busyKey, cancel)
+func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg string) {
+	defer s.conversationTurns.Finish(c.ID, cancel, agent.AbortChatTurnFinished)
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "复测未能启动"
@@ -393,11 +381,8 @@ func (s *Server) runTriggeredRun(item triggeredRun) {
 	if _, err := pg.AppendConvActivity(c.ID, db.Activity{Worker: item.agentKey, Kind: "user", Summary: firstLine(msg, 200), Detail: msg}); err != nil {
 		log.Printf("[trigger] append msg failed: %v", err)
 	}
-	busyKey := s.convBusyKey(c.ID)
-	s.chatMu.Lock()
-	s.chatBusy[busyKey] = true
-	s.chatMu.Unlock()
-	s.runConversationSync(c, msg, busyKey)
+	s.conversationTurns.MarkBusy(c.ID)
+	s.runConversationSync(c, msg)
 }
 
 // firstLine returns a single-line, length-capped preview (shared with summaries).

@@ -10,14 +10,10 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/siderequest"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
-
-func readyRuntime() legacy.Bindings {
-	return legacy.Bindings{ReadyFunc: func() bool { return true }}
-}
 
 func requirePrepareError(t *testing.T, err error, kind apperrors.Kind, message string) {
 	t.Helper()
@@ -30,13 +26,13 @@ func requirePrepareError(t *testing.T, err error, kind apperrors.Kind, message s
 func TestPrepareChecksAvailabilityBeforeID(t *testing.T) {
 	for _, s := range []*service{
 		{},
-		{store: mockdb.NewMockSideRequestStore(t), Runtime: legacy.Bindings{ReadyFunc: func() bool { return false }}},
+		{store: mockdb.NewMockSideRequestStore(t)},
 	} {
 		out, err := s.Prepare(t.Context(), dto.SideRequestParentRef{}, true)
 		require.Equal(t, dto.SideRequestContext{}, out)
 		requirePrepareError(t, err, apperrors.Unavailable, "旁路服务不可用")
 	}
-	s := &service{store: mockdb.NewMockSideRequestStore(t), Runtime: readyRuntime()}
+	s := &service{store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}}
 	_, err := s.Prepare(t.Context(), dto.SideRequestParentRef{Kind: "conversation", ID: -1}, true)
 	requirePrepareError(t, err, apperrors.Invalid, "bad id")
 }
@@ -55,7 +51,7 @@ func TestPrepareConversationLookup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conversations := mockdb.NewMockConversationStore(t)
 			conversations.EXPECT().GetConversation(int64(7)).Return(tc.row, tc.err).Once()
-			s := &service{store: mockdb.NewMockSideRequestStore(t), Runtime: readyRuntime(), conversations: conversations}
+			s := &service{store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}, conversations: conversations}
 			out, err := s.Prepare(t.Context(), dto.SideRequestParentRef{Kind: "conversation", ID: 7}, false)
 			switch {
 			case tc.err != nil:
@@ -122,7 +118,7 @@ func TestPrepareTaskAndWorkerValidation(t *testing.T) {
 				}
 			}
 			s := &service{
-				store: mockdb.NewMockSideRequestStore(t), Runtime: readyRuntime(), registry: registry, queries: queries, tasks: tasks,
+				store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}, registry: registry, queries: queries, tasks: tasks,
 				explorations: func(id int64) db.ExplorationStore { require.EqualValues(t, 70, id); return nodes },
 			}
 			kind := "main"
@@ -170,14 +166,12 @@ func TestPrepareSnapshotPrefersMemoryAndPreservesContext(t *testing.T) {
 			conversations.EXPECT().GetConversation(int64(7)).Return(&db.Conversation{ID: 7}, nil).Once()
 			snap := &dto.SideQuestionSnapshot{Parent: parent, RunID: 2, Version: 3}
 			var calls []string
-			runtime := readyRuntime()
-			runtime.LatestSnapshotFunc = func(p dto.SideQuestionParent) *dto.SideQuestionSnapshot {
-				calls = append(calls, "memory")
-				require.Equal(t, parent, p)
+			runs := &sideruntime.State{}
+			if tc.withSnapshot {
+				runs.PublishSnapshot(dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{ConversationID: 8}, RunID: 99})
 				if tc.cached {
-					return snap
+					runs.PublishSnapshot(*snap)
 				}
-				return nil
 			}
 			store := mockdb.NewMockSideRequestStore(t)
 			if tc.withSnapshot && !tc.cached {
@@ -192,7 +186,7 @@ func TestPrepareSnapshotPrefersMemoryAndPreservesContext(t *testing.T) {
 				}).Once()
 			}
 			s := &service{
-				Runtime: runtime, conversations: conversations,
+				runs: runs, conversations: conversations,
 				store: store,
 			}
 			out, err := s.Prepare(ctx, dto.SideRequestParentRef{Kind: "conversation", ID: 7}, tc.withSnapshot)
@@ -202,12 +196,12 @@ func TestPrepareSnapshotPrefersMemoryAndPreservesContext(t *testing.T) {
 			case !tc.withSnapshot:
 				require.Empty(t, calls)
 			case tc.cached:
-				require.Equal(t, []string{"memory"}, calls)
+				require.Empty(t, calls)
 			default:
-				require.Equal(t, []string{"memory", "database"}, calls)
+				require.Equal(t, []string{"database"}, calls)
 			}
 			if tc.withSnapshot && !tc.missing && tc.err == nil {
-				require.Same(t, snap, out.Snapshot)
+				require.Equal(t, snap, out.Snapshot)
 			} else {
 				require.Nil(t, out.Snapshot)
 			}

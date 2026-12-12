@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/chatruntime"
@@ -13,13 +12,13 @@ import (
 	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
 	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
-	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
+	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
@@ -56,22 +55,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 				releaseResources()
 			}
 		}()
-		release, err := sidecompat.Register(&cfg, ctx, sidecompat.Bindings{
-			ReadyFunc:          func() bool { return s.side != nil },
-			LatestSnapshotFunc: s.latestSideSnapshot,
-			CheckModelFunc: func(model dto.SideQuestionModel) error {
-				_, err := s.sideProvider(model)
-				return err
-			},
-			RunsFunc: func() *sideruntime.State {
-				if s.side == nil {
-					return nil
-				}
-				return s.side.runs
-			},
-			ProviderFunc: s.sideProvider,
-			RunFunc:      s.runSide,
-		})
+		release, err := sideruntime.Bind(&cfg, ctx, s.side)
 		if err != nil {
 			s.apiErr = err
 			return
@@ -150,6 +134,12 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseChatState)
+		releaseConversationState, err := convruntime.Bind(&cfg, &s.conversationTurns)
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseConversationState)
 		releaseConversations, err := convcompat.Register(&cfg, ctx, s.conversationRuntime())
 		if err != nil {
 			s.apiErr = err

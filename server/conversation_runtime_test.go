@@ -2,38 +2,46 @@ package server
 
 import (
 	"context"
-	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
-func TestConversationRuntimeSharesStateAndCancellation(t *testing.T) {
-	s := &Server{ctx: t.Context(), chatBusy: map[string]bool{}, chatCancel: map[string]context.CancelCauseFunc{}}
-	first := s.conversationRuntime()
-	second := s.conversationRuntime()
-	var admitted atomic.Int32
-	var wg sync.WaitGroup
-	for range 20 {
-		wg.Go(func() {
-			if first.Acquire(7) {
-				admitted.Add(1)
-			}
-		})
-	}
-	wg.Wait()
-	require.Equal(t, int32(1), admitted.Load())
-	require.True(t, second.Running([]int64{7})[7])
-	require.False(t, second.Acquire(7))
-	ctx, cancel := s.conversationRunContext(7, s.convBusyKey(7))
+func TestConversationRunPublishesCancellationBeforeLaunch(t *testing.T) {
+	owner, stop := context.WithCancel(t.Context())
+	defer stop()
+	s := &Server{ctx: owner}
+	require.True(t, s.conversationTurns.Acquire(7))
+	ctx, cancel := s.conversationRunContext(7)
 	defer cancel(nil)
-	require.True(t, second.Cancel(7))
+	require.True(t, s.conversationTurns.Cancel(7, agent.AbortChatStoppedByUser))
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortChatStoppedByUser)
-	require.False(t, second.Cancel(8))
-	s.finishConversation(s.convBusyKey(7), cancel)
-	require.False(t, second.Running([]int64{7})[7])
-	require.False(t, second.Cancel(7))
-	require.True(t, first.Acquire(7), "completion releases the shared busy marker")
+	require.True(t, s.conversationTurns.Running([]int64{7})[7])
+	require.NoError(t, owner.Err())
+	s.conversationTurns.Finish(7, cancel, agent.AbortChatTurnFinished)
+	require.True(t, s.conversationTurns.Idle())
+
+	ctx, cancel = s.conversationRunContext(8)
+	defer cancel(nil)
+	stop()
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+}
+
+func TestConversationRejectedByLifecycleReleasesState(t *testing.T) {
+	for _, syncRun := range []bool{false, true} {
+		s := &Server{ctx: t.Context(), m: &Manager{}}
+		s.m.users.Seal()
+		s.conversationTurns.MarkBusy(7)
+		c := &db.Conversation{ID: 7}
+		if syncRun {
+			s.runConversationSync(c, "hello")
+		} else {
+			s.runConversation(c, "hello")
+		}
+		require.True(t, s.conversationTurns.Idle())
+		require.False(t, s.conversationTurns.Cancel(7, agent.AbortChatStoppedByUser))
+		require.True(t, s.conversationTurns.Acquire(7))
+	}
 }

@@ -113,3 +113,13 @@ type SideRequestHistory struct {
 	NextCursor int64                    `json:"next_cursor"`
 	Snapshot   *SideRequestSnapshotInfo `json:"snapshot"`
 }
+
+// SideQuestionMemory is independent of the main snapshot. Through is a persisted ordinal,
+// not an array offset; restart, pagination and failed requests cannot shift it.
+type SideQuestionMemory struct {
+	History         string `json:"history,omitempty"`
+	Through         int64  `json:"through,omitempty"`
+	SnapshotKey     string `json:"snapshot_key,omitempty"`
+	SnapshotSummary string `json:"snapshot_summary,omitempty"`
+	TailStart       int    `json:"tail_start,omitempty"`
+}

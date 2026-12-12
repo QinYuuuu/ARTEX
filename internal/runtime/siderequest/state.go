@@ -1,8 +1,9 @@
-// Package siderequest owns active side requests and their admission lock.
+// Package siderequest owns active side requests, snapshot caches and their locks.
 package siderequest
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 
@@ -19,11 +20,12 @@ type run struct {
 // State is shared by submissions, clears, snapshot flushes and task drains.
 // Construct it once with the application's existing resource-user group.
 type State struct {
-	commands sync.Mutex
-	mu       sync.Mutex
-	runs     map[string]run
-	ctx      context.Context
-	users    *lifecycle.Group
+	commands  sync.Mutex
+	mu        sync.Mutex
+	runs      map[string]run
+	ctx       context.Context
+	users     *lifecycle.Group
+	snapshots snapshotState
 }
 
 func New(ctx context.Context, users *lifecycle.Group) *State {
@@ -90,4 +92,15 @@ func (s *State) CancelWhere(match func(dto.SideQuestionParent) bool) []<-chan st
 		}
 	}
 	return done
+}
+
+func (s *State) CancelWorker(taskID string, explorationID, intentID int64) {
+	if s == nil {
+		return
+	}
+	id, _ := strconv.ParseInt(taskID, 10, 64)
+	parent := dto.SideQuestionParent{TaskID: id, ExplorationID: explorationID, IntentID: intentID}
+	unlock := s.LockCommands()
+	defer unlock()
+	s.CancelWhere(func(p dto.SideQuestionParent) bool { return p == parent })
 }

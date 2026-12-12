@@ -63,7 +63,7 @@ func TestSideHistoryIdempotencyPagingAndRecovery(t *testing.T) {
 		e.Answer = fmt.Sprintf("answer-%d", i)
 		e.Sequence = 1
 		e.Status = "completed"
-		if ok, err := d.UpdateSideRequest(ctx, *e); err != nil || !ok {
+		if ok, err := d.SideRequests().Update(ctx, *e); err != nil || !ok {
 			t.Fatalf("finish %v %v", ok, err)
 		}
 	}
@@ -86,10 +86,10 @@ func TestSideHistoryIdempotencyPagingAndRecovery(t *testing.T) {
 	e.Answer = "saved partial"
 	e.Sequence = 1
 	e.Usage.InputTokens = 17
-	if _, err = d.UpdateSideRequest(ctx, *e); err != nil {
+	if _, err = d.SideRequests().Update(ctx, *e); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.InterruptSideRequests(ctx); err != nil {
+	if err = d.SideRequests().Interrupt(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got, err := d.SideRequest(ctx, e.ID)
@@ -120,7 +120,7 @@ func TestSideMemoryPagingClearAndRestart(t *testing.T) {
 		if i == 2 {
 			e.Status = "failed"
 		}
-		if _, err = d.UpdateSideRequest(ctx, *e); err != nil {
+		if _, err = d.SideRequests().Update(ctx, *e); err != nil {
 			t.Fatal(err)
 		}
 		if i == 29 {
@@ -132,12 +132,12 @@ func TestSideMemoryPagingClearAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	memory := sidequestion.Memory{History: "old decision", Through: ordinal, SnapshotKey: "snapshot", SnapshotSummary: "main evidence", TailStart: 3}
-	if err = d.SaveSideMemory(ctx, *e, memory); err != nil {
+	if err = d.SideRequests().SaveMemory(ctx, *e, memory); err != nil {
 		t.Fatal(err)
 	}
 	var all []sidequestion.Exchange
 	for after := int64(0); ; {
-		page, err := d.SideReplayPage(ctx, *e, after)
+		page, err := d.SideRequests().ReplayPage(ctx, *e, after)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,32 +153,32 @@ func TestSideMemoryPagingClearAndRestart(t *testing.T) {
 	if len(all) != 49 {
 		t.Fatalf("history missing/duplicated: %d", len(all))
 	}
-	if err = d.InterruptSideRequests(ctx); err != nil {
+	if err = d.SideRequests().Interrupt(ctx); err != nil {
 		t.Fatal(err)
 	}
 	next, _, err := d.StartSideRequest(ctx, s, "restart", "continue")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.SideMemory(ctx, *next)
+	got, err := d.SideRequests().Memory(ctx, *next)
 	if err != nil || got != memory {
 		t.Fatalf("memory after restart: %+v %v", got, err)
 	}
-	page, err := d.SideReplayPage(ctx, *next, memory.Through)
+	page, err := d.SideRequests().ReplayPage(ctx, *next, memory.Through)
 	if err != nil || len(page) != 20 || page[0].Ordinal <= ordinal {
 		t.Fatalf("summary cursor: %+v %v", page, err)
 	}
 	if err = d.ClearSideHistory(ctx, s.Parent.Key()); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.SaveSideMemory(ctx, *next, memory); !errors.Is(err, ErrSideParentGone) {
+	if err = d.SideRequests().SaveMemory(ctx, *next, memory); !errors.Is(err, ErrSideParentGone) {
 		t.Fatalf("late memory resurrected: %v", err)
 	}
 	fresh, _, err := d.StartSideRequest(ctx, s, "after-clear", "fresh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = d.SideMemory(ctx, *fresh)
+	got, err = d.SideRequests().Memory(ctx, *fresh)
 	if err != nil || got != (sidequestion.Memory{}) {
 		t.Fatalf("memory survived clear: %+v %v", got, err)
 	}
@@ -204,7 +204,7 @@ func TestSideMemoryClearRace(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			err := d.SaveSideMemory(t.Context(), *e, sidequestion.Memory{History: "late", Through: e.Ordinal - 1})
+			err := d.SideRequests().SaveMemory(t.Context(), *e, sidequestion.Memory{History: "late", Through: e.Ordinal - 1})
 			if err != nil && !errors.Is(err, ErrSideParentGone) {
 				t.Error(err)
 			}
@@ -288,7 +288,7 @@ func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
 			copy.Sequence = 1
 			copy.Answer = "late"
 			copy.Status = "completed"
-			if _, err := d.UpdateSideRequest(ctx, copy); err != nil {
+			if _, err := d.SideRequests().Update(ctx, copy); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -298,7 +298,7 @@ func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
 		}
 		e.Sequence = 2
 		e.Status = "completed"
-		if ok, err := d.UpdateSideRequest(ctx, *e); err != nil || ok {
+		if ok, err := d.SideRequests().Update(ctx, *e); err != nil || ok {
 			t.Fatalf("late update %v %v", ok, err)
 		}
 	}
@@ -360,7 +360,7 @@ func TestSideRequestStoreReadsPersistedRequest(t *testing.T) {
 	request.Answer = "partial answer"
 	request.Sequence = 3
 	request.Usage.InputTokens = 17
-	updated, err := d.UpdateSideRequest(t.Context(), *request)
+	updated, err := d.SideRequests().Update(t.Context(), *request)
 	require.NoError(t, err)
 	require.True(t, updated)
 
@@ -390,7 +390,7 @@ func TestSideRequestStoreReadsPersistedRequest(t *testing.T) {
 
 	request.Status = "completed"
 	request.Sequence++
-	updated, err = d.UpdateSideRequest(t.Context(), *request)
+	updated, err = d.SideRequests().Update(t.Context(), *request)
 	require.NoError(t, err)
 	require.True(t, updated)
 	current, err = store.Current(t.Context(), snapshot.Parent.Key())

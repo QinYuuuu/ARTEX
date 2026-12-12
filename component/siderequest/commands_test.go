@@ -15,7 +15,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/siderequest"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
@@ -139,7 +138,7 @@ func TestSubmitWriteOrderAndFailures(t *testing.T) {
 				err      error
 			}
 			started := make(chan execution, 1)
-			s.Runtime = legacy.Bindings{
+			s.executor = fakeExecutor{
 				ProviderFunc: func(dto.SideQuestionModel) (llm.Provider, error) { return nil, step("provider") },
 				RunFunc: func(ctx context.Context, cancel context.CancelFunc, row dto.SideRequest, p dto.SideQuestionParent, _ llm.Provider, snap dto.SideQuestionSnapshot, q string) {
 					<-submitted
@@ -189,7 +188,7 @@ func TestConcurrentSubmitSharesAdmissionAndLimits(t *testing.T) {
 	mentions := mockcomponent.NewMockChatMentions(t)
 	mentions.EXPECT().Compose(mock.Anything, "question").Return("question", nil).Times(4)
 	s.mentions = mentions
-	s.Runtime = legacy.Bindings{
+	s.executor = fakeExecutor{
 		ProviderFunc: func(dto.SideQuestionModel) (llm.Provider, error) { return nil, nil },
 		RunFunc: func(ctx context.Context, _ context.CancelFunc, _ dto.SideRequest, _ dto.SideQuestionParent, _ llm.Provider, _ dto.SideQuestionSnapshot, _ string) {
 			<-ctx.Done()

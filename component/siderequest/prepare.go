@@ -10,7 +10,7 @@ import (
 
 func (s *service) Prepare(ctx context.Context, in dto.SideRequestParentRef, withSnapshot bool) (dto.SideRequestContext, error) {
 	out := dto.SideRequestContext{}
-	if s.store == nil || !s.Runtime.Ready() {
+	if s.store == nil || s.runs == nil {
 		return out, apperrors.New(apperrors.Unavailable, "旁路服务不可用")
 	}
 	if in.ID <= 0 {
@@ -56,7 +56,7 @@ func (s *service) Prepare(ctx context.Context, in dto.SideRequestParentRef, with
 		}
 	}
 	if withSnapshot {
-		snap := s.Runtime.LatestSnapshot(out.Parent)
+		snap := s.runs.LatestSnapshot(out.Parent)
 		if snap == nil {
 			var err error
 			snap, err = s.store.Snapshot(ctx, out.Parent.Key())

@@ -4,14 +4,14 @@
 
 已完成模块仅记录最终职责和关键契约；仍有运行时适配或业务待迁移的模块保留边界说明。暂不强制新增窄接口，可直接复用所属运行模块的具体实现；分层、状态唯一所有权及生命周期约束继续适用。
 
-旁路问答的单条请求和历史查询已移入 `component/siderequest`，移除 `Server.sideRequest`、`Server.sideRequestHistory` 及兼容层的 `ReadRequest`、`ReadHistory` 回调。组件通过 `db.SideRequestStore` 读取持久化请求、历史和当前回答，负责 20 条分页、下一页游标及快照结果组装；保留空数组与 null、缺失记录、错误和请求 context 的传递。Store 借用已初始化的共享连接池并复用原查询。模型可用性通过兼容层的 `CheckModel` 复用原模型解析逻辑；提交、清除和取消的后续迁移见下文。
+旁路问答的单条请求和历史查询已移入 `component/siderequest`，移除 `Server.sideRequest`、`Server.sideRequestHistory` 及兼容层的 `ReadRequest`、`ReadHistory` 回调。组件通过 `db.SideRequestStore` 读取持久化请求、历史和当前回答，负责 20 条分页、下一页游标及快照结果组装；保留空数组与 null、缺失记录、错误和请求 context 的传递。Store 借用已初始化的共享连接池并复用原查询。模型可用性由组件直接查询共享模型运行模块；提交、清除和取消的迁移见下文。
 
-旁路请求准备已移入 `component/siderequest.Prepare`，删除 `Server.prepareSideRequest` 和兼容层的 `PrepareRequest`。组件通过现有会话、任务和探索 Store 完成父级校验，通过任务注册表按原始字符串 ID 精确读取探索 ID，并查询同一应用的删除屏障。快照先读取原共享状态中的最新内存版本，再经 `SideRequestStore.Snapshot` 回退到持久化版本；原 `Server.sideSnapshot` 已删除，仅保留内存读取适配。保留服务不可用优先、任务删除检查先于 Worker ID 校验、跨探索隔离、停止 Worker 的冲突响应及清除请求不读取快照。构造函数复用已有任务注册表和旁路状态，不新增 runtime、连接池或后台任务。
+旁路请求准备已移入 `component/siderequest.Prepare`，删除 `Server.prepareSideRequest` 和兼容层的 `PrepareRequest`。组件通过现有会话、任务和探索 Store 完成父级校验，通过任务注册表按原始字符串 ID 精确读取探索 ID，并查询同一应用的删除屏障。快照先读取原共享状态中的最新内存版本，再经 `SideRequestStore.Snapshot` 回退到持久化版本；原 `Server.sideSnapshot`、`Server.latestSideSnapshot` 和兼容层的 `LatestSnapshot` 回调均已删除，组件直接读取共享旁路运行状态中的缓存。保留服务不可用优先、任务删除检查先于 Worker ID 校验、跨探索隔离、停止 Worker 的冲突响应及清除请求不读取快照。构造函数复用已有任务注册表和旁路状态，不新增 runtime、连接池或后台任务。
 
-旁路提交、清除和取消已移入 `component/siderequest`，删除 `server/side_requests.go` 和兼容层的 `SubmitRequest`、`ClearHistory`、`CancelRequest` 回调。组件通过 `db.SideRequestStore` 完成幂等查询、快照保存、请求创建及历史清除，直接协作 `component/chatmentions` 解析引用。`internal/runtime/siderequest.State` 唯一持有运行登记、取消句柄、完成信号及命令锁，复用原应用 context 和 `lifecycle.Group`；快照刷新、任务归档及 Worker 取消共用这份状态。保留快照提交先于请求创建、登记先于启动、清除先取消再持久化、最终写入完成后发布退出信号的顺序，以及 4 路并发和 120 秒超时。快照缓存、模型解析与模型执行循环暂留 Server，经兼容层转发；组件构造只借用已初始化状态。已迁移用例删除完整 Server/HTTP/数据库跨层测试，Handler 使用 mock Component，Component 使用 `.mockery.yaml` 生成的数据库 Store mock，运行模块单测覆盖生命周期，数据库容器测试覆盖真实写入和清除竞态。
+旁路提交、清除和取消已移入 `component/siderequest`，删除 `server/side_requests.go` 和兼容层的 `SubmitRequest`、`ClearHistory`、`CancelRequest` 回调。组件通过 `db.SideRequestStore` 完成幂等查询、快照保存、请求创建及历史清除，直接协作 `component/chatmentions` 解析引用。`internal/runtime/siderequest.State` 唯一持有运行登记、取消句柄、完成信号及命令锁，复用原应用 context 和 `lifecycle.Group`；快照刷新、任务归档及 Worker 取消共用这份状态。保留快照提交先于请求创建、登记先于启动、清除先取消再持久化、最终写入完成后发布退出信号的顺序，以及 4 路并发和 120 秒超时。快照缓存及配套锁由同一旁路运行状态管理；模型校验、回答执行、增量与最终落盘、摘要读写、快照刷新及归档前等待均已移入组件，组件构造只借用已初始化状态。已迁移用例删除完整 Server/HTTP/数据库跨层测试，Handler 使用 mock Component，Component 使用 `.mockery.yaml` 生成的数据库 Store mock，运行模块单测覆盖生命周期，数据库容器测试覆盖真实写入和清除竞态。
 
 
-聊天状态、停止、上传准备和上传释放已移除 `Server` 业务回调。`component/chat` 通过任务查询接口处理任务校验，文件目录操作由 `builder/file/chat` 承接；工作目录作为值由 Router 传至组件。`internal/chatruntime` 唯一持有任务对话的忙碌状态、取消句柄、锁和上传操作令牌，上传仍通过现有任务运行模块进入删除屏障，建目录失败会释放操作。组件重复构造复用同一状态，取消后直到运行结束才清除忙碌标记。独立会话的状态继续由原模块持有，任务状态不再写入该映射。取消原因类型移入 `common/errors`，Agent 保留别名与相同的停止原因实例。
+聊天状态、停止、上传准备和上传释放已移除 `Server` 业务回调。`component/chat` 通过任务查询接口处理任务校验，文件目录操作由 `builder/file/chat` 承接；工作目录作为值由 Router 传至组件。`internal/chatruntime` 唯一持有任务对话的忙碌状态、取消句柄、锁和上传操作令牌，上传仍通过现有任务运行模块进入删除屏障，建目录失败会释放操作。组件重复构造复用同一状态，取消后直到运行结束才清除忙碌标记。独立会话的状态由 `internal/runtime/conversation` 单独持有，任务状态不再写入该映射。取消原因类型移入 `common/errors`，Agent 保留别名与相同的停止原因实例。
 
 任务聊天发送编排已迁入 `component/chat`：组件完成引用快照、任务存在性与删除屏障检查、忙碌准入、主 Agent/规则模式分支选择，以及人类轮次活动记录组装。`internal/chatruntime` 通过 `Execution` 窄接口取得应用生命周期准入、任务会话分段、活动写入、主 Agent 发送器和纯规则回退；Server 仅保留任务句柄、Agent 构造、引擎活动写入与 LLM 调用计数适配，`internal/compat/chat` 已删除。发送仍保持既有顺序：准入在首条活动写入前完成，实时步骤经 SSE 推送，后台轮次不绑定请求上下文。
 
@@ -83,7 +83,7 @@ PostgreSQL 统一保留在根目录 `db/`，与 `builder/` 同属基础设施层
 
 数据库生命周期由 `cmd/artex` 管理：`InitDB` → `MigrateDB` → 业务恢复，迁移成功后才发布 `GetDB`，失败清理并允许重试；退出先等待资源使用者，再 `CloseDB`。Manager 和 Store 借用共享连接，不关闭它；普通组件内部创建 Store，不隐式连接或触发恢复，数据库兼容绑定已删除。未初始化时保留原不可用／只读空结果语义。跨层测试使用 `common/tests.InitSharedTestDB` 在隔离 PostgreSQL 上显式初始化，禁止并行替换共享池；Store 使用独立连接，组件使用 mock/fake。启动测试覆盖发布、重试、关闭所有权和恢复只执行一次。
 
-应用启动按执行方式拆分：`server/startup` 承接复测与旁路请求的重启恢复、默认提示词与 Python 配置播种，以及归档恢复步骤的顺序和失败门禁；归档文件打包、解包、暂存日志、回滚、提交及中断恢复已迁至 `builder/file/taskarchive`；Server 暂保留跨数据库、证据、流量与文件的业务编排。`server/cron.Manager` 管理应用级后台任务，按名称防止重复启动，统一取消并等待退出；技能同步、调度与通知轮询、旁路快照、归档、MCP 发现、证据清理和日志持久化接入同一生命周期。具体后台任务的启动、频率和取消／等待入口统一位于 `server/cron`：调度、通知、归档、快照、技能轮询、证据清理、MCP 发现、日志持久化、代理监听及更新维护各有命名入口。通知的单次投递已迁至 `component/notify`，通过 `db.NotificationDeliveryStore` 复用原有领取和状态转换查询；`internal/notifyruntime` 持有按应用身份共享的渠道限流桶及锁，组件构造只获取已发布状态，退出时随资源绑定释放。`cron.StartNotifier` 构造投递组件并串行调用 `DeliverPending`。触发器单次业务处理暂留 `server/trigger_dispatch.go`，通过回调接入 cron，不再自行运行循环。`cron.Manager.Submit` 跟踪每次临时后台操作，模型健康状态写入与按需并发协调不再裸起 goroutine；关闭时拒绝新提交并等待已接收操作完成。技能组件提供单次 `Poll` 和 `Stop`，轮询退出会取消并等待已准入的 Git 同步。代理监听先停止并等待，录制存储随后由资源所有者关闭。日志和更新运行模块继续唯一持有各自队列、状态和工作句柄，cron 接管其启动和停止；聊天、单任务执行及请求内协程继续跟随相应业务运行生命周期。迁移期间由 `server.Manager` 持有 cron 管理器，`Close` 先释放自身锁，再停止后台任务和释放绑定，最后由入口关闭共享数据库。任务注册表由独立运行模块管理；业务编排和任务级执行句柄继续逐步收敛至组件及其运行模块，不由 cron 承担。
+应用启动按执行方式拆分：`server/startup` 承接复测的重启恢复、默认提示词与 Python 配置播种，以及归档恢复步骤的顺序和失败门禁；归档文件打包、解包、暂存日志、回滚、提交及中断恢复已迁至 `builder/file/taskarchive`；Server 暂保留跨数据库、证据、流量与文件的业务编排。`server/cron.Manager` 管理应用级后台任务，按名称防止重复启动，统一取消并等待退出；技能同步、调度与通知轮询、旁路快照、归档、MCP 发现、证据清理和日志持久化接入同一生命周期。具体后台任务的启动、频率和取消／等待入口统一位于 `server/cron`：调度、通知、归档、快照、技能轮询、证据清理、MCP 发现、日志持久化、代理监听及更新维护各有命名入口。通知的单次投递已迁至 `component/notify`，通过 `db.NotificationDeliveryStore` 复用原有领取和状态转换查询；`internal/notifyruntime` 持有按应用身份共享的渠道限流桶及锁，组件构造只获取已发布状态，退出时随资源绑定释放。`cron.StartNotifier` 构造投递组件并串行调用 `DeliverPending`。触发器单次业务处理暂留 `server/trigger_dispatch.go`，通过回调接入 cron，不再自行运行循环。`cron.Manager.Submit` 跟踪每次临时后台操作，模型健康状态写入与按需并发协调不再裸起 goroutine；关闭时拒绝新提交并等待已接收操作完成。技能组件提供单次 `Poll` 和 `Stop`，轮询退出会取消并等待已准入的 Git 同步。代理监听先停止并等待，录制存储随后由资源所有者关闭。日志和更新运行模块继续唯一持有各自队列、状态和工作句柄，cron 接管其启动和停止；聊天、单任务执行及请求内协程继续跟随相应业务运行生命周期。迁移期间由 `server.Manager` 持有 cron 管理器，`Close` 先释放自身锁，再停止后台任务和释放绑定，最后由入口关闭共享数据库。任务注册表由独立运行模块管理；业务编排和任务级执行句柄继续逐步收敛至组件及其运行模块，不由 cron 承担。
 
 任务删除时的工作目录与 transcript 暂存、提交和回滚已迁至 `builder/file/task`；`component/tasks.NewDeletion` 维持文件暂存、流量准备、数据库提交、最终清理及失败逆序恢复的既有顺序。文件边界测试随实现迁移，跨数据库与流量回滚测试继续留在 Server。重复的资产 Store、MCP 连接／启动和证据预览转发已清除；通知和 MCP 后台入口复用同一配置身份。Manager 的资源释放列表统一命名为 `resourceReleases`，关闭标记为 `closed`，不再沿用仅描述旁路请求的字段名。
 
@@ -331,11 +331,19 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 旁问整组 HTTP 处理已提取到 `api/handler/siderequest`，Router 内部创建 Handler 并逐条注册路由。Handler 使用 `siderequest.New(cfg *config.Config)`，内部调用 `component/siderequest.New(cfg)`；两层构造函数均只接收配置，不注入 Component、context 或工厂。Handler 通过 `component.SideRequest` 调用用例，只负责路径与查询参数、32 KiB 请求体限制、JSON 和 SSE；共享纯值类型位于 `common/dto`，原 `sidequestion` 类型使用别名保持调用及存储格式兼容。
 
-单条请求、历史查询、请求准备、提交、清除和取消已由 Component 和 Store 承接。运行登记和命令锁归 `internal/runtime/siderequest`；快照缓存和模型执行循环暂由原 Server 管理。启动组装 HTTP 入口时，Server 一次性向 `internal/compat/siderequest` 发布共享运行状态、内存快照、模型解析与执行适配；兼容层不再提供提交、清除或取消用例。纯值 `Config.RuntimeID` 标识运行实例，不写入配置文件，不承载服务或函数。Component 内部创建 Store 并获取这份绑定，Handler 获取对应的 SSE 生命周期 context。重复构造不重新初始化共享状态或启动后台任务；Manager 关闭数据库前移除绑定，不同实例互不覆盖。后续迁移快照和模型执行时删除剩余兼容绑定，Handler 的配置式构造入口不变。
+旁路请求的准备、提交、查询、清除、取消、模型校验和回答执行均由 `component/siderequest` 承接，`server/side_questions.go` 与 `internal/compat/siderequest` 已删除。`db.SideRequestStore` 补齐回答更新、摘要读取与保存、历史游标分页及重启中断恢复；摘要纯值类型归 `common/dto`，保留原 JSON 格式。组件直接借用 `internal/llmruntime` 的配置和 Provider，先检查持久化配置，再检查缓存身份；全局具体 Provider 及其配置由该运行模块原子发布，旁路不经过故障转移池。
+
+`internal/runtime/siderequest` 唯一持有运行登记、取消、命令锁、快照缓存及锁，并按 `Config.RuntimeID` 发布应用状态和 SSE 生命周期。普通构造只查找已发布资源。应用启动显式创建并绑定状态、安装快照发布器、调用 `SideRequestMaintenance.Recover`，然后由既有 cron 启动 250 ms 刷新；恢复失败保持告警语义。退出先取消并等待用户与后台循环，最后刷新一次快照，再释放绑定和共享资源。任务归档关闭准入后调用组件 `DrainTask`，等待最终回答／用量写入和子协程退出，再刷新并检查待保存快照；Worker 取消直接调用运行模块。旁路测试按层验收：Handler 使用 mock Component；组件使用 mock Store 验证失败重试、超时、取消、摘要持久化、恢复调用与归档等待；运行模块和 cron 单测验证上下文、取消、完成信号与退出刷新；PostgreSQL 集成测试仅在 `db` 层经 Store 验证查询、约束、清除竞态及恢复。删除 `server/side_questions_test.go`，不再通过完整 Server、真实组件和数据库串联验证旁路业务。
+
+旁路快照读取直接使用同一 `State.LatestSnapshot`，不再回调 Server。快照发布按父级键和 RunID／Version 去重，刷新在原命令锁内取走待写批次，写成功或父级已删除时仅清除同版本缓存；写失败时保留重试，期间发布的新版本不被覆盖。去重记录在落盘后继续保留，归档前仍检查未落盘快照。组件测试覆盖内存优先、持久化回退、请求 context 和重复构造；运行模块测试覆盖版本顺序、父级隔离、刷新期间的新发布及并发重试。
 
 会话聊天的 10 条 `/api/conversations` 路由已迁入 `api/handler/conversation`，Router 内部构造 Handler，Handler 内部构造 `component/conversation`。组件负责会话校验、批量删除编排、消息分页结果和发送前持久化，通过 `db.ConversationStore` 复用已有事务及查询，不变更 schema。公开类型位于 `common/dto`；原 HTTP 绑定及旧测试转发方法已删除，相关测试直接调用新 Handler。
 
-会话执行器仍与任务聊天、触发队列共用 Server 的锁、运行标记和取消函数。`internal/compat/conversation` 仅发布状态快照、运行准入、取消、模型及引用解析、启动执行等窄操作，不保存第二份状态；运行绑定由 Manager 注册和释放，数据库连接则由应用入口独立管理。完成聊天执行器迁移后删除该适配器；不迁移触发队列或修改调度规则。组件通过 `db.NewConversationStore()` 创建 Store，由 Store 内部获取已初始化的共享连接，不再依赖数据库兼容绑定。
+会话单条和批量删除的旁路取消已移除 `internal/compat/conversation.CancelSide` 及 Server 回调。`component/conversation` 直接从旁路运行模块借用同一份 `internal/runtime/siderequest.State`，按会话 ID 取消关联请求；保留先取消会话、再取消旁路、最后删除记录的顺序，不等待旁路执行退出，存储失败不撤销已发出的取消。旁路状态不可用时取消为空操作，重复构造不创建或重置状态。组件测试覆盖取消顺序、会话／任务隔离、批量去重、存储失败及状态复用。
+
+独立会话的忙碌标记、取消句柄及配套锁已统一由 `internal/runtime/conversation.State` 持有，HTTP 发送、后台会话和触发队列共用同一实例。组件直接完成运行状态查询、发送准入及停止／删除时的取消，`internal/compat/conversation` 的 `Running`、`Acquire`、`Cancel` 回调及 `Server.cancelConversation` 已删除。取消句柄仍在后台启动前登记，停止只发出取消信号，运行清理完成后才释放忙碌标记；生命周期拒绝启动时同步清理。状态按应用身份绑定，组件重复构造不重置状态，释放绑定不清空运行记录。任务聊天继续使用独立的 `internal/chatruntime`，触发队列的调度规则保持不变。组件与运行模块测试覆盖停止响应、并发准入、取消隔离、快照复制、状态复用及绑定释放；Server 测试仅验证执行上下文登记与生命周期拒绝后的清理。
+
+`internal/compat/conversation` 仅保留模型检查、启动执行和应用 context，运行绑定由 Manager 注册和释放，数据库连接由应用入口独立管理。完成聊天执行器迁移后删除该适配器。组件通过 `db.NewConversationStore()` 创建 Store，由 Store 内部获取已初始化的共享连接，不再依赖数据库兼容绑定。
 
 `/api/llm` 的 17 条路由已迁入 `api/handler/llm`，在 `api/router/llm.go` 集中注册：当前配置读写、连接测试、模型列表、Profile 管理、重试策略、轮询状态与重置、调用记录查询和删除。Handler 内部创建 `component/llm`，组件负责配置规范化、密钥来源优先级、业务错误分类、结果组装和写入后的状态发布；公开入参及结果位于 `common/dto`。旧 Server HTTP 方法、Profile 响应转换和 `legacyhttp` 绑定已删除。
 

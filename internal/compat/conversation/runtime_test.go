@@ -11,10 +11,8 @@ import (
 
 func bindings() Bindings {
 	return Bindings{
-		RunningFunc:    func([]int64) map[int64]bool { return nil },
 		CheckModelFunc: func(dto.Conversation) error { return nil },
-		AcquireFunc:    func(int64) bool { return true }, CancelFunc: func(int64) bool { return false }, CancelSideFunc: func(int64) {},
-		StartFunc: func(dto.Conversation, string, []dto.ChatAttachment, string) {},
+		StartFunc:      func(dto.Conversation, string, []dto.ChatAttachment, string) {},
 	}
 }
 func TestRuntimeRegistrationAndRelease(t *testing.T) {
@@ -34,11 +32,11 @@ func TestRuntimeRegistrationAndRelease(t *testing.T) {
 	for range 2 {
 		rt, ctx, err := Get(cfg)
 		require.NoError(t, err)
-		require.True(t, rt.Acquire(1))
+		require.NoError(t, rt.CheckModel(dto.Conversation{}))
 		require.Same(t, t.Context(), ctx)
 	}
 	other := &config.Config{RuntimeID: t.Name() + "-other"}
-	b.AcquireFunc = func(int64) bool { return false }
+	b.CheckModelFunc = func(dto.Conversation) error { return context.Canceled }
 	otherCtx, cancelOther := context.WithCancel(t.Context())
 	defer cancelOther()
 	releaseOther, err := Register(other, otherCtx, b)
@@ -46,7 +44,7 @@ func TestRuntimeRegistrationAndRelease(t *testing.T) {
 	t.Cleanup(releaseOther)
 	rt, ctx, err := Get(other)
 	require.NoError(t, err)
-	require.False(t, rt.Acquire(1))
+	require.ErrorIs(t, rt.CheckModel(dto.Conversation{}), context.Canceled)
 	require.Same(t, otherCtx, ctx)
 	cancelOther()
 	require.ErrorIs(t, ctx.Err(), context.Canceled)

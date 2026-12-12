@@ -62,3 +62,20 @@ func TestPostgresDSNPrecedence(t *testing.T) {
 		t.Fatalf("file dsn verbatim, got %q err %v", got, err)
 	}
 }
+
+func TestSideRequestOutputTokenEnvironment(t *testing.T) {
+	t.Setenv("ARTEX_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{
+		{"", 0}, {"bad", 0}, {"255", 0}, {"256", 256}, {"1024", 1024}, {"32768", 32768}, {"32769", 0},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("ARTEX_BTW_MAX_OUTPUT_TOKENS", tc.value)
+			if got := Load().SideRequestOutputTokens; got != tc.want {
+				t.Fatalf("output tokens = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

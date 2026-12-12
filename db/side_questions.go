@@ -22,6 +22,11 @@ type SideRequestStore interface {
 	SaveSnapshot(context.Context, dto.SideQuestionSnapshot) error
 	Start(context.Context, dto.SideQuestionSnapshot, string, string) (*dto.SideRequest, bool, error)
 	Clear(context.Context, string) error
+	Update(context.Context, dto.SideRequest) (bool, error)
+	Memory(context.Context, dto.SideRequest) (dto.SideQuestionMemory, error)
+	ReplayPage(context.Context, dto.SideRequest, int64) ([]dto.SideRequest, error)
+	SaveMemory(context.Context, dto.SideRequest, dto.SideQuestionMemory) error
+	Interrupt(context.Context) error
 }
 
 type sideRequestStore struct{ db *DB }
@@ -66,6 +71,22 @@ func (s *sideRequestStore) Start(ctx context.Context, snapshot dto.SideQuestionS
 
 func (s *sideRequestStore) Clear(ctx context.Context, key string) error {
 	return s.db.ClearSideHistory(ctx, key)
+}
+
+func (s *sideRequestStore) Update(ctx context.Context, e dto.SideRequest) (bool, error) {
+	return s.db.UpdateSideRequest(ctx, e)
+}
+func (s *sideRequestStore) Memory(ctx context.Context, e dto.SideRequest) (dto.SideQuestionMemory, error) {
+	return s.db.SideMemory(ctx, e)
+}
+func (s *sideRequestStore) ReplayPage(ctx context.Context, e dto.SideRequest, after int64) ([]dto.SideRequest, error) {
+	return s.db.SideReplayPage(ctx, e, after)
+}
+func (s *sideRequestStore) SaveMemory(ctx context.Context, e dto.SideRequest, memory dto.SideQuestionMemory) error {
+	return s.db.SaveSideMemory(ctx, e, memory)
+}
+func (s *sideRequestStore) Interrupt(ctx context.Context) error {
+	return s.db.InterruptSideRequests(ctx)
 }
 
 var ErrSideBusy = errors.New("当前会话已有旁路问题正在回答")

@@ -15,13 +15,17 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/component/skillsync"
 	toolcomponent "github.com/Autumn-27/artex/component/tool"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	"github.com/Autumn-27/artex/internal/llmruntime"
+	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/artex/server/startup"
+	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -49,22 +53,14 @@ type Server struct {
 	chatAgent *agent.ChatAgent // conversational runner for the chat page; nil w/o LLM
 	// llmProv is the fully-decorated global provider (recorder + failover chain)
 	// installed by applyLLM. Task routers use it after an explicit chain is cleared.
-	llmProv   llm.Provider
-	llmDirect llm.Provider    // concrete global provider, before any failover pool
-	llmCfg    dto.ModelConfig // current LLM config (key not exposed)
-	llmOn     bool
-	llmProf   string // active LLM profile name (for llmrec tagging)
+	llmProv llm.Provider
+	llmCfg  dto.ModelConfig // current LLM config (key not exposed)
+	llmOn   bool
+	llmProf string // active LLM profile name (for llmrec tagging)
 
 	// Task turns own their state separately from standalone conversations.
-	chatTurns chatruntime.State
-	// chatMu and its maps belong only to standalone conversation runs.
-	chatMu   sync.Mutex
-	chatBusy map[string]bool
-	// chatCancel holds the cancel func for each in-flight conversation run (keyed by
-	// convBusyKey), so a manual stop can abort JUST that session's agent run. Set/
-	// cleared alongside chatBusy under chatMu. Aborting a run does NOT touch the P3
-	// trigger queue — the drain goroutine simply proceeds to the next queued fire.
-	chatCancel map[string]context.CancelCauseFunc
+	chatTurns         chatruntime.State
+	conversationTurns convruntime.State
 
 	// triggerQ buffers P3 trigger fires PER AGENT. A per-agent "pump" launches runs up
 	// to a concurrency limit derived from the agent's策略: serial → limit 1 (+ optional
@@ -72,7 +68,7 @@ type Server struct {
 	// counts in-flight runs per agent (replaces a boolean drain flag); a run's
 	// completion decrements it and re-pumps to fill the freed slot. triggerCfg caches
 	// the agent's last-read策略 so the pump never queries the DB while holding queueMu.
-	// Distinct agents always run concurrently. Queue is in-memory (matches chatBusy); a
+	// Distinct agents always run concurrently. Queue is in-memory (matches conversation state); a
 	// restart drops pending fires — the scheduler re-fires from watermarks next tick.
 	queueMu       sync.Mutex
 	triggerQ      map[string][]triggeredRun
@@ -93,7 +89,8 @@ type Server struct {
 	taskAgentMu sync.Mutex
 	taskAgents  map[string]*taskAgentBundle
 
-	side *sideQuestionState
+	side            *sideruntime.State
+	sideMaintenance component.SideRequestMaintenance
 }
 
 // triggeredRun is one queued P3 trigger fire awaiting its turn for an agent.
@@ -124,18 +121,41 @@ func New(ctx context.Context, m *Manager, skillDir string, key []byte) (*Server,
 		return nil, fmt.Errorf("server resource owner is stopping")
 	}
 	context.AfterFunc(ctx, releaseContext)
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: append([]byte(nil), key...), chatBusy: map[string]bool{},
-		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: append([]byte(nil), key...),
+		triggerQ:      map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		taskAgents:     map[string]*taskAgentBundle{}}
 	s.skillSync = syncer
-	s.initSideQuestions()
+	if m.pg != nil {
+		s.ctx = sidequestion.WithPublisher(s.ctx, func(snapshot dto.SideQuestionSnapshot) {
+			s.side.PublishSnapshot(snapshot)
+		})
+	}
+	s.side = sideruntime.New(s.ctx, &m.users)
 	// The periodic snapshot worker may stop before the final business write.
 	// Flush once more after all users have exited and before releasing bindings.
 	m.mu.Lock()
-	m.resourceReleases = append(m.resourceReleases, s.flushSideSnapshots)
+	m.resourceReleases = append(m.resourceReleases, func() {
+		if s.sideMaintenance != nil {
+			s.sideMaintenance.Flush()
+		}
+	})
 	m.mu.Unlock()
+	cfg, err := s.httpConfig()
+	if err != nil {
+		return nil, fmt.Errorf("initialize runtime bindings: %w", err)
+	}
+	s.sideMaintenance, err = siderequest.NewMaintenance(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("initialize side request maintenance: %w", err)
+	}
+	if err := s.sideMaintenance.Recover(s.ctx); err != nil {
+		slog.Warn("recover side requests", "error", err)
+	}
+	if m.pg != nil {
+		m.cron.StartSideSnapshots(s.ctx, s.sideMaintenance.Flush)
+	}
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后由 component/llm 在每次保存策略成功后更新。
 	s.modelRuntime().ApplyRetryPolicy()
