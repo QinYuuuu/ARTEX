@@ -1,33 +1,79 @@
 package llmruntime
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
-type availability bool
+type profileStore struct {
+	healthStore
+	profile *db.LLMProfile
+	err     error
+	reads   int
+}
 
-func (a availability) ProfileAvailable(int64) bool { return bool(a) }
+func (s *profileStore) ProfileByID(int64) (*db.LLMProfile, error) {
+	s.reads++
+	return s.profile, s.err
+}
 
-func TestProfileResolverBindingLifecycle(t *testing.T) {
+func (s *profileStore) LLMRetryPolicy() db.LLMRetryPolicy { return db.LLMRetryPolicy{} }
+
+func TestProfileAvailabilityPreservesProviderValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		profile *db.LLMProfile
+		err     error
+		want    bool
+	}{
+		{name: "missing"},
+		{name: "read failure", err: errors.New("read failed")},
+		{name: "empty key", profile: &db.LLMProfile{ID: 7, Format: "openai"}},
+		{name: "invalid proxy", profile: &db.LLMProfile{ID: 7, Format: "openai", APIKey: "test-key", Proxy: "://invalid"}},
+		{name: "configured", profile: &db.LLMProfile{ID: 7, Format: "openai", APIKey: "test-key"}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := &Runtime{}
+			owner.initialize(nil, &profileStore{profile: tc.profile, err: tc.err})
+			t.Cleanup(owner.Close)
+			require.Equal(t, tc.want, owner.ProfileAvailable(7))
+		})
+	}
+}
+
+func TestProfileAvailabilitySharesPublishedProviderCache(t *testing.T) {
+	store := &profileStore{profile: &db.LLMProfile{ID: 7, Format: "openai", APIKey: "test-key"}}
+	owner := &Runtime{}
+	owner.initialize(nil, store)
+	t.Cleanup(owner.Close)
 	cfg := &config.Config{RuntimeID: t.Name()}
-	_, err := LookupProfileResolver(cfg)
-	require.ErrorContains(t, err, "not initialized")
-	_, err = BindProfileResolver(nil, availability(true))
-	require.Error(t, err)
-	_, err = BindProfileResolver(cfg, nil)
-	require.Error(t, err)
-	release, err := BindProfileResolver(cfg, availability(true))
+	release, err := Bind(cfg, owner)
 	require.NoError(t, err)
 	t.Cleanup(release)
-	_, err = BindProfileResolver(cfg, availability(false))
-	require.ErrorContains(t, err, "already registered")
-	resolver, err := LookupProfileResolver(&config.Config{RuntimeID: cfg.RuntimeID})
+	first, err := Lookup(cfg)
 	require.NoError(t, err)
-	require.True(t, resolver.ProfileAvailable(7))
+	require.True(t, first.ProfileAvailable(7))
+	provider, _, ok := owner.ProviderForProfile(7)
+	require.True(t, ok)
+	reads := store.reads
+	second, err := Lookup(&config.Config{RuntimeID: cfg.RuntimeID})
+	require.NoError(t, err)
+	require.Same(t, first, second)
+	require.True(t, second.ProfileAvailable(7))
+	again, _, ok := second.ProviderForProfile(7)
+	require.True(t, ok)
+	require.Same(t, provider, again)
+	require.Equal(t, reads, store.reads, "availability checks must reuse cached providers")
+	// Edits become visible through the existing invalidation path.
+	store.profile.APIKey = ""
+	owner.Invalidate()
+	require.False(t, first.ProfileAvailable(7))
+	require.False(t, second.ProfileAvailable(7))
 	release()
-	_, err = LookupProfileResolver(cfg)
+	_, err = Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }

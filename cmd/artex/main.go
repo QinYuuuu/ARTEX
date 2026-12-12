@@ -66,10 +66,6 @@ func run() int {
 	)
 	flag.Parse()
 
-	// hand the build version to the server package so GET /api/health can report it
-	// to the frontend top bar.
-	server.BuildVersion = version
-
 	printBanner(*addr)
 
 	// capture backend logs into the in-memory sink (still to stderr) so the /logs
@@ -157,7 +153,7 @@ func run() int {
 		Addr:              *addr,
 		ReadHeaderTimeout: 10 * time.Second,
 		ShutdownTimeout:   5 * time.Second,
-	}, srv.Handler())
+	}, srv.Handler(version))
 	httpSrv.RegisterOnShutdown(func() { shutdown(agent.AbortShutdown) })
 	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, *addr, *dataDir, mgr.Workers())
 	return runHTTP(sigCtx, updateruntime.RestartRequested(), httpSrv)

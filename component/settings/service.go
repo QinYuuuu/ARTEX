@@ -14,13 +14,20 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/traffic"
 )
 
 type service struct {
 	store   db.SettingsStore
 	runtime legacy.Runtime
+	models  recordingState
 	search  websearch.Client
+}
+
+type recordingState interface {
+	RecordingEnabled() bool
+	SetRecordingEnabled(bool)
 }
 
 func New(cfg *config.Config) (component.Settings, error) {
@@ -28,7 +35,11 @@ func New(cfg *config.Config) (component.Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: db.NewSettingsStore(), runtime: runtime, search: websearch.New()}, nil
+	models, err := llmruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &service{store: db.NewSettingsStore(), runtime: runtime, models: models, search: websearch.New()}, nil
 }
 
 // Update intentionally retains sequential partial writes; it is not a transaction.
@@ -193,7 +204,7 @@ func (s *service) setLLMRecordEnabled(on bool) error {
 	if err := s.store.SetBool(settingLLMRecord, on); err != nil {
 		return err
 	}
-	s.runtime.PublishRecording(on)
+	s.models.SetRecordingEnabled(on)
 	return nil
 }
 

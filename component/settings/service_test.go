@@ -8,8 +8,10 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
+	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,6 +57,7 @@ type fixture struct {
 	store      *fakeStore
 	state      dto.SettingsState
 	events     []string
+	recording  bool
 	rebuildErr error
 	proxyErr   error
 }
@@ -62,10 +65,9 @@ type fixture struct {
 func newFixture() *fixture {
 	f := &fixture{}
 	f.store = &fakeStore{values: map[string]string{}, events: &f.events}
-	f.s = &service{store: f.store, runtime: legacy.Bindings{
-		SnapshotFunc:         func() dto.SettingsState { return f.state },
-		PublishTrafficFunc:   func(on bool) { f.events = append(f.events, "publish:traffic"); f.state.TrafficCapture = on },
-		PublishRecordingFunc: func(on bool) { f.events = append(f.events, "publish:recording"); f.state.LLMRecord = on },
+	f.s = &service{store: f.store, models: f, runtime: legacy.Bindings{
+		SnapshotFunc:       func() dto.SettingsState { return f.state },
+		PublishTrafficFunc: func(on bool) { f.events = append(f.events, "publish:traffic"); f.state.TrafficCapture = on },
 		PublishGlobalProxyFunc: func(proxy string) error {
 			f.events = append(f.events, "publish:proxy")
 			f.state.GlobalProxy = proxy
@@ -94,6 +96,13 @@ func newFixture() *fixture {
 		ReconcileConcurrencyFunc: func() { f.events = append(f.events, "reconcile") },
 	}}
 	return f
+}
+
+func (f *fixture) RecordingEnabled() bool { return f.recording }
+
+func (f *fixture) SetRecordingEnabled(on bool) {
+	f.events = append(f.events, "publish:recording")
+	f.recording = on
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -274,4 +283,48 @@ func TestEmptyUpdateAndUnavailable(t *testing.T) {
 	require.EqualError(t, err, "database unavailable")
 	_, err = f.s.Update(t.Context(), dto.SettingsPatch{})
 	require.EqualError(t, err, "database unavailable")
+}
+
+func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
+	f := newFixture()
+	models := &llmruntime.Runtime{}
+	f.s.models = models
+	reader := &service{store: f.store, runtime: f.s.runtime, models: models}
+	// The live recorder state, rather than a persisted or Server snapshot, is authoritative.
+	models.SetRecordingEnabled(true)
+	out, err := reader.Get(t.Context())
+	require.NoError(t, err)
+	require.True(t, out.LLMRecord)
+	for _, on := range []bool{false, true} {
+		out, err = f.s.Update(t.Context(), dto.SettingsPatch{LLMRecord: &on})
+		require.NoError(t, err)
+		require.Equal(t, on, out.LLMRecord)
+		require.Equal(t, on, models.RecordingEnabled())
+		require.Equal(t, strconv.FormatBool(on), f.store.values[settingLLMRecord])
+		out, err = reader.Get(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, on, out.LLMRecord)
+	}
+	f.store.failKey = settingLLMRecord
+	_, err = f.s.Update(t.Context(), dto.SettingsPatch{LLMRecord: ptr(false)})
+	require.EqualError(t, err, "write failed")
+	require.True(t, models.RecordingEnabled(), "a failed write must not publish the new flag")
+	require.NotContains(t, f.events, "rebuild")
+
+	// A later write failure keeps the already committed recording change.
+	f.store.failKey = settingLLMPoolOn
+	_, err = f.s.Update(t.Context(), dto.SettingsPatch{LLMRecord: ptr(false), LLMPoolEnabled: ptr(true)})
+	require.EqualError(t, err, "write failed")
+	require.False(t, models.RecordingEnabled())
+	require.Equal(t, "false", f.store.values[settingLLMRecord])
+}
+
+func TestNewRequiresPublishedModelRuntime(t *testing.T) {
+	f := newFixture()
+	cfg := &config.Config{RuntimeID: t.Name()}
+	release, err := legacy.Register(cfg, f.s.runtime.(legacy.Bindings))
+	require.NoError(t, err)
+	t.Cleanup(release)
+	_, err = New(cfg)
+	require.ErrorContains(t, err, "model runtime is not initialized")
 }

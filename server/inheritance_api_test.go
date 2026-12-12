@@ -66,7 +66,7 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 			fmt.Sprintf("/api/exploration/activity/%d?task=%s", stepID, current.ID), nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, req)
+		s.Handler("dev").ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("activity detail %d: status=%d body=%s", stepID, rec.Code, rec.Body.String())
 		}
@@ -88,7 +88,7 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 	req := httptest.NewRequest(http.MethodDelete, "/api/tasks/"+source.ID, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
+	s.Handler("dev").ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete source: status=%d body=%s", rec.Code, rec.Body.String())
 	}

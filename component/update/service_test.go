@@ -17,8 +17,8 @@ import (
 func TestConstructorsShareRuntimeAndReleaseCache(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	cleanup, err := settingscompat.Register(cfg, settingscompat.Bindings{
-		SnapshotFunc:       func() dto.SettingsState { return dto.SettingsState{} },
-		PublishTrafficFunc: func(bool) {}, PublishRecordingFunc: func(bool) {},
+		SnapshotFunc:           func() dto.SettingsState { return dto.SettingsState{} },
+		PublishTrafficFunc:     func(bool) {},
 		PublishGlobalProxyFunc: func(string) error { return nil },
 		PublishSearchFunc:      func(dto.WebSearchUpdate) {}, InvalidateProfilesFunc: func() {},
 		RebuildFunc: func() error { return nil }, ReconcileConcurrencyFunc: func() {},

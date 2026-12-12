@@ -77,7 +77,6 @@ type SettingsPatch struct {
 // SettingsState is a snapshot of settings cached by the runtime owner.
 type SettingsState struct {
 	TrafficCapture   bool
-	LLMRecord        bool
 	WebSearchEnabled bool
 	WebSearchBackend string
 	BraveKey         string

@@ -65,12 +65,3 @@ func (x taskScheduler) WithLock(run func() error) error {
 func (x taskScheduler) Reconcile() {
 	x.s.m.cron.Reconcile(x.s.ctx, x.s.reconcileConcurrency)
 }
-
-// taskProfileResolver validates persisted profiles through the application's
-// model runtime.
-type taskProfileResolver struct{ s *Server }
-
-func (r taskProfileResolver) ProfileAvailable(id int64) bool {
-	_, _, ok := r.s.modelRuntime().ProviderForProfile(id)
-	return ok
-}

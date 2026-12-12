@@ -44,7 +44,7 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/conversations/delete/batch", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
+	s.Handler("dev").ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("batch delete status=%d body=%s", rec.Code, rec.Body.String())
 	}

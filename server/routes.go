@@ -28,13 +28,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// Handler preserves the existing entry point while router owns all registration.
-func (s *Server) Handler() http.Handler {
+// Handler forwards the application's build version while router owns registration.
+func (s *Server) Handler(version string) http.Handler {
 	cfg, err := s.httpConfig()
 	if err != nil {
 		panic(fmt.Errorf("initialize HTTP config: %w", err))
 	}
-	handler, err := router.New(cfg, s.m.dir, BuildVersion, s.jwtKey)
+	handler, err := router.New(cfg, s.m.dir, version, s.jwtKey)
 	if err != nil {
 		panic(fmt.Errorf("initialize router: %w", err))
 	}
@@ -202,12 +202,6 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseModelRuntime)
-		releaseProfiles, err := llmruntime.BindProfileResolver(&cfg, taskProfileResolver{s: s})
-		if err != nil {
-			s.apiErr = err
-			return
-		}
-		releases = append(releases, releaseProfiles)
 		releaseSettings, err := settingscompat.Register(&cfg, s.settingsRuntime())
 		if err != nil {
 			s.apiErr = err

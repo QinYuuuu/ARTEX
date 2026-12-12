@@ -27,11 +27,6 @@ import (
 	"github.com/Autumn-27/norma/transcript"
 )
 
-// BuildVersion is the backend application version, injected from cmd/artex at
-// startup (which in turn gets it from -ldflags "-X main.version=<tag>").
-// Defaults to "dev" for local builds. Exposed to the frontend via GET /api/health.
-var BuildVersion = "dev"
-
 // Server exposes the ARTEX backend over a JSON HTTP API for the shadcn/ui
 // frontend.
 type Server struct {
@@ -144,8 +139,8 @@ func New(ctx context.Context, m *Manager, skillDir string, key []byte) (*Server,
 	m.resourceReleases = append(m.resourceReleases, s.flushSideSnapshots)
 	m.mu.Unlock()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
-	// 之后每次保存策略再推一次（saveLLMRetryPolicy）。
-	s.applyRetryPolicy()
+	// 之后由 component/llm 在每次保存策略成功后更新。
+	s.modelRuntime().ApplyRetryPolicy()
 	// Every task uses a stable task router. An empty explicit chain is resolved by
 	// that router through Agent bindings and then the global provider, so adding a
 	// first chain to a running task takes effect on its very next LLM call.

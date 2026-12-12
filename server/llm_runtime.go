@@ -23,7 +23,6 @@ func (s *Server) llmRuntime() legacy.Bindings {
 		},
 		InvalidateProfilesFunc:      s.invalidateProfileAgents,
 		ReapplyActiveFunc:           s.reapplyActiveProfile,
-		ApplyRetryPolicyFunc:        s.applyRetryPolicy,
 		LoadActiveFunc:              func() bool { _, ok := s.loadLLMConfig(); return ok },
 		ApplyConfigFunc:             func(in dto.LLMConfig) error { return s.applyLLM(llmruntime.ConfigFrom(in)) },
 		RestoreTasksAfterDeleteFunc: func() { s.restoreTasksAfterProfileDelete(s.m.pg) },

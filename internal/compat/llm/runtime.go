@@ -18,7 +18,6 @@ type Runtime interface {
 	ReapplyActive()
 	ApplyConfig(in dto.LLMConfig) error
 	LoadActive() bool
-	ApplyRetryPolicy()
 	RestoreTasksAfterDelete()
 }
 
@@ -29,7 +28,6 @@ type Bindings struct {
 	ReapplyActiveFunc           func()
 	ApplyConfigFunc             func(in dto.LLMConfig) error
 	LoadActiveFunc              func() bool
-	ApplyRetryPolicyFunc        func()
 	RestoreTasksAfterDeleteFunc func()
 }
 
@@ -39,7 +37,6 @@ func (b Bindings) InvalidateProfiles()                { b.InvalidateProfilesFunc
 func (b Bindings) ReapplyActive()                     { b.ReapplyActiveFunc() }
 func (b Bindings) ApplyConfig(in dto.LLMConfig) error { return b.ApplyConfigFunc(in) }
 func (b Bindings) LoadActive() bool                   { return b.LoadActiveFunc() }
-func (b Bindings) ApplyRetryPolicy()                  { b.ApplyRetryPolicyFunc() }
 func (b Bindings) RestoreTasksAfterDelete()           { b.RestoreTasksAfterDeleteFunc() }
 
 var runtimes sync.Map
@@ -48,7 +45,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("LLM runtime ID is required")
 	}
-	if b.CurrentFunc == nil || b.CurrentProfileNameFunc == nil || b.InvalidateProfilesFunc == nil || b.ReapplyActiveFunc == nil || b.ApplyConfigFunc == nil || b.LoadActiveFunc == nil || b.ApplyRetryPolicyFunc == nil || b.RestoreTasksAfterDeleteFunc == nil {
+	if b.CurrentFunc == nil || b.CurrentProfileNameFunc == nil || b.InvalidateProfilesFunc == nil || b.ReapplyActiveFunc == nil || b.ApplyConfigFunc == nil || b.LoadActiveFunc == nil || b.RestoreTasksAfterDeleteFunc == nil {
 		return nil, errors.New("LLM bindings are incomplete")
 	}
 	id, value := cfg.RuntimeID, &b

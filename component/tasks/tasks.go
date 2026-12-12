@@ -45,7 +45,7 @@ func New(cfg *config.Config) (component.Tasks, error) {
 	if err != nil {
 		return nil, err
 	}
-	providers, err := llmruntime.LookupProfileResolver(cfg)
+	providers, err := llmruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
