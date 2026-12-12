@@ -16,7 +16,7 @@ import (
 // Create validates a task-create request, preserves the existing ordering of
 // profile/source/company/rule checks, then forwards the commit + launch sequence
 // to the runtime owner so publish-before-seed ordering stays unchanged.
-func (s *service) Create(ctx context.Context, in dto.TaskCreate) (*dto.Task, error) {
+func (s *service) Create(_ context.Context, in dto.TaskCreate) (*dto.Task, error) {
 	if strings.TrimSpace(in.Description) == "" {
 		in.Description = "未命名任务"
 	}
@@ -58,7 +58,7 @@ func (s *service) Create(ctx context.Context, in dto.TaskCreate) (*dto.Task, err
 	in.InterceptRules = rules
 	in.Name = strings.TrimSpace(in.Name)
 
-	out, err := s.runtime.CreateTask(ctx, in)
+	out, err := s.registry.CreateTask(in)
 	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrTaskCategoryInvalid), errors.Is(err, db.ErrTaskCategoryNotFound):

@@ -29,6 +29,7 @@ type service struct {
 	explorations func(int64) db.ExplorationStore
 	categories   db.TaskCategoryStore
 	registry     taskruntime.TaskRegistry
+	queries      taskruntime.TaskReader
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
@@ -36,7 +37,7 @@ func New(cfg *config.Config) (component.Tasks, error) {
 	if err != nil {
 		return nil, err
 	}
-	registry, err := taskruntime.Lookup(cfg)
+	registry, queries, err := taskruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -49,12 +50,13 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		explorations: db.NewExplorationStore,
 		categories:   db.NewTaskCategoryStore(),
 		registry:     registry,
+		queries:      queries,
 	}, nil
 }
 
 func (s *service) List(ctx context.Context) (dto.TaskList, error) {
 	active := s.registry.ActiveID()
-	list := s.runtime.List()
+	list := s.queries.List()
 	metrics, _ := s.tasks.TaskListMetricsAll()
 	blockers, _ := s.archives.TaskArchiveBlockers()
 	out := dto.TaskList{Tasks: make([]dto.Task, 0, len(list)), Active: active}
@@ -63,7 +65,7 @@ func (s *service) List(ctx context.Context) (dto.TaskList, error) {
 		metric := metrics[task.ExplorationID]
 		task.Tokens = dto.ExplorationTokenTotal{InputTokens: metric.Tokens.InputTokens, OutputTokens: metric.Tokens.OutputTokens, CacheReadTokens: metric.Tokens.CacheReadTokens, CacheWriteTokens: metric.Tokens.CacheWriteTokens}
 		task.LastActivity = metric.LastActivity
-		if live := s.runtime.LastActivity(task.ID); live > task.LastActivity {
+		if live := s.queries.LastActivity(task.ID); live > task.LastActivity {
 			task.LastActivity = live
 		}
 		task.GoalsTotal, task.GoalsMet, task.InFlight = metric.Goals.Total, metric.Goals.Met, metric.RunningIntents
@@ -82,7 +84,7 @@ func (s *service) CheckExists(ctx context.Context, id string) error {
 
 // Writes return the live snapshot without the archive lookup used by GET.
 func (s *service) snapshot(id string) (*dto.Task, error) {
-	task := s.runtime.Get(id)
+	task := s.queries.Get(id)
 	if task == nil {
 		return nil, apperrors.New(apperrors.NotFound, "task not found")
 	}

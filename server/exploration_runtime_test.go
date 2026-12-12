@@ -18,7 +18,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{
 		"1": {ID: "1", Store: pg.Exploration(10), Description: "first", SourceTaskIDs: []int64{3}},
 		"2": {ID: "2", Store: pg.Exploration(20)},
-	}, "1")}, ctx: t.Context()}
+	}, "1")}, ctx: t.Context(), engine: NewEngine(nil)}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
@@ -26,11 +26,11 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.NoError(t, err)
 	_, err = explorationhandler.New(cfg, t.TempDir())
 	require.NoError(t, err)
-	runtime, err := legacy.Get(cfg)
+	queries, err := taskruntime.LookupQueries(cfg)
 	require.NoError(t, err)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, s.m.taskRegistry(), registry)
+	require.Same(t, s.m.ResolveTask("1"), registry.Resolve("1"))
 	task, ok := registry.ResolveExplorationTask("active")
 	require.True(t, ok)
 	require.Equal(t, dto.ExplorationTask{ID: "1", ExplorationID: 10, Description: "first", SourceTaskIDs: []int64{3}}, task)
@@ -41,10 +41,9 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "2", task.ID)
 	require.EqualValues(t, 20, task.ExplorationID)
-	s.engine = &Engine{}
-	require.False(t, runtime.IsDeleting("2"))
+	require.False(t, queries.IsDeleting("2"))
 	s.engine.deleting.Store("2", true)
-	require.True(t, runtime.IsDeleting("2"))
+	require.True(t, queries.IsDeleting("2"))
 	require.Len(t, s.m.resourceReleases, 1)
 	w := httptest.NewRecorder()
 	h.NewMainSession(w, httptest.NewRequest(http.MethodPost, "/api/exploration/main-session/new?task=active", nil))

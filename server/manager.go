@@ -9,17 +9,13 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/common/dto"
-	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	taskscomponent "github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/enrich"
@@ -199,28 +195,6 @@ func (t *Task) setLLMState(profileID, activeID *int64, profileIDs []int64, revis
 	t.LLMFailoverState = state
 	t.LLMFailoverReason = reason
 	return true
-}
-
-// DeleteTaskOptions controls cleanup of data stored outside the task's own
-// exploration graph. All options default to false for backward compatibility.
-type DeleteTaskOptions struct {
-	DeleteAssets     bool `json:"delete_assets"`
-	DeleteTraffic    bool `json:"delete_traffic"`
-	DeleteFiles      bool `json:"delete_files"`
-	DeleteFindings   bool `json:"delete_findings"`
-	DeleteLLMRecords bool `json:"delete_llm_records"`
-}
-
-// DeleteTaskResult makes destructive cleanup auditable to API callers.
-type DeleteTaskResult struct {
-	Deleted           string `json:"deleted"`
-	AssetsDeleted     int64  `json:"assets_deleted"`
-	AssetsDetached    int64  `json:"assets_detached"`
-	TrafficDeleted    int64  `json:"traffic_deleted"`
-	FilesDeleted      bool   `json:"files_deleted"`
-	FindingsDeleted   int64  `json:"findings_deleted"`
-	LLMRecordsDeleted int64  `json:"llm_records_deleted"`
-	CleanupWarning    string `json:"cleanup_warning,omitempty"`
 }
 
 // Manager borrows the application database and task registry, and temporarily
@@ -736,19 +710,10 @@ func taskFromPG(pt *pgdb.Task, store pgdb.ExplorationStore, ic component.Interce
 }
 
 func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.TaskCreateOptions) (*Task, error) {
-	if len(opts.CompanyIDs) > 0 {
-		defer m.taskRegistry().LockCompanyChange()()
-	}
-	pt, err := m.taskStore.CreateTaskWithOptions(description, goal, opts)
-	if err != nil {
-		return nil, err
-	}
-	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
-	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
-		tasks.Put(t)
-		tasks.SetActive(t.ID)
+	handle, err := m.taskRegistry().CommitCreation(len(opts.CompanyIDs) > 0, func() (taskruntime.Handle, error) {
+		return m.taskStorage().insert(description, goal, opts)
 	})
-	return t, nil
+	return taskHandle(handle), err
 }
 
 // ReplaceTaskLLMProfiles resets a task's ordered provider chain and mirrors the
@@ -1044,49 +1009,6 @@ func (m *Manager) SetTaskStatus(id, status string) error {
 	return nil
 }
 
-// DeleteTask removes a task and optionally its related global data. Traffic has
-// no task-id column, so related exchanges are resolved by exact hosts from the
-// task's asset rows. Files are staged before the database operation; traffic is
-// staged while PostgreSQL excludes asset/anchor writers. Both are restored on a
-// database failure and purged only after its commit.
-func (m *Manager) DeleteTask(id string, opts DeleteTaskOptions) (DeleteTaskResult, error) {
-	operation, err := taskscomponent.NewDeletion(m.resourceConfig, m.dir)
-	if err != nil {
-		return DeleteTaskResult{Deleted: id}, err
-	}
-	out, err := operation.Delete(id, dto.TaskDeleteOptions(opts))
-	var committed *apperrors.TaskDeleteCommittedError
-	if err == nil || errors.As(err, &committed) {
-		numericID, _ := strconv.ParseInt(id, 10, 64)
-		m.forgetTask(id, numericID)
-	}
-	return DeleteTaskResult(out), err
-}
-
-func (m *Manager) forgetTask(id string, numericID int64) {
-	m.taskRegistry().Write(func(tasks taskruntime.Writer) {
-		tasks.Delete(id)
-		for _, task := range taskHandles(tasks.List()) {
-			task.updateLifecycle(func(state *taskLifecycleState) {
-				kept := make([]int64, 0, len(state.SourceTaskIDs))
-				for _, sourceID := range state.SourceTaskIDs {
-					if sourceID != numericID {
-						kept = append(kept, sourceID)
-					}
-				}
-				state.SourceTaskIDs = kept
-			})
-		}
-		if tasks.ActiveID() == id {
-			tasks.SetActive("")
-			for _, t := range taskHandles(tasks.List()) {
-				tasks.SetActive(t.ID)
-				break
-			}
-		}
-	})
-}
-
 func (m *Manager) Task(id string) (*Task, bool) {
 	var task *Task
 	m.taskRegistry().Read(func(tasks taskruntime.View) { task = taskHandle(tasks.Get(id)) })
@@ -1105,26 +1027,7 @@ func (m *Manager) ResolveTask(id string) *Task {
 }
 
 func (m *Manager) List() []*Task {
-	var out []*Task
-	m.taskRegistry().Read(func(tasks taskruntime.View) {
-		out = taskHandles(tasks.List())
-		// 置顶任务优先，组内按置顶时间倒序；普通任务按 id 倒序。注册表是 map，
-		// 每次轮询都必须重排，id 则为同刻创建任务提供稳定且唯一的兜底顺序。
-		sort.Slice(out, func(i, j int) bool {
-			iState := out[i].lifecycleSnapshot()
-			jState := out[j].lifecycleSnapshot()
-			if (iState.PinnedAt > 0) != (jState.PinnedAt > 0) {
-				return iState.PinnedAt > 0
-			}
-			if iState.PinnedAt != jState.PinnedAt {
-				return iState.PinnedAt > jState.PinnedAt
-			}
-			ai, _ := strconv.ParseInt(out[i].ID, 10, 64)
-			aj, _ := strconv.ParseInt(out[j].ID, 10, 64)
-			return ai > aj
-		})
-	})
-	return out
+	return taskHandles(m.taskRegistry().Ordered())
 }
 
 // Notify signals that the asset/exploration graph changed (debounced consumer

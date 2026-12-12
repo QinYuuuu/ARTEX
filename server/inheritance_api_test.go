@@ -85,8 +85,12 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		t.Fatalf("terminal inherited worker detail missing: %q", got)
 	}
 
-	if _, err := m.DeleteTask(source.ID, DeleteTaskOptions{}); err != nil {
-		t.Fatal(err)
+	req := httptest.NewRequest(http.MethodDelete, "/api/tasks/"+source.ID, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete source: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	currentAfter, ok := m.Task(current.ID)
 	if !ok || len(currentAfter.SourceTaskIDs) != 0 {

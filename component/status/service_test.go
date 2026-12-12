@@ -9,21 +9,22 @@ import (
 
 	mocktraffic "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/store/traffic"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	trafficstore "github.com/Autumn-27/artex/builder/store/traffic"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/status"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
 type testTask struct {
-	info  legacy.TaskInfo
-	state legacy.EngineState
+	info  taskruntime.TaskInfo
+	state taskruntime.EngineState
 }
 
-func (t testTask) Info() legacy.TaskInfo     { return t.info }
-func (t testTask) Ready() bool               { return t.state.Ready }
-func (t testTask) State() legacy.EngineState { return t.state }
+func (t testTask) Info() taskruntime.TaskInfo     { return t.info }
+func (t testTask) Ready() bool                    { return t.state.Ready }
+func (t testTask) State() taskruntime.EngineState { return t.state }
 
 func TestHealthWithoutResources(t *testing.T) {
 	out := (&service{version: "dev"}).Health(context.Background())
@@ -39,10 +40,10 @@ func TestStatsWithoutTask(t *testing.T) {
 			assets.EXPECT().CountsByType().Return(map[string]int{"ip": 2, "app": 3}, nil).Once()
 			traffic := mocktraffic.NewMockStore(t)
 			traffic.EXPECT().Count().Return(0, errors.New("best effort")).Once()
-			s := &service{assets: assets, traffic: func() trafficstore.Store { return traffic }, runtime: legacy.Bindings{
-				ReadyFunc:       func() bool { return true },
-				ResolveTaskFunc: func(got string) (legacy.Task, bool) { require.Equal(t, id, got); return nil, false },
-			}}
+			reader := mockruntime.NewMockTaskReader(t)
+			reader.EXPECT().Ready().Return(true).Once()
+			reader.EXPECT().ResolveTask(id).Return(nil, false).Once()
+			s := &service{assets: assets, traffic: func() trafficstore.Store { return traffic }, runtime: reader}
 			out, err := s.Stats(context.Background(), id)
 			if id == "missing" {
 				var app *apperrors.Error
@@ -62,35 +63,34 @@ func TestTaskEngineModes(t *testing.T) {
 	old := time.Now().Unix() - 300
 	for _, tc := range []struct {
 		name             string
-		state            legacy.EngineState
+		state            taskruntime.EngineState
 		intentState      string
 		mode             string
 		running, stalled bool
 	}{
-		{"idle with no work", legacy.EngineState{Ready: true, Started: true, LastActivity: old}, "done", "idle", true, false},
-		{"exploring", legacy.EngineState{Ready: true, Started: true, ActiveCalls: 1, LastActivity: old}, "running", "exploring", true, false},
-		{"stalled", legacy.EngineState{Ready: true, Started: true, LastActivity: old}, "running", "stalled", true, true},
-		{"paused takes precedence", legacy.EngineState{Ready: true, Started: true, Paused: true, ActiveCalls: 1, LastActivity: old}, "running", "paused", false, false},
-		{"not started", legacy.EngineState{Ready: true, LastActivity: old}, "running", "idle", false, false},
-		{"no model", legacy.EngineState{Started: true, LastActivity: old}, "running", "idle", false, false},
-		{"no heartbeat", legacy.EngineState{Ready: true, Started: true}, "running", "idle", true, false},
-		{"recent heartbeat", legacy.EngineState{Ready: true, Started: true, LastActivity: time.Now().Unix()}, "running", "idle", true, false},
+		{"idle with no work", taskruntime.EngineState{Ready: true, Started: true, LastActivity: old}, "done", "idle", true, false},
+		{"exploring", taskruntime.EngineState{Ready: true, Started: true, ActiveCalls: 1, LastActivity: old}, "running", "exploring", true, false},
+		{"stalled", taskruntime.EngineState{Ready: true, Started: true, LastActivity: old}, "running", "stalled", true, true},
+		{"paused takes precedence", taskruntime.EngineState{Ready: true, Started: true, Paused: true, ActiveCalls: 1, LastActivity: old}, "running", "paused", false, false},
+		{"not started", taskruntime.EngineState{Ready: true, LastActivity: old}, "running", "idle", false, false},
+		{"no model", taskruntime.EngineState{Started: true, LastActivity: old}, "running", "idle", false, false},
+		{"no heartbeat", taskruntime.EngineState{Ready: true, Started: true}, "running", "idle", true, false},
+		{"recent heartbeat", taskruntime.EngineState{Ready: true, Started: true, LastActivity: time.Now().Unix()}, "running", "idle", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := mockdb.NewMockExplorationStore(t)
 			store.EXPECT().Stats().Return(map[string]int{"goal": 2}, nil).Once()
 			store.EXPECT().ListByKind(db.KindIntent, 100000).Return([]*db.Node{{State: tc.intentState}}, nil).Once()
 			store.EXPECT().ListByKind(db.KindGoal, 10000).Return([]*db.Node{{State: "met"}, {State: "open"}}, nil).Once()
+			reader := mockruntime.NewMockTaskReader(t)
+			reader.EXPECT().Ready().Return(true).Once()
+			reader.EXPECT().ResolveTask("42").Return(testTask{
+				info: taskruntime.TaskInfo{ID: "42", Description: "task", Goal: "goal", ExplorationID: 17}, state: tc.state,
+			}, true).Once()
 			s := &service{
 				traffic: func() trafficstore.Store { return nil },
 				store:   func(id int64) db.ExplorationStore { require.EqualValues(t, 17, id); return store },
-				runtime: legacy.Bindings{
-					ReadyFunc: func() bool { return true },
-					ResolveTaskFunc: func(id string) (legacy.Task, bool) {
-						require.Equal(t, "42", id)
-						return testTask{info: legacy.TaskInfo{ID: "42", Description: "task", Goal: "goal", ExplorationID: 17}, state: tc.state}, true
-					},
-				},
+				runtime: reader,
 			}
 			out, err := s.Stats(context.Background(), "42")
 			require.NoError(t, err)
@@ -124,9 +124,10 @@ func TestStatsQueryFailuresPreserveNullAndOmission(t *testing.T) {
 	store.EXPECT().Stats().Return(nil, failure).Once()
 	store.EXPECT().ListByKind(db.KindIntent, 100000).Return(nil, failure).Once()
 	store.EXPECT().ListByKind(db.KindGoal, 10000).Return(nil, failure).Once()
-	s := &service{assets: assets, traffic: func() trafficstore.Store { return nil }, store: func(int64) db.ExplorationStore { return store },
-		runtime: legacy.Bindings{ReadyFunc: func() bool { return false }, ResolveTaskFunc: func(string) (legacy.Task, bool) { return testTask{info: legacy.TaskInfo{ID: "42"}}, true }},
-	}
+	reader := mockruntime.NewMockTaskReader(t)
+	reader.EXPECT().Ready().Return(false).Once()
+	reader.EXPECT().ResolveTask("42").Return(testTask{info: taskruntime.TaskInfo{ID: "42"}}, true).Once()
+	s := &service{assets: assets, traffic: func() trafficstore.Store { return nil }, store: func(int64) db.ExplorationStore { return store }, runtime: reader}
 	out, err := s.Stats(context.Background(), "42")
 	require.NoError(t, err)
 	body, err := json.Marshal(out)

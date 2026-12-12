@@ -534,31 +534,6 @@ func (s *Server) chatAgentRef() *agent.ChatAgent {
 	return s.chatAgent
 }
 
-// --- handlers ---
-
-func (s *Server) resolvedTaskStatus(t *Task) string {
-	if t == nil {
-		return "created"
-	}
-	lifecycle := t.lifecycleSnapshot()
-	switch {
-	case isTerminalStatus(lifecycle.Status):
-		return lifecycle.Status
-	case lifecycle.Queued:
-		return "queued"
-	case lifecycle.Paused || s.engine.IsPaused(t.ID):
-		return "paused"
-	case t.llmStateSnapshot().FailoverState == "chain_exhausted" && s.engine.Started(t.ID):
-		// LLM readiness is an execution dependency, not lifecycle state. Keeping
-		// an exhausted task running lets the user edit/reset its chain directly.
-		return "running"
-	case s.engine.ReadyFor(t) && s.engine.Started(t.ID):
-		return "running"
-	default:
-		return "created"
-	}
-}
-
 // rerunIntent 重跑一条没跑成功的意图(blocked/exhausted/stopped):把它置回 open,worker
 // 会重新认领、从头再跑(已写回图谱的 fact/finding/asset 保留);若任务已终态/暂停则顺带复活。
 // 用于「出错的 work 点击继续运行」——网络/LLM 抖动导致 blocked 后可一键重试。

@@ -8,23 +8,12 @@ import (
 	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
 )
 
-// explorationRuntime publishes task status, the activity subscription and the
+// explorationRuntime publishes the activity subscription and the
 // narrow task operations used by finding follow-ups. The Manager, Engine,
 // broadcaster and chat runner keep ownership of their state; this adapter is
 // removed when those modules migrate.
 func (s *Server) explorationRuntime() explorationcompat.Bindings {
 	return explorationcompat.Bindings{
-		IsDeletingFunc: func(id string) bool { return s.engine.IsDeleting(id) },
-		TaskStatusFunc: func(id string) (string, bool) {
-			if s.engine == nil || s.m == nil {
-				return "", false
-			}
-			t, ok := s.m.Task(id)
-			if !ok {
-				return "", false
-			}
-			return s.resolvedTaskStatus(t), true
-		},
 		SubscribeFunc: func(id string) (<-chan db.Activity, func()) { return s.engine.Broadcaster().Subscribe(id) },
 		TaskWorkFunc: func(id string) (explorationcompat.TaskWork, bool) {
 			if s.m == nil {

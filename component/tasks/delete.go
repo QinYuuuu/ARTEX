@@ -22,5 +22,5 @@ func (s *service) PrepareDelete(_ context.Context, id string) (string, error) {
 // sequence to the runtime owner. It returns the committed result on success and
 // a cleanup warning when PostgreSQL committed but external cleanup failed.
 func (s *service) Delete(ctx context.Context, id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-	return s.runtime.DeleteTask(ctx, id, opts)
+	return s.registry.DeleteTask(ctx, id, opts)
 }

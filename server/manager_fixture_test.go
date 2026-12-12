@@ -1,8 +1,10 @@
 package server
 
 import (
+	"strconv"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -63,4 +65,17 @@ func clearActiveForTest(m *Manager) {
 
 func registerTaskForTest(m *Manager, task *Task) {
 	m.taskRegistry().Write(func(entries taskruntime.Writer) { entries.Put(task) })
+}
+
+// Existing fixtures create tasks without starting the engine. Cleanup uses
+// the same storage and registry without installing a live execution barrier.
+type DeleteTaskOptions = dto.TaskDeleteOptions
+
+func (m *Manager) DeleteTask(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
+	out, err := m.taskStorage().Delete(id, opts)
+	if err == nil {
+		n, _ := strconv.ParseInt(id, 10, 64)
+		m.taskRegistry().Forget(id, n)
+	}
+	return out, err
 }

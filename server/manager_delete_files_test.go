@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	taskcomponent "github.com/Autumn-27/artex/component/tasks"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
 )
@@ -102,9 +103,21 @@ FOR EACH ROW WHEN (OLD.id = %d) EXECUTE FUNCTION %s()`, triggerName, taskID, fun
 		t.Fatal(err)
 	}
 
-	_, err = m.DeleteTask(task.ID, DeleteTaskOptions{DeleteTraffic: true, DeleteFiles: true})
+	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	cfg, err := s.httpConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := taskcomponent.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tasks.Delete(t.Context(), task.ID, DeleteTaskOptions{DeleteTraffic: true, DeleteFiles: true})
 	if err == nil || !strings.Contains(err.Error(), "forced task delete failure") {
 		t.Fatalf("delete err=%v, want injected PostgreSQL failure", err)
+	}
+	if s.engine.IsDeleting(task.ID) || s.engine.IsPaused(task.ID) || !m.taskRegistry().Exists(task.ID) {
+		t.Fatal("rollback did not restore the live task and execution barrier")
 	}
 	if got, err := m.taskStore.GetTask(taskID); err != nil || got == nil {
 		t.Fatalf("task row was lost after failed delete: task=%+v err=%v", got, err)

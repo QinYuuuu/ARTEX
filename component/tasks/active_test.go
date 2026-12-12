@@ -20,14 +20,13 @@ func TestSetActiveSelectionAndExecution(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
-			runtime := mockruntime.NewMockLegacyTaskRuntime(t)
 			selected := registry.EXPECT().SelectActive("7").Return(true).Once()
 			checked := registry.EXPECT().TaskQueued("7").Return(tc.queued, tc.exists).Once()
 			mock.InOrder(selected, checked)
 			if tc.exists && !tc.queued {
-				runtime.EXPECT().RunTask("7").Once().NotBefore(checked)
+				registry.EXPECT().RunTask("7").Once().NotBefore(checked)
 			}
-			s := &service{registry: registry, runtime: runtime}
+			s := &service{registry: registry}
 			require.NoError(t, s.SetActive(t.Context(), "7"))
 		})
 	}
@@ -35,7 +34,7 @@ func TestSetActiveSelectionAndExecution(t *testing.T) {
 
 func TestSetActiveUnknownTask(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
-	s := &service{registry: registry, runtime: mockruntime.NewMockLegacyTaskRuntime(t)}
+	s := &service{registry: registry}
 	for _, id := range []string{"", "missing", " 7 ", "007"} {
 		registry.EXPECT().SelectActive(id).Return(false).Once()
 		err := s.SetActive(t.Context(), id)

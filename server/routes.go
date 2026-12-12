@@ -15,7 +15,6 @@ import (
 	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
-	statuscompat "github.com/Autumn-27/artex/internal/compat/status"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	taskscompat "github.com/Autumn-27/artex/internal/compat/tasks"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
@@ -91,12 +90,6 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releases = append(releases, releaseNotify)
 
-		releaseStatus, err := statuscompat.Register(&cfg, s.statusRuntime())
-		if err != nil {
-			s.apiErr = err
-			return
-		}
-		releases = append(releases, releaseStatus)
 		releaseTasks, err := taskscompat.Register(&cfg, s.tasksRuntime())
 		if err != nil {
 			s.apiErr = err
@@ -152,7 +145,11 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			}
 			s.m.interceptor = policy
 		}
-		releaseRegistry, err := taskruntime.Bind(&cfg, s.m.taskRegistry())
+		var reader taskruntime.EngineReader
+		if s.engine != nil {
+			reader = s.engine
+		}
+		releaseRegistry, err := taskruntime.BindExecution(&cfg, s.m.taskRegistry(), reader, s.taskExecution(ctx))
 		if err != nil {
 			s.apiErr = err
 			return

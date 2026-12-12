@@ -15,14 +15,13 @@ func i64s(v int64) string { return strconv.FormatInt(v, 10) }
 
 func rfc3339(t time.Time) string { return t.Format(time.RFC3339) }
 
-func taskDTO(t *Task, status string) dto.Task {
+func (t *Task) TaskSnapshot(status string) dto.Task {
 	lifecycle := t.lifecycleSnapshot()
 	llmState := t.llmStateSnapshot()
 	sourceIDs := make([]string, 0, len(lifecycle.SourceTaskIDs))
 	for _, id := range lifecycle.SourceTaskIDs {
 		sourceIDs = append(sourceIDs, i64s(id))
 	}
-	profileIDs := append(make([]int64, 0, len(llmState.ProfileIDs)), llmState.ProfileIDs...)
 	return dto.Task{
 		ID:                 t.ID,
 		ExplorationID:      t.ExpID,
@@ -41,7 +40,7 @@ func taskDTO(t *Task, status string) dto.Task {
 		Paused:             lifecycle.Paused,
 		Queued:             lifecycle.Queued,
 		LLMProfileID:       llmState.ProfileID,
-		LLMProfileIDs:      profileIDs,
+		LLMProfileIDs:      llmState.ProfileIDs,
 		ActiveLLMProfileID: llmState.ActiveID,
 		LLMFailoverState:   llmState.FailoverState,
 		LLMFailoverReason:  llmState.FailoverReason,

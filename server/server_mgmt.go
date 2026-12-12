@@ -2,19 +2,14 @@ package server
 
 import (
 	"context"
-	"errors"
 	"log"
 	"strconv"
 	"time"
 
-	"github.com/Autumn-27/artex/agent"
-	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 )
 
 // ---------- tasks (delete) ----------
-
-const taskDeleteDrainTimeout = 10 * time.Second
 
 // beginTaskDelete serializes the delete barrier with pause, resume, admission,
 // and FIFO reconciliation. Every lifecycle path rechecks deleting after taking
@@ -52,61 +47,6 @@ func (s *Server) abortTaskDelete(taskID string) {
 		}
 	}
 	s.engine.AbortDelete(taskID, keepPaused)
-}
-
-func (s *Server) deleteTaskCore(ctx context.Context, id string, opts DeleteTaskOptions) (DeleteTaskResult, error) {
-	if !s.beginTaskDelete(id) {
-		return DeleteTaskResult{}, apperrors.New(apperrors.Conflict, "任务正在删除")
-	}
-	deleted := false
-	defer func() {
-		if !deleted {
-			s.abortTaskDelete(id)
-		}
-	}()
-
-	// Main-agent runs use a separate context from planner/workers. Cancel it, then
-	// wait until both execution domains have returned before removing transcripts.
-	s.cancelTaskChat(id, agent.AbortTaskDeleted)
-	drainCtx, cancelDrain := context.WithTimeout(ctx, taskDeleteDrainTimeout)
-	defer cancelDrain()
-	if err := s.waitTaskQuiescent(drainCtx, id); err != nil {
-		return DeleteTaskResult{}, apperrors.New(apperrors.Conflict, "任务仍有运行中的 Agent，删除已取消")
-	}
-
-	if err := s.drainTaskSideQuestions(drainCtx, id); err != nil {
-		return DeleteTaskResult{}, apperrors.New(apperrors.Conflict, err.Error())
-	}
-	result, err := s.m.DeleteTask(id, opts)
-	if err != nil {
-		var committed *apperrors.TaskDeleteCommittedError
-		if errors.As(err, &committed) {
-			// PostgreSQL is already gone. Complete runtime teardown and return the
-			// auditable counts together with the post-commit cleanup warning.
-			s.engine.StopTask(id)
-			s.taskAgentMu.Lock()
-			delete(s.taskAgents, id)
-			s.taskAgentMu.Unlock()
-			deleted = true
-			result = committedTaskDeleteResult(result, err)
-			return result, nil
-		}
-		return DeleteTaskResult{}, err
-	}
-	// Manager has removed the task from the registry, so no new API operation can
-	// resolve it. Now stop and join every task-owned Engine goroutine and clear its
-	// lifecycle maps before releasing the delete barrier.
-	s.engine.StopTask(id)
-	s.taskAgentMu.Lock()
-	delete(s.taskAgents, id)
-	s.taskAgentMu.Unlock()
-	deleted = true
-	return result, nil
-}
-
-func committedTaskDeleteResult(result DeleteTaskResult, err error) DeleteTaskResult {
-	result.CleanupWarning = err.Error()
-	return result
 }
 
 func (s *Server) waitTaskQuiescent(ctx context.Context, taskID string) error {

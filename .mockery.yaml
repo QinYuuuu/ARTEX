@@ -409,6 +409,12 @@ packages:
           filename: legacy_task_runtime.go
   github.com/Autumn-27/artex/internal/runtime/task:
     interfaces:
+      TaskReader:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockTaskReader
+          filename: task_reader.go
       TaskRegistry:
         config:
           dir: "{{.ConfigDir}}/_mocks/runtime"

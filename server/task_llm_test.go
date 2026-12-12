@@ -13,6 +13,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -153,7 +154,7 @@ func TestIsQuotaExhaustedError(t *testing.T) {
 
 func TestTaskDTOUsesEmptyArrays(t *testing.T) {
 	t.Parallel()
-	dto := taskDTO(&Task{ID: "7"}, "created")
+	dto := (&Task{ID: "7"}).TaskSnapshot("created")
 	raw, err := json.Marshal(dto)
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +174,7 @@ func TestTaskDTOUsesEmptyArrays(t *testing.T) {
 func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
 	t.Parallel()
 	task := &Task{ID: "7"}
+	engine := NewEngine(nil)
 	var wg sync.WaitGroup
 	for writer := 0; writer < 2; writer++ {
 		wg.Add(1)
@@ -193,7 +195,7 @@ func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
 				if len(state.ProfileIDs) > 0 {
 					state.ProfileIDs[0] = -1
 				}
-				_ = taskDTO(task, "running")
+				_ = taskruntime.Snapshot(task, engine)
 			}
 		}()
 	}
@@ -545,12 +547,11 @@ func TestResolvedTaskStatusKeepsExhaustedStartedTaskRunning(t *testing.T) {
 	task := &Task{ID: "7", Status: "running"}
 	profileID := int64(11)
 	task.setLLMState(&profileID, nil, []int64{profileID}, 1, "chain_exhausted", "quota exhausted")
-	s := &Server{engine: engine}
-	if got := s.resolvedTaskStatus(task); got != "running" {
+	if got := taskruntime.Snapshot(task, engine).Status; got != "running" {
 		t.Fatalf("exhausted started status=%q, want running", got)
 	}
 	task.Paused = true
-	if got := s.resolvedTaskStatus(task); got != "paused" {
+	if got := taskruntime.Snapshot(task, engine).Status; got != "paused" {
 		t.Fatalf("paused exhausted status=%q, want paused", got)
 	}
 }

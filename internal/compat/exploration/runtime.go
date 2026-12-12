@@ -1,4 +1,4 @@
-// Package exploration borrows task status, activity subscriptions and the
+// Package exploration borrows activity subscriptions and the
 // narrow task operations used by finding follow-ups from the legacy runtime
 // owner. It owns no task registry, locks, channels or background work.
 package exploration
@@ -27,8 +27,6 @@ type TaskWork interface {
 }
 
 type Runtime interface {
-	TaskStatus(string) (string, bool)
-	IsDeleting(string) bool
 	Subscribe(string) (<-chan db.Activity, func())
 	TaskWork(string) (TaskWork, bool)
 	ChatAvailability() (ready bool, reason string)
@@ -37,8 +35,6 @@ type Runtime interface {
 }
 
 type Bindings struct {
-	TaskStatusFunc        func(string) (string, bool)
-	IsDeletingFunc        func(string) bool
 	SubscribeFunc         func(string) (<-chan db.Activity, func())
 	TaskWorkFunc          func(string) (TaskWork, bool)
 	ChatAvailabilityFunc  func() (bool, string)
@@ -47,10 +43,6 @@ type Bindings struct {
 }
 
 func (b Bindings) Subscribe(id string) (<-chan db.Activity, func()) { return b.SubscribeFunc(id) }
-
-func (b Bindings) IsDeleting(id string) bool {
-	return b.IsDeletingFunc != nil && b.IsDeletingFunc(id)
-}
 
 func (b Bindings) TaskWork(id string) (TaskWork, bool) {
 	if b.TaskWorkFunc == nil {
@@ -100,11 +92,4 @@ func Get(cfg *config.Config) (Runtime, error) {
 		return nil, errors.New("exploration runtime is not initialized")
 	}
 	return *value.(*Bindings), nil
-}
-
-func (b Bindings) TaskStatus(id string) (string, bool) {
-	if b.TaskStatusFunc == nil {
-		return "", false
-	}
-	return b.TaskStatusFunc(id)
 }

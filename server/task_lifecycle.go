@@ -1,0 +1,143 @@
+package server
+
+import (
+	"context"
+	"strconv"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component"
+	taskscomponent "github.com/Autumn-27/artex/component/tasks"
+	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+)
+
+func (s *Server) taskExecution(ctx context.Context) taskruntime.Execution {
+	return taskruntime.Execution{
+		Context:     ctx,
+		Runner:      s.engine,
+		Storage:     s.m.taskStorage(),
+		Bootstrap:   s.taskBootstrap(),
+		BeginDelete: s.beginTaskDelete,
+		AbortDelete: s.abortTaskDelete,
+		Drain:       s.taskDrain(),
+		EvictAgents: s.evictTaskAgents,
+	}
+}
+
+func (e *Engine) RunHandle(ctx context.Context, h taskruntime.Handle) {
+	e.Run(ctx, taskHandle(h))
+}
+
+func (s *Server) evictTaskAgents(id string) {
+	s.taskAgentMu.Lock()
+	delete(s.taskAgents, id)
+	s.taskAgentMu.Unlock()
+}
+
+func (s *Server) taskDrain() taskruntime.Drain {
+	return taskruntime.Drain{
+		CancelChat:    func(id string) { s.cancelTaskChat(id, agent.AbortTaskDeleted) },
+		WaitIdle:      s.waitTaskQuiescent,
+		SideQuestions: s.drainTaskSideQuestions,
+	}
+}
+
+func (s *Server) taskBootstrap() taskruntime.Bootstrap {
+	return taskruntime.Bootstrap{
+		Begin: s.engine.beginOperation,
+		Prepare: func(h taskruntime.Handle, text string, first bool) {
+			task := taskHandle(h)
+			s.seed(task, text)
+			if first {
+				s.seedFirstIntent(task)
+			}
+		},
+		Admit: func(h taskruntime.Handle) error {
+			_, err := s.admitTask(taskHandle(h), "bootstrap")
+			return err
+		},
+	}
+}
+
+func (e *Engine) beginOperation(id string) (func(), bool) {
+	if !e.beginTaskOperation(id) {
+		return nil, false
+	}
+	return func() { e.decInflight(id) }, true
+}
+
+// taskStorage adapts committed rows to the current live task implementation.
+// Only the registry publishes or removes handles.
+type taskStorage struct {
+	tasks       db.TaskStore
+	pg          *db.DB
+	interceptor component.InterceptPolicy
+	cfg         *config.Config
+	dir         string
+}
+
+func (m *Manager) taskStorage() taskStorage {
+	return taskStorage{tasks: m.taskStore, pg: m.pg, interceptor: m.interceptor, cfg: m.resourceConfig, dir: m.dir}
+}
+
+func (store taskStorage) Insert(in dto.TaskCreate) (taskruntime.Handle, error) {
+	return store.insert(in.Description, in.Goal, db.TaskCreateOptions{
+		Name:                 in.Name,
+		CategoryID:           in.CategoryID,
+		SourceTaskIDs:        parseTaskIDStrings(in.SourceTaskIDs),
+		CompanyIDs:           in.CompanyIDs,
+		LLMProfileIDs:        in.LLMProfileIDs,
+		TimeoutSeconds:       in.TimeoutSeconds,
+		PlanHeartbeatSeconds: in.PlanHeartbeatSeconds,
+		CoverageEnabled:      in.CoverageEnabled,
+		InterceptRules:       taskInterceptRuleInputs(in.InterceptRules),
+	})
+}
+
+func (store taskStorage) insert(description, goal string, opts db.TaskCreateOptions) (taskruntime.Handle, error) {
+	row, err := store.tasks.CreateTaskWithOptions(description, goal, opts)
+	if err != nil {
+		return nil, err
+	}
+	return taskFromPG(row, store.pg.Exploration(row.ExplorationID), store.interceptor), nil
+}
+
+func (store taskStorage) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
+	operation, err := taskscomponent.NewDeletion(store.cfg, store.dir)
+	if err != nil {
+		return dto.TaskDeleteResult{Deleted: id}, err
+	}
+	return operation.Delete(id, opts)
+}
+
+func parseTaskIDStrings(in []string) []int64 {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]int64, 0, len(in))
+	for _, raw := range in {
+		if id, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func taskInterceptRuleInputs(in []dto.TaskAssetInterceptRuleInput) []db.TaskInterceptRuleInput {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]db.TaskInterceptRuleInput, 0, len(in))
+	for _, rule := range in {
+		out = append(out, db.TaskInterceptRuleInput{
+			Enabled: rule.Enabled,
+			Action:  rule.Action,
+			Kind:    rule.Kind,
+			Pattern: rule.Pattern,
+			Note:    rule.Note,
+		})
+	}
+	return out
+}

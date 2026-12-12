@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"context"
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
@@ -14,10 +13,9 @@ import (
 )
 
 func TestCreateValidation(t *testing.T) {
-	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
-	runtime.EXPECT().CreateTask(t.Context(), mock.Anything).Return(dto.Task{ID: "7"}, nil).Once()
-	s := &service{runtime: runtime, registry: registry}
+	registry.EXPECT().CreateTask(mock.Anything).Return(dto.Task{ID: "7"}, nil).Once()
+	s := &service{registry: registry}
 
 	out, err := s.Create(t.Context(), dto.TaskCreate{})
 	require.NoError(t, err)
@@ -52,17 +50,16 @@ func TestCreateValidation(t *testing.T) {
 		require.EqualError(t, err, tc.want, tc.name)
 	}
 
-	runtime.EXPECT().CreateTask(t.Context(), mock.Anything).Return(dto.Task{}, db.ErrTaskCategoryNotFound).Once()
+	registry.EXPECT().CreateTask(mock.Anything).Return(dto.Task{}, db.ErrTaskCategoryNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "任务分类不存在或无效")
-	runtime.EXPECT().CreateTask(t.Context(), mock.Anything).Return(dto.Task{}, db.ErrTaskCompanyNotFound).Once()
+	registry.EXPECT().CreateTask(mock.Anything).Return(dto.Task{}, db.ErrTaskCompanyNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "关联企业不存在或无效")
 }
 
 func TestCreateNormalizesBeforeForwarding(t *testing.T) {
 	var got dto.TaskCreate
-	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
 	profiles := mockdb.NewMockLLMStore(t)
 	profileID := int64(5)
@@ -70,10 +67,10 @@ func TestCreateNormalizesBeforeForwarding(t *testing.T) {
 		profiles.EXPECT().ProfileByID(profileID).Return(&db.LLMProfile{APIKey: "key"}, nil).Once(),
 		registry.EXPECT().Exists("7").Return(true).Once(),
 	)
-	runtime.EXPECT().CreateTask(t.Context(), mock.Anything).Run(func(_ context.Context, in dto.TaskCreate) {
+	registry.EXPECT().CreateTask(mock.Anything).Run(func(in dto.TaskCreate) {
 		got = in
 	}).Return(dto.Task{ID: "7"}, nil).Once()
-	s := &service{runtime: runtime, registry: registry, profiles: profiles}
+	s := &service{registry: registry, profiles: profiles}
 	rule := dto.TaskAssetInterceptRuleInput{Kind: "exact_domain", Pattern: "  example.com  "}
 	_, err := s.Create(t.Context(), dto.TaskCreate{
 		Name: "  n  ", Description: " ", Goal: "g", LLMProfileID: &profileID,

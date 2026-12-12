@@ -10,7 +10,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/stretchr/testify/require"
 )
 
@@ -91,13 +90,21 @@ func TestFindingGroupsUseLiveStatusAndStatisticsIncludeArchives(t *testing.T) {
 	stats := mockdb.NewMockStatisticsStore(t)
 	archives := mockdb.NewMockTaskArchiveStore(t)
 	archives.EXPECT().ArchivedTaskAggregates().Return(nil, nil).Once()
-	id := int64(1)
-	s := &service{findings: store, statistics: stats, archives: archives, runtime: legacy.Bindings{TaskStatusFunc: func(task string) (string, bool) { require.Equal(t, "1", task); return "running", true }}}
-	store.EXPECT().ListFindingGroups(db.FindingFilter{}, 1, 10).Return([]db.FindingGroup{{TaskID: &id, TaskStatus: "paused"}, {TaskID: nil, TaskStatus: "deleted"}}, 2, 5, nil).Once()
+	id, unloaded := int64(1), int64(2)
+	queries := mockruntime.NewMockTaskReader(t)
+	queries.EXPECT().TaskStatus("1").Return("running", true).Once()
+	queries.EXPECT().TaskStatus("2").Return("", false).Once()
+	s := &service{findings: store, statistics: stats, archives: archives, queries: queries}
+	store.EXPECT().ListFindingGroups(db.FindingFilter{}, 1, 10).Return([]db.FindingGroup{
+		{TaskID: &id, TaskStatus: "paused"},
+		{TaskID: nil, TaskStatus: "deleted"},
+		{TaskID: &unloaded, TaskStatus: "done"},
+	}, 3, 5, nil).Once()
 	out, err := s.FindingGroups(t.Context(), dto.FindingQuery{Page: -1, Limit: 0})
 	require.NoError(t, err)
 	require.Equal(t, "running", out.Items[0].TaskStatus)
 	require.Equal(t, "deleted", out.Items[1].TaskStatus)
+	require.Equal(t, "done", out.Items[2].TaskStatus)
 	require.Equal(t, 5, out.FindingTotal)
 	stats.EXPECT().FindingStats().Return(&db.FindingStats{Total: 9, VulnClasses: []string{"class"}, Tasks: []db.FindingTaskOption{{ID: 1, Count: 9}}}, nil).Once()
 	total, err := s.FindingStats(t.Context())

@@ -26,6 +26,7 @@ type service struct {
 	bindingEvidence func() (evidenceBinder, error)
 	downloads       explorationruntime.Downloads
 	registry        taskruntime.TaskRegistry
+	queries         taskruntime.TaskReader
 	runtime         legacy.Runtime
 	store           func(int64) db.ExplorationStore
 	assets          interface {
@@ -38,7 +39,7 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 	if err != nil {
 		return nil, err
 	}
-	registry, err := taskruntime.Lookup(cfg)
+	queries, err := taskruntime.LookupQueries(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +52,8 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		retests:   db.NewFindingRetestStore(),
 		downloads: explorationruntime.Get(),
 		evidence:  evidence,
-		registry:  registry,
+		registry:  queries.Registry(),
+		queries:   queries,
 		runtime:   runtime,
 		store:     db.NewExplorationStore,
 	}
