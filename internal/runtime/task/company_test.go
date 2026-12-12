@@ -1,4 +1,4 @@
-package taskruntime
+package task
 
 import (
 	"errors"

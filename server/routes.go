@@ -17,15 +17,14 @@ import (
 	sidecompat "github.com/Autumn-27/artex/internal/compat/siderequest"
 	statuscompat "github.com/Autumn-27/artex/internal/compat/status"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
-	categorycompat "github.com/Autumn-27/artex/internal/compat/taskcategory"
 	taskscompat "github.com/Autumn-27/artex/internal/compat/tasks"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
-	"github.com/Autumn-27/artex/internal/taskruntime"
 	"github.com/google/uuid"
 )
 
@@ -104,12 +103,6 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseTasks)
-		releaseCategories, err := categorycompat.Register(&cfg, categorycompat.Bindings{CommitChangeFunc: s.m.commitTaskCategoryChange})
-		if err != nil {
-			s.apiErr = err
-			return
-		}
-		releases = append(releases, releaseCategories)
 		releaseArchives, err := archivecompat.Register(&cfg, s.taskArchiveRuntime())
 		if err != nil {
 			s.apiErr = err

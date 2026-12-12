@@ -116,20 +116,6 @@ func (s *Server) tasksRuntime() legacy.Bindings {
 				CleanupWarning:    result.CleanupWarning,
 			}, nil
 		},
-		SetTaskCategoryFunc: func(ctx context.Context, id string, categoryID *int64) (*dto.TaskCategory, error) {
-			category, err := s.m.SetTaskCategory(ctx, id, categoryID)
-			if err != nil {
-				return nil, err
-			}
-			return taskCategoryDTO(category), nil
-		},
-		SetTasksCategoryFunc: func(ctx context.Context, ids []string, categoryID *int64) (map[string]bool, *dto.TaskCategory, error) {
-			updated, category, err := s.m.SetTasksCategory(ctx, ids, categoryID)
-			if err != nil {
-				return nil, nil, err
-			}
-			return updated, taskCategoryDTO(category), nil
-		},
 		BeginOperationFunc: func(id string) (func(), bool) {
 			if !s.engine.beginTaskOperation(id) {
 				return nil, false
@@ -214,17 +200,4 @@ func taskInterceptRuleInputs(in []dto.TaskAssetInterceptRuleInput) []db.TaskInte
 		})
 	}
 	return out
-}
-
-func taskCategoryDTO(category *db.TaskCategory) *dto.TaskCategory {
-	if category == nil {
-		return nil
-	}
-	return &dto.TaskCategory{
-		ID:        category.ID,
-		Name:      category.Name,
-		TaskCount: category.TaskCount,
-		CreatedAt: category.CreatedAt,
-		UpdatedAt: category.UpdatedAt,
-	}
 }

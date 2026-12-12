@@ -1,12 +1,18 @@
 package server
 
-import "github.com/Autumn-27/artex/internal/taskruntime"
+import taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 
 func (t *Task) TaskID() string { return t.ID }
 
 func (t *Task) UpdateCompanyIDs(update func([]int64) []int64) {
 	t.updateLifecycle(func(state *taskLifecycleState) {
 		state.CompanyIDs = update(state.CompanyIDs)
+	})
+}
+
+func (t *Task) UpdateCategory(update func(*int64, string) (*int64, string)) {
+	t.updateLifecycle(func(state *taskLifecycleState) {
+		state.CategoryID, state.CategoryName = update(state.CategoryID, state.CategoryName)
 	})
 }
 

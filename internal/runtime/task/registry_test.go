@@ -1,4 +1,4 @@
-package taskruntime
+package task
 
 import (
 	"fmt"
@@ -12,6 +12,8 @@ type fixtureHandle string
 
 func (h fixtureHandle) TaskID() string                         { return string(h) }
 func (h fixtureHandle) UpdateCompanyIDs(func([]int64) []int64) {}
+
+func (h fixtureHandle) UpdateCategory(func(*int64, string) (*int64, string)) {}
 
 func TestRegistryPublicationIsAtomic(t *testing.T) {
 	var r Registry

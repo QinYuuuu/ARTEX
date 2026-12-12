@@ -1,4 +1,4 @@
-package taskruntime
+package task
 
 // CommitCompanyDeletion orders persistence and live association publication with
 // task creation. The component supplies the Store operation; this runtime owns

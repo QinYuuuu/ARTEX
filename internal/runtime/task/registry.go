@@ -1,6 +1,6 @@
-// Package taskruntime owns the live task registry and its synchronization.
+// Package task owns the live task registry and its synchronization.
 // It has no dependency on HTTP, persistence, or the legacy server package.
-package taskruntime
+package task
 
 import "sync"
 
@@ -11,6 +11,9 @@ type Handle interface {
 	// UpdateCompanyIDs runs update under the handle's state lock. The callback
 	// must not retain the input slice or re-enter the handle or registry.
 	UpdateCompanyIDs(update func([]int64) []int64)
+	// UpdateCategory runs update under the handle's state lock. The callback
+	// must not retain the ID pointer or re-enter the handle or registry.
+	UpdateCategory(update func(*int64, string) (*int64, string))
 }
 
 type entries struct {

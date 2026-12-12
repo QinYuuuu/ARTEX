@@ -11,7 +11,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/taskruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type companyRuntime interface {

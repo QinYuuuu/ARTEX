@@ -17,7 +17,7 @@ import (
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/llmruntime"
-	"github.com/Autumn-27/artex/internal/taskruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )

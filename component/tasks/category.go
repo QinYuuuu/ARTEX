@@ -4,12 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/taskid"
 )
+
+type categoryAssignmentRuntime interface {
+	CommitCategoryAssignment(*int64, func() ([]string, string, error)) error
+}
 
 // UpdateCategory moves one live task into a category (nil clears it) and
 // returns the refreshed task snapshot.
@@ -23,7 +28,18 @@ func (s *service) UpdateCategory(ctx context.Context, id string, patch dto.TaskC
 	if patch.CategoryID != nil && *patch.CategoryID <= 0 {
 		return nil, apperrors.New(apperrors.Invalid, "任务分类 id 无效")
 	}
-	if _, err := s.runtime.SetTaskCategory(ctx, id, patch.CategoryID); err != nil {
+	err := s.categoryRuntime.CommitCategoryAssignment(patch.CategoryID, func() ([]string, string, error) {
+		numeric, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || numeric <= 0 {
+			return nil, "", db.ErrTaskCategoryTaskNotFound
+		}
+		category, err := s.categories.SetTask(ctx, numeric, patch.CategoryID)
+		if err != nil {
+			return nil, "", err
+		}
+		return []string{id}, categoryName(category), nil
+	})
+	if err != nil {
 		return nil, taskCategoryError(err)
 	}
 	out := s.runtime.Get(id)
@@ -34,7 +50,7 @@ func (s *service) UpdateCategory(ctx context.Context, id string, patch dto.TaskC
 }
 
 // UpdateCategoryBatch validates ids, reports per-task errors, and applies the
-// move atomically through the existing manager entry.
+// move atomically through the Store before publishing the committed IDs.
 func (s *service) UpdateCategoryBatch(ctx context.Context, in dto.TaskCategoryBatchInput) (dto.TaskCategoryBatchResult, error) {
 	if !in.Present {
 		return dto.TaskCategoryBatchResult{}, apperrors.New(apperrors.Invalid, "category_id is required")
@@ -62,11 +78,32 @@ func (s *service) UpdateCategoryBatch(ctx context.Context, in dto.TaskCategoryBa
 	}
 	var category *dto.TaskCategory
 	if len(pending) > 0 {
-		updated, moved, err := s.runtime.SetTasksCategory(ctx, pending, in.CategoryID)
+		updated := make(map[string]bool, len(pending))
+		err := s.categoryRuntime.CommitCategoryAssignment(in.CategoryID, func() ([]string, string, error) {
+			numeric := make([]int64, 0, len(pending))
+			for _, id := range pending {
+				n, err := strconv.ParseInt(id, 10, 64)
+				if err != nil || n <= 0 {
+					return nil, "", db.ErrTaskCategoryTaskNotFound
+				}
+				numeric = append(numeric, n)
+			}
+			ids, moved, err := s.categories.SetTasks(ctx, numeric, in.CategoryID)
+			if err != nil {
+				return nil, "", err
+			}
+			category = taskCategoryDTO(moved)
+			keys := make([]string, 0, len(ids))
+			for _, id := range ids {
+				key := strconv.FormatInt(id, 10)
+				updated[key] = true
+				keys = append(keys, key)
+			}
+			return keys, categoryName(moved), nil
+		})
 		if err != nil {
 			return dto.TaskCategoryBatchResult{}, taskCategoryError(err)
 		}
-		category = moved
 		for i := range items {
 			if items[i].Error != "" {
 				continue
@@ -79,6 +116,21 @@ func (s *service) UpdateCategoryBatch(ctx context.Context, in dto.TaskCategoryBa
 		}
 	}
 	return dto.TaskCategoryBatchResult{Items: items, Category: category}, nil
+}
+
+func categoryName(category *db.TaskCategory) string {
+	if category == nil {
+		return ""
+	}
+	return category.Name
+}
+
+func taskCategoryDTO(category *db.TaskCategory) *dto.TaskCategory {
+	if category == nil {
+		return nil
+	}
+	return &dto.TaskCategory{ID: category.ID, Name: category.Name, TaskCount: category.TaskCount,
+		CreatedAt: category.CreatedAt, UpdatedAt: category.UpdatedAt}
 }
 
 func taskCategoryError(err error) error {

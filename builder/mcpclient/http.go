@@ -1,12 +1,4 @@
-// Package mcphttp contains remote Streamable HTTP and legacy SSE MCP clients.
-//
-// The core mcp package only speaks stdio; this adapts an HTTP/JSON-RPC MCP server
-// to the same tool.CoreTool shape (mcp__server__tool) WITHOUT touching the SDK.
-// It implements the MCP "Streamable HTTP" transport: JSON-RPC over HTTP POST, with
-// the server free to answer either as application/json or a text/event-stream (SSE)
-// carrying the response. Custom headers (e.g. Authorization) come from the MCP
-// row's env map, so a bearer token is configured as {"Authorization":"Bearer …"}.
-package mcphttp
+package mcpclient
 
 import (
 	"bufio"
@@ -55,9 +47,9 @@ type rpcError struct {
 
 func (e *rpcError) Error() string { return fmt.Sprintf("mcp rpc error %d: %s", e.Code, e.Message) }
 
-// Client is a connection to one remote MCP server. New uses Streamable HTTP;
-// NewSSE uses the legacy GET /sse + POST /message transport.
-type Client struct {
+// httpClient is a connection to one remote MCP server. newHTTPClient uses Streamable HTTP;
+// newSSEClient uses the legacy GET /sse + POST /message transport.
+type httpClient struct {
 	server  string
 	url     string
 	headers map[string]string
@@ -92,11 +84,11 @@ func normalizeHeaders(headers map[string]string) (map[string]string, error) {
 	return out, nil
 }
 
-// New connects to a remote MCP endpoint and performs the initialize handshake.
+// newHTTPClient connects to a remote MCP endpoint and performs the initialize handshake.
 // headers are sent on every request (Authorization, custom API keys, …).
 // When insecure is true, TLS certificate verification is skipped so servers that
 // present a self-signed certificate can still be reached (issue #108).
-func New(ctx context.Context, server, url string, headers map[string]string, insecure bool) (*Client, error) {
+func newHTTPClient(ctx context.Context, server, url string, headers map[string]string, insecure bool) (*httpClient, error) {
 	cleanHeaders, err := normalizeHeaders(headers)
 	if err != nil {
 		return nil, err
@@ -105,7 +97,7 @@ func New(ctx context.Context, server, url string, headers map[string]string, ins
 	if insecure {
 		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	}
-	c := &Client{
+	c := &httpClient{
 		server:   server,
 		url:      url,
 		headers:  cleanHeaders,
@@ -118,10 +110,10 @@ func New(ctx context.Context, server, url string, headers map[string]string, ins
 	return c, nil
 }
 
-// NewSSE connects to the legacy MCP SSE transport: a long-lived GET /sse
+// newSSEClient connects to the legacy MCP SSE transport: a long-lived GET /sse
 // announces a per-session POST /message endpoint, while JSON-RPC responses are
 // delivered asynchronously as SSE message events.
-func NewSSE(ctx context.Context, server, sseURL string, headers map[string]string, insecure bool) (*Client, error) {
+func newSSEClient(ctx context.Context, server, sseURL string, headers map[string]string, insecure bool) (*httpClient, error) {
 	cleanHeaders, err := normalizeHeaders(headers)
 	if err != nil {
 		return nil, err
@@ -157,7 +149,7 @@ func NewSSE(ctx context.Context, server, sseURL string, headers map[string]strin
 		cancel()
 		return nil, err
 	}
-	c := &Client{
+	c := &httpClient{
 		server:       server,
 		url:          sseURL,
 		headers:      cleanHeaders,
@@ -208,7 +200,7 @@ func readSSEEndpoint(r *bufio.Reader, base string) (string, error) {
 	}
 }
 
-func (c *Client) readLegacySSE(r *bufio.Reader) {
+func (c *httpClient) readLegacySSE(r *bufio.Reader) {
 	defer close(c.streamDone)
 	for {
 		line, err := r.ReadString('\n')
@@ -239,7 +231,7 @@ func (c *Client) readLegacySSE(r *bufio.Reader) {
 	}
 }
 
-func (c *Client) initialize(ctx context.Context) error {
+func (c *httpClient) initialize(ctx context.Context) error {
 	version := c.protocol
 	if version == "" {
 		version = protocolVersion
@@ -255,7 +247,7 @@ func (c *Client) initialize(ctx context.Context) error {
 }
 
 // Tools lists the server's tools and adapts them to CoreTools.
-func (c *Client) Tools(ctx context.Context) ([]actool.CoreTool, error) {
+func (c *httpClient) Tools(ctx context.Context) ([]actool.CoreTool, error) {
 	raw, err := c.call(ctx, "tools/list", map[string]any{})
 	if err != nil {
 		return nil, err
@@ -279,7 +271,7 @@ type remoteTool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-func (c *Client) wrap(rt remoteTool) actool.CoreTool {
+func (c *httpClient) wrap(rt remoteTool) actool.CoreTool {
 	schema := rt.InputSchema
 	if schema == nil {
 		schema = map[string]any{"type": "object"}
@@ -327,7 +319,7 @@ func (c *Client) wrap(rt remoteTool) actool.CoreTool {
 // (ScopeSentry answers with a single JSON text block). Unlike the CoreTool wrapper
 // from Tools(), this bypasses the agent permission (AskUser) layer — it is meant
 // for backend batch jobs (e.g. asset sync) that call MCP tools programmatically.
-func (c *Client) Call(ctx context.Context, tool string, args any) (string, error) {
+func (c *httpClient) Call(ctx context.Context, tool string, args any) (string, error) {
 	raw, err := c.call(ctx, "tools/call", map[string]any{"name": tool, "arguments": args})
 	if err != nil {
 		return "", err
@@ -354,7 +346,7 @@ func (c *Client) Call(ctx context.Context, tool string, args any) (string, error
 
 // Close terminates the MCP session best-effort (DELETE with the session id, per the
 // Streamable HTTP spec). Servers that don't track sessions simply ignore it.
-func (c *Client) Close() error {
+func (c *httpClient) Close() error {
 	if c.legacySSE {
 		if c.streamCancel != nil {
 			c.streamCancel()
@@ -390,7 +382,7 @@ func (c *Client) Close() error {
 
 // --- JSON-RPC over Streamable HTTP ---
 
-func (c *Client) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+func (c *httpClient) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	c.mu.Lock()
 	c.nextID++
 	id := c.nextID
@@ -408,7 +400,7 @@ func (c *Client) call(ctx context.Context, method string, params any) (json.RawM
 	return resp.Result, nil
 }
 
-func (c *Client) notify(ctx context.Context, method string, params any) error {
+func (c *httpClient) notify(ctx context.Context, method string, params any) error {
 	_, err := c.roundTrip(ctx, rpcRequest{JSONRPC: "2.0", Method: method, Params: params}, false)
 	return err
 }
@@ -416,7 +408,7 @@ func (c *Client) notify(ctx context.Context, method string, params any) error {
 // roundTrip POSTs one JSON-RPC frame. When expectResp is false (a notification) the
 // server replies 202 Accepted with no body. Otherwise the reply is parsed from JSON
 // or from an SSE stream, whichever the server chose.
-func (c *Client) roundTrip(ctx context.Context, body rpcRequest, expectResp bool) (*rpcResponse, error) {
+func (c *httpClient) roundTrip(ctx context.Context, body rpcRequest, expectResp bool) (*rpcResponse, error) {
 	if c.legacySSE {
 		return c.legacyRoundTrip(ctx, body, expectResp)
 	}
@@ -478,7 +470,7 @@ func (c *Client) roundTrip(ctx context.Context, body rpcRequest, expectResp bool
 
 // legacyRoundTrip posts to the endpoint announced by GET /sse. The HTTP POST
 // only acknowledges receipt; the JSON-RPC response arrives on the SSE stream.
-func (c *Client) legacyRoundTrip(ctx context.Context, body rpcRequest, expectResp bool) (*rpcResponse, error) {
+func (c *httpClient) legacyRoundTrip(ctx context.Context, body rpcRequest, expectResp bool) (*rpcResponse, error) {
 	// Serializing calls keeps the first implementation deterministic while the
 	// shared SSE reader still handles asynchronous delivery.
 	c.legacyMu.Lock()

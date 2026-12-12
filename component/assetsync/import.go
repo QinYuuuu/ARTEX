@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/builder/scopesentry"
+	"github.com/Autumn-27/artex/builder/mcpclient"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 )
@@ -105,7 +105,7 @@ func (s *service) Run(ctx context.Context, req dto.AssetSyncInput) (dto.AssetSyn
 	return dto.AssetSyncResult{Synced: synced, Companies: companies, Warnings: warnings, Errors: errs}, nil
 }
 
-func projectMeta(ctx context.Context, client scopesentry.Client, id string) (name string, roots []string, err error) {
+func projectMeta(ctx context.Context, client mcpclient.ScopeSentryClient, id string) (name string, roots []string, err error) {
 	project, err := client.Project(ctx, id)
 	if err != nil {
 		return "", nil, err
@@ -120,7 +120,7 @@ func projectMeta(ctx context.Context, client scopesentry.Client, id string) (nam
 
 // pageAll discards no fetched values itself. Run keeps the legacy behavior of
 // skipping an entire type if any page fails, even when earlier pages succeeded.
-func pageAll(ctx context.Context, client scopesentry.Client, typ string, filter map[string]any, pageSize int) (items []json.RawMessage, truncated bool, err error) {
+func pageAll(ctx context.Context, client mcpclient.ScopeSentryClient, typ string, filter map[string]any, pageSize int) (items []json.RawMessage, truncated bool, err error) {
 	for page := 1; ; page++ {
 		list, err := client.Assets(ctx, dto.ScopeSentryAssetQuery{Type: typ, Filter: filter, Page: page, Size: pageSize})
 		if err != nil {

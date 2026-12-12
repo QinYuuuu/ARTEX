@@ -5,10 +5,13 @@ import (
 	"errors"
 	"testing"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,12 +23,6 @@ func mutationRuntime() legacy.Bindings {
 		CreateTaskFunc:       func(context.Context, dto.TaskCreate) (dto.Task, error) { return dto.Task{ID: "7"}, nil },
 		DeleteTaskFunc: func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 			return dto.TaskDeleteResult{Deleted: "7"}, nil
-		},
-		SetTaskCategoryFunc: func(context.Context, string, *int64) (*dto.TaskCategory, error) {
-			return &dto.TaskCategory{ID: 3, Name: "c"}, nil
-		},
-		SetTasksCategoryFunc: func(context.Context, []string, *int64) (map[string]bool, *dto.TaskCategory, error) {
-			return map[string]bool{"7": true}, &dto.TaskCategory{ID: 3, Name: "c"}, nil
 		},
 	}
 }
@@ -113,15 +110,18 @@ func TestCategoryValidationAndMapping(t *testing.T) {
 		db.ErrTaskCategoryNotFound:     db.ErrTaskCategoryNotFound.Error(),
 		db.ErrTaskCategoryTaskNotFound: db.ErrTaskCategoryTaskNotFound.Error(),
 	} {
-		runtime.SetTaskCategoryFunc = func(context.Context, string, *int64) (*dto.TaskCategory, error) { return nil, failure }
-		s.runtime = runtime
+		store := mockdb.NewMockTaskCategoryStore(t)
+		store.EXPECT().SetTask(mock.Anything, int64(7), (*int64)(nil)).Return(nil, failure).Once()
+		s.categories, s.categoryRuntime = store, &taskruntime.Registry{}
 		_, err := s.UpdateCategory(t.Context(), "7", dto.TaskCategoryPatch{Present: true})
 		require.EqualError(t, err, want)
 	}
 }
 
 func TestCategoryBatchItems(t *testing.T) {
-	s := &service{runtime: mutationRuntime()}
+	store := mockdb.NewMockTaskCategoryStore(t)
+	store.EXPECT().SetTasks(mock.Anything, []int64{7}, (*int64)(nil)).Return([]int64{7}, &db.TaskCategory{ID: 3, Name: "c"}, nil).Once()
+	s := &service{runtime: mutationRuntime(), categories: store, categoryRuntime: &taskruntime.Registry{}}
 	_, err := s.UpdateCategoryBatch(t.Context(), dto.TaskCategoryBatchInput{})
 	require.EqualError(t, err, "category_id is required")
 	_, err = s.UpdateCategoryBatch(t.Context(), dto.TaskCategoryBatchInput{Present: true, TaskIDs: []string{}})

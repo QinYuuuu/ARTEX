@@ -14,16 +14,19 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/tasks"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 const maxTaskNameRunes = 200
 
 type service struct {
-	tasks        db.TaskStore
-	archives     db.TaskArchiveStore
-	runtime      legacy.Runtime
-	assets       db.AssetStore
-	explorations func(int64) db.ExplorationStore
+	tasks           db.TaskStore
+	archives        db.TaskArchiveStore
+	runtime         legacy.Runtime
+	assets          db.AssetStore
+	explorations    func(int64) db.ExplorationStore
+	categories      db.TaskCategoryStore
+	categoryRuntime categoryAssignmentRuntime
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
@@ -31,12 +34,18 @@ func New(cfg *config.Config) (component.Tasks, error) {
 	if err != nil {
 		return nil, err
 	}
+	registry, err := taskruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
 	return &service{
-		tasks:        db.NewTaskStore(),
-		archives:     db.NewTaskArchiveStore(),
-		runtime:      runtime,
-		assets:       db.NewAssetStore(),
-		explorations: db.NewExplorationStore,
+		tasks:           db.NewTaskStore(),
+		archives:        db.NewTaskArchiveStore(),
+		runtime:         runtime,
+		assets:          db.NewAssetStore(),
+		explorations:    db.NewExplorationStore,
+		categories:      db.NewTaskCategoryStore(),
+		categoryRuntime: registry,
 	}, nil
 }
 

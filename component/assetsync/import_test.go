@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	clientmock "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/scopesentry"
-	"github.com/Autumn-27/artex/builder/scopesentry"
+	clientmock "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/mcpclient"
+	"github.com/Autumn-27/artex/builder/mcpclient"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/mock"
@@ -19,9 +19,9 @@ func TestRunMappingsAndCompanyOrdering(t *testing.T) {
 	s, sources, assets, companies := fixture(t)
 	row := sourceRow()
 	sources.EXPECT().List(mock.Anything).Return([]*db.MCPServer{row}, nil).Once()
-	client := clientmock.NewMockClient(t)
+	client := clientmock.NewMockScopeSentryClient(t)
 	var requestCtx context.Context
-	expectClient(t, s, dto.MCPServer(*row), func(ctx context.Context, _ dto.MCPServer) (scopesentry.Client, error) {
+	expectClient(t, s, dto.MCPServer(*row), func(ctx context.Context, _ dto.MCPServer) (mcpclient.ScopeSentryClient, error) {
 		assertDeadline(t, ctx, 10*time.Minute)
 		requestCtx = ctx
 		return client, nil
@@ -67,8 +67,8 @@ func TestRunDiscardsEarlierPagesOnFetchFailure(t *testing.T) {
 	s, sources, _, _ := fixture(t)
 	row := sourceRow()
 	sources.EXPECT().List(mock.Anything).Return([]*db.MCPServer{row}, nil).Once()
-	client := clientmock.NewMockClient(t)
-	expectClient(t, s, dto.MCPServer(*row), func(context.Context, dto.MCPServer) (scopesentry.Client, error) { return client, nil })
+	client := clientmock.NewMockScopeSentryClient(t)
+	expectClient(t, s, dto.MCPServer(*row), func(context.Context, dto.MCPServer) (mcpclient.ScopeSentryClient, error) { return client, nil })
 	filter := map[string]any{"task": []string{"task"}}
 	client.EXPECT().Assets(mock.Anything, dto.ScopeSentryAssetQuery{Type: "app", Filter: filter, Page: 1, Size: 1}).Return([]json.RawMessage{json.RawMessage(`{"name":"must not be written"}`)}, nil).Once()
 	client.EXPECT().Assets(mock.Anything, dto.ScopeSentryAssetQuery{Type: "app", Filter: filter, Page: 2, Size: 1}).Return(nil, errors.New("page failed")).Once()
@@ -81,7 +81,7 @@ func TestRunDiscardsEarlierPagesOnFetchFailure(t *testing.T) {
 	require.Nil(t, out.Companies)
 }
 func TestPageCapAndShortPage(t *testing.T) {
-	client := clientmock.NewMockClient(t)
+	client := clientmock.NewMockScopeSentryClient(t)
 	page := make([]json.RawMessage, 500)
 	for i := range page {
 		page[i] = json.RawMessage(`{}`)

@@ -34,8 +34,6 @@ type Runtime interface {
 	TaskExists(string) bool
 	CreateTask(context.Context, dto.TaskCreate) (dto.Task, error)
 	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
-	SetTaskCategory(context.Context, string, *int64) (*dto.TaskCategory, error)
-	SetTasksCategory(context.Context, []string, *int64) (map[string]bool, *dto.TaskCategory, error)
 	BeginOperation(string) (func(), bool)
 	ControlTask(string, string) (dto.TaskControlResult, error)
 	ControlIntent(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error)
@@ -71,8 +69,6 @@ type Bindings struct {
 	TaskExistsFunc        func(string) bool
 	CreateTaskFunc        func(context.Context, dto.TaskCreate) (dto.Task, error)
 	DeleteTaskFunc        func(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
-	SetTaskCategoryFunc   func(context.Context, string, *int64) (*dto.TaskCategory, error)
-	SetTasksCategoryFunc  func(context.Context, []string, *int64) (map[string]bool, *dto.TaskCategory, error)
 	BeginOperationFunc    func(string) (func(), bool)
 	ControlTaskFunc       func(string, string) (dto.TaskControlResult, error)
 	ControlIntentFunc     func(context.Context, string, int64, string, string, string) (dto.IntentControlResult, error)
@@ -129,14 +125,6 @@ func (b Bindings) CreateTask(ctx context.Context, in dto.TaskCreate) (dto.Task, 
 
 func (b Bindings) DeleteTask(ctx context.Context, id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	return b.DeleteTaskFunc(ctx, id, opts)
-}
-
-func (b Bindings) SetTaskCategory(ctx context.Context, id string, categoryID *int64) (*dto.TaskCategory, error) {
-	return b.SetTaskCategoryFunc(ctx, id, categoryID)
-}
-
-func (b Bindings) SetTasksCategory(ctx context.Context, ids []string, categoryID *int64) (map[string]bool, *dto.TaskCategory, error) {
-	return b.SetTasksCategoryFunc(ctx, ids, categoryID)
 }
 
 func (b Bindings) BeginOperation(id string) (func(), bool) { return b.BeginOperationFunc(id) }
@@ -211,7 +199,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 		b.ResolveReportTaskFunc == nil || b.ResolveAuditTaskFunc == nil ||
 		b.ListFunc == nil || b.GetFunc == nil || b.LastActivityFunc == nil || b.UpdateMetadataFunc == nil ||
 		b.ValidateProfilesFunc == nil || b.TaskExistsFunc == nil || b.CreateTaskFunc == nil || b.DeleteTaskFunc == nil ||
-		b.SetTaskCategoryFunc == nil || b.SetTasksCategoryFunc == nil || b.BeginOperationFunc == nil ||
+		b.BeginOperationFunc == nil ||
 		b.ControlTaskFunc == nil || b.ControlIntentFunc == nil || b.RerunIntentFunc == nil ||
 		b.RerunBlockedFunc == nil || b.SendWorkerMessageFunc == nil || b.TaskWorkFunc == nil || b.NotifyTaskFunc == nil ||
 		b.ListGoalsFunc == nil || b.AddGoalFunc == nil || b.EditGoalFunc == nil || b.DeleteGoalFunc == nil ||

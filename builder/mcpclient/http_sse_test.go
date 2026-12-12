@@ -1,4 +1,4 @@
-package mcphttp
+package mcpclient
 
 import (
 	"context"
@@ -88,7 +88,7 @@ func TestLegacySSEClientDiscoverAndCall(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := NewSSE(ctx, "test", srv.URL+"/sse", map[string]string{"Authorization ": "Bearer test"}, false)
+	c, err := newSSEClient(ctx, "test", srv.URL+"/sse", map[string]string{"Authorization ": "Bearer test"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
