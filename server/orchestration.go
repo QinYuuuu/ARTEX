@@ -320,7 +320,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 					_ = s.m.taskStore.SetParentRef(id, a.ParentRef)
 				}
 			}
-			s.taskBootstrap().Launch(t, a.Description+" "+a.Goal, a.SeedFirstIntent)
+			s.taskAdmission().Launch(s.engine, t, a.Description+" "+a.Goal, a.SeedFirstIntent)
 			return actool.Text(fmt.Sprintf("task created: %s", t.ID)), nil
 		})
 }

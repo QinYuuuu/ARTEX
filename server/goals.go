@@ -340,9 +340,7 @@ func (s *Server) reviveTask(t *Task) {
 	if t == nil {
 		return
 	}
-	if _, err := s.admitTask(t, "resume"); err != nil {
-		log.Printf("[revive] task %s 恢复失败: %v", t.ID, err)
-	}
+	s.taskAdmission().Revive(t)
 }
 
 // createGoals materializes the goal node(s) under the task root (rel objective).

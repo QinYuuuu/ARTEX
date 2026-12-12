@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"strconv"
 	"time"
 
@@ -56,30 +55,6 @@ func completedRFC(unix int64) string {
 		return ""
 	}
 	return rfc3339(time.Unix(unix, 0))
-}
-
-func goalDTO(n *db.Node) dto.Goal {
-	var p struct {
-		Text      string `json:"text"`
-		VulnClass string `json:"vulnclass"`
-	}
-	_ = json.Unmarshal(n.Payload, &p)
-	return dto.Goal{
-		ID:        i64s(n.ID),
-		Text:      p.Text,
-		VulnClass: p.VulnClass,
-		State:     n.State,
-		Origin:    n.Origin,
-		TS:        rfc3339(n.CreatedAt),
-	}
-}
-
-func goalDTOs(in []*db.Node) []dto.Goal {
-	out := make([]dto.Goal, 0, len(in))
-	for _, n := range in {
-		out = append(out, goalDTO(n))
-	}
-	return out
 }
 
 func activityDTO(a db.Activity) dto.Activity {

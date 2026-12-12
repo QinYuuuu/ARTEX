@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -182,4 +184,201 @@ func TestTaskQueriesSharePublishedMetadataAndEngine(t *testing.T) {
 		require.Equal(t, s.engine.LastActivity(want.ID), result.ActiveTask.LastActivity)
 		require.False(t, s.engine.Started(want.ID))
 	}
+}
+
+func TestTaskGoalListIsScopedToRequestedTask(t *testing.T) {
+	m, err := newTestManager(t, t.TempDir(), "")
+	require.NoError(t, err)
+	first, err := m.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	second, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	require.Equal(t, second.ID, m.ActiveTask().ID)
+	_, err = first.Store.AddGoal(map[string]any{"text": "first goal"}, "human")
+	require.NoError(t, err)
+
+	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	handler, err := taskhandler.New(cfg)
+	require.NoError(t, err)
+	list := func(id string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/tasks/"+id+"/goals", nil)
+		req.SetPathValue("id", id)
+		rec := httptest.NewRecorder()
+		handler.ListGoals(rec, req)
+		return rec
+	}
+	rec := list(first.ID)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"text":"first goal"`)
+	rec = list(second.ID)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.JSONEq(t, `{"goals":[]}`, rec.Body.String())
+	rec = list("active")
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.JSONEq(t, `{"error":"task not found"}`, rec.Body.String())
+}
+
+func TestTaskGoalDeleteNotifiesOnlyOwningTask(t *testing.T) {
+	m, err := newTestManager(t, t.TempDir(), "")
+	require.NoError(t, err)
+	owner, err := m.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	other, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	gid, err := owner.Store.AddGoal(map[string]any{"text": " first goal "}, "human")
+	require.NoError(t, err)
+	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	handler, err := taskhandler.New(cfg)
+	require.NoError(t, err)
+	remove := func(id, goal string, status int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodDelete, "/api/tasks/"+id+"/goals/"+goal, nil)
+		req.SetPathValue("id", id)
+		req.SetPathValue("gid", goal)
+		rec := httptest.NewRecorder()
+		handler.DeleteGoal(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		require.Zero(t, s.engine.inflightCount(id))
+		if status == http.StatusOK {
+			require.JSONEq(t, `{"ok":true}`, rec.Body.String())
+		}
+	}
+
+	goal := strconv.FormatInt(gid, 10)
+	remove(other.ID, goal, http.StatusNotFound)
+	require.Empty(t, other.drainTriggers())
+	require.True(t, s.engine.BeginDelete(owner.ID))
+	remove(owner.ID, "bad", http.StatusConflict)
+	s.engine.AbortDelete(owner.ID, true)
+	remove(owner.ID, "bad", http.StatusBadRequest)
+	require.Empty(t, owner.drainTriggers())
+
+	remove(owner.ID, goal, http.StatusOK)
+	node, err := owner.Store.GetNode(gid)
+	require.NoError(t, err)
+	require.Nil(t, node)
+	events := owner.drainTriggers()
+	require.Len(t, events, 1)
+	require.Equal(t, "goal_deleted", events[0].Kind)
+	require.Equal(t, "first goal", events[0].Detail)
+	require.Empty(t, other.drainTriggers())
+	require.False(t, s.engine.Started(owner.ID))
+	remove(owner.ID, goal, http.StatusNotFound)
+	require.Empty(t, owner.drainTriggers())
+}
+
+func TestTaskGoalEditResumesOnlyOwningTask(t *testing.T) {
+	m, err := newTestManager(t, t.TempDir(), "")
+	require.NoError(t, err)
+	require.NoError(t, setAdmissionConcurrency(m, true, 1))
+	owner, err := m.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	other, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	gid, err := owner.Store.AddGoal(map[string]any{"text": "before"}, "human")
+	require.NoError(t, err)
+	require.NoError(t, m.SetTaskStatus(owner.ID, "done"))
+	s := newAdmissionTestServer(m, func(*Task) bool { return false })
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	handler, err := taskhandler.New(cfg)
+	require.NoError(t, err)
+	edit := func(id string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		goal := strconv.FormatInt(gid, 10)
+		req := httptest.NewRequest(http.MethodPatch, "/api/tasks/"+id+"/goals/"+goal,
+			strings.NewReader(`{"text":" after ","vulnclass":" authz "}`))
+		req.SetPathValue("id", id)
+		req.SetPathValue("gid", goal)
+		rec := httptest.NewRecorder()
+		handler.EditGoal(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		require.Zero(t, s.engine.inflightCount(id))
+		return rec
+	}
+	edit(other.ID, http.StatusNotFound)
+	require.Empty(t, other.drainTriggers())
+	require.Equal(t, "done", owner.lifecycleSnapshot().Status)
+	require.Empty(t, owner.drainTriggers())
+
+	rec := edit(owner.ID, http.StatusOK)
+	var got dto.Goal
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, strconv.FormatInt(gid, 10), got.ID)
+	require.Equal(t, "after", got.Text)
+	require.Equal(t, "authz", got.VulnClass)
+	require.Equal(t, "human", got.Origin)
+	events := owner.drainTriggers()
+	require.Len(t, events, 1)
+	require.Equal(t, "goal_edited", events[0].Kind)
+	require.Equal(t, "before", events[0].OldGoal)
+	require.Equal(t, "after", events[0].NewGoal)
+	state := owner.lifecycleSnapshot()
+	require.Equal(t, "running", state.Status)
+	require.True(t, state.Queued)
+	require.Equal(t, "resume", state.QueueMode)
+	require.False(t, other.lifecycleSnapshot().Queued)
+}
+
+func TestTaskGoalAdditionLinksAndResumesOnlyOwningTask(t *testing.T) {
+	m, err := newTestManager(t, t.TempDir(), "")
+	require.NoError(t, err)
+	require.NoError(t, setAdmissionConcurrency(m, true, 1))
+	owner, err := m.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	other, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
+	require.NoError(t, err)
+	require.Equal(t, other.ID, m.ActiveTask().ID)
+	require.NoError(t, m.SetTaskStatus(owner.ID, "done"))
+	s := newAdmissionTestServer(m, func(*Task) bool { return false })
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	handler, err := taskhandler.New(cfg)
+	require.NoError(t, err)
+	add := func(body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/tasks/"+owner.ID+"/goals", strings.NewReader(body))
+		req.SetPathValue("id", owner.ID)
+		rec := httptest.NewRecorder()
+		handler.AddGoal(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		require.Zero(t, s.engine.inflightCount(owner.ID))
+		return rec
+	}
+	require.True(t, s.engine.BeginDelete(owner.ID))
+	add("{", http.StatusConflict)
+	s.engine.AbortDelete(owner.ID, false)
+	add("{", http.StatusBadRequest)
+	require.Empty(t, owner.drainTriggers())
+	require.Equal(t, "done", owner.lifecycleSnapshot().Status)
+
+	rec := add(`{"text":" new goal ","vulnclass":" authz "}`, http.StatusOK)
+	var got dto.Goal
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Equal(t, "new goal", got.Text)
+	require.Equal(t, "authz", got.VulnClass)
+	require.Equal(t, "human", got.Origin)
+	require.Equal(t, "open", got.State)
+	gid, err := strconv.ParseInt(got.ID, 10, 64)
+	require.NoError(t, err)
+	origin, err := owner.Store.OriginFactID()
+	require.NoError(t, err)
+	require.Positive(t, origin)
+	edges, err := owner.Store.Edges(10)
+	require.NoError(t, err)
+	require.Contains(t, edges, db.Edge{From: origin, Rel: db.RelSpawns, To: gid})
+	events := owner.drainTriggers()
+	require.Len(t, events, 1)
+	require.Equal(t, "goal", events[0].Kind)
+	require.Equal(t, []string{"new goal"}, events[0].Goals)
+	state := owner.lifecycleSnapshot()
+	require.Equal(t, "running", state.Status)
+	require.True(t, state.Queued)
+	require.Equal(t, "resume", state.QueueMode)
+	require.Empty(t, other.drainTriggers())
+	require.False(t, other.lifecycleSnapshot().Queued)
 }

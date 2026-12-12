@@ -24,6 +24,9 @@ func (h fixtureHandle) SourceIDs() []int64                     { return nil }
 func (h fixtureHandle) TaskCoverageEnabled() bool              { return false }
 func (h fixtureHandle) AuditSnapshot() (dto.TaskAudit, bool)   { return dto.TaskAudit{}, false }
 func (h fixtureHandle) RemoveSource(int64)                     {}
+func (h fixtureHandle) NotifyGoal([]string)                    {}
+func (h fixtureHandle) NotifyGoalEdited(string, string)        {}
+func (h fixtureHandle) NotifyGoalDeleted(string)               {}
 func (h fixtureHandle) Notify()                                {}
 func (h fixtureHandle) IsQueued() bool                         { return false }
 func (h fixtureHandle) SetMetadata(dto.TaskMetadata)           {}

@@ -67,7 +67,7 @@ func (s *service) PrepareControlIntent(ctx context.Context, id string) (func(), 
 	if err := s.CheckExists(ctx, id); err != nil {
 		return nil, err
 	}
-	release, ok := s.runtime.BeginOperation(id)
+	release, ok := s.registry.BeginOperation(id)
 	if !ok {
 		return nil, apperrors.New(apperrors.Conflict, "任务正在删除，无法控制意图")
 	}
@@ -97,7 +97,7 @@ func (s *service) RerunIntent(ctx context.Context, id, iidRaw string) (dto.Inten
 	if err != nil {
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Invalid, "bad intent id")
 	}
-	release, ok := s.runtime.BeginOperation(id)
+	release, ok := s.registry.BeginOperation(id)
 	if !ok {
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
@@ -110,7 +110,7 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 	if err := s.CheckExists(ctx, id); err != nil {
 		return dto.IntentRerunResult{}, err
 	}
-	release, ok := s.runtime.BeginOperation(id)
+	release, ok := s.registry.BeginOperation(id)
 	if !ok {
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}

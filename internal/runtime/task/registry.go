@@ -22,6 +22,9 @@ type Handle interface {
 	TaskCoverageEnabled() bool
 	AuditSnapshot() (dto.TaskAudit, bool)
 	Notify()
+	NotifyGoal([]string)
+	NotifyGoalEdited(oldText, newText string)
+	NotifyGoalDeleted(string)
 	ReportSource() dto.TaskReportSource
 	ExplorationSnapshot() dto.ExplorationTask
 	IsQueued() bool

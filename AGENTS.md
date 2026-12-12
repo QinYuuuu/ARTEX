@@ -26,7 +26,7 @@
 | `common/dto/` | 跨层共享的稳定请求、状态和结果值类型 |
 | `common/errors/`、`config/` | 按需建立的公共错误类别，以及启动配置结构与解析 |
 | `internal/compat/` | 迁移期转发与类型适配，迁移完成后删除 |
-| `_mocks/`、`internal/testutil/`、`tests/integration/` | 生成 mock、测试辅助设施和跨模块集成测试 |
+| `_mocks/`、`internal/testutil/` | 生成 mock、测试辅助设施 |
 
 现有 `agent/`、`guard/` 等模块先收窄依赖，再按需要调整位置；拦截业务统一放在 `component/intercept/`，共享缓存、锁、待审批通道和调用追踪由 `internal/interceptruntime/` 管理，`guard/` 通过组件窄接口调用；`web/` 前端保持现有目录布局。
 

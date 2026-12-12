@@ -15,7 +15,7 @@ func (s *service) PrepareConstraint(ctx context.Context, id, action string) (fun
 	if err := s.CheckExists(ctx, id); err != nil {
 		return nil, err
 	}
-	release, ok := s.runtime.BeginOperation(id)
+	release, ok := s.registry.BeginOperation(id)
 	if !ok {
 		return nil, apperrors.New(apperrors.Conflict, "任务正在删除,无法"+constraintActionVerb(action)+"约束")
 	}
@@ -33,21 +33,8 @@ func constraintActionVerb(action string) string {
 	}
 }
 
-// Recheck membership after admission and request decoding before each write.
-func (s *service) constraintStore(id string) (db.ExplorationStore, error) {
-	expID, ok := s.registry.ExplorationID(id)
-	if !ok {
-		return nil, apperrors.New(apperrors.NotFound, "task not found")
-	}
-	store := s.explorations(expID)
-	if store == nil {
-		return nil, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
-	}
-	return store, nil
-}
-
 func (s *service) ListConstraints(ctx context.Context, id string) ([]dto.Constraint, error) {
-	store, err := s.constraintStore(id)
+	store, err := s.taskExplorationStore(id)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +50,7 @@ func (s *service) AddConstraint(ctx context.Context, id string, in dto.Constrain
 	if err != nil {
 		return dto.Constraint{}, err
 	}
-	store, err := s.constraintStore(id)
+	store, err := s.taskExplorationStore(id)
 	if err != nil {
 		return dto.Constraint{}, err
 	}
@@ -79,7 +66,7 @@ func (s *service) EditConstraint(ctx context.Context, id string, cid int64, in d
 	if err != nil {
 		return dto.Constraint{}, err
 	}
-	store, err := s.constraintStore(id)
+	store, err := s.taskExplorationStore(id)
 	if err != nil {
 		return dto.Constraint{}, err
 	}
@@ -90,7 +77,7 @@ func (s *service) EditConstraint(ctx context.Context, id string, cid int64, in d
 }
 
 func (s *service) DeleteConstraint(ctx context.Context, id string, cid int64) error {
-	store, err := s.constraintStore(id)
+	store, err := s.taskExplorationStore(id)
 	if err != nil {
 		return err
 	}

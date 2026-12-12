@@ -151,6 +151,68 @@ func (_c *MockTaskRegistry_AuditSnapshot_Call) RunAndReturn(run func(s string) (
 	return _c
 }
 
+// BeginOperation provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) BeginOperation(s string) (func(), bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BeginOperation")
+	}
+
+	var r0 func()
+	var r1 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (func(), bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) func()); ok {
+		r0 = returnFunc(s)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(func())
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) bool); ok {
+		r1 = returnFunc(s)
+	} else {
+		r1 = ret.Get(1).(bool)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_BeginOperation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BeginOperation'
+type MockTaskRegistry_BeginOperation_Call struct {
+	*mock.Call
+}
+
+// BeginOperation is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) BeginOperation(s any) *MockTaskRegistry_BeginOperation_Call {
+	return &MockTaskRegistry_BeginOperation_Call{Call: _e.mock.On("BeginOperation", s)}
+}
+
+func (_c *MockTaskRegistry_BeginOperation_Call) Run(run func(s string)) *MockTaskRegistry_BeginOperation_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_BeginOperation_Call) Return(release func(), ok bool) *MockTaskRegistry_BeginOperation_Call {
+	_c.Call.Return(release, ok)
+	return _c
+}
+
+func (_c *MockTaskRegistry_BeginOperation_Call) RunAndReturn(run func(s string) (func(), bool)) *MockTaskRegistry_BeginOperation_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CommitCategoryAssignment provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) CommitCategoryAssignment(n *int64, fn func() ([]string, string, error)) error {
 	ret := _mock.Called(n, fn)
@@ -513,6 +575,210 @@ func (_c *MockTaskRegistry_ExplorationID_Call) Return(n int64, b bool) *MockTask
 }
 
 func (_c *MockTaskRegistry_ExplorationID_Call) RunAndReturn(run func(s string) (int64, bool)) *MockTaskRegistry_ExplorationID_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GoalAdditionTarget provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) GoalAdditionTarget(s string) (int64, func(text string), bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GoalAdditionTarget")
+	}
+
+	var r0 int64
+	var r1 func(text string)
+	var r2 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (int64, func(text string), bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) int64); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) func(text string)); ok {
+		r1 = returnFunc(s)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(func(text string))
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(string) bool); ok {
+		r2 = returnFunc(s)
+	} else {
+		r2 = ret.Get(2).(bool)
+	}
+	return r0, r1, r2
+}
+
+// MockTaskRegistry_GoalAdditionTarget_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GoalAdditionTarget'
+type MockTaskRegistry_GoalAdditionTarget_Call struct {
+	*mock.Call
+}
+
+// GoalAdditionTarget is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) GoalAdditionTarget(s any) *MockTaskRegistry_GoalAdditionTarget_Call {
+	return &MockTaskRegistry_GoalAdditionTarget_Call{Call: _e.mock.On("GoalAdditionTarget", s)}
+}
+
+func (_c *MockTaskRegistry_GoalAdditionTarget_Call) Run(run func(s string)) *MockTaskRegistry_GoalAdditionTarget_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_GoalAdditionTarget_Call) Return(explorationID int64, publish func(text string), ok bool) *MockTaskRegistry_GoalAdditionTarget_Call {
+	_c.Call.Return(explorationID, publish, ok)
+	return _c
+}
+
+func (_c *MockTaskRegistry_GoalAdditionTarget_Call) RunAndReturn(run func(s string) (int64, func(text string), bool)) *MockTaskRegistry_GoalAdditionTarget_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GoalDeletionTarget provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) GoalDeletionTarget(s string) (int64, func(string), bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GoalDeletionTarget")
+	}
+
+	var r0 int64
+	var r1 func(string)
+	var r2 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (int64, func(string), bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) int64); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) func(string)); ok {
+		r1 = returnFunc(s)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(func(string))
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(string) bool); ok {
+		r2 = returnFunc(s)
+	} else {
+		r2 = ret.Get(2).(bool)
+	}
+	return r0, r1, r2
+}
+
+// MockTaskRegistry_GoalDeletionTarget_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GoalDeletionTarget'
+type MockTaskRegistry_GoalDeletionTarget_Call struct {
+	*mock.Call
+}
+
+// GoalDeletionTarget is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) GoalDeletionTarget(s any) *MockTaskRegistry_GoalDeletionTarget_Call {
+	return &MockTaskRegistry_GoalDeletionTarget_Call{Call: _e.mock.On("GoalDeletionTarget", s)}
+}
+
+func (_c *MockTaskRegistry_GoalDeletionTarget_Call) Run(run func(s string)) *MockTaskRegistry_GoalDeletionTarget_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_GoalDeletionTarget_Call) Return(explorationID int64, notify func(string), ok bool) *MockTaskRegistry_GoalDeletionTarget_Call {
+	_c.Call.Return(explorationID, notify, ok)
+	return _c
+}
+
+func (_c *MockTaskRegistry_GoalDeletionTarget_Call) RunAndReturn(run func(s string) (int64, func(string), bool)) *MockTaskRegistry_GoalDeletionTarget_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GoalEditTarget provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) GoalEditTarget(s string) (int64, func(oldText string, newText string), bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GoalEditTarget")
+	}
+
+	var r0 int64
+	var r1 func(oldText string, newText string)
+	var r2 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (int64, func(oldText string, newText string), bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) int64); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) func(oldText string, newText string)); ok {
+		r1 = returnFunc(s)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(func(oldText string, newText string))
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(string) bool); ok {
+		r2 = returnFunc(s)
+	} else {
+		r2 = ret.Get(2).(bool)
+	}
+	return r0, r1, r2
+}
+
+// MockTaskRegistry_GoalEditTarget_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GoalEditTarget'
+type MockTaskRegistry_GoalEditTarget_Call struct {
+	*mock.Call
+}
+
+// GoalEditTarget is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) GoalEditTarget(s any) *MockTaskRegistry_GoalEditTarget_Call {
+	return &MockTaskRegistry_GoalEditTarget_Call{Call: _e.mock.On("GoalEditTarget", s)}
+}
+
+func (_c *MockTaskRegistry_GoalEditTarget_Call) Run(run func(s string)) *MockTaskRegistry_GoalEditTarget_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_GoalEditTarget_Call) Return(explorationID int64, publish func(oldText string, newText string), ok bool) *MockTaskRegistry_GoalEditTarget_Call {
+	_c.Call.Return(explorationID, publish, ok)
+	return _c
+}
+
+func (_c *MockTaskRegistry_GoalEditTarget_Call) RunAndReturn(run func(s string) (int64, func(oldText string, newText string), bool)) *MockTaskRegistry_GoalEditTarget_Call {
 	_c.Call.Return(run)
 	return _c
 }

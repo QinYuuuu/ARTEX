@@ -103,18 +103,20 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	runs := 0
 	exec := Execution{
 		Context: app,
-		Runner: lifecycleRunner{run: func(ctx context.Context, h Handle) {
-			require.Same(t, app, ctx)
-			require.Equal(t, fixtureHandle("7"), h)
-			require.True(t, registry.state().mu.TryLock())
-			registry.state().mu.Unlock()
-			runs++
-		}},
+		Runner: lifecycleRunner{
+			begin: func(string) (func(), bool) { return nil, false },
+			run: func(ctx context.Context, h Handle) {
+				require.Same(t, app, ctx)
+				require.Equal(t, fixtureHandle("7"), h)
+				require.True(t, registry.state().mu.TryLock())
+				registry.state().mu.Unlock()
+				runs++
+			},
+		},
 		Storage: lifecycleStore{},
-		Bootstrap: Bootstrap{
-			Begin:   func(string) (func(), bool) { return nil, false },
+		Admission: Admission{
 			Prepare: func(Handle, string, bool) {},
-			Admit:   func(Handle) error { return nil },
+			Admit:   func(Handle, string) error { return nil },
 		},
 		BeginDelete: func(string) bool { return false },
 		AbortDelete: func(string) {},
@@ -161,12 +163,21 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	otherRuns := 0
 	other := exec
 	other.Context = otherCtx
-	other.Runner = lifecycleRunner{run: func(ctx context.Context, h Handle) {
-		require.Same(t, otherCtx, ctx)
-		require.NoError(t, ctx.Err())
-		require.Equal(t, "7", h.TaskID())
-		otherRuns++
-	}}
+	var started []string
+	inflight := 0
+	other.Runner = lifecycleRunner{
+		begin: func(id string) (func(), bool) {
+			started = append(started, id)
+			inflight++
+			return func() { inflight-- }, true
+		},
+		run: func(ctx context.Context, h Handle) {
+			require.Same(t, otherCtx, ctx)
+			require.NoError(t, ctx.Err())
+			require.Equal(t, "7", h.TaskID())
+			otherRuns++
+		},
+	}
 	other.Storage = lifecycleStore{insert: func(dto.TaskCreate) (Handle, error) {
 		return fixtureHandle("8"), nil
 	}}
@@ -177,8 +188,18 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	second, otherReader, err := LookupExecution(otherCfg)
 	require.NoError(t, err)
 	require.NotSame(t, ops, second)
+	end, ok := ops.BeginOperation("7")
+	require.False(t, ok)
+	require.Nil(t, end)
+	end, ok = second.BeginOperation("7")
+	require.True(t, ok)
+	require.Equal(t, 1, inflight)
+	end()
+	require.Zero(t, inflight)
 	created, err := second.CreateTask(dto.TaskCreate{})
 	require.NoError(t, err)
+	require.Zero(t, inflight)
+	require.Equal(t, []string{"7", "8"}, started)
 	require.Equal(t, "running", created.Status)
 	require.Equal(t, "running", otherReader.Get("8").Status)
 	require.Equal(t, "created", reader.Get("8").Status)
@@ -215,6 +236,9 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, r.Exists("7"))
 	r.RunTask("7")
+	end, ok := r.BeginOperation("7")
+	require.False(t, ok)
+	require.Nil(t, end)
 	_, err = r.CreateTask(dto.TaskCreate{})
 	require.ErrorIs(t, err, errExecutionUnavailable)
 	_, err = r.DeleteTask(t.Context(), "7", dto.TaskDeleteOptions{})

@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -48,15 +49,14 @@ func TestControlBatchDedupesAndLimits(t *testing.T) {
 }
 
 func TestPrepareControlIntentPrecedesParse(t *testing.T) {
-	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
 	registry := registryWithTask(t, "7")
-	runtime.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
-	s := &service{runtime: runtime, registry: registry}
+	registry.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
+	s := &service{registry: registry}
 	release, err := s.PrepareControlIntent(t.Context(), "7")
 	require.NoError(t, err)
 	release()
 
-	runtime.EXPECT().BeginOperation("7").Return(nil, false).Once()
+	registry.EXPECT().BeginOperation("7").Return(nil, false).Once()
 	_, err = s.PrepareControlIntent(t.Context(), "7")
 	require.EqualError(t, err, "任务正在删除，无法控制意图")
 	var app *apperrors.Error
@@ -68,7 +68,7 @@ func TestRerunIntentKeepsNonPositiveIDs(t *testing.T) {
 	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
 	registry := registryWithTask(t, "7")
 	released := 0
-	runtime.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
+	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
 	runtime.EXPECT().RerunIntent(t.Context(), "7", int64(0)).Return(dto.IntentRerunResult{ID: "7"}, nil).Once()
 	s := &service{runtime: runtime, registry: registry}
 	out, err := s.RerunIntent(t.Context(), "7", "0")
@@ -77,6 +77,19 @@ func TestRerunIntentKeepsNonPositiveIDs(t *testing.T) {
 	require.Equal(t, 1, released)
 	_, err = s.RerunIntent(t.Context(), "7", "x")
 	require.EqualError(t, err, "bad intent id")
+}
+
+func TestRerunBlockedReleasesOperationOnFailure(t *testing.T) {
+	runtime := mockruntime.NewMockLegacyTaskRuntime(t)
+	registry := registryWithTask(t, "7")
+	s := &service{runtime: runtime, registry: registry}
+	released := 0
+	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
+	failure := errors.New("rerun failed")
+	runtime.EXPECT().RerunBlocked(t.Context(), "7").Return(dto.IntentRerunResult{}, failure).Once()
+	_, err := s.RerunBlocked(t.Context(), "7")
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, 1, released)
 }
 
 func TestSendWorkerMessageValidation(t *testing.T) {

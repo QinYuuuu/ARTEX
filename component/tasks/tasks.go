@@ -82,6 +82,24 @@ func (s *service) CheckExists(ctx context.Context, id string) error {
 	return nil
 }
 
+// Resolve the exact task at access time. Writes recheck membership after
+// admission and request decoding.
+func (s *service) taskExplorationStore(id string) (db.ExplorationStore, error) {
+	expID, ok := s.registry.ExplorationID(id)
+	if !ok {
+		return nil, apperrors.New(apperrors.NotFound, "task not found")
+	}
+	return s.explorationStore(expID)
+}
+
+func (s *service) explorationStore(expID int64) (db.ExplorationStore, error) {
+	store := s.explorations(expID)
+	if store == nil {
+		return nil, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
+	}
+	return store, nil
+}
+
 // Writes return the live snapshot without the archive lookup used by GET.
 func (s *service) snapshot(id string) (*dto.Task, error) {
 	task := s.queries.Get(id)
