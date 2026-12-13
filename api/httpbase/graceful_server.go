@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/internal/lifecycle"
@@ -72,7 +73,17 @@ func (s *GracefulServer) Run(ctx context.Context) error {
 	return s.serve(ctx, listener)
 }
 
+// The early close before notifications and net/http's own close must share
+// the same result, even when Serve has yet to return from Accept.
+type onceCloseListener struct {
+	net.Listener
+	closeOnce func() error
+}
+
+func (l *onceCloseListener) Close() error { return l.closeOnce() }
+
 func (s *GracefulServer) serve(ctx context.Context, listener net.Listener) error {
+	listener = &onceCloseListener{Listener: listener, closeOnce: sync.OnceValue(listener.Close)}
 	served := make(chan error, 1)
 	go func() { served <- s.server.Serve(listener) }()
 	var serveErr error
