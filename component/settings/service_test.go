@@ -11,7 +11,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
-	"github.com/Autumn-27/artex/internal/llmruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/stretchr/testify/require"
 )
@@ -87,15 +87,16 @@ func newFixture() *fixture {
 	f := &fixture{}
 	f.settingsState.events = &f.events
 	f.store = &fakeStore{values: map[string]string{}, events: &f.events}
-	f.s = &service{store: f.store, models: f, state: &f.settingsState, runtime: legacy.Bindings{
+	f.s = &service{Reader: Reader{store: f.store, state: &f.settingsState}, models: f, runtime: legacy.Bindings{
 		TrafficChangedFunc:       func() {},
 		ApplyGlobalProxyFunc:     func(string) error { return f.proxyErr },
-		InvalidateProfilesFunc:   func() { f.events = append(f.events, "invalidate") },
-		RebuildFunc:              func() error { f.events = append(f.events, "rebuild"); return f.rebuildErr },
 		ReconcileConcurrencyFunc: func() { f.events = append(f.events, "reconcile") },
 	}}
 	return f
 }
+
+func (f *fixture) InvalidateProfiles() { f.events = append(f.events, "invalidate") }
+func (f *fixture) Rebuild() error      { f.events = append(f.events, "rebuild"); return f.rebuildErr }
 
 func (f *fixture) RecordingEnabled() bool { return f.recording }
 
@@ -287,9 +288,9 @@ func TestEmptyUpdateAndUnavailable(t *testing.T) {
 
 func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
 	f := newFixture()
-	models := &llmruntime.Runtime{}
+	models := &llmruntime.Execution{Runtime: &llmruntime.Runtime{}}
 	f.s.models = models
-	reader := &service{store: f.store, runtime: f.s.runtime, models: models, state: &f.settingsState}
+	reader := &service{Reader: f.s.Reader, runtime: f.s.runtime, models: models}
 	// The live recorder state, rather than a persisted or Server snapshot, is authoritative.
 	models.SetRecordingEnabled(true)
 	out, err := reader.Get(t.Context())

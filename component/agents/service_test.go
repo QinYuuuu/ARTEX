@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/agents"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -45,6 +44,11 @@ func TestPrepareBuiltinGuards(t *testing.T) {
 	require.EqualError(t, err, "agent not found")
 }
 
+type observedRuntime struct{ events *[]string }
+
+func (r observedRuntime) InvalidateProfiles() { *r.events = append(*r.events, "profiles") }
+func (r observedRuntime) RefreshAgents()      { *r.events = append(*r.events, "agents") }
+
 func TestConfigWriteOrderingAndRuntimePublication(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "later write fails"}[fail], func(t *testing.T) {
@@ -60,10 +64,7 @@ func TestConfigWriteOrderingAndRuntimePublication(t *testing.T) {
 			if !fail {
 				store.On("SetAgentTriggerBehavior", "custom", "parallel", "all", 5).Return(nil).Once().NotBefore(c3)
 			}
-			s := &service{store: store, runtime: legacy.Bindings{
-				InvalidateProfilesFunc: func() { events = append(events, "profiles") },
-				RefreshAgentsFunc:      func() { events = append(events, "agents") },
-			}}
+			s := &service{store: store, runtime: observedRuntime{&events}}
 			err := s.SaveConfig(t.Context(), dto.AgentTarget{Key: "custom", TriggerRunMode: "serial", TriggerMergeMode: "all", TriggerMaxParallel: 5},
 				dto.AgentConfigPatch{ProfilePresent: true, MaxTurns: new(-2), RunSeconds: new(12), TriggerRunMode: new("parallel")})
 			if fail {
@@ -86,13 +87,10 @@ func TestConfigRejectsUnusableProfileBeforeWrites(t *testing.T) {
 
 func TestConfigAlwaysRefreshesTasksWithoutProfileChange(t *testing.T) {
 	store := mockdb.NewMockAgentStore(t)
-	refreshed := false
-	s := &service{store: store, runtime: legacy.Bindings{
-		InvalidateProfilesFunc: func() { t.Fatal("profile invalidation for omitted binding") },
-		RefreshAgentsFunc:      func() { refreshed = true },
-	}}
+	var events []string
+	s := &service{store: store, runtime: observedRuntime{&events}}
 	require.NoError(t, s.SaveConfig(t.Context(), dto.AgentTarget{Key: "custom"}, dto.AgentConfigPatch{}))
-	require.True(t, refreshed)
+	require.Equal(t, []string{"agents"}, events)
 }
 
 func TestGetPreservesBestEffortReadsAndEmptyShapes(t *testing.T) {

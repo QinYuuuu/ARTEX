@@ -26,18 +26,12 @@ func (s *Server) taskExecution(ctx context.Context) taskruntime.Execution {
 		BeginDelete: s.beginTaskDelete,
 		AbortDelete: s.abortTaskDelete,
 		Drain:       s.taskDrain(),
-		EvictAgents: s.evictTaskAgents,
+		EvictAgents: s.m.modelRuntime().EvictTask,
 	}
 }
 
 func (e *Engine) RunHandle(ctx context.Context, h taskruntime.Handle) {
 	e.Run(ctx, taskHandle(h))
-}
-
-func (s *Server) evictTaskAgents(id string) {
-	s.taskAgentMu.Lock()
-	delete(s.taskAgents, id)
-	s.taskAgentMu.Unlock()
 }
 
 func (s *Server) taskDrain() taskruntime.Drain {

@@ -12,7 +12,7 @@ import (
 
 func TestSettingsWorkersDefaultsAndLiveReads(t *testing.T) {
 	store := &fakeStore{values: map[string]string{}}
-	r := &service{store: store}
+	r := &Reader{store: store}
 	require.Equal(t, 3, r.Workers())
 	store.values[settingWorkers] = "11"
 	require.Equal(t, 11, r.Workers(), "later calls must observe persisted changes")
@@ -23,7 +23,7 @@ func TestSettingsWorkersDefaultsAndLiveReads(t *testing.T) {
 func TestSettingsConcurrencyReadOrderAndFailures(t *testing.T) {
 	store := mock_db.NewMockSettingsStore(t)
 	store.EXPECT().GetSetting(settingConcurrencyOn).Return("", false, errors.New("read failed")).Once()
-	r := &service{store: store}
+	r := &Reader{store: store}
 	on, limit := r.ConcurrencyLimit()
 	require.False(t, on)
 	require.Zero(t, limit)
@@ -42,7 +42,7 @@ func TestSettingsConcurrencyReadOrderAndFailures(t *testing.T) {
 
 func TestSettingsNoaReadsAtInvocation(t *testing.T) {
 	store := &fakeStore{values: map[string]string{}}
-	r := &service{store: store}
+	r := &Reader{store: store}
 	resolve := r.NoaCompactionEnabled
 	require.False(t, resolve())
 	for _, value := range []string{"true", "1"} {
@@ -72,7 +72,7 @@ func TestSettingsSearchOptionsUsePublishedSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// No store reads are allowed for these backends: persisted values may
 			// differ from the last successfully published runtime snapshot.
-			r := &service{store: mock_db.NewMockSettingsStore(t)}
+			r := &Reader{store: mock_db.NewMockSettingsStore(t)}
 			state := dto.WebSearchState{WebSearchEnabled: tc.enabled, WebSearchBackend: tc.backend,
 				BraveKey: tc.key, TavilyKey: tc.key, WebSearchProxy: " http://proxy:80 "}
 			before := state
@@ -90,7 +90,7 @@ func TestSettingsSearchOptionsUsePublishedSnapshot(t *testing.T) {
 
 func TestSettingsDeepSeekUsesCurrentProfileEvenWhenDisabled(t *testing.T) {
 	store := &fakeStore{}
-	r := &service{store: store}
+	r := &Reader{store: store}
 	state := dto.WebSearchState{WebSearchBackend: "deepseek"}
 	want := dto.WebSearchOptions{Backend: "deepseek"}
 	require.Equal(t, want, r.WebSearchOptions(state))
@@ -105,6 +105,14 @@ func TestSettingsDeepSeekUsesCurrentProfileEvenWhenDisabled(t *testing.T) {
 	require.Equal(t, dto.WebSearchOptions{Backend: "deepseek"}, r.WebSearchOptions(state))
 }
 
+func TestReaderDefaultsBeforePublication(t *testing.T) {
+	var reader Reader
+	require.Equal(t, dto.WebSearchOptions{Backend: "ddgs"}, reader.CurrentWebSearch())
+	require.False(t, reader.NoaCompactionEnabled())
+	require.True(t, reader.InjectPlannerConstraints())
+	require.True(t, reader.InjectWorkerConstraints())
+}
+
 func TestSettingsConstructionDoesNotInitializeDatabase(t *testing.T) {
 	require.Nil(t, db.GetDB())
 	r := New(nil)
@@ -115,4 +123,20 @@ func TestSettingsConstructionDoesNotInitializeDatabase(t *testing.T) {
 	require.False(t, r.NoaCompactionEnabled())
 	require.Equal(t, dto.WebSearchOptions{Backend: "deepseek"}, r.WebSearchOptions(dto.WebSearchState{WebSearchBackend: "deepseek"}))
 	require.Nil(t, db.GetDB())
+}
+
+func TestAgentConstraintsReadAtInvocation(t *testing.T) {
+	store := &fakeStore{values: map[string]string{}}
+	r := &Reader{store: store}
+	planner, worker := r.InjectPlannerConstraints, r.InjectWorkerConstraints
+	require.True(t, planner())
+	require.True(t, worker())
+	store.values[settingConstraintsInjectPlanner] = "false"
+	require.False(t, planner())
+	require.True(t, worker())
+	store.values[settingConstraintsInjectWorker] = "0"
+	require.False(t, worker())
+	store.readError = true
+	require.True(t, planner())
+	require.True(t, worker())
 }

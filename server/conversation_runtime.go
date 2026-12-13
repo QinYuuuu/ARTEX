@@ -30,7 +30,7 @@ func (e conversationExecution) Begin(parent context.Context) (context.Context, f
 // Runner resolves the existing per-conversation ChatAgent without adding a
 // second model cache.
 func (e conversationExecution) Runner(c dto.Conversation) (convruntime.ChatRunner, error) {
-	chat := e.s.resolveChatAgent(conversationRecord(c))
+	chat := e.s.agents.ResolveChat(c.AgentKey, c.LLMProfileID)
 	if chat == nil {
 		return nil, apperrors.New(apperrors.Unavailable, e.s.chatUnavailableReason())
 	}
@@ -62,19 +62,6 @@ func (r conversationRunner) Chat(ctx context.Context, agentKey, sessionID, messa
 			})
 		})
 	return err
-}
-
-func conversationRecord(c dto.Conversation) *db.Conversation {
-	return &db.Conversation{
-		ID:           c.ID,
-		AgentKey:     c.AgentKey,
-		Title:        c.Title,
-		LLMProfileID: c.LLMProfileID,
-		Pinned:       c.Pinned,
-		PinnedAt:     c.PinnedAt,
-		CreatedAt:    c.CreatedAt,
-		UpdatedAt:    c.UpdatedAt,
-	}
 }
 
 func conversationDTO(c *db.Conversation) dto.Conversation {

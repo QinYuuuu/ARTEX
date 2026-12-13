@@ -5,7 +5,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
-	"github.com/Autumn-27/artex/internal/llmruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	"github.com/google/uuid"
 )
 

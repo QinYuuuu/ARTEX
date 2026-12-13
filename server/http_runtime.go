@@ -7,17 +7,15 @@ import (
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/chatruntime"
-	agentscompat "github.com/Autumn-27/artex/internal/compat/agents"
 	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
-	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
-	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -164,24 +162,6 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releases = append(releases, releaseTools)
 
-		releaseAgents, err := agentscompat.Register(&cfg, s.agentsRuntime())
-		if err != nil {
-			s.apiErr = err
-			return
-		}
-		releases = append(releases, releaseAgents)
-		releaseLLM, err := llmcompat.Register(&cfg, s.llmRuntime())
-		if err != nil {
-			s.apiErr = err
-			return
-		}
-		releases = append(releases, releaseLLM)
-		releaseModelRuntime, err := llmruntime.Bind(&cfg, s.m.modelRuntime())
-		if err != nil {
-			s.apiErr = err
-			return
-		}
-		releases = append(releases, releaseModelRuntime)
 		releaseSettingsState, err := settingsruntime.Bind(&cfg, &s.m.settingsState)
 		if err != nil {
 			s.apiErr = err
@@ -191,8 +171,6 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		releaseSettings, err := settingscompat.Register(&cfg, settingscompat.Bindings{
 			TrafficChangedFunc:       s.m.syncBrowserMCPProxy,
 			ApplyGlobalProxyFunc:     s.m.applyGlobalProxy,
-			InvalidateProfilesFunc:   s.invalidateProfileAgents,
-			RebuildFunc:              s.rebuildModels,
 			ReconcileConcurrencyFunc: func() { s.m.cron.Reconcile(s.ctx, s.reconcileConcurrency) },
 		})
 		if err != nil {
@@ -206,6 +184,13 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseTraffic)
+
+		releaseModelRuntime, err := s.bindModelExecution(&cfg)
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseModelRuntime)
 
 		if s.m != nil {
 			s.m.resourceReleases = append(s.m.resourceReleases, releaseResources)

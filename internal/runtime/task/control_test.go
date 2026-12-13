@@ -233,3 +233,21 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 		})
 	}
 }
+
+func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
+	h := &controlHandle{fixtureHandle: "7", state: LifecycleState{Paused: true}}
+	r, _, _, _ := controlRegistry(t, h)
+	require.Equal(t, []string{"7"}, r.OrderedIDs())
+	require.True(t, r.CommitTaskLLMState("7", LLMState{ChainRevision: 7}))
+	exp, state, ok := r.LLMRecoveryTarget("7")
+	require.True(t, ok)
+	require.EqualValues(t, 70, exp)
+	require.EqualValues(t, 7, state.ChainRevision)
+	h.state.Terminal = true
+	_, _, ok = r.LLMRecoveryTarget("7")
+	require.False(t, ok)
+	r.Forget("7", 7)
+	require.False(t, r.CommitTaskLLMState("7", LLMState{}))
+	_, _, ok = r.LLMRecoveryTarget("7")
+	require.False(t, ok)
+}

@@ -22,12 +22,11 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
-	"github.com/Autumn-27/artex/internal/llmruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/sidequestion"
-	"github.com/Autumn-27/norma/llm"
 )
 
 // Server owns the remaining application runtime and compatibility bindings.
@@ -39,6 +38,7 @@ type Server struct {
 
 	m      *Manager
 	engine *Engine
+	agents llmruntime.TaskExecution
 	ctx    context.Context
 
 	configPath              string
@@ -52,15 +52,6 @@ type Server struct {
 	// free slots off the same snapshot and over-promote past the limit.
 	concMu sync.Mutex
 
-	cfgMu     sync.Mutex
-	chatAgent *agent.ChatAgent // conversational runner for the chat page; nil w/o LLM
-	// llmProv is the fully-decorated global provider (recorder + failover chain)
-	// installed by applyLLM. Task routers use it after an explicit chain is cleared.
-	llmProv llm.Provider
-	llmCfg  dto.ModelConfig // current LLM config (key not exposed)
-	llmOn   bool
-	llmProf string // active LLM profile name (for llmrec tagging)
-
 	// Task turns own their state separately from standalone conversations.
 	chatTurns         chatruntime.State
 	conversationTurns convruntime.State
@@ -71,20 +62,6 @@ type Server struct {
 	conversationOnce sync.Once
 	conversation     component.Conversation
 	conversationErr  error
-
-	// profChatAgents caches a per-profile ChatAgent (chat page), keyed by profile id.
-	// Built lazily on first use; invalidated when any profile is saved/activated/deleted
-	// so edits take effect.
-	profMu         sync.Mutex
-	profChatAgents map[int64]*agent.ChatAgent // per-profile ChatAgent cache (chat page)
-
-	models modelRuntime
-
-	// Explicit task chains use one task-scoped dynamic provider shared by goals,
-	// planner, workers, and the main agent. Bundles are stable; their runtime reads
-	// the persisted current profile at every new LLM call.
-	taskAgentMu sync.Mutex
-	taskAgents  map[string]*taskAgentBundle
 
 	side            *sideruntime.State
 	sideMaintenance component.SideRequestMaintenance
@@ -105,9 +82,7 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		return nil, fmt.Errorf("server resource owner is stopping")
 	}
 	context.AfterFunc(ctx, releaseContext)
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: cfg.SkillDir, configPath: cfg.FilePath, sideRequestOutputTokens: cfg.SideRequestOutputTokens, jwtKey: append([]byte(nil), key...),
-		profChatAgents: map[int64]*agent.ChatAgent{},
-		taskAgents:     map[string]*taskAgentBundle{}}
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: cfg.SkillDir, configPath: cfg.FilePath, sideRequestOutputTokens: cfg.SideRequestOutputTokens, jwtKey: append([]byte(nil), key...)}
 	s.skillSync = syncer
 	if m.pg != nil {
 		s.ctx = sidequestion.WithPublisher(s.ctx, func(snapshot dto.SideQuestionSnapshot) {
@@ -140,69 +115,22 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 	}
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后由 component/llm 在每次保存策略成功后更新。
-	s.modelRuntime().ApplyRetryPolicy()
+	models := s.agents
+	models.ApplyRetryPolicy()
 	// Every task uses a stable task router. An empty explicit chain is resolved by
 	// that router through Agent bindings and then the global provider, so adding a
 	// first chain to a running task takes effect on its very next LLM call.
 	s.engine.SetAuthoritativeAgentResolver(func(t *Task) (*agent.Planner, *agent.Worker) {
-		if !s.taskRuntimeAvailable(t, "planner", "worker") {
+		if t == nil || !models.TaskAvailable(t.TaskLLMState(), "planner", "worker") {
 			return nil, nil
 		}
-		b := s.agentsForTask(t)
-		return b.pl, b.wk
+		b := models.AgentsForTask(t.ID)
+		return b.Planner, b.Worker
 	})
 	// Global readiness (Ready()/llm_configured): a global active LLM provider is
 	// installed. Task-level runnability is separate (ReadyFor → the resolver above).
-	s.engine.SetReadiness(func() bool {
-		s.cfgMu.Lock()
-		defer s.cfgMu.Unlock()
-		return s.llmOn
-	})
-	// Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
-	// override row, agents keep their built-in defaults — behavior is unchanged.
+	s.engine.SetReadiness(models.Ready)
 	if m.pg != nil {
-		agent.PromptOverride = func(key string) (string, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil {
-				return "", false
-			}
-			t, err := m.pg.CurrentPrompt(a.ID)
-			if err != nil || t == "" {
-				return "", false
-			}
-			return t, true
-		}
-		// Wire DB-stored wrap-up (settlement) prompts. Empty column → built-in default.
-		agent.WrapupOverride = func(key string) (string, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil || a.WrapupPrompt == "" {
-				return "", false
-			}
-			return a.WrapupPrompt, true
-		}
-		// Wire DB-stored wrap-up turn budgets. 0 / missing → built-in per-agent default.
-		agent.WrapupMaxTurnsOverride = func(key string) (int, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil || a.WrapupMaxTurns <= 0 {
-				return 0, false
-			}
-			return a.WrapupMaxTurns, true
-		}
-		// Wire DB-stored TASK-TIMEOUT wrap-up prompt/turns (worker/planner). Empty/0 → default.
-		agent.WrapupTaskTimeoutOverride = func(key string) (string, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil || a.TaskTimeoutWrapupPrompt == "" {
-				return "", false
-			}
-			return a.TaskTimeoutWrapupPrompt, true
-		}
-		agent.WrapupTaskTimeoutTurnsOverride = func(key string) (int, bool) {
-			a, err := m.pg.GetAgentByKey(key)
-			if err != nil || a == nil || a.TaskTimeoutWrapupMaxTurns <= 0 {
-				return 0, false
-			}
-			return a.TaskTimeoutWrapupMaxTurns, true
-		}
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.skillRoot) // capture a skill snapshot for each run
 		s.m.cron.StartSkillSync(s.ctx, s.skillSync)
 		domainReg := buildDomainReg(m.Assets())
@@ -217,9 +145,7 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		conversations, convErr := s.conversationService()
 		if convErr != nil {
 			log.Printf("[trigger] conversation service: %v", convErr)
-		} else if triggers, err := triggercomponent.New(runtimeConfig, conversations, func() bool {
-			return s.chatAgentRef() != nil
-		}); err != nil {
+		} else if triggers, err := triggercomponent.New(runtimeConfig, conversations, models.ChatReady); err != nil {
 			log.Printf("[trigger] initialize: %v", err)
 		} else {
 			s.m.cron.StartScheduler(s.ctx, triggers.Init, func() {
@@ -239,14 +165,14 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		s.m.cron.StartLogPersistence(s.ctx, m.pg) // restore history and enable async persistence
 	}
 	// precedence: persisted DB config > env.
-	if cfg, ok := s.loadLLMConfig(); ok {
-		if err := s.applyLLM(cfg); err != nil {
+	if cfg, name, ok := models.ActiveConfig(); ok {
+		if err := models.Apply(cfg, name); err != nil {
 			log.Printf("[engine] saved LLM config init failed — engine idle: %v", err)
 		} else {
 			log.Printf("[engine] LLM configured from DB: %s / %s", cfg.Provider(), cfg.Model)
 		}
 	} else if cfg, ok := llmruntime.FromEnv(); ok {
-		if err := s.applyLLM(cfg); err != nil {
+		if err := models.Apply(cfg, ""); err != nil {
 			log.Printf("[engine] env provider init failed — engine idle: %v", err)
 		} else {
 			log.Printf("[engine] LLM configured from env: %s / %s", cfg.Provider(), cfg.Model)
@@ -293,32 +219,6 @@ func (s *Server) restoreTaskRuntimes() {
 			s.engine.Run(s.ctx, t)
 		}
 	}
-}
-
-// agentMaxTurns returns the configured max_turns for an agent key (0 = unlimited,
-// also the fallback when no DB or no row).
-func (s *Server) agentMaxTurns(key string) int {
-	if s.m.pg == nil {
-		return 0
-	}
-	a, err := s.m.pg.GetAgentByKey(key)
-	if err != nil || a == nil {
-		return 0
-	}
-	return a.MaxTurns
-}
-
-// agentRunSeconds returns the configured wall-clock run budget (seconds) for an
-// agent key (0 = unlimited; 1200 fallback when no DB or no row, matching schema).
-func (s *Server) agentRunSeconds(key string) int {
-	if s.m.pg == nil {
-		return 1200
-	}
-	a, err := s.m.pg.GetAgentByKey(key)
-	if err != nil || a == nil {
-		return 1200
-	}
-	return a.RunSecs
 }
 
 var (
@@ -376,9 +276,8 @@ func schemeForPort(p int) string {
 
 // llmHost returns the host of the configured LLM endpoint (to keep it out of scope).
 func (s *Server) llmHost() string {
-	s.cfgMu.Lock()
-	base := s.llmCfg.BaseURL
-	s.cfgMu.Unlock()
+	cfg, _, _ := s.m.modelRuntime().Current()
+	base := cfg.BaseURL
 	if base == "" {
 		return ""
 	}

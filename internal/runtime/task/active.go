@@ -16,6 +16,13 @@ func (r *Registry) Resolve(id string) Handle {
 	return task
 }
 
+// NotifyActive releases the registry lock before waking the selected task.
+func (r *Registry) NotifyActive() {
+	if task := r.Resolve("active"); task != nil {
+		task.Notify()
+	}
+}
+
 // ReportSource keeps the original selection if the active task changes while
 // the report is being built. No registry lock is held while reading the handle.
 func (r *Registry) ReportSource(id string) (dto.TaskReportSource, bool) {

@@ -1,4 +1,4 @@
-package llmruntime
+package llm
 
 // ProfileAvailable checks whether a persisted profile can supply a provider,
 // reusing the runtime's provider cache without exposing clients to callers.

@@ -15,19 +15,18 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
-	"github.com/Autumn-27/artex/internal/llmruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/Autumn-27/artex/traffic"
 )
 
 type service struct {
+	Reader
 	cfg        *config.Config
 	bindingsMu sync.Mutex // protects borrowed runtime references, not settings values
-	store      db.SettingsStore
 	runtime    legacy.Runtime
-	models     recordingState
+	models     modelState
 	search     websearch.Client
-	state      settingsState
 }
 
 type settingsState interface {
@@ -38,7 +37,9 @@ type settingsState interface {
 	Publish(dto.WebSearchUpdate)
 }
 
-type recordingState interface {
+type modelState interface {
+	InvalidateProfiles()
+	Rebuild() error
 	RecordingEnabled() bool
 	SetRecordingEnabled(bool)
 }
@@ -47,7 +48,7 @@ type recordingState interface {
 // Runtime bindings are resolved on first use so startup reads can use the same
 // component before the application has published all of its runtime resources.
 func New(cfg *config.Config) component.Settings {
-	return &service{cfg: cfg, store: db.NewSettingsStore(), search: websearch.New()}
+	return &service{cfg: cfg, Reader: Reader{store: db.NewSettingsStore()}, search: websearch.New()}
 }
 
 // withRuntime retains successfully borrowed resources across binding release.
@@ -56,8 +57,8 @@ func New(cfg *config.Config) component.Settings {
 func (s *service) withRuntime() (*service, error) {
 	s.bindingsMu.Lock()
 	defer s.bindingsMu.Unlock()
-	bound := &service{cfg: s.cfg, store: s.store, search: s.search,
-		runtime: s.runtime, models: s.models, state: s.state}
+	bound := &service{cfg: s.cfg, Reader: s.Reader, search: s.search,
+		runtime: s.runtime, models: s.models}
 	var err error
 	if bound.runtime == nil {
 		bound.runtime, err = legacy.Get(s.cfg)
@@ -66,7 +67,7 @@ func (s *service) withRuntime() (*service, error) {
 		}
 	}
 	if bound.models == nil {
-		bound.models, err = llmruntime.Lookup(s.cfg)
+		bound.models, err = llmruntime.LookupExecution(s.cfg)
 		if err != nil {
 			return nil, apperrors.New(apperrors.Unavailable, err.Error())
 		}
@@ -103,7 +104,7 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 		}
 	}
 	if req.NoaCompaction != nil {
-		// 每 run 读的解析器,切换即时对之后启动的 run 生效,无需 applyLLM 重建。
+		// 每 run 读的解析器,切换即时对之后启动的 run 生效,无需重建模型。
 		if err := s.store.SetBool(settingNoaCompaction, *req.NoaCompaction); err != nil {
 			return dto.Settings{}, err
 		}
@@ -164,7 +165,7 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 		}
 	}
 	if req.LLMRecord != nil {
-		// 录制器每次调用读取该标志，切换即时生效，无需 applyLLM 重建。
+		// 录制器每次调用读取该标志，切换即时生效，无需重建模型。
 		if err := s.setLLMRecordEnabled(*req.LLMRecord); err != nil {
 			return dto.Settings{}, err
 		}
@@ -185,7 +186,7 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 	if req.LLMPoolEnabled != nil || req.LLMPoolBindFallback != nil {
 		// Pinned tasks' planner/worker and per-profile chat agents hold providers
 		// built under the OLD switch state — drop them so they pick up the new one.
-		s.runtime.InvalidateProfiles()
+		s.models.InvalidateProfiles()
 	}
 	if req.AgentTrafficBinding != nil {
 		if err := s.store.SetBool(settingAgentTrafficBinding, *req.AgentTrafficBinding); err != nil {
@@ -220,7 +221,7 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 		changed = true
 	}
 	if changed {
-		if err := s.runtime.Rebuild(); err != nil {
+		if err := s.models.Rebuild(); err != nil {
 			return dto.Settings{}, err
 		}
 	}

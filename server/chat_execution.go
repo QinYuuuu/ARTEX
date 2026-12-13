@@ -49,10 +49,10 @@ func (e chatExecution) EmitActivity(taskID string, activity chatruntime.Activity
 
 func (e chatExecution) MainAgent(taskID string) (chatruntime.Sender, bool) {
 	t, ok := e.s.m.Task(taskID)
-	if !ok || !e.s.taskRuntimeAvailable(t, "mainagent") {
+	if !ok || !e.s.agents.TaskAvailable(t.TaskLLMState(), "mainagent") {
 		return nil, false
 	}
-	return chatMainAgent{s: e.s, task: t, main: e.s.agentsForTask(t).main}, true
+	return chatMainAgent{s: e.s, task: t, main: e.s.agents.AgentsForTask(t.ID).Main}, true
 }
 
 func (e chatExecution) Fallback(taskID, message string) (string, error) {

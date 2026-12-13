@@ -1,4 +1,4 @@
-package llmruntime
+package llm
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func TestDirectProviderPublicationKeepsConfigTogether(t *testing.T) {
 	for _, name := range []string{"first", "second"} {
 		wg.Go(func() {
 			for range 100 {
-				r.SetDirectProvider(&directTestProvider{model: name}, dto.ModelConfig{Model: name})
+				r.publish(currentModel{direct: &directTestProvider{model: name}, config: dto.ModelConfig{Model: name}})
 				p, cfg, ok := r.DirectProvider()
 				if !ok || p.(*directTestProvider).model != cfg.Model {
 					t.Error("provider/config publication was split")
@@ -38,7 +38,7 @@ func TestDirectProviderPublicationKeepsConfigTogether(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	r.SetDirectProvider(nil, dto.ModelConfig{})
+	r.publish(currentModel{})
 	_, _, ok = r.DirectProvider()
 	require.False(t, ok)
 }

@@ -2,9 +2,9 @@
 
 状态：持续迁移中。更新：2026 年 12 月 13 日。
 
-已完成模块仅记录最终职责和关键契约；仍有运行时适配或业务待迁移的模块保留边界说明。暂不强制新增窄接口，可直接复用所属运行模块的具体实现；分层、状态唯一所有权及生命周期约束继续适用。
+已完成模块仅记录最终职责和关键契约；仍有运行时适配或业务待迁移的模块保留边界说明。同一业务职责优先共用接口，也可直接复用所属运行模块的具体实现。分层、状态唯一所有权及生命周期约束继续适用。
 
-独立会话的同步／异步启动和退出清理统一由 `internal/runtime/conversation.State.Run` / `Start` 管理，借用原应用 context 和运行模块发布的窄接口 `Admission`，复用既有忙碌状态、取消句柄及配套锁，不新增 Runner、注册表或共享状态。运行模块先登记取消句柄、再申请生命周期准入；拒绝时释放会话状态，接受后在执行及其延迟清理结束后清除状态，最后释放生命周期计数。`component/conversation` 承接单轮执行业务：复测状态读写、执行参数读取、活动与结果写入、会话 touch 均通过 Store 完成；模型解析与真实模型调用由 `internal/runtime/conversation.Execution` 的 Server 适配提供，继续复用既有 ChatAgent 缓存与限流状态。`internal/compat/conversation` 及 Server 的单轮执行函数已删除。触发子系统按职责拆分：`internal/runtime/trigger` 唯一持有每 agent 的队列、运行计数、行为快照及锁，并通过应用生命周期准入启动运行；`component/trigger` 负责触发条件、合并规则与消息组装，单次运行通过 `component.Conversation.RunNew` 完成建会话、写用户轮次和同步执行，`server/trigger_queue.go` / `trigger_merge.go` / `trigger_dispatch.go` 已删除。生命周期测试迁入运行模块，覆盖立即停止、同步等待、取消期间保持忙碌、退出等待最终清理、拒绝新运行及异常退出，不依赖完整 Server 或数据库；既有 Handler／Component 测试继续验证协议和发送顺序。
+独立会话的同步／异步启动和退出清理统一由 `internal/runtime/conversation.State.Run` / `Start` 管理，借用原应用 context 和运行模块发布的窄接口 `Admission`，复用既有忙碌状态、取消句柄及配套锁，不新增 Runner、注册表或共享状态。运行模块先登记取消句柄、再申请生命周期准入；拒绝时释放会话状态，接受后在执行及其延迟清理结束后清除状态，最后释放生命周期计数。`component/conversation` 承接单轮执行业务：复测状态读写、执行参数读取、活动与结果写入、会话 touch 均通过 Store 完成；会话执行适配通过 `internal/runtime/llm.Execution.ResolveChat` 解析模型并复用 ChatAgent 和限流状态。`internal/compat/conversation` 及 Server 的单轮执行函数已删除。触发子系统按职责拆分：`internal/runtime/trigger` 唯一持有每 agent 的队列、运行计数、行为快照及锁，并通过应用生命周期准入启动运行；`component/trigger` 负责触发条件、合并规则与消息组装，单次运行通过 `component.Conversation.RunNew` 完成建会话、写用户轮次和同步执行，`server/trigger_queue.go` / `trigger_merge.go` / `trigger_dispatch.go` 已删除。生命周期测试迁入运行模块，覆盖立即停止、同步等待、取消期间保持忙碌、退出等待最终清理、拒绝新运行及异常退出，不依赖完整 Server 或数据库；既有 Handler／Component 测试继续验证协议和发送顺序。
 
 旁路问答的单条请求和历史查询已移入 `component/siderequest`，移除 `Server.sideRequest`、`Server.sideRequestHistory` 及兼容层的 `ReadRequest`、`ReadHistory` 回调。组件通过 `db.SideRequestStore` 读取持久化请求、历史和当前回答，负责 20 条分页、下一页游标及快照结果组装；保留空数组与 null、缺失记录、错误和请求 context 的传递。Store 借用已初始化的共享连接池并复用原查询。模型可用性由组件直接查询共享模型运行模块；提交、清除和取消的迁移见下文。
 
@@ -35,7 +35,7 @@
 
 任务启动、创建和删除由 `internal/runtime/task.Registry` 实现，三个方法统一归入 `TaskRegistry` 接口。`component/tasks` 通过 `LookupExecution` 一次取得同一应用的 `TaskRegistry` 和 `TaskReader`。每个应用的注册表视图各自持有执行资源和引擎引用，底层任务集合、当前选择及配套锁由同一份 `registryState` 管理。释放一个应用的绑定不影响其他应用。`internal/compat/tasks` 中的 `RunTask`、`CreateTask`、`DeleteTask` 三个回调已删除。启动按精确 ID 重新获取任务，释放注册表读锁后使用应用 context 运行。创建时 `Registry.CommitCreation` 在关联企业时与企业删除共用锁，持久化成功后一起发布句柄和当前选择，解锁后启动。HTTP 与其他创建路径共用 `Admission.Launch`，先完成初始化并释放操作计数，再申请调度准入。
 
-删除先取得原调度屏障，取消任务聊天，与归档共用 `Drain.Wait`，在请求 context 和 10 秒时限内依次等待引擎、聊天和旁路请求退出。存储提交前失败恢复原屏障，提交后即使清理失败也会通过 `Registry.Forget` 移除句柄、清除来源引用并回退当前选择，再停止引擎并清除缓存，响应保留计数和 `cleanup_warning`。归档仍先停止引擎、清除缓存，再移除句柄。运行模块不导入 Server、Component 或数据库包。原引擎、调度锁、任务句柄、聊天与缓存仍由原所有者维护，`server/task_lifecycle.go` 负责对接这些资源和现有存储操作。测试覆盖创建提交与发布顺序、操作释放、拒绝重复删除、请求取消、提交后的清理告警、隔离 PostgreSQL 的 HTTP 流程和文件／流量回滚。
+删除先取得原调度屏障，取消任务聊天，与归档共用 `Drain.Wait`，在请求 context 和 10 秒时限内依次等待引擎、聊天和旁路请求退出。存储提交前失败恢复原屏障，提交后即使清理失败也会通过 `Registry.Forget` 移除句柄、清除来源引用并回退当前选择，再停止引擎并清除缓存，响应保留计数和 `cleanup_warning`。归档仍先停止引擎、清除缓存，再移除句柄。运行模块不导入 Server、Component 或数据库包。任务 Agent 缓存由 `internal/runtime/llm.Runtime.EvictTask` 按任务 ID 清理，`server/task_lifecycle.go` 负责对接这些资源和现有存储操作。测试覆盖创建提交与发布顺序、操作释放、拒绝重复删除、请求取消、提交后的清理告警、隔离 PostgreSQL 的 HTTP 流程和文件／流量回滚。
 
 任务列表、详情、元数据与分类写入后的快照、统计及探索页的任务状态已移出 Server 回调。应用通过 `internal/runtime/task.BindExecution` 一次发布原注册表、引擎及生命周期资源，只读组件通过 `LookupQueries` 获取同一份绑定。任务、探索和统计组件统一使用 `TaskReader` 读取任务快照和引擎状态。`Registry.Ordered` 为列表和 `Manager.List` 共用，复制成员后释放读锁，每个任务只读取一次置顶时间，按置顶时间及数字 ID 倒序排列。详情和分组状态使用精确 ID，统计允许空 ID 和 `active`，查询期间始终观察首次选中的任务。任务创建、列表和详情共用 `task.Snapshot`，保留终态、排队、暂停及已启动但模型链耗尽时的显示规则。引擎继续持有运行状态、心跳及删除屏障。已删除 `internal/compat/status`、`internal/compat/tasks` 的三个查询回调、`internal/compat/exploration` 的任务状态与删除状态回调。测试覆盖排序、精确 ID、切换选中项、状态优先级、快照隔离、绑定释放及隔离 PostgreSQL 上的写后读取。
 
@@ -55,7 +55,7 @@
 
 已清理无调用的 `Manager.Enrich` / `DequeueTask`、仅旧测试使用的 `SetTaskPaused` / `Engine.SetAgentResolver`，测试改用现行暂停／模型解析入口；Server 中的 Task／Goal／Constraint／Activity DTO 别名已收敛为 `common/dto` 类型，仍被调用的值转换函数和运行时适配保留。
 
-Server 包内的遗留职责进一步归拢：`routes.go` 仅保留 HTTP Handler 入口，应用资源绑定集中在 `http_runtime.go`；模型配置、Agent 缓存、模型池适配与配置删除后的任务同步集中在 `model_runtime.go`，删除仅转发的模型配置／Provider 查询方法及 `llmpool.go`。删除屏障与等待退出归入 `task_lifecycle.go`，移除 `server_mgmt.go`。附件消息组装和约束注入配置分别命名为 `chat_attachments.go`、`constraints_runtime.go`，附件直接复用 `dto.ChatAttachment`。这些调整只清理包内组织和冗余转发，保留共享状态所有权、锁顺序、资源绑定／释放顺序及既有调用行为。
+Server 包内的 `routes.go` 仅保留 HTTP Handler 入口，应用资源绑定集中在 `http_runtime.go`。`model_runtime.go` 绑定模型运行资源，当前任务唤醒由任务注册表负责，约束注入开关由 `component/settings` 读取。删除屏障与等待退出归入 `task_lifecycle.go`，移除 `server_mgmt.go`。附件消息组装位于 `chat_attachments.go`，直接复用 `dto.ChatAttachment`。
 
 任务相关路由定义统一集中在 `api/router/tasks.go`，涵盖任务管理、分类、模板、归档、任务聊天、任务拦截、活跃任务、报告和审计入口。按 Handler 保留分组注册函数，其他业务的路由入口转调相应任务注册函数，HTTP 路径不变。任务侧问路由保留在 `api/router/side_questions.go`。
 
@@ -67,7 +67,7 @@ Server 包内的遗留职责进一步归拢：`routes.go` 仅保留 HTTP Handler
 
 其余 34 条 `/api/tasks` 子路由也已迁入同一分层：`api/router/tasks.go` 注册任务创建/删除、分类、执行控制、意图干预、资产/覆盖度/范围、目标、约束和任务 LLM 路由，同一文件注册任务级拦截规则路由。`api/handler/tasks` 按子域拆文件承载协议，`component/tasks` 的 `service` 实现扩展后的 `component.Tasks`，负责请求归一化、名称/ID/kind/message 校验、批量逐项结果与 DTO 转换；任务级拦截规则归入 `component/intercept`（`component.TaskAssetRules`、`NewTaskAssetRules`），复用 `NormalizeAssetRule` 与 `db.AssetStore`。公开值类型扩展于 `common/dto/tasks.go`、`common/dto/task_workspace.go`。任务及意图控制、工作消息、LLM 链替换与角色解析统一经 `internal/runtime/task.TaskRegistry` 执行。任务显示状态由 `internal/runtime/task` 统一推导。任务级拦截规则在 `component/intercept` 中调用 `db.AssetStore` 的 task 规则方法，Handler 在路径解析前执行 503 就绪检查。保留创建校验顺序与 201、删除的 ID 规范化/可选正文/409 屏障/提交后 cleanup_warning、分类 `category_id` 显式 null 与批量逐项结果、控制与意图的 400/404/409 顺序与回滚、覆盖度关闭 `{enabled:false,by_type:[]}`、资产 attach 的 scope/asset_ids 分支与 `scope` 显式 null、目标 `human` 来源与复活、约束不通知 planner、拦截规则的 `{"rules":[]}`/`{"deleted":bool}`/`{"ok":true}` 形状、LLM 链 400 与解析 500。全部旧 Server HTTP 方法、`legacyhttp` 任务字段及对应旧测试已删除；新 Handler/Component 测试使用 mock，Store 测试使用隔离 PostgreSQL，Server 运行时测试覆盖提交后发布、通知/复活顺序和删除/控制屏障。
 
-任务执行控制、意图控制、工作消息、模型链替换与角色解析已退出 `internal/compat/tasks` 和 Server 业务回调。`internal/runtime/task` 以 `EngineControl`、`Scheduler` 等具名接口承接暂停编排、恢复准入、Worker 生命周期门禁、意图引擎控制、活动广播和实时 LLM 状态发布；`component/tasks` 负责动作/消息/配置校验、意图节点与状态转换、Worker 节点校验与消息编排、模型链提交/重开/切换事件及角色解析结果组装，直接使用 `db.TaskStore`、`db.ExplorationStore`、`db.LLMStore`、`db.AgentStore`。Server 仅保留引擎、调度锁、聊天/旁路、cron 等底层适配。模型配置可用性由任务组件通过已绑定的 `internal/llmruntime.Runtime.ProfileAvailable` 直接检查，复用原 Provider 缓存和失效规则；`taskProfileResolver` 及独立的 ProfileResolver 注册表已删除，不再为可用性查询持有 Server。已删除 `server/task_control_core.go`、`server/tasks_llm.go`、`server/task_resolution.go`、`Manager.ReplaceTaskLLMProfiles`、`internal/compat/tasks`、`server/tasksRuntime` 及对应 mock；运行时/组件测试覆盖暂停补偿、准入结果、门禁顺序、LLM 状态发布、提交后重开和角色解析降级。保留暂停/恢复的回滚顺序、意图控制的 400/404/409 与通知时机、Worker 消息的生命周期门禁、模型链提交后的状态发布与并发协调，以及角色解析的降级顺序。
+任务执行控制、意图控制、工作消息、模型链替换与角色解析已退出 `internal/compat/tasks` 和 Server 业务回调。`internal/runtime/task` 以 `EngineControl`、`Scheduler` 等具名接口承接暂停编排、恢复准入、Worker 生命周期门禁、意图引擎控制、活动广播和实时 LLM 状态发布；`component/tasks` 负责动作/消息/配置校验、意图节点与状态转换、Worker 节点校验与消息编排、模型链提交/重开/切换事件及角色解析结果组装，直接使用 `db.TaskStore`、`db.ExplorationStore`、`db.LLMStore`、`db.AgentStore`。Server 仅保留引擎、调度锁、聊天/旁路、cron 等底层适配。模型配置可用性由任务组件通过已绑定的 `internal/runtime/llm.Runtime.ProfileAvailable` 直接检查，复用原 Provider 缓存和失效规则；`taskProfileResolver` 及独立的 ProfileResolver 注册表已删除，不再为可用性查询持有 Server。已删除 `server/task_control_core.go`、`server/tasks_llm.go`、`server/task_resolution.go`、`Manager.ReplaceTaskLLMProfiles`、`internal/compat/tasks`、`server/tasksRuntime` 及对应 mock；运行时/组件测试覆盖暂停补偿、准入结果、门禁顺序、LLM 状态发布、提交后重开和角色解析降级。保留暂停/恢复的回滚顺序、意图控制的 400/404/409 与通知时机、Worker 消息的生命周期门禁、模型链提交后的状态发布与并发协调，以及角色解析的降级顺序。
 
 任务分类四条管理路由采用 `api/handler/taskcategory` → `component/taskcategory` → `db.TaskCategoryStore`，已删除旧 Server、Manager 和兼容层入口。组件负责 Unicode 长度与空白校验、冲突分类及 DTO；注册表的 `CommitCategoryChange` 与归类操作共用 `stateMu`，先提交数据库再发布已加载任务状态，失败不发布。保留 16 KiB 正文限制、大小写不敏感唯一性、排序、空数组及时间字段。验证位于对应 Handler、Component、`internal/runtime/task` 和 Store 测试。
 
@@ -77,7 +77,7 @@ Server 包内的遗留职责进一步归拢：`routes.go` 仅保留 HTTP Handler
 
 Web 搜索测试由 settings Handler／Component 和 `builder/websearch` 负责，已删除 Server 实现。保留表单覆盖与已保存密钥回退、空请求体、空代理直连、失败 HTTP 200、普通后端 30 秒及 DeepSeek 120 秒超时；探测不保存设置或刷新状态。测试使用 fake、本地 HTTP 服务及隔离 PostgreSQL。
 
-`/api/agents` 管理接口及配套 `/api/triggers/{id}` 编辑、删除接口已纵向拆分，共 19 条路由。`api/router/agents.go` 注册路由，`api/handler/agents/` 负责协议，`component/agents/` 负责 Agent 校验、提示词校验和预览、配置更新、触发器规则及结果组装；组件接口统一为 `component.Agents`，公开类型位于 `common/dto/agents.go`。已迁移的可见性接口继续使用原 `visibility` 组件。Agent 记录与持久化实现从 `db/config.go` 分离到 `db/agents.go`，由 `db.AgentStore` 和私有实现管理；旧 `DB` 方法仅转发同一实现。此轮保留既有 SQL、提示词版本事务、模型绑定锁顺序及 schema，不变更存储格式。配置更新保持逐项提交和失败时不刷新运行缓存的语义；创建后的提示词初始化、删除后的绑定及触发器清理仍为尽力执行。`internal/compat/agents` 按配置 ID 转发缓存失效与重建调用，缓存和锁仍由原 Server 唯一持有，绑定随其生命周期释放。旧 Agent HTTP 实现、触发器 HTTP 文件及无引用 DTO 已删除。Handler/Component 单测无需数据库；路由和 Store 集成测试使用 `common/tests` 隔离 PostgreSQL，覆盖 HTTP 契约、部分提交和事务回滚。
+`/api/agents` 管理接口及配套 `/api/triggers/{id}` 编辑、删除接口已纵向拆分，共 19 条路由。`api/router/agents.go` 注册路由，`api/handler/agents/` 负责协议，`component/agents/` 负责 Agent 校验、提示词校验和预览、配置更新、触发器规则及结果组装；组件接口统一为 `component.Agents`，公开类型位于 `common/dto/agents.go`。已迁移的可见性接口继续使用原 `visibility` 组件。Agent 记录与持久化实现从 `db/config.go` 分离到 `db/agents.go`，由 `db.AgentStore` 和私有实现管理；旧 `DB` 方法仅转发同一实现。此轮保留既有 SQL、提示词版本事务、模型绑定锁顺序及 schema，不变更存储格式。配置更新保持逐项提交和失败时不刷新运行缓存的语义；创建后的提示词初始化、删除后的绑定及触发器清理仍为尽力执行。配置全部写入后，组件通过共享模型运行实例刷新任务 Agent 并按需重建默认 ChatAgent。指定模型绑定时先失效 Profile 缓存。旧 Agent HTTP 实现、触发器 HTTP 文件及无引用 DTO 已删除。Handler/Component 单测无需数据库；路由和 Store 集成测试使用 `common/tests` 隔离 PostgreSQL，覆盖 HTTP 契约、部分提交和事务回滚。
 
 Token 三条只读路由由 `api/handler/tokens` → `component/tokens` → `db.TokenStore` 处理，旧 Server 绑定和重复查询已删除。Store 使用共享 Bun 连接并支持取消；组件负责默认值及 live + archive 汇总，工具统计统一在 `component/statistics`，漏洞汇总归 `component/exploration`。保留 daily 30 天／usage 365 天默认值、UTC 分桶与滚动窗口、仅累计 result、空数组、会话 profile null 和数据库时间字符串。Handler／Component 使用 mock，Store 测试验证聚合、边界与取消。
 
@@ -157,7 +157,7 @@ ARTEX 新代码统一采用以下约束：
 
 ### 2.1 Server 承担多个层次的职责
 
-`server/server.go` 原先同时包含路由、处理函数、依赖初始化及多类运行状态；HTTP 已迁至 API 层。`Server` 持有 `Manager`、`Engine`、配置、模型客户端缓存和会话状态等对象。初始化一个 HTTP 测试往往同时引入数据库及其他服务。
+`server/server.go` 原先同时包含路由、处理函数、依赖初始化及多类运行状态；HTTP 已迁至 API 层。`Server` 持有 `Manager`、`Engine`、配置和会话状态等对象。初始化一个 HTTP 测试往往同时引入数据库及其他服务。
 
 [`server/manager.go`](server/manager.go) 的 `Manager` 同时持有 PostgreSQL、资产 Store、流量服务和任务注册表。`Task` 同时包含 JSON 字段、数据库 Store、锁和通知通道，导致 API 数据与运行对象共用一个类型。
 
@@ -304,7 +304,7 @@ Handler 负责请求大小限制、JSON 和路径参数解析、获取认证身�
 
 每个组件围绕业务能力提供接口，在构造函数内部调用下层构造函数。公开参数仅用于必要配置和值，不接收 Store、客户端、工厂函数等依赖对象。数据库连接、加载历史状态等 I/O 使用明确的初始化阶段，普通构造函数不重复连接数据库或启动后台循环。
 
-以分类功能为例，根 `component` 包声明分类接口，`component/taskcategory` 实现分类查询、创建、改名、删除和归类规则；`api/handler/taskcategory` 只持有它需要的组件接口。复杂功能可以拆分读写接口，不要求每个类型都机械地配一个接口。
+以分类功能为例，根 `component` 包声明分类接口，`component/taskcategory` 实现分类查询、创建、改名、删除和归类规则；`api/handler/taskcategory` 只持有它需要的组件接口。接口按业务职责划分，调用方只使用部分方法时可以直接复用已有接口。涉及独立实现、权限隔离或不同生命周期时再考虑拆分。
 
 组件可组合底层操作，但不接收 `*sql.DB`、`*sql.Tx` 或完整 `*db.DB`。返回业务结果和可识别的错误，不能返回 SQL 错误字符串或 HTTP 状态码。
 
@@ -339,7 +339,7 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 旁问整组 HTTP 处理已提取到 `api/handler/siderequest`，Router 内部创建 Handler 并逐条注册路由。Handler 使用 `siderequest.New(cfg *config.Config)`，内部调用 `component/siderequest.New(cfg)`；两层构造函数均只接收配置，不注入 Component、context 或工厂。Handler 通过 `component.SideRequest` 调用用例，只负责路径与查询参数、32 KiB 请求体限制、JSON 和 SSE；共享纯值类型位于 `common/dto`，原 `sidequestion` 类型使用别名保持调用及存储格式兼容。
 
-旁路请求的准备、提交、查询、清除、取消、模型校验和回答执行均由 `component/siderequest` 承接，`server/side_questions.go` 与 `internal/compat/siderequest` 已删除。`db.SideRequestStore` 补齐回答更新、摘要读取与保存、历史游标分页及重启中断恢复；摘要纯值类型归 `common/dto`，保留原 JSON 格式。组件直接借用 `internal/llmruntime` 的配置和 Provider，先检查持久化配置，再检查缓存身份；全局具体 Provider 及其配置由该运行模块原子发布，旁路不经过故障转移池。
+旁路请求的准备、提交、查询、清除、取消、模型校验和回答执行均由 `component/siderequest` 承接，`server/side_questions.go` 与 `internal/compat/siderequest` 已删除。`db.SideRequestStore` 补齐回答更新、摘要读取与保存、历史游标分页及重启中断恢复；摘要纯值类型归 `common/dto`，保留原 JSON 格式。组件直接借用 `internal/runtime/llm` 的配置和 Provider，先检查持久化配置，再检查缓存身份；全局具体 Provider 及其配置由该运行模块原子发布，旁路不经过故障转移池。
 
 `internal/runtime/siderequest` 唯一持有运行登记、取消、命令锁、快照缓存及锁，并按 `Config.RuntimeID` 发布应用状态和 SSE 生命周期。普通构造只查找已发布资源。应用启动显式创建并绑定状态、安装快照发布器、调用 `SideRequestMaintenance.Recover`，然后由既有 cron 启动 250 ms 刷新；恢复失败保持告警语义。退出先取消并等待用户与后台循环，最后刷新一次快照，再释放绑定和共享资源。任务归档关闭准入后调用组件 `DrainTask`，等待最终回答／用量写入和子协程退出，再刷新并检查待保存快照；Worker 取消直接调用运行模块。旁路测试按层验收：Handler 使用 mock Component；组件使用 mock Store 验证失败重试、超时、取消、摘要持久化、恢复调用与归档等待；运行模块和 cron 单测验证上下文、取消、完成信号与退出刷新；PostgreSQL 集成测试仅在 `db` 层经 Store 验证查询、约束、清除竞态及恢复。删除 `server/side_questions_test.go`，不再通过完整 Server、真实组件和数据库串联验证旁路业务。
 
@@ -351,11 +351,25 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 独立会话的忙碌标记、取消句柄及配套锁已统一由 `internal/runtime/conversation.State` 持有，HTTP 发送、后台会话和触发队列共用同一实例。组件直接完成运行状态查询、发送准入及停止／删除时的取消，`internal/compat/conversation` 的 `Running`、`Acquire`、`Cancel` 回调及 `Server.cancelConversation` 已删除。取消句柄仍在后台启动前登记，停止只发出取消信号，运行清理完成后才释放忙碌标记；生命周期拒绝启动时同步清理。状态按应用身份绑定，组件重复构造不重置状态，释放绑定不清空运行记录。任务聊天继续使用独立的 `internal/chatruntime`，触发队列的调度规则保持不变。组件与运行模块测试覆盖停止响应、并发准入、取消隔离、快照复制、状态复用及绑定释放；Server 测试仅验证执行上下文登记与生命周期拒绝后的清理。
 
-`internal/compat/conversation` 已删除：运行绑定由 Manager 在 `httpConfig` 中注册和释放，数据库连接由应用入口独立管理。`internal/runtime/conversation` 通过 `Execution` 窄接口取得模型解析和模型调用，`Admission` 负责应用生命周期准入；Server 适配只保留既有 ChatAgent 缓存解析与附件消息组装，不持有会话业务。触发队列的同步执行调用 `component.Conversation.RunNew`，复测创建的后台启动调用 `StartTurn`，保持只有一份会话创建与单轮执行实现。组件通过 `db.NewConversationStore()` 和 `db.NewFindingRetestStore()` 创建 Store，由 Store 内部获取已初始化的共享连接，不再依赖数据库兼容绑定。
+`internal/compat/conversation` 已删除：运行绑定由 Manager 在 `httpConfig` 中注册和释放，数据库连接由应用入口独立管理。`internal/runtime/conversation` 通过 `Execution` 窄接口取得模型解析和模型调用，`Admission` 负责应用生命周期准入；Server 适配借用模型运行模块解析 ChatAgent 并组装附件消息，不持有会话业务。触发队列的同步执行调用 `component.Conversation.RunNew`，复测创建的后台启动调用 `StartTurn`，保持只有一份会话创建与单轮执行实现。组件通过 `db.NewConversationStore()` 和 `db.NewFindingRetestStore()` 创建 Store，由 Store 内部获取已初始化的共享连接，不再依赖数据库兼容绑定。
 
 `/api/llm` 的 17 条路由已迁入 `api/handler/llm`，在 `api/router/llm.go` 集中注册：当前配置读写、连接测试、模型列表、Profile 管理、重试策略、轮询状态与重置、调用记录查询和删除。Handler 内部创建 `component/llm`，组件负责配置规范化、密钥来源优先级、业务错误分类、结果组装和写入后的状态发布；公开入参及结果位于 `common/dto`。旧 Server HTTP 方法、Profile 响应转换和 `legacyhttp` 绑定已删除。
 
-`db.LLMStore` 使用既有共享连接，复用已有 Profile 删除事务、引用锁及调用记录查询，不修改 schema 或存储格式。`builder/llm/client` 负责配置解析、Provider 创建、限流参数、配额错误识别、会话头及原始报文捕获传输、模型列表 HTTP 协议和连接探测。原 `agent/provider.go` 的协议实现及测试已迁入，Builder 不再依赖 `agent`；Agent 仅保留会话压缩配置组装。Provider 缓存、共享限流器与熔断 Registry 由 `internal/llmruntime.Runtime` 持有。`component/llm` 按应用身份直接获取同一个实例，查询／重置健康状态及删除 Profile 后的健康清理由它执行；对应 Server 回调已删除，绑定释放不关闭或重建状态。轮询开关查询直接使用组件内部创建的 `db.SettingsStore`，默认值均为 false，配置列表查询失败仍返回开关与空链；Server 回调及 Manager 的两个开关读取方法已删除。重试策略保存成功后，组件直接调用同一模型运行实例的 `ApplyRetryPolicy`，再失效缓存和重载，最后读取持久化后的策略返回；存储失败不发布状态。对应兼容回调和 Server 转发方法已删除，启动时仍向同一实例应用初始策略。`internal/compat/llm` 仍转发当前配置、缓存失效、热加载和任务同步，不保存第二份状态，不启动后台任务。绑定按 RuntimeID 注册一次，在连接池关闭前释放；运行模块迁移后删除此适配器。保留持久化成功后再发布内存状态的顺序，以及 Profile 删除时先同步任务、再重载激活配置的顺序。
+`db.LLMStore` 使用既有共享连接，复用已有 Profile 删除事务、引用锁及调用记录查询，不修改 schema 或存储格式。`builder/llm/client` 负责配置解析、Provider 创建、限流参数、配额错误识别、会话头及原始报文捕获传输、模型列表 HTTP 协议和连接探测。原 `agent/provider.go` 的协议实现及测试已迁入，Builder 不再依赖 `agent`；Agent 仅保留会话压缩配置组装。Provider 缓存、共享限流器与熔断 Registry 由 `internal/runtime/llm.Runtime` 持有。`component/llm` 按应用身份直接获取同一个实例，查询／重置健康状态及删除 Profile 后的健康清理由它执行；对应 Server 回调已删除，绑定释放不关闭或重建状态。轮询开关查询直接使用组件内部创建的 `db.SettingsStore`，默认值均为 false，配置列表查询失败仍返回开关与空链；Server 回调及 Manager 的两个开关读取方法已删除。重试策略保存成功后，组件直接调用同一模型运行实例的 `ApplyRetryPolicy`，再失效缓存和重载，最后读取持久化后的策略返回；存储失败不发布状态。对应兼容回调和 Server 转发方法已删除，启动时仍向同一实例应用初始策略。删除 Profile 提交后，`component/llm` 依次失效缓存、重置健康状态、同步任务、重载激活配置。任务注册表按原顺序提供 ID，发布时校验任务仍在注册表中，按实时版本判断模型可用性。只重开非终态任务中因额度耗尽而阻塞的意图，保留暂停状态。
+
+`internal/runtime/llm.Runtime` 统一持有当前配置及名称、全局与旁路直连 Provider、默认 ChatAgent、各 Profile 的 ChatAgent、任务 Agent 缓存及配套锁。热加载成功后一次发布当前模型快照，再清空任务缓存并唤醒当前任务。构造失败保留原快照。按 Profile 获取的 ChatAgent 与对应 Provider 共用缓存条目，锁外构造结束后校验条目身份，防止失效前的构造覆盖新条目。任务 Agent 按任务 ID 延迟构造，删除与归档只清除对应条目。`llmruntime.TaskExecution.AgentsForTask` 在同一把任务缓存锁下完成查找和构造，不再接收 Server 的构造回调。
+
+`component/agents` 为每个角色读取一次配置，组装轮次、超时和搜索选项。未找到配置时 Worker 超时回退为 1200 秒，显式配置 0 保持不限时。`component/settings` 借用已发布的设置状态，约束和压缩开关在每次运行时读取。`internal/trafficruntime.AgentProxy` 从同一份设置快照取得代理地址和证书路径。`internal/runtime/task.Registry.NotifyActive` 选中当前任务后释放注册表锁，再通知任务。
+
+`server/model_runtime.go` 在设置状态发布后绑定模型资源。任务执行额外借用证据记录器和引擎实现的 `task.AgentControl`。聊天和任务 Agent 的构造均位于 `internal/runtime/llm`。角色路由直接借用模型实例、任务注册表和引擎控制接口，已移除 Server 的角色 Provider 工厂及 `server/task_llm.go`。
+
+`component/agents` 通过 `component.AgentOptions` 统一提供全局设置、角色配置和每次运行的提示词与收尾配置。全局设置的读取逻辑与设置组件共用 `component/settings.Reader`。缓存的 Agent 只保留读取接口，每次调用按当前角色取得一份 `dto.AgentPrompts`，同一次调用内复用这份值。模板查询失败仍保留已读取的收尾设置，正文和轮次按原规则回退到内置默认值。独立会话共用模型时仍按会话的 Agent key 读取。Server 启动时不再写入五个进程级提示词回调。
+
+`internal/runtime/llm/task_router.go` 每次调用按角色绑定、任务配置链、全局模型的顺序选择 Provider。显式链耗尽时未绑定的角色停止调用。只有任务链上的额度错误会触发切换。`task_stream.go` 和 `task_retry.go` 保留流式与非流式重试行为，流式输出交付后禁止重放该请求。`task_failover.go` 按选中时的版本提交额度状态，再回读并同步注册表。旧版本的结果不产生切换活动。已交付输出后即使写入失败，引擎也能识别路由已处理的错误，避免重复执行。
+
+手动修改、删除配置后的恢复与自动切换共用 `llmruntime.TaskState` 映射持久化记录。手动和自动切换共用 `task_audit.go` 组装事件及 `llm_transition` 元数据。自动切换只向选中 Provider 时的原任务句柄发送活动，引擎负责持久化与广播。
+
+`llmruntime.BindExecution` 在现有 RuntimeID 绑定中发布模型实例和聊天环境。LLM、Agent、任务与设置组件共享同一实例，构造组件不会清空缓存或启动后台任务。已移除 `internal/compat/llm`、`internal/compat/agents` 和 Settings 兼容层的模型回调。
 
 该组路由保留字符串查询 ID／数字写入 ID、空密钥更新、缺省流式模式、连接测试失败返回 HTTP 200、调用记录列表空数组和任务筛选列表 `null` 等契约。Handler 和组件测试无需 PostgreSQL 或完整 Server；模型客户端使用本地 HTTP 服务；Store 契约及删除并发测试使用 `common/tests` 的隔离 PostgreSQL 容器。Mock 配置沿用 `.mockery.yaml`，本次使用 mockery v3.8.0 生成。
 
@@ -385,9 +399,9 @@ Web 搜索、流量捕获开关及全局代理的状态和配套锁统一由 `in
 
 Manager 的配置读取与设置变更统一使用 `component/settings.New(cfg)` 和 `component.Settings`，由同一个私有实现借用 `db.SettingsStore`；动态设置解析与默认值位于 `component/settings/parse.go`，不放入启动配置包。删除 `Manager.Workers`、`ConcurrencyLimit`、`NoaCompactionEnabled`、`WebSearch`、`WebSearchOpts` 和 `deepSeekSearchCreds`；设置页与运行调用方通过统一组件复用读取方法和私有解析逻辑；普通存储布尔值保留 SettingsStore 的既有格式，通知汇总周期及搜索后端的读取／更新规范化归设置组件。Worker 数量、并发配置和压缩开关仍按原调用时机读取，不新增缓存；搜索选项由已发布的纯值快照组装，仅 DeepSeek 凭据即时查询激活配置，Server 只转换为旧 Agent 值类型。保留缺失／错误默认值、并发开关与普通布尔设置不同的解析语义、密钥原值及未配置密钥时关闭对应搜索选项的行为。组件构造不读取配置、不初始化状态或启动后台任务；仅需数据库的读取方法可在运行时发布前调用，完整设置读取与更新在操作开始时查找已发布资源，缺失时在任何写入前返回不可用错误；成功借用的资源引用在锁内保存，操作使用独立副本，不缓存失败；释放绑定不会清空已借用资源。Manager 暂保留启动发布与资源释放，流量／代理资源及副作用随生命周期迁移继续处理；启动专用读取及发布由 `server/startup` 负责。
 
-LLM 录制开关由 `component/settings` 直接读取和更新已绑定的 `internal/llmruntime.Runtime`，与录制器共用同一原子状态。写入仍先持久化，成功后发布；组件在首次需要时查找并借用绑定，重复构造不重置开关。Settings 兼容快照中的录制字段、`PublishRecording` 回调及 `Manager.LLMRecordEnabled` 已删除。定时任务仍由 `server/cron` 管理。
+LLM 录制开关由 `component/settings` 直接读取和更新已绑定的 `internal/runtime/llm.Runtime`，与录制器共用同一原子状态。写入仍先持久化，成功后发布；组件在首次需要时查找并借用绑定，重复构造不重置开关。Settings 兼容快照中的录制字段、`PublishRecording` 回调及 `Manager.LLMRecordEnabled` 已删除。定时任务仍由 `server/cron` 管理。
 
-旧 Settings HTTP 方法、响应组装、辅助函数和 Manager 中九个配置写入方法已删除。`server/settings_runtime.go` 及对应跨层绑定测试已移除；`internal/compat/settings` 只转发浏览器代理同步、传输层代理应用、模型缓存失效与重建、并发协调五项副作用，不保存或发布设置状态。`server/http_runtime.go` 保留资源所有者的生命周期接线，具体副作用分别放在流量、模型和调度模块，绑定在共享资源关闭前释放。更新组件直接读取共享设置状态，不再依赖该兼容层。Handler 与组件分别使用 mock/fake 验证协议和业务规则；启动读取使用 mock Store，数据库与运行模块由各自包内测试覆盖，不再增加跨层集成测试。
+旧 Settings HTTP 方法、响应组装、辅助函数和 Manager 中九个配置写入方法已删除。`server/settings_runtime.go` 及对应跨层绑定测试已移除；`internal/compat/settings` 只转发浏览器代理同步、传输层代理应用、并发协调三项副作用，不保存或发布设置状态。`server/http_runtime.go` 保留资源所有者的生命周期接线，具体副作用分别放在流量、模型和调度模块，绑定在共享资源关闭前释放。更新组件直接读取共享设置状态，不再依赖该兼容层。Handler 与组件分别使用 mock/fake 验证协议和业务规则；启动读取使用 mock Store，数据库与运行模块由各自包内测试覆盖，不再增加跨层集成测试。
 
 `/api/intercept` 的 17 条路由及原根目录 `intercept/` 的规则匹配、模型兜底、审查输入、人工审批与审计策略已统一到 `component/intercept`。HTTP 入口在 `api/handler/intercept`；`guard` 仅通过 `component.InterceptPolicy.Check` 执行检查并适配工具钩子的阻止响应。共享 DTO 位于 `common/dto/intercept.go`；数据库记录、查询和原子审批更新通过 `db/intercept.go` 内的 `InterceptStore` 访问，保持原 schema、状态码、JSON 和配置格式。
 

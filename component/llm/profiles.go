@@ -70,8 +70,8 @@ func (s *service) SaveProfile(ctx context.Context, in dto.LLMProfileInput) (int6
 	if err != nil {
 		return 0, err
 	}
-	s.runtime.InvalidateProfiles()
-	s.runtime.ReapplyActive()
+	s.models.InvalidateProfiles()
+	s.models.ReapplyActive()
 	return id, nil
 }
 
@@ -93,10 +93,10 @@ func (s *service) DeleteProfile(ctx context.Context, id int64) error {
 			return err
 		}
 	}
-	s.runtime.InvalidateProfiles()
+	s.models.InvalidateProfiles()
 	s.models.ResetHealth(id)
-	s.runtime.RestoreTasksAfterDelete()
-	s.runtime.ReapplyActive()
+	s.tasks.restoreAfterDelete(s.models)
+	s.models.ReapplyActive()
 	return nil
 }
 
@@ -107,8 +107,8 @@ func (s *service) ActivateProfile(ctx context.Context, id int64) error {
 	if err := s.store.SetActiveProfile(id); err != nil {
 		return err
 	}
-	s.runtime.InvalidateProfiles()
-	s.runtime.ReapplyActive()
+	s.models.InvalidateProfiles()
+	s.models.ReapplyActive()
 	return nil
 }
 
@@ -127,7 +127,7 @@ func (s *service) SaveRetryPolicy(ctx context.Context, p dto.LLMRetryPolicy) (dt
 		return dto.LLMRetryPolicy{}, err
 	}
 	s.models.ApplyRetryPolicy()
-	s.runtime.InvalidateProfiles()
-	s.runtime.ReapplyActive()
+	s.models.InvalidateProfiles()
+	s.models.ReapplyActive()
 	return retryPolicyDTO(s.store.LLMRetryPolicy()), nil
 }

@@ -103,11 +103,34 @@ func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, d
 	return DecomposeGoalsWithProvider(ctx, prov, dataDir, goalText, desc, as, ts, taskID, false, 0, emit)
 }
 
+// GoalProvider resolves the live model settings for a single invocation.
+type GoalProvider interface {
+	llm.Provider
+	NonStreaming() bool
+	MaxTokens() int
+}
+
+type GoalAgent struct {
+	promptSource
+	GoalProvider
+}
+
+func (g GoalAgent) Decompose(ctx context.Context, dataDir, goalText, desc string, as db.AssetStore, ts db.ExplorationStore, taskID int64, emit func(db.Activity)) []GoalSpec {
+	if g.GoalProvider == nil {
+		return nil
+	}
+	return g.decompose(ctx, g.GoalProvider, dataDir, goalText, desc, as, ts, taskID, g.NonStreaming(), g.MaxTokens(), emit)
+}
+
 // DecomposeGoalsWithProvider is the task-runtime variant used when a task has an
 // ordered provider chain. It preserves the same tools and write behavior while
 // letting the caller own provider selection/failover. maxTokens is the profile's
 // per-reply output cap (0 = send none).
 func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as db.AssetStore, ts db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+	return (GoalAgent{}).decompose(ctx, prov, dataDir, goalText, desc, as, ts, taskID, nonStreaming, maxTokens, emit)
+}
+
+func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as db.AssetStore, ts db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
 	if prov == nil {
 		return nil
 	}
@@ -127,7 +150,7 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	// Description rides in the user message (same channel as the goal), NOT via the
 	// {{.EngagementDescription}} template var — else a prompt that references the var
 	// would inject the description twice. System prompt stays pure static instructions.
-	sys := renderSystem("goals", goalsDefaultTmpl, GoalsVars{DataDir: dataDir, Now: nowStr()})
+	sys := g.promptsFor("goals").renderSystem(goalsDefaultTmpl, GoalsVars{DataDir: dataDir, Now: nowStr()})
 	// set_constraints 始终可用(不依赖 asset store):正文已含「先抽操作约束再拆目标」这步
 	// (可在 agent 编辑页改措辞),这里只需接上工具。
 	tools := []actool.CoreTool{tsx.setGoals(), tsx.setConstraints()}

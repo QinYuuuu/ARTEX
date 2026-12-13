@@ -17,7 +17,6 @@ func TestPoolSettingsPreservedWhenProfilesUnavailable(t *testing.T) {
 			for _, listErr := range []error{nil, errors.New("profiles unavailable")} {
 				t.Run(fmt.Sprintf("enabled=%t/fallback=%t/list-error=%t", enabled, fallback, listErr != nil), func(t *testing.T) {
 					s, store, _, _ := fixture(t)
-					s.runtime = nil // Status queries no longer use Server callbacks.
 					settings := mockdb.NewMockSettingsStore(t)
 					settings.EXPECT().GetBool("llm_pool_enabled", false).Return(enabled).Once()
 					settings.EXPECT().GetBool("llm_pool_bind_fallback", false).Return(fallback).Once()
@@ -37,7 +36,6 @@ func TestPoolSettingsPreservedWhenProfilesUnavailable(t *testing.T) {
 
 func TestPoolReadsUpdatedSettings(t *testing.T) {
 	s, store, _, _ := fixture(t)
-	s.runtime = nil
 	settings := mockdb.NewMockSettingsStore(t)
 	settings.EXPECT().GetBool("llm_pool_enabled", false).Return(false).Once()
 	settings.EXPECT().GetBool("llm_pool_bind_fallback", false).Return(false).Once()

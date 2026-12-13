@@ -13,6 +13,23 @@ type AgentTarget struct {
 	TaskTimeoutWrapupMaxTurns int
 }
 
+// AgentPrompts holds the stored overrides for a single run. Empty values
+// leave the corresponding built-in defaults in effect.
+type AgentPrompts struct {
+	System                    string
+	WrapupPrompt              string
+	WrapupMaxTurns            int
+	TaskTimeoutWrapupPrompt   string
+	TaskTimeoutWrapupMaxTurns int
+}
+
+// AgentRunOptions is a construction-time snapshot, not an API response.
+type AgentRunOptions struct {
+	MaxTurns   int
+	RunSeconds int
+	WebSearch  WebSearchOptions
+}
+
 type AgentCreate struct{ Key, Name, Description string }
 type AgentMeta struct{ Name, Description string }
 type AgentPromptInput struct{ Template, Note string }

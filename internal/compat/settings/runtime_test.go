@@ -15,9 +15,9 @@ func TestRuntimeRegistrationAndRelease(t *testing.T) {
 	require.ErrorContains(t, err, "incomplete")
 	calls := 0
 	bindings := Bindings{
-		TrafficChangedFunc:     func() { calls++ },
-		ApplyGlobalProxyFunc:   func(string) error { return nil },
-		InvalidateProfilesFunc: func() {}, RebuildFunc: func() error { return nil }, ReconcileConcurrencyFunc: func() {},
+		TrafficChangedFunc:       func() { calls++ },
+		ApplyGlobalProxyFunc:     func(string) error { return nil },
+		ReconcileConcurrencyFunc: func() {},
 	}
 	release, err := Register(cfg, bindings)
 	require.NoError(t, err)

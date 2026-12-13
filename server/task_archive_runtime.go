@@ -13,7 +13,7 @@ func (s *Server) taskArchiveRuntime() legacy.Bindings {
 		DrainArchiveFunc: s.drainArchive,
 		ForgetTaskFunc: func(id string, numericID int64) {
 			s.engine.StopTask(id)
-			s.evictTaskAgents(id)
+			s.m.modelRuntime().EvictTask(id)
 			s.m.taskRegistry().Forget(id, numericID)
 		},
 		LoadRestoredTaskFunc: s.loadRestoredTask,

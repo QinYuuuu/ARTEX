@@ -12,8 +12,8 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/llm"
-	"github.com/Autumn-27/artex/internal/llmruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -23,19 +23,39 @@ func fixture(t *testing.T) (*service, *mockdb.MockLLMStore, *mockclient.MockClie
 	store := mockdb.NewMockLLMStore(t)
 	client := mockclient.NewMockClient(t)
 	var events []string
-	runtime := legacy.Bindings{
-		CurrentFunc:                 func() (dto.LLMConfig, bool) { return dto.LLMConfig{Provider: "openai", APIKey: "global-key"}, true },
-		CurrentProfileNameFunc:      func() string { return "global-key" },
-		InvalidateProfilesFunc:      func() { events = append(events, "invalidate") },
-		ReapplyActiveFunc:           func() { events = append(events, "reapply") },
-		ApplyConfigFunc:             func(dto.LLMConfig) error { events = append(events, "apply"); return nil },
-		LoadActiveFunc:              func() bool { events = append(events, "load"); return true },
-		RestoreTasksAfterDeleteFunc: func() { events = append(events, "restore") },
-	}
 	models := &llmruntime.Runtime{}
 	models.Initialize()
 	t.Cleanup(models.Close)
-	return &service{store: store, client: client, runtime: runtime, models: &testModelState{Runtime: models, events: &events}}, store, client, &events
+	s := &service{
+		store: store, client: client,
+		tasks:  profileTasks{registry: &observedRegistry{events: &events}},
+		models: &testModelState{Runtime: models, events: &events},
+	}
+	return s, store, client, &events
+}
+
+type observedRegistry struct {
+	*taskruntime.Registry
+	events *[]string
+}
+
+func (r *observedRegistry) OrderedIDs() []string {
+	*r.events = append(*r.events, "restore")
+	return nil
+}
+
+func (m *testModelState) Current() (dto.ModelConfig, string, bool) {
+	return llmruntime.ConfigFrom(dto.LLMConfig{Provider: "openai", APIKey: "global-key"}), "global-key", true
+}
+func (m *testModelState) InvalidateProfiles() { *m.events = append(*m.events, "invalidate") }
+func (m *testModelState) ReapplyActive()      { *m.events = append(*m.events, "reapply") }
+func (m *testModelState) Apply(dto.ModelConfig, string) error {
+	*m.events = append(*m.events, "apply")
+	return nil
+}
+func (m *testModelState) ActiveConfig() (dto.ModelConfig, string, bool) {
+	*m.events = append(*m.events, "load")
+	return dto.ModelConfig{}, "default", true
 }
 
 type testModelState struct {
