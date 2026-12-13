@@ -41,6 +41,14 @@ type ConversationMessageQuery struct {
 	Limit  int
 }
 
+// ConversationTurn is one already-composed background message. Background
+// callers (retest creation and the trigger queue) own conversation creation and
+// the persisted user record; the component only executes the turn.
+type ConversationTurn struct {
+	Message     string
+	Attachments []ChatAttachment
+}
+
 type ConversationMessages struct {
 	Items   []Activity `json:"items"`
 	Cursor  int64      `json:"cursor"`

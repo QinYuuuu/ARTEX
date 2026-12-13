@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	"github.com/stretchr/testify/require"
@@ -65,39 +66,51 @@ func TestCancelInvokesHandleOutsideLock(t *testing.T) {
 
 func TestBindingPreservesStateAndIsolatesOwners(t *testing.T) {
 	state := &State{}
+	execution := stubExecution{}
+	appCtx := t.Context()
 	cfg := &config.Config{RuntimeID: t.Name()}
 	for _, invalid := range []*config.Config{nil, {}} {
-		_, err := Bind(invalid, state)
+		_, err := Bind(invalid, appCtx, state, execution)
 		require.ErrorContains(t, err, "ID is required")
 		_, err = Lookup(invalid)
 		require.ErrorContains(t, err, "ID is required")
 	}
 	_, err := Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	_, err = Bind(cfg, nil)
+	_, err = Bind(cfg, nil, state, execution)
+	require.ErrorContains(t, err, "context is required")
+	_, err = Bind(cfg, appCtx, nil, execution)
 	require.ErrorContains(t, err, "state is required")
+	_, err = Bind(cfg, appCtx, state, nil)
+	require.ErrorContains(t, err, "execution is required")
 	state.MarkBusy(7)
-	release, err := Bind(cfg, state)
+	release, err := Bind(cfg, appCtx, state, execution)
 	require.NoError(t, err)
 	t.Cleanup(release)
-	_, err = Bind(cfg, &State{})
+	_, err = Bind(cfg, appCtx, &State{}, execution)
 	require.ErrorContains(t, err, "already registered")
 	for range 2 {
 		got, err := Lookup(cfg)
 		require.NoError(t, err)
 		require.Same(t, state, got)
 		require.True(t, got.Running([]int64{7})[7])
+		gotExecution, err := LookupExecution(cfg)
+		require.NoError(t, err)
+		require.Equal(t, execution, gotExecution)
+		gotCtx, err := LookupContext(cfg)
+		require.NoError(t, err)
+		require.Same(t, appCtx, gotCtx)
 	}
 	otherCfg := &config.Config{RuntimeID: t.Name() + "-other"}
 	other := &State{}
-	releaseOther, err := Bind(otherCfg, other)
+	releaseOther, err := Bind(otherCfg, appCtx, other, execution)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
 	require.True(t, other.Idle())
 	release()
 	_, err = Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	releaseNew, err := Bind(cfg, state)
+	releaseNew, err := Bind(cfg, appCtx, state, execution)
 	require.NoError(t, err)
 	t.Cleanup(releaseNew)
 	release() // An old release must not remove a replacement binding, even to the same state.
@@ -109,3 +122,11 @@ func TestBindingPreservesStateAndIsolatesOwners(t *testing.T) {
 	require.Same(t, other, got)
 	require.True(t, state.Running([]int64{7})[7], "binding release must not clear active runs")
 }
+
+type stubExecution struct{}
+
+func (stubExecution) Begin(parent context.Context) (context.Context, func(), bool) {
+	return parent, func() {}, true
+}
+
+func (stubExecution) Runner(dto.Conversation) (ChatRunner, error) { return nil, nil }
