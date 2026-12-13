@@ -73,7 +73,7 @@ func TestAdmitAlreadyRunningTaskDoesNotQueueAfterLimitDecrease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if queued || running.Queued {
+	if queued || running.state.SnapshotLifecycle().Queued {
 		t.Fatalf("already-running task was re-queued: queued=%v task=%+v", queued, running)
 	}
 }
@@ -134,14 +134,15 @@ func TestAdmitKeepsQueuedBootstrapMode(t *testing.T) {
 	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), queuedTask.ID, "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
-	firstQueuedAt := queuedTask.QueuedAt
+	firstQueuedAt := queuedTask.state.SnapshotLifecycle().QueuedAt
 
 	configureAdmissionForTest(s, nil)
 	queued, err := s.admitTask(queuedTask, "resume")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !queued || queuedTask.QueueMode != "bootstrap" || queuedTask.QueuedAt != firstQueuedAt {
+	queuedState := queuedTask.state.SnapshotLifecycle()
+	if !queued || queuedState.QueueMode != "bootstrap" || queuedState.QueuedAt != firstQueuedAt {
 		t.Fatalf("re-admission changed bootstrap FIFO state: queued=%v task=%+v", queued, queuedTask)
 	}
 }
@@ -178,7 +179,8 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !queued || !task.Queued || task.Status != "running" || !s.engine.IsPaused(task.ID) {
+	state := task.state.SnapshotLifecycle()
+	if !queued || !state.Queued || state.Status != "running" || !s.engine.IsPaused(task.ID) {
 		t.Fatalf("queued terminal admission lost gate: queued=%v task=%+v enginePaused=%v", queued, task, s.engine.IsPaused(task.ID))
 	}
 	if execCtx := s.engine.execContextFor(context.Background(), task.ID); execCtx.Err() == nil {
@@ -212,7 +214,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	if _, err := taskruntime.StampFirstRun(s.taskRegistry(), s.taskStorage(), task.ID, task.TimeoutSeconds); err != nil {
 		t.Fatal(err)
 	}
-	oldClock := task.lifecycleSnapshot()
+	oldClock := task.state.SnapshotLifecycle()
 	if oldClock.FirstRunAt == 0 || oldClock.DeadlineAt == 0 {
 		t.Fatalf("test setup did not stamp the original clock: %+v", oldClock)
 	}
@@ -234,7 +236,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queuedState := task.lifecycleSnapshot()
+	queuedState := task.state.SnapshotLifecycle()
 	if !queued || !queuedState.Queued || queuedState.Status != "running" ||
 		queuedState.FirstRunAt != 0 || queuedState.DeadlineAt != 0 {
 		t.Fatalf("timed-out task was not reset before FIFO wait: queued=%v state=%+v", queued, queuedState)
@@ -263,7 +265,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.reconcileConcurrency()
-	runningState := task.lifecycleSnapshot()
+	runningState := task.state.SnapshotLifecycle()
 	if runningState.Queued || runningState.Paused || s.engine.IsPaused(task.ID) || s.engine.isSettling(task.ID) {
 		t.Fatalf("revived task did not leave FIFO ready to execute: state=%+v enginePaused=%v settling=%v",
 			runningState, s.engine.IsPaused(task.ID), s.engine.isSettling(task.ID))
@@ -304,14 +306,15 @@ func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 	tasks := taskComponentForTest(t, s)
 
 	first, err := tasks.Control(t.Context(), task.ID, "resume")
-	if err != nil || !first.Queued || task.QueuedAt == 0 {
+	if err != nil || !first.Queued || task.state.SnapshotLifecycle().QueuedAt == 0 {
 		t.Fatalf("first resume: result=%+v task=%+v err=%v", first, task, err)
 	}
-	firstQueuedAt := task.QueuedAt
+	firstQueuedAt := task.state.SnapshotLifecycle().QueuedAt
 	if _, err := tasks.Control(t.Context(), task.ID, "pause"); err != nil {
 		t.Fatal(err)
 	}
-	if !task.Paused || task.Queued || task.QueuedAt != 0 {
+	pausedState := task.state.SnapshotLifecycle()
+	if !pausedState.Paused || pausedState.Queued || pausedState.QueuedAt != 0 {
 		t.Fatalf("pause did not leave queue: %+v", task)
 	}
 	time.Sleep(2 * time.Millisecond)
@@ -319,8 +322,9 @@ func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 	if err != nil || !second.Queued {
 		t.Fatalf("second resume: result=%+v task=%+v err=%v", second, task, err)
 	}
-	if task.QueuedAt <= firstQueuedAt {
-		t.Fatalf("resumed task did not move to FIFO tail: first=%d second=%d", firstQueuedAt, task.QueuedAt)
+	resumedState := task.state.SnapshotLifecycle()
+	if resumedState.QueuedAt <= firstQueuedAt {
+		t.Fatalf("resumed task did not move to FIFO tail: first=%d second=%d", firstQueuedAt, resumedState.QueuedAt)
 	}
 }
 
@@ -358,11 +362,11 @@ func TestReadyFIFOIsAdmittedBeforeNewTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !queued || !incoming.Queued || incoming.QueuedAt <= older.QueuedAt {
+	if !queued || !incoming.state.SnapshotLifecycle().Queued || incoming.state.SnapshotLifecycle().QueuedAt <= older.state.SnapshotLifecycle().QueuedAt {
 		t.Fatalf("new task bypassed ready FIFO: queued=%v older=%+v incoming=%+v", queued, older, incoming)
 	}
 	s.reconcileConcurrency()
-	if older.Queued || !incoming.Queued {
+	if older.state.SnapshotLifecycle().Queued || !incoming.state.SnapshotLifecycle().Queued {
 		t.Fatalf("FIFO promotion order wrong: older=%+v incoming=%+v", older, incoming)
 	}
 }
@@ -394,10 +398,10 @@ func TestUnavailableTaskReleasesSlotForReadyQueue(t *testing.T) {
 	s.engine.Pause(ready.ID, agent.AbortPausedByOrchestrator)
 
 	s.reconcileConcurrency()
-	if !unavailable.Queued || !s.engine.IsPaused(unavailable.ID) {
+	if !unavailable.state.SnapshotLifecycle().Queued || !s.engine.IsPaused(unavailable.ID) {
 		t.Fatalf("unavailable task still occupies slot: %+v", unavailable)
 	}
-	if ready.Queued || s.engine.IsPaused(ready.ID) {
+	if ready.state.SnapshotLifecycle().Queued || s.engine.IsPaused(ready.ID) {
 		t.Fatalf("ready task was not promoted: %+v", ready)
 	}
 }
@@ -435,19 +439,19 @@ func TestUnavailableTaskWaitsForActiveLLMCallBeforeParking(t *testing.T) {
 	s.engine.BeginLLMCall(active.ID)
 	available[active.ID] = false
 	s.reconcileConcurrency()
-	if active.Queued || s.engine.IsPaused(active.ID) {
+	if active.state.SnapshotLifecycle().Queued || s.engine.IsPaused(active.ID) {
 		t.Fatalf("active LLM call was cancelled/parked after profile edit: %+v", active)
 	}
-	if !waiting.Queued {
+	if !waiting.state.SnapshotLifecycle().Queued {
 		t.Fatalf("waiting task bypassed active provider call: %+v", waiting)
 	}
 
 	s.engine.EndLLMCall(active.ID)
 	s.reconcileConcurrency()
-	if !active.Queued || !s.engine.IsPaused(active.ID) {
+	if !active.state.SnapshotLifecycle().Queued || !s.engine.IsPaused(active.ID) {
 		t.Fatalf("unavailable task was not parked after its call ended: %+v", active)
 	}
-	if waiting.Queued || s.engine.IsPaused(waiting.ID) {
+	if waiting.state.SnapshotLifecycle().Queued || s.engine.IsPaused(waiting.ID) {
 		t.Fatalf("ready FIFO task was not admitted after active call ended: %+v", waiting)
 	}
 }
@@ -594,7 +598,8 @@ func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {
 	if _, err := s.toolPauseTask().Call(context.Background(), input, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !task.Paused || task.Queued || task.QueueMode != "bootstrap" || !s.engine.IsPaused(task.ID) {
+	state := task.state.SnapshotLifecycle()
+	if !state.Paused || state.Queued || state.QueueMode != "bootstrap" || !s.engine.IsPaused(task.ID) {
 		t.Fatalf("tool pause did not persist/dequeue task: %+v enginePaused=%v", task, s.engine.IsPaused(task.ID))
 	}
 	stored, err := s.taskStore.GetTask(mustTaskID(t, task.ID))

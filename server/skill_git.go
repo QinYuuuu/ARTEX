@@ -11,18 +11,18 @@ import (
 
 const managedSkillMessage = skillcomponent.ManagedMessage
 
-func (s *Server) skillRoot() string {
+func (s *Runtime) skillRoot() string {
 	if s.skillSync != nil {
 		return s.skillSync.Root()
 	}
 	return s.skillDir
 }
 
-func (s *Server) managedSkills() bool {
+func (s *Runtime) managedSkills() bool {
 	return s.skillSync != nil && s.skillSync.Status().Managed
 }
 
-func (s *Server) toolGetSkillGitSource() actool.CoreTool {
+func (s *Orchestrator) toolGetSkillGitSource() actool.CoreTool {
 	return roTool("get_skill_git_source", "读取 Skill Git 配置、当前已加载的 commit 和只读技能目录。修改前先读取此版本的文件，使用 push_skill_changes 提交。", objSchema(nil),
 		func(_ context.Context, _ json.RawMessage) (actool.Result, error) {
 			if s.skillSync == nil {
@@ -33,7 +33,7 @@ func (s *Server) toolGetSkillGitSource() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolSyncSkillGitSource() actool.CoreTool {
+func (s *Orchestrator) toolSyncSkillGitSource() actool.CoreTool {
 	return wrTool("sync_skill_git_source", "开始同步 Skill 仓库。异步执行，使用 get_skill_git_source 查询结果；冲突后先同步并读取新版本，再重新准备修改。", objSchema(nil),
 		func(_ context.Context, _ json.RawMessage) (actool.Result, error) {
 			if s.skillSync == nil {
@@ -46,7 +46,7 @@ func (s *Server) toolSyncSkillGitSource() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolPushSkillChanges() actool.CoreTool {
+func (s *Orchestrator) toolPushSkillChanges() actool.CoreTool {
 	return wrTool("push_skill_changes",
 		"按用户指令，将技能文件修改提交并推送到 skill_git_source.branch（默认 main）。必须提供读取文件时的 base_commit。远端已变化则返回冲突，保留草稿，不自动合并；不要仅替换 base_commit 重试，应读取新版本重新处理改动。一次性提交全部文件，不写正在使用的技能目录。需要 push_enabled 和具有推送权限的认证。",
 		objSchema(map[string]any{

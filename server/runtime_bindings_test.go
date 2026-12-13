@@ -22,7 +22,7 @@ func TestRuntimeReleasesUnwindSuccessfulBindings(t *testing.T) {
 }
 
 func TestConcurrentRuntimeBindingHasOneOwner(t *testing.T) {
-	s := &Server{life: &Lifetime{}, ctx: t.Context()}
+	s := testServer(&Runtime{life: &Lifetime{}, ctx: t.Context()})
 	t.Cleanup(s.shutdownForTest)
 	type result struct {
 		cfg *config.Config

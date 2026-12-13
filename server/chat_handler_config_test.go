@@ -13,7 +13,7 @@ import (
 
 func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	s := &Server{life: &Lifetime{}}
+	s := testServer(&Runtime{life: &Lifetime{}})
 	t.Cleanup(s.shutdownForTest)
 	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
@@ -58,7 +58,7 @@ func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing
 func TestRuntimeConfigReturnsIndependentStartupSnapshot(t *testing.T) {
 	t.Setenv("ARTEX_BTW_MAX_OUTPUT_TOKENS", "8192")
 	t.Setenv("ARTEX_SKILL_DIR", "changed-environment")
-	s := &Server{life: &Lifetime{}}
+	s := testServer(&Runtime{life: &Lifetime{}})
 	t.Cleanup(s.shutdownForTest)
 	s.ctx = t.Context()
 	s.skillDir = t.TempDir()

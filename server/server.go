@@ -10,11 +10,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/component/skillsync"
@@ -22,70 +20,23 @@ import (
 	triggercomponent "github.com/Autumn-27/artex/component/trigger"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/enrich"
-	"github.com/Autumn-27/artex/internal/chatruntime"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
-	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
-	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/sidequestion"
-	"github.com/Autumn-27/artex/traffic"
 )
 
-// Server owns the application runtime and its shared resource bindings.
-// Dependencies are explicit: the database, stores, registry, model runtime and
-// application lifetime each have a single owner outside the request path.
+// Server is the application composition root and startup/binding owner. It
+// starts and stops the process, publishes runtime bindings and exposes the
+// runtime configuration to the entry point. Business behavior lives on the
+// embedded owners: Runtime (shared resources), TaskCoordinator (task lifecycle
+// and admission) and Orchestrator (host tools and seeding). Server adds no
+// business state of its own.
 type Server struct {
-	runtimeOnce   sync.Once
-	runtimeConfig *config.Config
-	runtimeErr    error
-
-	life   *Lifetime
-	engine *Engine
-	agents llmruntime.TaskExecution
-	ctx    context.Context
-
-	// Data plane. The application entry point owns the database pool; the
-	// stores and registry borrow it and live for the application's lifetime.
-	pg        *db.DB
-	assets    db.AssetStore
-	taskStore db.TaskStore
-	dir       string
-
-	registry     *taskruntime.Registry
-	registryOnce sync.Once
-
-	models         *llmruntime.Runtime
-	modelsOnce     sync.Once
-	resourceConfig *config.Config
-
-	settingsState   settingsruntime.State
-	interceptor     component.InterceptPolicy
-	interceptState  *interceptruntime.State
-	interceptModels *llmruntime.ReviewModels
-	traffic         *traffic.Traffic
-	enrich          *enrich.Engine
-
-	configPath              string
-	sideRequestOutputTokens int
-	skillDir                string // root directory for skill subdirectories
-	skillSync               component.SkillSync
-
-	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
-	// scheduler tick and an HTTP settings change / task creation can't both count
-	// free slots off the same snapshot and over-promote past the limit.
-	concMu sync.Mutex
-
-	// Task turns own their state separately from standalone conversations.
-	chatTurns         chatruntime.State
-	conversationTurns convruntime.State
-
-	side            *sideruntime.State
-	sideMaintenance component.SideRequestMaintenance
-	evidence        component.FindingEvidence
+	*Runtime
+	*TaskCoordinator
+	*Orchestrator
 }
 
 func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, error) {
@@ -97,14 +48,16 @@ func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, erro
 	if pg == nil {
 		return nil, db.ErrDBUninitialized
 	}
-	s := &Server{
+	s := &Server{Runtime: &Runtime{
 		life:      life,
 		pg:        pg,
 		assets:    pg.Assets(),
 		taskStore: db.NewTaskStoreWithDB(pg),
 		models:    llmruntime.Get(),
 		registry:  taskruntime.Get(),
-	}
+	}}
+	s.TaskCoordinator = &TaskCoordinator{Runtime: s.Runtime}
+	s.Orchestrator = &Orchestrator{Runtime: s.Runtime, tasks: s.TaskCoordinator}
 	// Publish the application runtime resources once, before any component
 	// binding observes them. Failure leaves the shared database open.
 	if err := s.initRuntimeResources(cfg); err != nil {
@@ -232,11 +185,11 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 
 // Restored deadline and worker loops must inherit the same context as new tasks,
 // including the side-question checkpoint publisher installed during startup.
-func (s *Server) restoreTaskRuntimes() {
+func (s *TaskCoordinator) restoreTaskRuntimes() {
 	// reload tasks persisted on disk so the task list survives a restart, and
 	// restore persisted paused state (so a task paused before restart stays paused).
 	for _, t := range s.taskStorage().loadExisting(s.taskRegistry()) {
-		lifecycle := t.lifecycleSnapshot()
+		lifecycle := t.state.SnapshotLifecycle()
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
 		if n, _ := t.Store.ResetRunningIntents(); n > 0 {
@@ -256,7 +209,7 @@ func (s *Server) restoreTaskRuntimes() {
 	// occupants without live loops, which could permanently block the persistent
 	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
 	for _, t := range taskHandles(s.taskRegistry().Ordered()) {
-		lifecycle := t.lifecycleSnapshot()
+		lifecycle := t.state.SnapshotLifecycle()
 		if !lifecycle.Queued && !db.IsTerminal(lifecycle.Status) {
 			s.engine.Run(s.ctx, t)
 		}
@@ -317,7 +270,7 @@ func schemeForPort(p int) string {
 }
 
 // llmHost returns the host of the configured LLM endpoint (to keep it out of scope).
-func (s *Server) llmHost() string {
+func (s *Runtime) llmHost() string {
 	cfg, _, _ := s.modelRuntime().Current()
 	base := cfg.BaseURL
 	if base == "" {
@@ -329,7 +282,7 @@ func (s *Server) llmHost() string {
 	return ""
 }
 
-func (s *Server) seed(t *Task, text string) {
+func (s *TaskCoordinator) seed(t *Task, text string) {
 	scheme, host, port, ok := parseTarget(text)
 	if !ok {
 		log.Printf("[seed] task %s: 未能从 %q 解析出目标 host/IP，不创建站点（请手动配置 scope）", t.ID, text)
@@ -377,7 +330,7 @@ func (s *Server) seed(t *Task, text string) {
 // waiting a planner round. Mirrors a planner top-level intent: it links from the
 // origin fact (RelDerivedFrom) so it still traces back to a fact node. Best-effort —
 // a failure just falls back to the normal planner-driven flow.
-func (s *Server) seedFirstIntent(t *Task) {
+func (s *TaskCoordinator) seedFirstIntent(t *Task) {
 	summary := fmt.Sprintf("完成任务目标：%s（任务：%s）", t.Goal, t.Description)
 	id, err := t.Store.AddIntent(map[string]any{"summary": summary}, 8, nil, "seed")
 	if err != nil {
@@ -401,7 +354,7 @@ func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTas
 	if *findingTaskID == contextID {
 		return "", false, true
 	}
-	for _, sourceID := range contextTask.lifecycleSnapshot().SourceTaskIDs {
+	for _, sourceID := range contextTask.state.SnapshotLifecycle().SourceTaskIDs {
 		if sourceID == *findingTaskID {
 			return i64s(sourceID), true, true
 		}
@@ -410,7 +363,7 @@ func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTas
 }
 
 // fallbackChat is the no-LLM human-steering handler: simple命令 + 态势摘要.
-func (s *Server) fallbackChat(t *Task, msg string) string {
+func (s *TaskCoordinator) fallbackChat(t *Task, msg string) string {
 	m := strings.TrimSpace(msg)
 	lower := strings.ToLower(m)
 	switch {

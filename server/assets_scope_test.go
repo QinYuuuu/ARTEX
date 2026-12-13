@@ -13,6 +13,7 @@ import (
 	companyhandler "github.com/Autumn-27/artex/api/handler/company"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
@@ -63,7 +64,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 
 	row, err := s.taskStore.CreateTaskWithOptions("company deletion dto", "goal", db.TaskCreateOptions{CompanyIDs: []int64{companyID}})
 	require.NoError(t, err)
-	task := &Task{ID: i64s(row.ID), CompanyIDs: []int64{companyID}}
+	task := taskWithLifecycleForTest(&Task{ID: i64s(row.ID)}, taskruntime.LifecycleSnapshot{CompanyIDs: []int64{companyID}})
 	registerTaskForTest(s, task)
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", bytes.NewBufferString(`{}`))
@@ -206,7 +207,7 @@ func TestCompanyScopeSystemFailureIsHTTP500(t *testing.T) {
 func companyHTTPFixture(t *testing.T) (*Server, *companyhandler.Handler) {
 	t.Helper()
 	pg := tests.InitSharedTestDB(t)
-	s := &Server{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest(make(map[string]*Task), "")}
+	s := testServer(&Runtime{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest(make(map[string]*Task), "")})
 	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)

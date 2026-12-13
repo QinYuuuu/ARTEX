@@ -15,10 +15,10 @@ import (
 
 func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	pg := &db.DB{}
-	s := &Server{life: &Lifetime{}, registry: registryForTest(map[string]*Task{
-		"1": {ID: "1", Store: pg.Exploration(10), Description: "first", SourceTaskIDs: []int64{3}},
+	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{
+		"1": taskWithLifecycleForTest(&Task{ID: "1", Store: pg.Exploration(10), Description: "first"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{3}}),
 		"2": {ID: "2", Store: pg.Exploration(20)},
-	}, "1"), ctx: t.Context(), engine: newEngine()}
+	}, "1"), ctx: t.Context(), engine: newEngine()})
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(s.shutdownForTest)

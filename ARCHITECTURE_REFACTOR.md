@@ -2,7 +2,7 @@
 
 持续迁移中 · 2026 年 12 月 13 日
 
-HTTP 入口已迁至 `api/`，原 `server.Manager` 和 `internal/compat/` 已移除。当前重点是拆分任务运行句柄、收窄 Server 的存储依赖、补齐分层验证。保留单进程部署、现有 HTTP 技术栈、PostgreSQL、SQLite 和前端目录布局。
+HTTP 入口已迁至 `api/`，原 `server.Manager` 和 `internal/compat/` 已移除。当前重点是迁移剩余宿主工具编排、收敛存储边界、补齐分层验证。保留单进程部署、现有 HTTP 技术栈、PostgreSQL、SQLite 和前端目录布局。
 
 ## 当前架构
 
@@ -15,7 +15,7 @@ HTTP 入口已迁至 `api/`，原 `server.Manager` 和 `internal/compat/` 已移
 | [component](component/interface.go) | 根包集中声明接口，业务子包实现校验、权限判断、用例编排和结果组装。组件可借用所属运行模块，不能依赖 API、HTTP 类型或完整 Server。 |
 | [db](db/) · [builder](builder/) | 两者同属基础设施层。`db` 长期保留在根目录，管理 PostgreSQL、schema、记录和 Store。`builder` 封装外部协议、文件和 SQLite。两者均不得反向依赖上层。 |
 | [internal](internal/) | 各运行模块拥有状态、保护锁及生命周期。注册表、缓存和取消句柄由所属模块管理，按需提供查询或操作接口。 |
-| [server](server/) | 负责启动时的资源绑定、执行适配和暂未迁出的编排。`server/startup` 承接启动恢复与播种，`server/cron` 统一管理应用级后台工作。 |
+| [server](server/) | `Server` 已拆为启动编排根，只负责构造与生命周期，不承载业务状态。`Runtime` 持有进程级资源和绑定，`TaskCoordinator` 负责准入、删除屏障和任务存储适配，`Orchestrator` 承载暂未迁出的宿主工具编排与播种，执行循环归 `Engine`。`server/startup` 承接启动恢复与播种，`server/cron` 统一管理应用级后台工作。 |
 | [common/dto](common/dto/) · [common/errors](common/errors/) | 跨层共享稳定值和错误类别。HTTP 专用类型留在 Handler，数据库记录留在 `db`，运行句柄留在运行模块。语义相同的纯值可以复用。 |
 
 接口按业务职责划分。权限、生命周期或替换需求独立时再拆分。公开构造函数只接收必要配置和值，不公开注入 Store、客户端或工厂。组件间协作显式声明，禁止新增全局服务容器。
@@ -41,7 +41,7 @@ HTTP 入口已迁至 `api/`，原 `server.Manager` 和 `internal/compat/` 已移
 ### 启动和退出
 
 1. `cmd/artex` 加载配置，执行 `db.InitDB`、`db.MigrateDB` 和业务恢复。schema 与 seed 成功后才发布连接。`GetDB` 只读已发布实例，同配置复用，异配置拒绝替换。初始化失败可重试。
-2. [server.New](server/server.go) 在数据库未就绪时返回 `db.ErrDBUninitialized`。资源所有权检查和清理回调登记共用 `Lifetime.mu`。同一生命周期只允许一个初始化者成功，部分失败按注册逆序释放。
+2. [server.New](server/server.go) 只组装 `Runtime`、`TaskCoordinator`、`Orchestrator` 和 `Engine`；[Runtime](server/runtime.go) 承接资源共享与绑定，[TaskCoordinator](server/task_coordinator.go) 承接任务执行适配，[Orchestrator](server/orchestrator.go) 承接宿主工具编排。数据库未就绪时返回 `db.ErrDBUninitialized`。资源所有权检查和清理回调登记共用 `Lifetime.mu`。同一生命周期只允许一个初始化者成功，部分失败按注册逆序释放。
 3. [运行时绑定](server/runtime_bindings.go) 按应用身份发布。`RuntimeConfig()` 返回配置副本，不包含数据库凭据。重复构造 Handler 和组件不能重置状态或重复启动工作。模型客户端、限流和健康状态按配置 ID 隔离。
 4. 退出时停止接收 HTTP 请求，停止更新维护，取消应用上下文。[Lifetime.Shutdown](server/lifetime.go) 在锁内封闭注册，锁外取消并等待 cron 和业务使用者，再关闭模型运行时、刷盘旁路快照、解除绑定和释放存储。最后由入口关闭共享数据库。启动失败也沿用此清理顺序。
 
@@ -51,6 +51,7 @@ HTTP 入口已迁至 `api/`，原 `server.Manager` 和 `internal/compat/` 已移
 
 - [Registry](internal/runtime/task/registry.go) 持有任务索引、当前选择及配套锁。精确 ID 查询与当前任务别名分开处理。一次请求固定首次选中的任务，组件读取独立快照。展示状态和持久化状态分开推导。
 - [生命周期写入](internal/runtime/task/writes.go) 按既有顺序取得状态锁、持久化、成功后发布内存状态。[taskStorage](server/task_storage.go) 负责存储适配和加载，启动与归档恢复复用同一加载逻辑。冲突可用 `errors.Is` 判断，保留原响应文案。
+- [任务运行状态](internal/runtime/task/state.go) 唯一持有每个任务的模型链、生命周期及原生命周期锁保护的元数据和继承范围，并管理两组配套锁。`server.Task` 直接使用运行模块的快照和更新方法，不保留字段副本或旧状态类型别名；[句柄适配](server/task_registry.go) 负责接口转发和展示状态组装，[加载适配](server/task_storage.go) 集中转换持久化记录。保留模型链版本检查、指针和切片深拷贝，以及纳秒级排队时间和秒级生命周期时间；状态提交、发布及外层锁顺序沿用既有流程。
 - 删除和归档共用准入屏障和 [Drain.Wait](internal/runtime/task/lifecycle.go)，等待受请求取消和 10 秒上限约束。提交前失败恢复屏障。删除提交后先移除句柄、来源引用和选中项，再停止执行并清缓存，清理失败通过 `cleanup_warning` 返回。[归档](internal/runtime/task/archive.go) 提交后先停止执行并清缓存，再移除句柄。
 - 组件定义原子性要求，Store 在 `db` 内完成事务和持久化错误转换。Bun 与 pgx 共用连接池，迁移查询优先使用 Bun，事务内复用当前执行器。跨 Store 的单库事务由 `db` 协调。
 - 数据库、内存和文件分别有自己的提交边界。保留文件暂存、失败逆序恢复、提交后清理和中断恢复顺序。目录迁移不同时改 schema、存储格式或调度策略。
@@ -60,7 +61,7 @@ HTTP 入口已迁至 `api/`，原 `server.Manager` 和 `internal/compat/` 已移
 | 工作 | 完成条件 |
 | --- | --- |
 | 拆分 [server.Task](server/task.go) | 继续分离业务快照、持久化记录和内部运行句柄。运行锁、通知通道和取消函数只由所属模块操作。保留状态发布、执行准入及退出语义。 |
-| 收窄 Server 职责 | 按用例迁移剩余业务编排，逐步减少直接数据库调用和对完整 Server 的引用。启动、绑定、执行各自有明确所有者。现有 `agent`、`guard` 等包先解耦再按需迁移。 |
+| 迁移剩余编排 | `Server` 已无业务字段，剩余工作是把 `Orchestrator` 的跨任务、平台和证据工具按用例迁入组件或运行模块，逐步消除其中的直接数据库调用。启动、绑定、执行已有明确所有者；现有 `agent`、`guard` 等包先解耦再按需迁移。 |
 | 收敛存储边界 | 处理 `db` 对 `notify`、`sidequestion` 类型的依赖。逐步迁移剩余原生查询和资产范围规则，保留事务、约束、锁顺序及并发语义。 |
 | 完善自动验证 | 在 CI 中区分短测试、容器集成、竞态检测、依赖方向和 mock 一致性检查。前端、Docker 与发布构建纳入统一验证。 |
 

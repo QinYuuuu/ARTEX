@@ -12,6 +12,7 @@ import (
 	taskscomponent "github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -25,7 +26,7 @@ type taskStorage struct {
 	dir         string
 }
 
-func (s *Server) taskStorage() taskStorage {
+func (s *Runtime) taskStorage() taskStorage {
 	return taskStorage{tasks: s.taskStore, pg: s.pg, interceptor: s.interceptor, cfg: s.resourceConfig, dir: s.dir}
 }
 
@@ -215,4 +216,45 @@ func taskInterceptRuleInputs(in []dto.TaskAssetInterceptRuleInput) []db.TaskInte
 		})
 	}
 	return out
+}
+
+// unixOrZero returns t's unix seconds, or 0 when the time is nil.
+func unixOrZero(t *time.Time) int64 {
+	if t == nil {
+		return 0
+	}
+	return t.Unix()
+}
+
+func unixNanoOrZero(t *time.Time) int64 {
+	if t == nil {
+		return 0
+	}
+	return t.UnixNano()
+}
+
+func taskFromPG(pt *db.Task, store db.ExplorationStore, ic component.InterceptPolicy) *Task {
+	t := &Task{
+		ID: strconv.FormatInt(pt.ID, 10), ExpID: pt.ExplorationID,
+		Description: pt.Description, Goal: pt.Goal, CreatedAt: pt.CreatedAt.Unix(), ParentRef: pt.ParentRef,
+		TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
+		CoverageEnabled: pt.CoverageEnabled,
+		Store:           store, Guard: guard.NewWithInterceptor(ic), notify: make(chan struct{}, 1),
+	}
+	t.state.UpdateLifecycle(func(state *taskruntime.LifecycleSnapshot) {
+		*state = taskruntime.LifecycleSnapshot{
+			Name: pt.Name, CategoryID: pt.CategoryID, CategoryName: pt.CategoryName,
+			PinnedAt: unixOrZero(pt.PinnedAt),
+			Paused:   pt.Paused, Queued: pt.Queued,
+			QueuedAt: unixNanoOrZero(pt.QueuedAt), QueueMode: pt.QueueMode,
+			CompletedAt: unixOrZero(pt.CompletedAt), Status: pt.Status,
+			SourceTaskIDs: pt.SourceTaskIDs, CompanyIDs: pt.CompanyIDs,
+			FirstRunAt: unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
+		}
+	})
+	t.SetTaskLLMState(taskruntime.LLMState{
+		ProfileID: pt.LLMProfileID, ActiveID: pt.ActiveLLMProfileID, ProfileIDs: pt.LLMProfileIDs,
+		ChainRevision: pt.LLMChainRevision, FailoverState: pt.LLMFailoverState, FailoverReason: pt.LLMFailoverReason,
+	})
+	return t
 }

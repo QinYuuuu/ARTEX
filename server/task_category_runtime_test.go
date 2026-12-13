@@ -14,8 +14,8 @@ import (
 
 func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	id := int64(3)
-	task := &Task{ID: "7", CategoryID: &id, CategoryName: "before", Status: "done"}
-	s := &Server{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": task}, ""), ctx: t.Context(), engine: newEngine()}
+	task := taskWithLifecycleForTest(&Task{ID: "7"}, taskruntime.LifecycleSnapshot{CategoryID: &id, CategoryName: "before", Status: "done"})
+	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": task}, ""), ctx: t.Context(), engine: newEngine()})
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(s.shutdownForTest)
@@ -26,7 +26,7 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	runtime, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
 	require.NoError(t, runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) { return &dto.TaskCategory{ID: id, Name: "after"}, nil }))
-	require.Equal(t, "after", task.lifecycleSnapshot().CategoryName)
+	require.Equal(t, "after", task.state.SnapshotLifecycle().CategoryName)
 	require.False(t, s.engine.Started("7"))
 	s.shutdownForTest()
 	_, err = taskruntime.Lookup(cfg)
@@ -50,10 +50,10 @@ func TestTaskCategoryAssignmentsSharePublishedRegistry(t *testing.T) {
 	out, err := tasks.UpdateCategory(t.Context(), task.ID, dto.TaskCategoryPatch{Present: true, CategoryID: &category.ID})
 	require.NoError(t, err)
 	require.Equal(t, category.Name, out.CategoryName)
-	require.Equal(t, category.Name, task.lifecycleSnapshot().CategoryName)
+	require.Equal(t, category.Name, task.state.SnapshotLifecycle().CategoryName)
 	_, err = categories.Rename(t.Context(), category.ID, "renamed")
 	require.NoError(t, err)
-	require.Equal(t, "renamed", task.lifecycleSnapshot().CategoryName)
+	require.Equal(t, "renamed", task.state.SnapshotLifecycle().CategoryName)
 	// Another component must reuse the state published by both previous writes.
 	another, err := taskcomponent.New(cfg)
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func TestTaskCategoryAssignmentsSharePublishedRegistry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []dto.TaskCategoryBatchItem{{ID: task.ID, OK: true}}, batch.Items)
 	require.Nil(t, batch.Category)
-	require.Nil(t, task.lifecycleSnapshot().CategoryID)
-	require.Empty(t, task.lifecycleSnapshot().CategoryName)
+	require.Nil(t, task.state.SnapshotLifecycle().CategoryID)
+	require.Empty(t, task.state.SnapshotLifecycle().CategoryName)
 	require.False(t, s.engine.Started(task.ID), "classification must not start task execution")
 }

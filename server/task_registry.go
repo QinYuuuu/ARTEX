@@ -8,10 +8,18 @@ import (
 
 func (t *Task) TaskID() string           { return t.ID }
 func (t *Task) TaskExplorationID() int64 { return t.ExpID }
-func (t *Task) SourceIDs() []int64       { return t.lifecycleSnapshot().SourceTaskIDs }
+func (t *Task) SourceIDs() []int64 {
+	if t == nil {
+		return nil
+	}
+	return t.state.SnapshotLifecycle().SourceTaskIDs
+}
 
 func (t *Task) LifecycleState() taskruntime.LifecycleState {
-	state := t.lifecycleSnapshot()
+	if t == nil {
+		return taskruntime.LifecycleState{}
+	}
+	state := t.state.SnapshotLifecycle()
 	return taskruntime.LifecycleState{
 		Status:   state.Status,
 		Paused:   state.Paused,
@@ -20,21 +28,31 @@ func (t *Task) LifecycleState() taskruntime.LifecycleState {
 	}
 }
 
+func (t *Task) Lifecycle() taskruntime.Lifecycle {
+	if t == nil {
+		return taskruntime.Lifecycle{}
+	}
+	return t.state.Lifecycle()
+}
+
+func (t *Task) ApplyLifecycle(state taskruntime.Lifecycle) {
+	if t != nil {
+		t.state.ApplyLifecycle(state)
+	}
+}
+
+func (t *Task) TaskLLMState() taskruntime.LLMState {
+	return t.state.TaskLLMState()
+}
+
 func (t *Task) SetTaskLLMState(state taskruntime.LLMState) {
-	t.setLLMState(state.ProfileID, state.ActiveID, state.ProfileIDs,
-		state.ChainRevision, state.FailoverState, state.FailoverReason)
+	t.state.SetLLMState(state)
 }
 
 func (t *Task) RemoveSource(id int64) {
-	t.updateLifecycle(func(state *taskLifecycleState) {
-		kept := state.SourceTaskIDs[:0]
-		for _, source := range state.SourceTaskIDs {
-			if source != id {
-				kept = append(kept, source)
-			}
-		}
-		state.SourceTaskIDs = kept
-	})
+	if t != nil {
+		t.state.RemoveSource(id)
+	}
 }
 
 func (t *Task) TaskCoverageEnabled() bool { return t.CoverageEnabled }
@@ -61,21 +79,19 @@ func (t *Task) ExplorationSnapshot() dto.ExplorationTask {
 }
 
 func (t *Task) PinnedUnix() int64 {
-	t.lifecycleMu.RLock()
-	defer t.lifecycleMu.RUnlock()
-	return t.PinnedAt
+	if t == nil {
+		return 0
+	}
+	return t.state.SnapshotLifecycle().PinnedAt
 }
 
 func (t *Task) DisplayState() taskruntime.DisplayState {
-	t.lifecycleMu.RLock()
-	state := taskruntime.DisplayState{Queued: t.Queued, Paused: t.Paused}
-	if db.IsTerminal(t.Status) {
-		state.TerminalStatus = t.Status
+	lifecycle := t.state.SnapshotLifecycle()
+	state := taskruntime.DisplayState{Queued: lifecycle.Queued, Paused: lifecycle.Paused}
+	if db.IsTerminal(lifecycle.Status) {
+		state.TerminalStatus = lifecycle.Status
 	}
-	t.lifecycleMu.RUnlock()
-	t.llmMu.RLock()
-	state.ChainExhausted = t.LLMFailoverState == "chain_exhausted"
-	t.llmMu.RUnlock()
+	state.ChainExhausted = t.TaskLLMState().FailoverState == "chain_exhausted"
 	return state
 }
 
@@ -83,25 +99,24 @@ func (e *Engine) ReadyForTask(handle taskruntime.Handle) bool {
 	return e.ReadyFor(taskHandle(handle))
 }
 
-func (t *Task) IsQueued() bool { return t.lifecycleSnapshot().Queued }
+func (t *Task) IsQueued() bool { return t != nil && t.state.SnapshotLifecycle().Queued }
 
 func (t *Task) SetMetadata(metadata dto.TaskMetadata) {
-	t.updateLifecycle(func(state *taskLifecycleState) {
-		state.Name = metadata.Name
-		state.PinnedAt = metadata.PinnedAt
-	})
+	if t != nil {
+		t.state.SetMetadata(metadata)
+	}
 }
 
 func (t *Task) UpdateCompanyIDs(update func([]int64) []int64) {
-	t.updateLifecycle(func(state *taskLifecycleState) {
-		state.CompanyIDs = update(state.CompanyIDs)
-	})
+	if t != nil {
+		t.state.UpdateCompanyIDs(update)
+	}
 }
 
 func (t *Task) UpdateCategory(update func(*int64, string) (*int64, string)) {
-	t.updateLifecycle(func(state *taskLifecycleState) {
-		state.CategoryID, state.CategoryName = update(state.CategoryID, state.CategoryName)
-	})
+	if t != nil {
+		t.state.UpdateCategory(update)
+	}
 }
 
 // Only the legacy server needs the concrete task payload.

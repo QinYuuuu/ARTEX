@@ -72,7 +72,7 @@ func (e *Engine) taskDeadline(t *Task) int64 {
 	if v, ok := e.deadline.Load(t.ID); ok {
 		return v.(int64)
 	}
-	deadlineAt := t.lifecycleSnapshot().DeadlineAt
+	deadlineAt := t.state.SnapshotLifecycle().DeadlineAt
 	if deadlineAt > 0 {
 		e.deadline.Store(t.ID, deadlineAt)
 		return deadlineAt

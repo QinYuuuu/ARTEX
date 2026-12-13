@@ -7,7 +7,7 @@ import (
 )
 
 // Bind the application resources once. No agent is built during registration.
-func (s *Server) bindModelExecution(cfg *config.Config) (func(), error) {
+func (s *Runtime) bindModelExecution(cfg *config.Config) (func(), error) {
 	options, err := agentoptions.New(cfg)
 	if err != nil {
 		return nil, err

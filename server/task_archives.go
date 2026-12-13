@@ -12,7 +12,7 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-func (s *Server) startTaskArchiveWorker(cfg *config.Config) {
+func (s *TaskCoordinator) startTaskArchiveWorker(cfg *config.Config) {
 	_, signal, err := taskruntime.LookupArchives(cfg)
 	if err != nil {
 		log.Printf("[task-archive] initialize notifications: %v", err)
@@ -51,7 +51,7 @@ func (e *Engine) RestoreTask(ctx context.Context, taskID int64) {
 	if restored == nil {
 		return
 	}
-	lifecycle := restored.lifecycleSnapshot()
+	lifecycle := restored.state.SnapshotLifecycle()
 	if lifecycle.Paused {
 		e.Pause(id, agent.AbortPausedOnReload)
 	}

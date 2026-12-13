@@ -82,7 +82,7 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		t.Fatalf("delete source: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	currentAfter, ok := lookupTask(s.taskRegistry(), current.ID)
-	if !ok || len(currentAfter.SourceTaskIDs) != 0 {
+	if !ok || len(currentAfter.state.SnapshotLifecycle().SourceTaskIDs) != 0 {
 		t.Fatalf("deleted source remained in live task DTO state: %+v", currentAfter)
 	}
 }

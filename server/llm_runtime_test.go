@@ -11,7 +11,7 @@ import (
 
 func TestLLMComponentBorrowsPublishedModelOwner(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	s := &Server{life: &Lifetime{}}
+	s := testServer(&Runtime{life: &Lifetime{}})
 	t.Cleanup(s.shutdownForTest)
 	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
