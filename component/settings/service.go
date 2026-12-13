@@ -15,14 +15,21 @@ import (
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	"github.com/Autumn-27/artex/internal/llmruntime"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/Autumn-27/artex/traffic"
 )
 
 type service struct {
-	store   db.SettingsStore
-	runtime legacy.Runtime
-	models  recordingState
-	search  websearch.Client
+	store       db.SettingsStore
+	runtime     legacy.Runtime
+	models      recordingState
+	search      websearch.Client
+	searchState searchState
+}
+
+type searchState interface {
+	Snapshot() dto.WebSearchState
+	Publish(dto.WebSearchUpdate)
 }
 
 type recordingState interface {
@@ -39,7 +46,11 @@ func New(cfg *config.Config) (component.Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: db.NewSettingsStore(), runtime: runtime, models: models, search: websearch.New()}, nil
+	state, err := settingsruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &service{store: db.NewSettingsStore(), runtime: runtime, models: models, search: websearch.New(), searchState: state}, nil
 }
 
 // Update intentionally retains sequential partial writes; it is not a transaction.
@@ -240,25 +251,25 @@ func (s *service) setWebSearch(on bool, backend string, braveKey, tavilyKey, pro
 	if err := s.store.SetSetting(settingWebSearchBackend, backend); err != nil {
 		return err
 	}
-	s.runtime.PublishSearch(dto.WebSearchUpdate{Enabled: &on, Backend: &backend})
+	s.searchState.Publish(dto.WebSearchUpdate{Enabled: &on, Backend: &backend})
 	if braveKey != nil {
 		if err := s.store.SetSetting(settingBraveKey, *braveKey); err != nil {
 			return err
 		}
-		s.runtime.PublishSearch(dto.WebSearchUpdate{BraveKey: braveKey})
+		s.searchState.Publish(dto.WebSearchUpdate{BraveKey: braveKey})
 	}
 	if tavilyKey != nil {
 		if err := s.store.SetSetting(settingTavilyKey, *tavilyKey); err != nil {
 			return err
 		}
-		s.runtime.PublishSearch(dto.WebSearchUpdate{TavilyKey: tavilyKey})
+		s.searchState.Publish(dto.WebSearchUpdate{TavilyKey: tavilyKey})
 	}
 	if proxy != nil {
 		p := strings.TrimSpace(*proxy)
 		if err := s.store.SetSetting(settingWebSearchProxy, p); err != nil {
 			return err
 		}
-		s.runtime.PublishSearch(dto.WebSearchUpdate{Proxy: &p})
+		s.searchState.Publish(dto.WebSearchUpdate{Proxy: &p})
 	}
 	return nil
 }

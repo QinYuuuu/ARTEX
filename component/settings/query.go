@@ -10,7 +10,7 @@ import (
 )
 
 func (s *service) webSearch() (bool, string, string, string, string) {
-	state := s.runtime.Snapshot()
+	state := s.searchState.Snapshot()
 	backend := state.WebSearchBackend
 	if backend == "" {
 		backend = defaultWebSearchBackend

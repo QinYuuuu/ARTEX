@@ -488,7 +488,7 @@ function mockFindingMatchesQuery(finding: (typeof mockFindings)[number], query: 
 }
 
 // ── 「按资产」视图 ────────────────────────────────────────────────────────────
-// 后端把树建在 db/finding_assets.go 里(只收有发现的资产 + 逐层补齐祖先,计数沿
+// 后端把树建在 db/findings.go 里(只收有发现的资产 + 逐层补齐祖先,计数沿
 // 祖先链去重累加)。这里用同一套父子优先级在内存里重放一遍,让 demo 模式的层级、
 // 计数、子树筛选与真后端保持一致。
 
@@ -591,7 +591,7 @@ function mockBuildAssetTree(list: (typeof mockFindings)[number][]): MockAssetTre
     });
   }
 
-  // 父子关系:与 db/finding_assets.go 的 firstOf 优先级顺序一致。
+  // 父子关系:与 db/findings.go 的 firstOf 优先级顺序一致。
   const find = (predicate: (a: (typeof mockAssets)[number]) => boolean) => {
     const asset = [...picked.values()].find(predicate);
     return asset ? key(asset.id) : "";

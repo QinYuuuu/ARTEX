@@ -47,9 +47,117 @@ func (_m *MockFindingStore) EXPECT() *MockFindingStore_Expecter {
 	return &MockFindingStore_Expecter{mock: &_m.Mock}
 }
 
+// AddFinding provides a mock function for the type MockFindingStore
+func (_mock *MockFindingStore) AddFinding(taskID int64, nodeID int64, vulnclass string, name string, severity string, summary string, evidence string, worker string, assetIDs []int64) (int64, error) {
+	ret := _mock.Called(taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AddFinding")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, string, string, string, string, string, []int64) (int64, error)); ok {
+		return returnFunc(taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, string, string, string, string, string, []int64) int64); ok {
+		r0 = returnFunc(taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, string, string, string, string, string, string, []int64) error); ok {
+		r1 = returnFunc(taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFindingStore_AddFinding_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddFinding'
+type MockFindingStore_AddFinding_Call struct {
+	*mock.Call
+}
+
+// AddFinding is a helper method to define mock.On call
+//   - taskID int64
+//   - nodeID int64
+//   - vulnclass string
+//   - name string
+//   - severity string
+//   - summary string
+//   - evidence string
+//   - worker string
+//   - assetIDs []int64
+func (_e *MockFindingStore_Expecter) AddFinding(taskID any, nodeID any, vulnclass any, name any, severity any, summary any, evidence any, worker any, assetIDs any) *MockFindingStore_AddFinding_Call {
+	return &MockFindingStore_AddFinding_Call{Call: _e.mock.On("AddFinding", taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)}
+}
+
+func (_c *MockFindingStore_AddFinding_Call) Run(run func(taskID int64, nodeID int64, vulnclass string, name string, severity string, summary string, evidence string, worker string, assetIDs []int64)) *MockFindingStore_AddFinding_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		var arg5 string
+		if args[5] != nil {
+			arg5 = args[5].(string)
+		}
+		var arg6 string
+		if args[6] != nil {
+			arg6 = args[6].(string)
+		}
+		var arg7 string
+		if args[7] != nil {
+			arg7 = args[7].(string)
+		}
+		var arg8 []int64
+		if args[8] != nil {
+			arg8 = args[8].([]int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+			arg5,
+			arg6,
+			arg7,
+			arg8,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingStore_AddFinding_Call) Return(n int64, err error) *MockFindingStore_AddFinding_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockFindingStore_AddFinding_Call) RunAndReturn(run func(taskID int64, nodeID int64, vulnclass string, name string, severity string, summary string, evidence string, worker string, assetIDs []int64) (int64, error)) *MockFindingStore_AddFinding_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // BuildFindingAssetTree provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) BuildFindingAssetTree(findingFilter db.FindingFilter) (*db.FindingAssetTree, error) {
-	ret := _mock.Called(findingFilter)
+func (_mock *MockFindingStore) BuildFindingAssetTree(f db.FindingFilter) (*db.FindingAssetTree, error) {
+	ret := _mock.Called(f)
 
 	if len(ret) == 0 {
 		panic("no return value specified for BuildFindingAssetTree")
@@ -58,17 +166,17 @@ func (_mock *MockFindingStore) BuildFindingAssetTree(findingFilter db.FindingFil
 	var r0 *db.FindingAssetTree
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(db.FindingFilter) (*db.FindingAssetTree, error)); ok {
-		return returnFunc(findingFilter)
+		return returnFunc(f)
 	}
 	if returnFunc, ok := ret.Get(0).(func(db.FindingFilter) *db.FindingAssetTree); ok {
-		r0 = returnFunc(findingFilter)
+		r0 = returnFunc(f)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*db.FindingAssetTree)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(db.FindingFilter) error); ok {
-		r1 = returnFunc(findingFilter)
+		r1 = returnFunc(f)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -81,12 +189,12 @@ type MockFindingStore_BuildFindingAssetTree_Call struct {
 }
 
 // BuildFindingAssetTree is a helper method to define mock.On call
-//   - findingFilter db.FindingFilter
-func (_e *MockFindingStore_Expecter) BuildFindingAssetTree(findingFilter any) *MockFindingStore_BuildFindingAssetTree_Call {
-	return &MockFindingStore_BuildFindingAssetTree_Call{Call: _e.mock.On("BuildFindingAssetTree", findingFilter)}
+//   - f db.FindingFilter
+func (_e *MockFindingStore_Expecter) BuildFindingAssetTree(f any) *MockFindingStore_BuildFindingAssetTree_Call {
+	return &MockFindingStore_BuildFindingAssetTree_Call{Call: _e.mock.On("BuildFindingAssetTree", f)}
 }
 
-func (_c *MockFindingStore_BuildFindingAssetTree_Call) Run(run func(findingFilter db.FindingFilter)) *MockFindingStore_BuildFindingAssetTree_Call {
+func (_c *MockFindingStore_BuildFindingAssetTree_Call) Run(run func(f db.FindingFilter)) *MockFindingStore_BuildFindingAssetTree_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 db.FindingFilter
 		if args[0] != nil {
@@ -104,14 +212,14 @@ func (_c *MockFindingStore_BuildFindingAssetTree_Call) Return(findingAssetTree *
 	return _c
 }
 
-func (_c *MockFindingStore_BuildFindingAssetTree_Call) RunAndReturn(run func(findingFilter db.FindingFilter) (*db.FindingAssetTree, error)) *MockFindingStore_BuildFindingAssetTree_Call {
+func (_c *MockFindingStore_BuildFindingAssetTree_Call) RunAndReturn(run func(f db.FindingFilter) (*db.FindingAssetTree, error)) *MockFindingStore_BuildFindingAssetTree_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // DeleteFinding provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) DeleteFinding(n int64) (int64, error) {
-	ret := _mock.Called(n)
+func (_mock *MockFindingStore) DeleteFinding(id int64) (int64, error) {
+	ret := _mock.Called(id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for DeleteFinding")
@@ -120,15 +228,15 @@ func (_mock *MockFindingStore) DeleteFinding(n int64) (int64, error) {
 	var r0 int64
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(int64) (int64, error)); ok {
-		return returnFunc(n)
+		return returnFunc(id)
 	}
 	if returnFunc, ok := ret.Get(0).(func(int64) int64); ok {
-		r0 = returnFunc(n)
+		r0 = returnFunc(id)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
 	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(n)
+		r1 = returnFunc(id)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -141,12 +249,12 @@ type MockFindingStore_DeleteFinding_Call struct {
 }
 
 // DeleteFinding is a helper method to define mock.On call
-//   - n int64
-func (_e *MockFindingStore_Expecter) DeleteFinding(n any) *MockFindingStore_DeleteFinding_Call {
-	return &MockFindingStore_DeleteFinding_Call{Call: _e.mock.On("DeleteFinding", n)}
+//   - id int64
+func (_e *MockFindingStore_Expecter) DeleteFinding(id any) *MockFindingStore_DeleteFinding_Call {
+	return &MockFindingStore_DeleteFinding_Call{Call: _e.mock.On("DeleteFinding", id)}
 }
 
-func (_c *MockFindingStore_DeleteFinding_Call) Run(run func(n int64)) *MockFindingStore_DeleteFinding_Call {
+func (_c *MockFindingStore_DeleteFinding_Call) Run(run func(id int64)) *MockFindingStore_DeleteFinding_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -159,112 +267,139 @@ func (_c *MockFindingStore_DeleteFinding_Call) Run(run func(n int64)) *MockFindi
 	return _c
 }
 
-func (_c *MockFindingStore_DeleteFinding_Call) Return(n1 int64, err error) *MockFindingStore_DeleteFinding_Call {
-	_c.Call.Return(n1, err)
+func (_c *MockFindingStore_DeleteFinding_Call) Return(n int64, err error) *MockFindingStore_DeleteFinding_Call {
+	_c.Call.Return(n, err)
 	return _c
 }
 
-func (_c *MockFindingStore_DeleteFinding_Call) RunAndReturn(run func(n int64) (int64, error)) *MockFindingStore_DeleteFinding_Call {
+func (_c *MockFindingStore_DeleteFinding_Call) RunAndReturn(run func(id int64) (int64, error)) *MockFindingStore_DeleteFinding_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
-// EditFindingTraffic provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) EditFindingTraffic(context1 context.Context, n int64, n1 int64, n2 int64, s *string, s1 *string, b bool, int64s []int64) error {
-	ret := _mock.Called(context1, n, n1, n2, s, s1, b, int64s)
+// DeleteFindingsByTask provides a mock function for the type MockFindingStore
+func (_mock *MockFindingStore) DeleteFindingsByTask(taskID int64) (int64, error) {
+	ret := _mock.Called(taskID)
 
 	if len(ret) == 0 {
-		panic("no return value specified for EditFindingTraffic")
+		panic("no return value specified for DeleteFindingsByTask")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, int64, int64, *string, *string, bool, []int64) error); ok {
-		r0 = returnFunc(context1, n, n1, n2, s, s1, b, int64s)
-	} else {
-		r0 = ret.Error(0)
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (int64, error)); ok {
+		return returnFunc(taskID)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(int64) int64); ok {
+		r0 = returnFunc(taskID)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(taskID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
-// MockFindingStore_EditFindingTraffic_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'EditFindingTraffic'
-type MockFindingStore_EditFindingTraffic_Call struct {
+// MockFindingStore_DeleteFindingsByTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteFindingsByTask'
+type MockFindingStore_DeleteFindingsByTask_Call struct {
 	*mock.Call
 }
 
-// EditFindingTraffic is a helper method to define mock.On call
-//   - context1 context.Context
-//   - n int64
-//   - n1 int64
-//   - n2 int64
-//   - s *string
-//   - s1 *string
-//   - b bool
-//   - int64s []int64
-func (_e *MockFindingStore_Expecter) EditFindingTraffic(context1 any, n any, n1 any, n2 any, s any, s1 any, b any, int64s any) *MockFindingStore_EditFindingTraffic_Call {
-	return &MockFindingStore_EditFindingTraffic_Call{Call: _e.mock.On("EditFindingTraffic", context1, n, n1, n2, s, s1, b, int64s)}
+// DeleteFindingsByTask is a helper method to define mock.On call
+//   - taskID int64
+func (_e *MockFindingStore_Expecter) DeleteFindingsByTask(taskID any) *MockFindingStore_DeleteFindingsByTask_Call {
+	return &MockFindingStore_DeleteFindingsByTask_Call{Call: _e.mock.On("DeleteFindingsByTask", taskID)}
 }
 
-func (_c *MockFindingStore_EditFindingTraffic_Call) Run(run func(context1 context.Context, n int64, n1 int64, n2 int64, s *string, s1 *string, b bool, int64s []int64)) *MockFindingStore_EditFindingTraffic_Call {
+func (_c *MockFindingStore_DeleteFindingsByTask_Call) Run(run func(taskID int64)) *MockFindingStore_DeleteFindingsByTask_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 int64
-		if args[1] != nil {
-			arg1 = args[1].(int64)
-		}
-		var arg2 int64
-		if args[2] != nil {
-			arg2 = args[2].(int64)
-		}
-		var arg3 int64
-		if args[3] != nil {
-			arg3 = args[3].(int64)
-		}
-		var arg4 *string
-		if args[4] != nil {
-			arg4 = args[4].(*string)
-		}
-		var arg5 *string
-		if args[5] != nil {
-			arg5 = args[5].(*string)
-		}
-		var arg6 bool
-		if args[6] != nil {
-			arg6 = args[6].(bool)
-		}
-		var arg7 []int64
-		if args[7] != nil {
-			arg7 = args[7].([]int64)
+			arg0 = args[0].(int64)
 		}
 		run(
 			arg0,
-			arg1,
-			arg2,
-			arg3,
-			arg4,
-			arg5,
-			arg6,
-			arg7,
 		)
 	})
 	return _c
 }
 
-func (_c *MockFindingStore_EditFindingTraffic_Call) Return(err error) *MockFindingStore_EditFindingTraffic_Call {
-	_c.Call.Return(err)
+func (_c *MockFindingStore_DeleteFindingsByTask_Call) Return(n int64, err error) *MockFindingStore_DeleteFindingsByTask_Call {
+	_c.Call.Return(n, err)
 	return _c
 }
 
-func (_c *MockFindingStore_EditFindingTraffic_Call) RunAndReturn(run func(context1 context.Context, n int64, n1 int64, n2 int64, s *string, s1 *string, b bool, int64s []int64) error) *MockFindingStore_EditFindingTraffic_Call {
+func (_c *MockFindingStore_DeleteFindingsByTask_Call) RunAndReturn(run func(taskID int64) (int64, error)) *MockFindingStore_DeleteFindingsByTask_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// FindingIDByNodeID provides a mock function for the type MockFindingStore
+func (_mock *MockFindingStore) FindingIDByNodeID(nodeID int64) (int64, error) {
+	ret := _mock.Called(nodeID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for FindingIDByNodeID")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (int64, error)); ok {
+		return returnFunc(nodeID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) int64); ok {
+		r0 = returnFunc(nodeID)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(nodeID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFindingStore_FindingIDByNodeID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindingIDByNodeID'
+type MockFindingStore_FindingIDByNodeID_Call struct {
+	*mock.Call
+}
+
+// FindingIDByNodeID is a helper method to define mock.On call
+//   - nodeID int64
+func (_e *MockFindingStore_Expecter) FindingIDByNodeID(nodeID any) *MockFindingStore_FindingIDByNodeID_Call {
+	return &MockFindingStore_FindingIDByNodeID_Call{Call: _e.mock.On("FindingIDByNodeID", nodeID)}
+}
+
+func (_c *MockFindingStore_FindingIDByNodeID_Call) Run(run func(nodeID int64)) *MockFindingStore_FindingIDByNodeID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingStore_FindingIDByNodeID_Call) Return(id int64, err error) *MockFindingStore_FindingIDByNodeID_Call {
+	_c.Call.Return(id, err)
+	return _c
+}
+
+func (_c *MockFindingStore_FindingIDByNodeID_Call) RunAndReturn(run func(nodeID int64) (int64, error)) *MockFindingStore_FindingIDByNodeID_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // FindingMetaByNodeID provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) FindingMetaByNodeID(n int64) (map[int64]db.FindingMeta, error) {
-	ret := _mock.Called(n)
+func (_mock *MockFindingStore) FindingMetaByNodeID(taskID int64) (map[int64]db.FindingMeta, error) {
+	ret := _mock.Called(taskID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for FindingMetaByNodeID")
@@ -273,17 +408,17 @@ func (_mock *MockFindingStore) FindingMetaByNodeID(n int64) (map[int64]db.Findin
 	var r0 map[int64]db.FindingMeta
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(int64) (map[int64]db.FindingMeta, error)); ok {
-		return returnFunc(n)
+		return returnFunc(taskID)
 	}
 	if returnFunc, ok := ret.Get(0).(func(int64) map[int64]db.FindingMeta); ok {
-		r0 = returnFunc(n)
+		r0 = returnFunc(taskID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(map[int64]db.FindingMeta)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(n)
+		r1 = returnFunc(taskID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -296,12 +431,12 @@ type MockFindingStore_FindingMetaByNodeID_Call struct {
 }
 
 // FindingMetaByNodeID is a helper method to define mock.On call
-//   - n int64
-func (_e *MockFindingStore_Expecter) FindingMetaByNodeID(n any) *MockFindingStore_FindingMetaByNodeID_Call {
-	return &MockFindingStore_FindingMetaByNodeID_Call{Call: _e.mock.On("FindingMetaByNodeID", n)}
+//   - taskID int64
+func (_e *MockFindingStore_Expecter) FindingMetaByNodeID(taskID any) *MockFindingStore_FindingMetaByNodeID_Call {
+	return &MockFindingStore_FindingMetaByNodeID_Call{Call: _e.mock.On("FindingMetaByNodeID", taskID)}
 }
 
-func (_c *MockFindingStore_FindingMetaByNodeID_Call) Run(run func(n int64)) *MockFindingStore_FindingMetaByNodeID_Call {
+func (_c *MockFindingStore_FindingMetaByNodeID_Call) Run(run func(taskID int64)) *MockFindingStore_FindingMetaByNodeID_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -319,14 +454,14 @@ func (_c *MockFindingStore_FindingMetaByNodeID_Call) Return(int64ToFindingMeta m
 	return _c
 }
 
-func (_c *MockFindingStore_FindingMetaByNodeID_Call) RunAndReturn(run func(n int64) (map[int64]db.FindingMeta, error)) *MockFindingStore_FindingMetaByNodeID_Call {
+func (_c *MockFindingStore_FindingMetaByNodeID_Call) RunAndReturn(run func(taskID int64) (map[int64]db.FindingMeta, error)) *MockFindingStore_FindingMetaByNodeID_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // GetFinding provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) GetFinding(n int64) (*db.DBFinding, error) {
-	ret := _mock.Called(n)
+func (_mock *MockFindingStore) GetFinding(id int64) (*db.DBFinding, error) {
+	ret := _mock.Called(id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for GetFinding")
@@ -335,17 +470,17 @@ func (_mock *MockFindingStore) GetFinding(n int64) (*db.DBFinding, error) {
 	var r0 *db.DBFinding
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(int64) (*db.DBFinding, error)); ok {
-		return returnFunc(n)
+		return returnFunc(id)
 	}
 	if returnFunc, ok := ret.Get(0).(func(int64) *db.DBFinding); ok {
-		r0 = returnFunc(n)
+		r0 = returnFunc(id)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*db.DBFinding)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(n)
+		r1 = returnFunc(id)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -358,12 +493,12 @@ type MockFindingStore_GetFinding_Call struct {
 }
 
 // GetFinding is a helper method to define mock.On call
-//   - n int64
-func (_e *MockFindingStore_Expecter) GetFinding(n any) *MockFindingStore_GetFinding_Call {
-	return &MockFindingStore_GetFinding_Call{Call: _e.mock.On("GetFinding", n)}
+//   - id int64
+func (_e *MockFindingStore_Expecter) GetFinding(id any) *MockFindingStore_GetFinding_Call {
+	return &MockFindingStore_GetFinding_Call{Call: _e.mock.On("GetFinding", id)}
 }
 
-func (_c *MockFindingStore_GetFinding_Call) Run(run func(n int64)) *MockFindingStore_GetFinding_Call {
+func (_c *MockFindingStore_GetFinding_Call) Run(run func(id int64)) *MockFindingStore_GetFinding_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -381,144 +516,14 @@ func (_c *MockFindingStore_GetFinding_Call) Return(dBFinding *db.DBFinding, err 
 	return _c
 }
 
-func (_c *MockFindingStore_GetFinding_Call) RunAndReturn(run func(n int64) (*db.DBFinding, error)) *MockFindingStore_GetFinding_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// GetFindingTraffic provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) GetFindingTraffic(context1 context.Context, n int64) (*db.FindingTraffic, error) {
-	ret := _mock.Called(context1, n)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetFindingTraffic")
-	}
-
-	var r0 *db.FindingTraffic
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) (*db.FindingTraffic, error)); ok {
-		return returnFunc(context1, n)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) *db.FindingTraffic); ok {
-		r0 = returnFunc(context1, n)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.FindingTraffic)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
-		r1 = returnFunc(context1, n)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockFindingStore_GetFindingTraffic_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetFindingTraffic'
-type MockFindingStore_GetFindingTraffic_Call struct {
-	*mock.Call
-}
-
-// GetFindingTraffic is a helper method to define mock.On call
-//   - context1 context.Context
-//   - n int64
-func (_e *MockFindingStore_Expecter) GetFindingTraffic(context1 any, n any) *MockFindingStore_GetFindingTraffic_Call {
-	return &MockFindingStore_GetFindingTraffic_Call{Call: _e.mock.On("GetFindingTraffic", context1, n)}
-}
-
-func (_c *MockFindingStore_GetFindingTraffic_Call) Run(run func(context1 context.Context, n int64)) *MockFindingStore_GetFindingTraffic_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 int64
-		if args[1] != nil {
-			arg1 = args[1].(int64)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockFindingStore_GetFindingTraffic_Call) Return(findingTraffic *db.FindingTraffic, err error) *MockFindingStore_GetFindingTraffic_Call {
-	_c.Call.Return(findingTraffic, err)
-	return _c
-}
-
-func (_c *MockFindingStore_GetFindingTraffic_Call) RunAndReturn(run func(context1 context.Context, n int64) (*db.FindingTraffic, error)) *MockFindingStore_GetFindingTraffic_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListActiveFindingRetests provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) ListActiveFindingRetests(context1 context.Context) ([]db.ActiveFindingRetest, error) {
-	ret := _mock.Called(context1)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListActiveFindingRetests")
-	}
-
-	var r0 []db.ActiveFindingRetest
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]db.ActiveFindingRetest, error)); ok {
-		return returnFunc(context1)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context) []db.ActiveFindingRetest); ok {
-		r0 = returnFunc(context1)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.ActiveFindingRetest)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
-		r1 = returnFunc(context1)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockFindingStore_ListActiveFindingRetests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListActiveFindingRetests'
-type MockFindingStore_ListActiveFindingRetests_Call struct {
-	*mock.Call
-}
-
-// ListActiveFindingRetests is a helper method to define mock.On call
-//   - context1 context.Context
-func (_e *MockFindingStore_Expecter) ListActiveFindingRetests(context1 any) *MockFindingStore_ListActiveFindingRetests_Call {
-	return &MockFindingStore_ListActiveFindingRetests_Call{Call: _e.mock.On("ListActiveFindingRetests", context1)}
-}
-
-func (_c *MockFindingStore_ListActiveFindingRetests_Call) Run(run func(context1 context.Context)) *MockFindingStore_ListActiveFindingRetests_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockFindingStore_ListActiveFindingRetests_Call) Return(activeFindingRetests []db.ActiveFindingRetest, err error) *MockFindingStore_ListActiveFindingRetests_Call {
-	_c.Call.Return(activeFindingRetests, err)
-	return _c
-}
-
-func (_c *MockFindingStore_ListActiveFindingRetests_Call) RunAndReturn(run func(context1 context.Context) ([]db.ActiveFindingRetest, error)) *MockFindingStore_ListActiveFindingRetests_Call {
+func (_c *MockFindingStore_GetFinding_Call) RunAndReturn(run func(id int64) (*db.DBFinding, error)) *MockFindingStore_GetFinding_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ListFindingGroups provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) ListFindingGroups(findingFilter db.FindingFilter, n int, n1 int) ([]db.FindingGroup, int, int, error) {
-	ret := _mock.Called(findingFilter, n, n1)
+func (_mock *MockFindingStore) ListFindingGroups(f db.FindingFilter, page int, pageSize int) ([]db.FindingGroup, int, int, error) {
+	ret := _mock.Called(f, page, pageSize)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListFindingGroups")
@@ -529,27 +534,27 @@ func (_mock *MockFindingStore) ListFindingGroups(findingFilter db.FindingFilter,
 	var r2 int
 	var r3 error
 	if returnFunc, ok := ret.Get(0).(func(db.FindingFilter, int, int) ([]db.FindingGroup, int, int, error)); ok {
-		return returnFunc(findingFilter, n, n1)
+		return returnFunc(f, page, pageSize)
 	}
 	if returnFunc, ok := ret.Get(0).(func(db.FindingFilter, int, int) []db.FindingGroup); ok {
-		r0 = returnFunc(findingFilter, n, n1)
+		r0 = returnFunc(f, page, pageSize)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.FindingGroup)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(db.FindingFilter, int, int) int); ok {
-		r1 = returnFunc(findingFilter, n, n1)
+		r1 = returnFunc(f, page, pageSize)
 	} else {
 		r1 = ret.Get(1).(int)
 	}
 	if returnFunc, ok := ret.Get(2).(func(db.FindingFilter, int, int) int); ok {
-		r2 = returnFunc(findingFilter, n, n1)
+		r2 = returnFunc(f, page, pageSize)
 	} else {
 		r2 = ret.Get(2).(int)
 	}
 	if returnFunc, ok := ret.Get(3).(func(db.FindingFilter, int, int) error); ok {
-		r3 = returnFunc(findingFilter, n, n1)
+		r3 = returnFunc(f, page, pageSize)
 	} else {
 		r3 = ret.Error(3)
 	}
@@ -562,14 +567,14 @@ type MockFindingStore_ListFindingGroups_Call struct {
 }
 
 // ListFindingGroups is a helper method to define mock.On call
-//   - findingFilter db.FindingFilter
-//   - n int
-//   - n1 int
-func (_e *MockFindingStore_Expecter) ListFindingGroups(findingFilter any, n any, n1 any) *MockFindingStore_ListFindingGroups_Call {
-	return &MockFindingStore_ListFindingGroups_Call{Call: _e.mock.On("ListFindingGroups", findingFilter, n, n1)}
+//   - f db.FindingFilter
+//   - page int
+//   - pageSize int
+func (_e *MockFindingStore_Expecter) ListFindingGroups(f any, page any, pageSize any) *MockFindingStore_ListFindingGroups_Call {
+	return &MockFindingStore_ListFindingGroups_Call{Call: _e.mock.On("ListFindingGroups", f, page, pageSize)}
 }
 
-func (_c *MockFindingStore_ListFindingGroups_Call) Run(run func(findingFilter db.FindingFilter, n int, n1 int)) *MockFindingStore_ListFindingGroups_Call {
+func (_c *MockFindingStore_ListFindingGroups_Call) Run(run func(f db.FindingFilter, page int, pageSize int)) *MockFindingStore_ListFindingGroups_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 db.FindingFilter
 		if args[0] != nil {
@@ -592,81 +597,19 @@ func (_c *MockFindingStore_ListFindingGroups_Call) Run(run func(findingFilter db
 	return _c
 }
 
-func (_c *MockFindingStore_ListFindingGroups_Call) Return(findingGroups []db.FindingGroup, n2 int, n3 int, err error) *MockFindingStore_ListFindingGroups_Call {
-	_c.Call.Return(findingGroups, n2, n3, err)
+func (_c *MockFindingStore_ListFindingGroups_Call) Return(findingGroups []db.FindingGroup, n int, n1 int, err error) *MockFindingStore_ListFindingGroups_Call {
+	_c.Call.Return(findingGroups, n, n1, err)
 	return _c
 }
 
-func (_c *MockFindingStore_ListFindingGroups_Call) RunAndReturn(run func(findingFilter db.FindingFilter, n int, n1 int) ([]db.FindingGroup, int, int, error)) *MockFindingStore_ListFindingGroups_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListFindingRetests provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) ListFindingRetests(n int64) ([]*db.FindingRetest, error) {
-	ret := _mock.Called(n)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListFindingRetests")
-	}
-
-	var r0 []*db.FindingRetest
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) ([]*db.FindingRetest, error)); ok {
-		return returnFunc(n)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64) []*db.FindingRetest); ok {
-		r0 = returnFunc(n)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.FindingRetest)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(n)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockFindingStore_ListFindingRetests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListFindingRetests'
-type MockFindingStore_ListFindingRetests_Call struct {
-	*mock.Call
-}
-
-// ListFindingRetests is a helper method to define mock.On call
-//   - n int64
-func (_e *MockFindingStore_Expecter) ListFindingRetests(n any) *MockFindingStore_ListFindingRetests_Call {
-	return &MockFindingStore_ListFindingRetests_Call{Call: _e.mock.On("ListFindingRetests", n)}
-}
-
-func (_c *MockFindingStore_ListFindingRetests_Call) Run(run func(n int64)) *MockFindingStore_ListFindingRetests_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockFindingStore_ListFindingRetests_Call) Return(findingRetests []*db.FindingRetest, err error) *MockFindingStore_ListFindingRetests_Call {
-	_c.Call.Return(findingRetests, err)
-	return _c
-}
-
-func (_c *MockFindingStore_ListFindingRetests_Call) RunAndReturn(run func(n int64) ([]*db.FindingRetest, error)) *MockFindingStore_ListFindingRetests_Call {
+func (_c *MockFindingStore_ListFindingGroups_Call) RunAndReturn(run func(f db.FindingFilter, page int, pageSize int) ([]db.FindingGroup, int, int, error)) *MockFindingStore_ListFindingGroups_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ListFindings provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) ListFindings(n int) ([]*db.DBFinding, error) {
-	ret := _mock.Called(n)
+func (_mock *MockFindingStore) ListFindings(limit int) ([]*db.DBFinding, error) {
+	ret := _mock.Called(limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListFindings")
@@ -675,17 +618,17 @@ func (_mock *MockFindingStore) ListFindings(n int) ([]*db.DBFinding, error) {
 	var r0 []*db.DBFinding
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(int) ([]*db.DBFinding, error)); ok {
-		return returnFunc(n)
+		return returnFunc(limit)
 	}
 	if returnFunc, ok := ret.Get(0).(func(int) []*db.DBFinding); ok {
-		r0 = returnFunc(n)
+		r0 = returnFunc(limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*db.DBFinding)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(int) error); ok {
-		r1 = returnFunc(n)
+		r1 = returnFunc(limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -698,12 +641,12 @@ type MockFindingStore_ListFindings_Call struct {
 }
 
 // ListFindings is a helper method to define mock.On call
-//   - n int
-func (_e *MockFindingStore_Expecter) ListFindings(n any) *MockFindingStore_ListFindings_Call {
-	return &MockFindingStore_ListFindings_Call{Call: _e.mock.On("ListFindings", n)}
+//   - limit int
+func (_e *MockFindingStore_Expecter) ListFindings(limit any) *MockFindingStore_ListFindings_Call {
+	return &MockFindingStore_ListFindings_Call{Call: _e.mock.On("ListFindings", limit)}
 }
 
-func (_c *MockFindingStore_ListFindings_Call) Run(run func(n int)) *MockFindingStore_ListFindings_Call {
+func (_c *MockFindingStore_ListFindings_Call) Run(run func(limit int)) *MockFindingStore_ListFindings_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int
 		if args[0] != nil {
@@ -721,14 +664,14 @@ func (_c *MockFindingStore_ListFindings_Call) Return(dBFindings []*db.DBFinding,
 	return _c
 }
 
-func (_c *MockFindingStore_ListFindings_Call) RunAndReturn(run func(n int) ([]*db.DBFinding, error)) *MockFindingStore_ListFindings_Call {
+func (_c *MockFindingStore_ListFindings_Call) RunAndReturn(run func(limit int) ([]*db.DBFinding, error)) *MockFindingStore_ListFindings_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ListFindingsForExport provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) ListFindingsForExport(findingFilter db.FindingFilter, int64s []int64) ([]*db.DBFinding, error) {
-	ret := _mock.Called(findingFilter, int64s)
+func (_mock *MockFindingStore) ListFindingsForExport(f db.FindingFilter, ids []int64) ([]*db.DBFinding, error) {
+	ret := _mock.Called(f, ids)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListFindingsForExport")
@@ -737,17 +680,17 @@ func (_mock *MockFindingStore) ListFindingsForExport(findingFilter db.FindingFil
 	var r0 []*db.DBFinding
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(db.FindingFilter, []int64) ([]*db.DBFinding, error)); ok {
-		return returnFunc(findingFilter, int64s)
+		return returnFunc(f, ids)
 	}
 	if returnFunc, ok := ret.Get(0).(func(db.FindingFilter, []int64) []*db.DBFinding); ok {
-		r0 = returnFunc(findingFilter, int64s)
+		r0 = returnFunc(f, ids)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*db.DBFinding)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(db.FindingFilter, []int64) error); ok {
-		r1 = returnFunc(findingFilter, int64s)
+		r1 = returnFunc(f, ids)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -760,13 +703,13 @@ type MockFindingStore_ListFindingsForExport_Call struct {
 }
 
 // ListFindingsForExport is a helper method to define mock.On call
-//   - findingFilter db.FindingFilter
-//   - int64s []int64
-func (_e *MockFindingStore_Expecter) ListFindingsForExport(findingFilter any, int64s any) *MockFindingStore_ListFindingsForExport_Call {
-	return &MockFindingStore_ListFindingsForExport_Call{Call: _e.mock.On("ListFindingsForExport", findingFilter, int64s)}
+//   - f db.FindingFilter
+//   - ids []int64
+func (_e *MockFindingStore_Expecter) ListFindingsForExport(f any, ids any) *MockFindingStore_ListFindingsForExport_Call {
+	return &MockFindingStore_ListFindingsForExport_Call{Call: _e.mock.On("ListFindingsForExport", f, ids)}
 }
 
-func (_c *MockFindingStore_ListFindingsForExport_Call) Run(run func(findingFilter db.FindingFilter, int64s []int64)) *MockFindingStore_ListFindingsForExport_Call {
+func (_c *MockFindingStore_ListFindingsForExport_Call) Run(run func(f db.FindingFilter, ids []int64)) *MockFindingStore_ListFindingsForExport_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 db.FindingFilter
 		if args[0] != nil {
@@ -789,14 +732,14 @@ func (_c *MockFindingStore_ListFindingsForExport_Call) Return(dBFindings []*db.D
 	return _c
 }
 
-func (_c *MockFindingStore_ListFindingsForExport_Call) RunAndReturn(run func(findingFilter db.FindingFilter, int64s []int64) ([]*db.DBFinding, error)) *MockFindingStore_ListFindingsForExport_Call {
+func (_c *MockFindingStore_ListFindingsForExport_Call) RunAndReturn(run func(f db.FindingFilter, ids []int64) ([]*db.DBFinding, error)) *MockFindingStore_ListFindingsForExport_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ListFindingsPage provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) ListFindingsPage(findingFilter db.FindingFilter, n int, n1 int) ([]*db.DBFinding, int, error) {
-	ret := _mock.Called(findingFilter, n, n1)
+func (_mock *MockFindingStore) ListFindingsPage(f db.FindingFilter, page int, pageSize int) ([]*db.DBFinding, int, error) {
+	ret := _mock.Called(f, page, pageSize)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListFindingsPage")
@@ -806,22 +749,22 @@ func (_mock *MockFindingStore) ListFindingsPage(findingFilter db.FindingFilter, 
 	var r1 int
 	var r2 error
 	if returnFunc, ok := ret.Get(0).(func(db.FindingFilter, int, int) ([]*db.DBFinding, int, error)); ok {
-		return returnFunc(findingFilter, n, n1)
+		return returnFunc(f, page, pageSize)
 	}
 	if returnFunc, ok := ret.Get(0).(func(db.FindingFilter, int, int) []*db.DBFinding); ok {
-		r0 = returnFunc(findingFilter, n, n1)
+		r0 = returnFunc(f, page, pageSize)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*db.DBFinding)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(db.FindingFilter, int, int) int); ok {
-		r1 = returnFunc(findingFilter, n, n1)
+		r1 = returnFunc(f, page, pageSize)
 	} else {
 		r1 = ret.Get(1).(int)
 	}
 	if returnFunc, ok := ret.Get(2).(func(db.FindingFilter, int, int) error); ok {
-		r2 = returnFunc(findingFilter, n, n1)
+		r2 = returnFunc(f, page, pageSize)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -834,14 +777,14 @@ type MockFindingStore_ListFindingsPage_Call struct {
 }
 
 // ListFindingsPage is a helper method to define mock.On call
-//   - findingFilter db.FindingFilter
-//   - n int
-//   - n1 int
-func (_e *MockFindingStore_Expecter) ListFindingsPage(findingFilter any, n any, n1 any) *MockFindingStore_ListFindingsPage_Call {
-	return &MockFindingStore_ListFindingsPage_Call{Call: _e.mock.On("ListFindingsPage", findingFilter, n, n1)}
+//   - f db.FindingFilter
+//   - page int
+//   - pageSize int
+func (_e *MockFindingStore_Expecter) ListFindingsPage(f any, page any, pageSize any) *MockFindingStore_ListFindingsPage_Call {
+	return &MockFindingStore_ListFindingsPage_Call{Call: _e.mock.On("ListFindingsPage", f, page, pageSize)}
 }
 
-func (_c *MockFindingStore_ListFindingsPage_Call) Run(run func(findingFilter db.FindingFilter, n int, n1 int)) *MockFindingStore_ListFindingsPage_Call {
+func (_c *MockFindingStore_ListFindingsPage_Call) Run(run func(f db.FindingFilter, page int, pageSize int)) *MockFindingStore_ListFindingsPage_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 db.FindingFilter
 		if args[0] != nil {
@@ -864,19 +807,19 @@ func (_c *MockFindingStore_ListFindingsPage_Call) Run(run func(findingFilter db.
 	return _c
 }
 
-func (_c *MockFindingStore_ListFindingsPage_Call) Return(dBFindings []*db.DBFinding, n2 int, err error) *MockFindingStore_ListFindingsPage_Call {
-	_c.Call.Return(dBFindings, n2, err)
+func (_c *MockFindingStore_ListFindingsPage_Call) Return(dBFindings []*db.DBFinding, n int, err error) *MockFindingStore_ListFindingsPage_Call {
+	_c.Call.Return(dBFindings, n, err)
 	return _c
 }
 
-func (_c *MockFindingStore_ListFindingsPage_Call) RunAndReturn(run func(findingFilter db.FindingFilter, n int, n1 int) ([]*db.DBFinding, int, error)) *MockFindingStore_ListFindingsPage_Call {
+func (_c *MockFindingStore_ListFindingsPage_Call) RunAndReturn(run func(f db.FindingFilter, page int, pageSize int) ([]*db.DBFinding, int, error)) *MockFindingStore_ListFindingsPage_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // SetFindingName provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) SetFindingName(n int64, s string) (int64, error) {
-	ret := _mock.Called(n, s)
+func (_mock *MockFindingStore) SetFindingName(id int64, name string) (int64, error) {
+	ret := _mock.Called(id, name)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SetFindingName")
@@ -885,15 +828,15 @@ func (_mock *MockFindingStore) SetFindingName(n int64, s string) (int64, error) 
 	var r0 int64
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(int64, string) (int64, error)); ok {
-		return returnFunc(n, s)
+		return returnFunc(id, name)
 	}
 	if returnFunc, ok := ret.Get(0).(func(int64, string) int64); ok {
-		r0 = returnFunc(n, s)
+		r0 = returnFunc(id, name)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
 	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
-		r1 = returnFunc(n, s)
+		r1 = returnFunc(id, name)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -906,13 +849,13 @@ type MockFindingStore_SetFindingName_Call struct {
 }
 
 // SetFindingName is a helper method to define mock.On call
-//   - n int64
-//   - s string
-func (_e *MockFindingStore_Expecter) SetFindingName(n any, s any) *MockFindingStore_SetFindingName_Call {
-	return &MockFindingStore_SetFindingName_Call{Call: _e.mock.On("SetFindingName", n, s)}
+//   - id int64
+//   - name string
+func (_e *MockFindingStore_Expecter) SetFindingName(id any, name any) *MockFindingStore_SetFindingName_Call {
+	return &MockFindingStore_SetFindingName_Call{Call: _e.mock.On("SetFindingName", id, name)}
 }
 
-func (_c *MockFindingStore_SetFindingName_Call) Run(run func(n int64, s string)) *MockFindingStore_SetFindingName_Call {
+func (_c *MockFindingStore_SetFindingName_Call) Run(run func(id int64, name string)) *MockFindingStore_SetFindingName_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -930,19 +873,163 @@ func (_c *MockFindingStore_SetFindingName_Call) Run(run func(n int64, s string))
 	return _c
 }
 
-func (_c *MockFindingStore_SetFindingName_Call) Return(n1 int64, err error) *MockFindingStore_SetFindingName_Call {
-	_c.Call.Return(n1, err)
+func (_c *MockFindingStore_SetFindingName_Call) Return(n int64, err error) *MockFindingStore_SetFindingName_Call {
+	_c.Call.Return(n, err)
 	return _c
 }
 
-func (_c *MockFindingStore_SetFindingName_Call) RunAndReturn(run func(n int64, s string) (int64, error)) *MockFindingStore_SetFindingName_Call {
+func (_c *MockFindingStore_SetFindingName_Call) RunAndReturn(run func(id int64, name string) (int64, error)) *MockFindingStore_SetFindingName_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetFindingReportByNodeID provides a mock function for the type MockFindingStore
+func (_mock *MockFindingStore) SetFindingReportByNodeID(nodeID int64, report string) (int64, error) {
+	ret := _mock.Called(nodeID, report)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetFindingReportByNodeID")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string) (int64, error)); ok {
+		return returnFunc(nodeID, report)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, string) int64); ok {
+		r0 = returnFunc(nodeID, report)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
+		r1 = returnFunc(nodeID, report)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFindingStore_SetFindingReportByNodeID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetFindingReportByNodeID'
+type MockFindingStore_SetFindingReportByNodeID_Call struct {
+	*mock.Call
+}
+
+// SetFindingReportByNodeID is a helper method to define mock.On call
+//   - nodeID int64
+//   - report string
+func (_e *MockFindingStore_Expecter) SetFindingReportByNodeID(nodeID any, report any) *MockFindingStore_SetFindingReportByNodeID_Call {
+	return &MockFindingStore_SetFindingReportByNodeID_Call{Call: _e.mock.On("SetFindingReportByNodeID", nodeID, report)}
+}
+
+func (_c *MockFindingStore_SetFindingReportByNodeID_Call) Run(run func(nodeID int64, report string)) *MockFindingStore_SetFindingReportByNodeID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingStore_SetFindingReportByNodeID_Call) Return(n int64, err error) *MockFindingStore_SetFindingReportByNodeID_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockFindingStore_SetFindingReportByNodeID_Call) RunAndReturn(run func(nodeID int64, report string) (int64, error)) *MockFindingStore_SetFindingReportByNodeID_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetFindingReportVersionByNodeID provides a mock function for the type MockFindingStore
+func (_mock *MockFindingStore) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, report string, version *int64) (int64, error) {
+	ret := _mock.Called(ctx, nodeID, report, version)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetFindingReportVersionByNodeID")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, string, *int64) (int64, error)); ok {
+		return returnFunc(ctx, nodeID, report, version)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, string, *int64) int64); ok {
+		r0 = returnFunc(ctx, nodeID, report, version)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64, string, *int64) error); ok {
+		r1 = returnFunc(ctx, nodeID, report, version)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFindingStore_SetFindingReportVersionByNodeID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetFindingReportVersionByNodeID'
+type MockFindingStore_SetFindingReportVersionByNodeID_Call struct {
+	*mock.Call
+}
+
+// SetFindingReportVersionByNodeID is a helper method to define mock.On call
+//   - ctx context.Context
+//   - nodeID int64
+//   - report string
+//   - version *int64
+func (_e *MockFindingStore_Expecter) SetFindingReportVersionByNodeID(ctx any, nodeID any, report any, version any) *MockFindingStore_SetFindingReportVersionByNodeID_Call {
+	return &MockFindingStore_SetFindingReportVersionByNodeID_Call{Call: _e.mock.On("SetFindingReportVersionByNodeID", ctx, nodeID, report, version)}
+}
+
+func (_c *MockFindingStore_SetFindingReportVersionByNodeID_Call) Run(run func(ctx context.Context, nodeID int64, report string, version *int64)) *MockFindingStore_SetFindingReportVersionByNodeID_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 *int64
+		if args[3] != nil {
+			arg3 = args[3].(*int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingStore_SetFindingReportVersionByNodeID_Call) Return(n int64, err error) *MockFindingStore_SetFindingReportVersionByNodeID_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockFindingStore_SetFindingReportVersionByNodeID_Call) RunAndReturn(run func(ctx context.Context, nodeID int64, report string, version *int64) (int64, error)) *MockFindingStore_SetFindingReportVersionByNodeID_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // SetFindingSeverity provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) SetFindingSeverity(n int64, s string) (int64, error) {
-	ret := _mock.Called(n, s)
+func (_mock *MockFindingStore) SetFindingSeverity(id int64, severity string) (int64, error) {
+	ret := _mock.Called(id, severity)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SetFindingSeverity")
@@ -951,15 +1038,15 @@ func (_mock *MockFindingStore) SetFindingSeverity(n int64, s string) (int64, err
 	var r0 int64
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(int64, string) (int64, error)); ok {
-		return returnFunc(n, s)
+		return returnFunc(id, severity)
 	}
 	if returnFunc, ok := ret.Get(0).(func(int64, string) int64); ok {
-		r0 = returnFunc(n, s)
+		r0 = returnFunc(id, severity)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
 	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
-		r1 = returnFunc(n, s)
+		r1 = returnFunc(id, severity)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -972,13 +1059,13 @@ type MockFindingStore_SetFindingSeverity_Call struct {
 }
 
 // SetFindingSeverity is a helper method to define mock.On call
-//   - n int64
-//   - s string
-func (_e *MockFindingStore_Expecter) SetFindingSeverity(n any, s any) *MockFindingStore_SetFindingSeverity_Call {
-	return &MockFindingStore_SetFindingSeverity_Call{Call: _e.mock.On("SetFindingSeverity", n, s)}
+//   - id int64
+//   - severity string
+func (_e *MockFindingStore_Expecter) SetFindingSeverity(id any, severity any) *MockFindingStore_SetFindingSeverity_Call {
+	return &MockFindingStore_SetFindingSeverity_Call{Call: _e.mock.On("SetFindingSeverity", id, severity)}
 }
 
-func (_c *MockFindingStore_SetFindingSeverity_Call) Run(run func(n int64, s string)) *MockFindingStore_SetFindingSeverity_Call {
+func (_c *MockFindingStore_SetFindingSeverity_Call) Run(run func(id int64, severity string)) *MockFindingStore_SetFindingSeverity_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -996,12 +1083,78 @@ func (_c *MockFindingStore_SetFindingSeverity_Call) Run(run func(n int64, s stri
 	return _c
 }
 
-func (_c *MockFindingStore_SetFindingSeverity_Call) Return(n1 int64, err error) *MockFindingStore_SetFindingSeverity_Call {
-	_c.Call.Return(n1, err)
+func (_c *MockFindingStore_SetFindingSeverity_Call) Return(n int64, err error) *MockFindingStore_SetFindingSeverity_Call {
+	_c.Call.Return(n, err)
 	return _c
 }
 
-func (_c *MockFindingStore_SetFindingSeverity_Call) RunAndReturn(run func(n int64, s string) (int64, error)) *MockFindingStore_SetFindingSeverity_Call {
+func (_c *MockFindingStore_SetFindingSeverity_Call) RunAndReturn(run func(id int64, severity string) (int64, error)) *MockFindingStore_SetFindingSeverity_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetFindingStatus provides a mock function for the type MockFindingStore
+func (_mock *MockFindingStore) SetFindingStatus(id int64, status string) (int64, error) {
+	ret := _mock.Called(id, status)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetFindingStatus")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string) (int64, error)); ok {
+		return returnFunc(id, status)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, string) int64); ok {
+		r0 = returnFunc(id, status)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
+		r1 = returnFunc(id, status)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFindingStore_SetFindingStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetFindingStatus'
+type MockFindingStore_SetFindingStatus_Call struct {
+	*mock.Call
+}
+
+// SetFindingStatus is a helper method to define mock.On call
+//   - id int64
+//   - status string
+func (_e *MockFindingStore_Expecter) SetFindingStatus(id any, status any) *MockFindingStore_SetFindingStatus_Call {
+	return &MockFindingStore_SetFindingStatus_Call{Call: _e.mock.On("SetFindingStatus", id, status)}
+}
+
+func (_c *MockFindingStore_SetFindingStatus_Call) Run(run func(id int64, status string)) *MockFindingStore_SetFindingStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingStore_SetFindingStatus_Call) Return(n int64, err error) *MockFindingStore_SetFindingStatus_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockFindingStore_SetFindingStatus_Call) RunAndReturn(run func(id int64, status string) (int64, error)) *MockFindingStore_SetFindingStatus_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1091,8 +1244,8 @@ func (_c *MockFindingStore_SetFindingStatusWithNotify_Call) RunAndReturn(run fun
 }
 
 // SetFindingVulnClass provides a mock function for the type MockFindingStore
-func (_mock *MockFindingStore) SetFindingVulnClass(n int64, s string) (int64, error) {
-	ret := _mock.Called(n, s)
+func (_mock *MockFindingStore) SetFindingVulnClass(id int64, vulnclass string) (int64, error) {
+	ret := _mock.Called(id, vulnclass)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SetFindingVulnClass")
@@ -1101,15 +1254,15 @@ func (_mock *MockFindingStore) SetFindingVulnClass(n int64, s string) (int64, er
 	var r0 int64
 	var r1 error
 	if returnFunc, ok := ret.Get(0).(func(int64, string) (int64, error)); ok {
-		return returnFunc(n, s)
+		return returnFunc(id, vulnclass)
 	}
 	if returnFunc, ok := ret.Get(0).(func(int64, string) int64); ok {
-		r0 = returnFunc(n, s)
+		r0 = returnFunc(id, vulnclass)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
 	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
-		r1 = returnFunc(n, s)
+		r1 = returnFunc(id, vulnclass)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1122,13 +1275,13 @@ type MockFindingStore_SetFindingVulnClass_Call struct {
 }
 
 // SetFindingVulnClass is a helper method to define mock.On call
-//   - n int64
-//   - s string
-func (_e *MockFindingStore_Expecter) SetFindingVulnClass(n any, s any) *MockFindingStore_SetFindingVulnClass_Call {
-	return &MockFindingStore_SetFindingVulnClass_Call{Call: _e.mock.On("SetFindingVulnClass", n, s)}
+//   - id int64
+//   - vulnclass string
+func (_e *MockFindingStore_Expecter) SetFindingVulnClass(id any, vulnclass any) *MockFindingStore_SetFindingVulnClass_Call {
+	return &MockFindingStore_SetFindingVulnClass_Call{Call: _e.mock.On("SetFindingVulnClass", id, vulnclass)}
 }
 
-func (_c *MockFindingStore_SetFindingVulnClass_Call) Run(run func(n int64, s string)) *MockFindingStore_SetFindingVulnClass_Call {
+func (_c *MockFindingStore_SetFindingVulnClass_Call) Run(run func(id int64, vulnclass string)) *MockFindingStore_SetFindingVulnClass_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -1146,12 +1299,12 @@ func (_c *MockFindingStore_SetFindingVulnClass_Call) Run(run func(n int64, s str
 	return _c
 }
 
-func (_c *MockFindingStore_SetFindingVulnClass_Call) Return(n1 int64, err error) *MockFindingStore_SetFindingVulnClass_Call {
-	_c.Call.Return(n1, err)
+func (_c *MockFindingStore_SetFindingVulnClass_Call) Return(n int64, err error) *MockFindingStore_SetFindingVulnClass_Call {
+	_c.Call.Return(n, err)
 	return _c
 }
 
-func (_c *MockFindingStore_SetFindingVulnClass_Call) RunAndReturn(run func(n int64, s string) (int64, error)) *MockFindingStore_SetFindingVulnClass_Call {
+func (_c *MockFindingStore_SetFindingVulnClass_Call) RunAndReturn(run func(id int64, vulnclass string) (int64, error)) *MockFindingStore_SetFindingVulnClass_Call {
 	_c.Call.Return(run)
 	return _c
 }

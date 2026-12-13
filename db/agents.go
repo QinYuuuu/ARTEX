@@ -1,7 +1,9 @@
 package db
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -361,6 +363,7 @@ func (s *agentStore) ListPromptVersions(agentID int64) ([]PromptVersion, error) 
 // AgentStore owns Agent management persistence and borrows the initialized pool.
 // Existing prompt-version and profile-binding transactions remain authoritative.
 type AgentStore interface {
+	SeedFindingRetester(context.Context, string) error
 	ListAgents() ([]*Agent, error)
 	GetAgentByKey(key string) (*Agent, error)
 	AgentBindingCounts() (mcp map[int64]int, skill map[int64]int, tools map[string]int, err error)
@@ -519,3 +522,48 @@ func (s *agentStore) CreateTrigger(t *AgentTrigger) (*AgentTrigger, error) {
 func (s *agentStore) UpdateTrigger(t *AgentTrigger) error { return s.db.UpdateTrigger(t) }
 
 func (s *agentStore) DeleteTrigger(id int64) error { return s.db.DeleteTrigger(id) }
+
+// SeedFindingRetester installs the editable agent, prompt and completion flag in
+// one transaction. The advisory lock serializes concurrent startup migrations;
+// existing agents and later user edits or deletion remain authoritative.
+func (s *agentStore) SeedFindingRetester(ctx context.Context, prompt string) error {
+	const flag = "finding_retester_seed_v1"
+	return s.db.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
+		if _, err := tx.Core.ExecContext(ctx, `SELECT pg_advisory_xact_lock(7337741010)`); err != nil {
+			return err
+		}
+		var done string
+		err := tx.Core.NewSelect().Table("settings").Column("value").Where("key = ?", flag).Scan(ctx, &done)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if done == "true" {
+			return nil
+		}
+		values := map[string]any{
+			"key": FindingRetestAgentKey, "name": "漏洞复测",
+			"description": "从漏洞详情手动启动，读取原证据并保存独立复测结论。",
+			"role":        "assistant", "builtin": false, "enabled": true,
+		}
+		var id int64
+		err = tx.Core.NewInsert().Model(&values).Table("agents").
+			On("CONFLICT (key) DO NOTHING").Returning("id").Scan(ctx, &id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if id > 0 {
+			values := map[string]any{"agent_id": id, "version": 1, "template_text": prompt, "note": "内置默认", "updated_by": "system"}
+			var pid int64
+			if err := tx.Core.NewInsert().Model(&values).Table("agent_prompts").Returning("id").Scan(ctx, &pid); err != nil {
+				return err
+			}
+			if _, err := tx.Core.NewUpdate().Table("agents").Set("current_prompt_id = ?", pid).Where("id = ?", id).Exec(ctx); err != nil {
+				return err
+			}
+		}
+		setting := map[string]any{"key": flag, "value": "true"}
+		_, err = tx.Core.NewInsert().Model(&setting).Table("settings").
+			On("CONFLICT (key) DO UPDATE").Set("value = EXCLUDED.value").Exec(ctx)
+		return err
+	})
+}

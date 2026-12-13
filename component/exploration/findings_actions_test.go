@@ -163,22 +163,23 @@ func TestStartFindingRetestValidatesConfigurationInOrder(t *testing.T) {
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Unavailable, app.Kind)
 
-	s := &service{retests: store}
-	store.EXPECT().GetFinding(int64(1)).Return(nil, nil).Once()
+	findings, agents, tools := mockdb.NewMockFindingStore(t), mockdb.NewMockAgentStore(t), mockdb.NewMockToolStore(t)
+	s := &service{retests: store, findings: findings, agents: agents, tools: tools}
+	findings.EXPECT().GetFinding(int64(1)).Return(nil, nil).Once()
 	_, err = s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1})
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.NotFound, app.Kind)
 
-	store.EXPECT().GetFinding(int64(1)).Return(&db.DBFinding{ID: 1}, nil).Once()
-	store.EXPECT().GetAgentByKey(db.FindingRetestAgentKey).Return(&db.Agent{Key: db.FindingRetestAgentKey}, nil).Once()
+	findings.EXPECT().GetFinding(int64(1)).Return(&db.DBFinding{ID: 1}, nil).Once()
+	agents.EXPECT().GetAgentByKey(db.FindingRetestAgentKey).Return(&db.Agent{Key: db.FindingRetestAgentKey}, nil).Once()
 	_, err = s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1})
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Conflict, app.Kind)
 
-	store.EXPECT().GetFinding(int64(1)).Return(&db.DBFinding{ID: 1}, nil).Once()
-	store.EXPECT().GetAgentByKey(db.FindingRetestAgentKey).Return(&db.Agent{Key: db.FindingRetestAgentKey, Enabled: true}, nil).Once()
-	store.EXPECT().GetTool("get_finding_retest_context").Return(&db.Tool{Key: "get_finding_retest_context", Enabled: true, Agents: []string{db.FindingRetestAgentKey}}, nil).Once()
-	store.EXPECT().GetTool("record_finding_retest_result").Return(&db.Tool{Key: "record_finding_retest_result", Enabled: true}, nil).Once()
+	findings.EXPECT().GetFinding(int64(1)).Return(&db.DBFinding{ID: 1}, nil).Once()
+	agents.EXPECT().GetAgentByKey(db.FindingRetestAgentKey).Return(&db.Agent{Key: db.FindingRetestAgentKey, Enabled: true}, nil).Once()
+	tools.EXPECT().GetTool(t.Context(), "get_finding_retest_context").Return(&db.Tool{Key: "get_finding_retest_context", Enabled: true, Agents: []string{db.FindingRetestAgentKey}}, nil).Once()
+	tools.EXPECT().GetTool(t.Context(), "record_finding_retest_result").Return(&db.Tool{Key: "record_finding_retest_result", Enabled: true}, nil).Once()
 	_, err = s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1})
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Conflict, app.Kind)
@@ -215,12 +216,13 @@ func retestRuntime(ready, stopping bool) *fakeConversationRuntime {
 
 func startableService(t *testing.T, store *mockdb.MockFindingRetestStore, runtime *fakeConversationRuntime) *service {
 	t.Helper()
-	store.EXPECT().GetFinding(int64(1)).Return(&db.DBFinding{ID: 1}, nil).Once()
-	store.EXPECT().GetAgentByKey(db.FindingRetestAgentKey).Return(&db.Agent{Key: db.FindingRetestAgentKey, Enabled: true}, nil).Once()
+	findings, agents, tools := mockdb.NewMockFindingStore(t), mockdb.NewMockAgentStore(t), mockdb.NewMockToolStore(t)
+	findings.EXPECT().GetFinding(int64(1)).Return(&db.DBFinding{ID: 1}, nil).Once()
+	agents.EXPECT().GetAgentByKey(db.FindingRetestAgentKey).Return(&db.Agent{Key: db.FindingRetestAgentKey, Enabled: true}, nil).Once()
 	for _, key := range findingRetestToolKeys {
-		store.EXPECT().GetTool(key).Return(&db.Tool{Key: key, Enabled: true, Agents: []string{db.FindingRetestAgentKey}}, nil).Once()
+		tools.EXPECT().GetTool(t.Context(), key).Return(&db.Tool{Key: key, Enabled: true, Agents: []string{db.FindingRetestAgentKey}}, nil).Once()
 	}
-	return &service{retests: store, runtime: runtime}
+	return &service{retests: store, findings: findings, agents: agents, tools: tools, runtime: runtime}
 }
 
 func TestStartFindingRetestCreatesConversationOnce(t *testing.T) {
@@ -238,11 +240,7 @@ func TestStartFindingRetestCreatesConversationOnce(t *testing.T) {
 	require.Len(t, runtime.started, 1)
 	require.Equal(t, retest.InitialMessage(), runtime.started[0])
 
-	store.EXPECT().GetFinding(int64(1)).Return(&db.DBFinding{ID: 1}, nil).Once()
-	store.EXPECT().GetAgentByKey(db.FindingRetestAgentKey).Return(&db.Agent{Key: db.FindingRetestAgentKey, Enabled: true}, nil).Once()
-	for _, key := range findingRetestToolKeys {
-		store.EXPECT().GetTool(key).Return(&db.Tool{Key: key, Enabled: true, Agents: []string{db.FindingRetestAgentKey}}, nil).Once()
-	}
+	s = startableService(t, store, runtime)
 	store.EXPECT().CreateFindingRetest(t.Context(), int64(1), "").Return(retest, nil, false, nil).Once()
 	again, err := s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1})
 	require.NoError(t, err)

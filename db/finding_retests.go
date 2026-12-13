@@ -10,6 +10,35 @@ import (
 	"time"
 )
 
+// FindingRetestStore owns finding_retests persistence, including the atomic
+// transaction that captures a finding snapshot and creates its conversation.
+type FindingRetestStore interface {
+	ListActiveFindingRetests(ctx context.Context) ([]ActiveFindingRetest, error)
+	CreateFindingRetest(ctx context.Context, findingID int64, notes string) (*FindingRetest, *Conversation, bool, error)
+	ListFindingRetests(findingID int64) ([]*FindingRetest, error)
+	FindingRetestForConversation(ctx context.Context, conversationID int64) (*FindingRetest, error)
+	FailPendingRetestForConversation(conversationID int64, reason string) error
+	StartFindingRetest(ctx context.Context, id int64) (bool, error)
+	RecordFindingRetestResult(ctx context.Context, conversationID int64, verdict, summary, evidence string) error
+	FinishFindingRetest(id int64, status, reason string) error
+	RecoverInterruptedRetests(context.Context) error
+}
+
+type findingRetestStore struct{ db *DB }
+
+var _ FindingRetestStore = (*findingRetestStore)(nil)
+
+func NewFindingRetestStore() FindingRetestStore {
+	return NewFindingRetestStoreWithDB(GetDB())
+}
+
+func NewFindingRetestStoreWithDB(d *DB) FindingRetestStore {
+	if d == nil {
+		return nil
+	}
+	return &findingRetestStore{d}
+}
+
 const FindingRetestAgentKey = "retester"
 
 var ErrRetestNotRunning = errors.New("本次复测已结束或尚未开始，请从漏洞详情发起新的复测")
@@ -43,8 +72,8 @@ type ActiveFindingRetest struct {
 	Status         string `json:"status"`
 }
 
-func (d *DB) ListActiveFindingRetests(ctx context.Context) ([]ActiveFindingRetest, error) {
-	rows, err := d.QueryContext(ctx, `SELECT id, finding_id, conversation_id, status FROM finding_retests
+func (d *findingRetestStore) ListActiveFindingRetests(ctx context.Context) ([]ActiveFindingRetest, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT id, finding_id, conversation_id, status FROM finding_retests
 	WHERE status IN ('pending','running') AND conversation_id IS NOT NULL ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -74,8 +103,8 @@ func scanRetest(row interface{ Scan(...any) error }) (*FindingRetest, error) {
 // CreateFindingRetest atomically snapshots the source, creates its conversation
 // and persists the first message. A finding row lock deduplicates simultaneous
 // clicks across clients; an existing active run is returned without dispatching.
-func (d *DB) CreateFindingRetest(ctx context.Context, findingID int64, notes string) (*FindingRetest, *Conversation, bool, error) {
-	tx, err := d.BeginTx(ctx, nil)
+func (d *findingRetestStore) CreateFindingRetest(ctx context.Context, findingID int64, notes string) (*FindingRetest, *Conversation, bool, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -131,8 +160,8 @@ func (r *FindingRetest) InitialMessage() string {
 	return msg
 }
 
-func (d *DB) ListFindingRetests(findingID int64) ([]*FindingRetest, error) {
-	rows, err := d.Query(`SELECT `+retestCols+` FROM finding_retests WHERE finding_id=$1 ORDER BY id DESC`, findingID)
+func (d *findingRetestStore) ListFindingRetests(findingID int64) ([]*FindingRetest, error) {
+	rows, err := d.db.Query(`SELECT `+retestCols+` FROM finding_retests WHERE finding_id=$1 ORDER BY id DESC`, findingID)
 	if err != nil {
 		return nil, err
 	}
@@ -148,12 +177,12 @@ func (d *DB) ListFindingRetests(findingID int64) ([]*FindingRetest, error) {
 	return out, rows.Err()
 }
 
-func (d *DB) FindingRetestForConversation(ctx context.Context, conversationID int64) (*FindingRetest, error) {
-	r, err := scanRetest(d.QueryRowContext(ctx, `SELECT `+retestCols+` FROM finding_retests WHERE conversation_id=$1`, conversationID))
+func (d *findingRetestStore) FindingRetestForConversation(ctx context.Context, conversationID int64) (*FindingRetest, error) {
+	r, err := scanRetest(d.db.QueryRowContext(ctx, `SELECT `+retestCols+` FROM finding_retests WHERE conversation_id=$1`, conversationID))
 	if err != nil || r == nil {
 		return r, err
 	}
-	err = d.QueryRowContext(ctx, `SELECT snapshot FROM finding_retests WHERE id=$1`, r.ID).Scan(&r.Snapshot)
+	err = d.db.QueryRowContext(ctx, `SELECT snapshot FROM finding_retests WHERE id=$1`, r.ID).Scan(&r.Snapshot)
 	return r, err
 }
 
@@ -163,14 +192,14 @@ func (d *DB) FindingRetestForConversation(ctx context.Context, conversationID in
 // leaves the row 'pending' forever: the findings list keeps showing 复测中 and
 // every later 发起复测 is deduped against a run that is not happening, with only
 // a process restart (RecoverFindingRetests) able to clear it.
-func (d *DB) FailPendingRetestForConversation(conversationID int64, reason string) error {
-	_, err := d.Exec(`UPDATE finding_retests SET status='failed', error=$2, finished_at=now()
+func (d *findingRetestStore) FailPendingRetestForConversation(conversationID int64, reason string) error {
+	_, err := d.db.Exec(`UPDATE finding_retests SET status='failed', error=$2, finished_at=now()
 		WHERE conversation_id=$1 AND status IN ('pending','running')`, conversationID, reason)
 	return err
 }
 
-func (d *DB) StartFindingRetest(ctx context.Context, id int64) (bool, error) {
-	res, err := d.ExecContext(ctx, `UPDATE finding_retests SET status='running', started_at=now() WHERE id=$1 AND status='pending'`, id)
+func (d *findingRetestStore) StartFindingRetest(ctx context.Context, id int64) (bool, error) {
+	res, err := d.db.ExecContext(ctx, `UPDATE finding_retests SET status='running', started_at=now() WHERE id=$1 AND status='pending'`, id)
 	if err != nil {
 		return false, err
 	}
@@ -180,7 +209,7 @@ func (d *DB) StartFindingRetest(ctx context.Context, id int64) (bool, error) {
 
 // RecordFindingRetestResult never accepts a finding ID: ownership comes from the
 // runtime conversation. Identical retries are safe; a second verdict is refused.
-func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64, verdict, summary, evidence string) error {
+func (d *findingRetestStore) RecordFindingRetestResult(ctx context.Context, conversationID int64, verdict, summary, evidence string) error {
 	if verdict != "reproduced" && verdict != "fixed" && verdict != "inconclusive" {
 		return errors.New("verdict 必须为 reproduced / fixed / inconclusive")
 	}
@@ -191,7 +220,7 @@ func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64
 	if len(summary) > 16000 || len(evidence) > 128000 {
 		return errors.New("复测结论过长（summary ≤ 16KB，evidence ≤ 128KB）")
 	}
-	res, err := d.ExecContext(ctx, `UPDATE finding_retests SET verdict=$2,summary=$3,evidence=$4
+	res, err := d.db.ExecContext(ctx, `UPDATE finding_retests SET verdict=$2,summary=$3,evidence=$4
 	WHERE conversation_id=$1 AND status='running' AND (verdict='' OR (verdict=$2 AND summary=$3 AND evidence=$4))`, conversationID, verdict, summary, evidence)
 	if err != nil {
 		return err
@@ -207,11 +236,11 @@ func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64
 // FinishFindingRetest seals the result. Cancellation/failure takes precedence
 // over a staged verdict so an interrupted test cannot appear successfully fixed.
 // Only a newly completed fixed verdict updates triage, in the same transaction.
-func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
+func (d *findingRetestStore) FinishFindingRetest(id int64, status, reason string) error {
 	if status != "completed" && status != "failed" && status != "stopped" {
 		return errors.New("invalid terminal retest status")
 	}
-	tx, err := d.Begin()
+	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
@@ -243,7 +272,7 @@ func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
 		// on_status_change 的渠道完全收不到推送——状态在界面上悄悄变了，
 		// 运维要打开平台才知道。状态更新与推送事件必须一起落库，
 		// SetFindingStatusTx 内部处理了「状态没变就不登记」等细节。
-		// 用 context.Background()：本函数整条都是无 ctx 的旧风格（d.Begin()/
+		// 用 context.Background()：本函数整条都是无 ctx 的旧风格（d.db.Begin()/
 		// tx.QueryRow/tx.Exec），没有可传递的取消信号，硬加一个 ctx 参数会
 		// 牵动 server 侧调用点与多处测试，超出本次改动的范围。
 		if _, _, _, _, err := SetFindingStatusTx(context.Background(), tx, findingID, FindingFixed); err != nil {
@@ -255,4 +284,46 @@ func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
 
 func (d *DB) RecoverFindingRetests() error {
 	return NewFindingRetestStoreWithDB(d).RecoverInterruptedRetests(context.Background())
+}
+
+func (s *findingRetestStore) RecoverInterruptedRetests(ctx context.Context) error {
+	_, err := s.db.Core.NewUpdate().Table("finding_retests").
+		Set("status = ?", "stopped").
+		Set("error = ?", "服务重启，复测已中断，请重新发起").
+		Set("finished_at = now()").
+		Where("status IN (?, ?)", "pending", "running").Exec(ctx)
+	return err
+}
+
+// Legacy DB entry points forward to the table store; queries have one implementation.
+func (d *DB) ListActiveFindingRetests(ctx context.Context) ([]ActiveFindingRetest, error) {
+	return NewFindingRetestStoreWithDB(d).ListActiveFindingRetests(ctx)
+}
+
+func (d *DB) CreateFindingRetest(ctx context.Context, findingID int64, notes string) (*FindingRetest, *Conversation, bool, error) {
+	return NewFindingRetestStoreWithDB(d).CreateFindingRetest(ctx, findingID, notes)
+}
+
+func (d *DB) ListFindingRetests(findingID int64) ([]*FindingRetest, error) {
+	return NewFindingRetestStoreWithDB(d).ListFindingRetests(findingID)
+}
+
+func (d *DB) FindingRetestForConversation(ctx context.Context, conversationID int64) (*FindingRetest, error) {
+	return NewFindingRetestStoreWithDB(d).FindingRetestForConversation(ctx, conversationID)
+}
+
+func (d *DB) FailPendingRetestForConversation(conversationID int64, reason string) error {
+	return NewFindingRetestStoreWithDB(d).FailPendingRetestForConversation(conversationID, reason)
+}
+
+func (d *DB) StartFindingRetest(ctx context.Context, id int64) (bool, error) {
+	return NewFindingRetestStoreWithDB(d).StartFindingRetest(ctx, id)
+}
+
+func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64, verdict, summary, evidence string) error {
+	return NewFindingRetestStoreWithDB(d).RecordFindingRetestResult(ctx, conversationID, verdict, summary, evidence)
+}
+
+func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
+	return NewFindingRetestStoreWithDB(d).FinishFindingRetest(id, status, reason)
 }

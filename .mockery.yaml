@@ -204,6 +204,11 @@ packages:
           pkgname: mock_db
           structname: MockFindingStore
           filename: finding_store.go
+      FindingTrafficBindingStore:
+        config:
+          pkgname: mock_db
+          structname: MockFindingTrafficBindingStore
+          filename: finding_traffic_binding_store.go
       FindingRetestStore:
         config:
           pkgname: mock_db

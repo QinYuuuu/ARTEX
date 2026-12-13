@@ -75,3 +75,69 @@ func TestToolStoreCatalogCompatibility(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, store.UpdateTool(canceled, builtin, "no update", nil, nil, false), context.Canceled)
 }
+
+func TestToolStoreConditionalMigrations(t *testing.T) {
+	d, _ := initTestDB(t)
+	store, ctx := d.Tools(), t.Context()
+	const key = "conditional_migration"
+	original := json.RawMessage(`{"type":"object","properties":{"existing":{"type":"string","description":"user text"}},"required":["existing"]}`)
+	require.NoError(t, d.SeedTool(key, "original", original, json.RawMessage(`["worker"]`)))
+	require.NoError(t, store.UpdateTool(ctx, key, "original", original, json.RawMessage(`["worker"]`), false))
+	require.NoError(t, store.UpdateSystemToolDescriptionIfMatch(ctx, key, "original", "new default"))
+	require.NoError(t, store.UpdateSystemToolDescriptionIfMatch(ctx, key, "original", "must not overwrite"))
+	row, err := store.GetTool(ctx, key)
+	require.NoError(t, err)
+	require.Equal(t, "new default", row.Description)
+	require.False(t, row.Enabled)
+
+	property := json.RawMessage(`{"type":"integer"}`)
+	require.NoError(t, store.AddSystemToolSchemaProperty(ctx, key, "optional", property))
+	require.NoError(t, store.AddSystemToolSchemaProperty(ctx, key, "existing", property))
+	row, err = store.GetTool(ctx, key)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type":"object","properties":{"existing":{"type":"string","description":"user text"},"optional":{"type":"integer"}},"required":["existing"]}`, string(row.Schema))
+	updated, err := store.UpdateSystemToolSchemaIfMatch(ctx, key, original, json.RawMessage(`{}`))
+	require.NoError(t, err)
+	require.False(t, updated, "a stale read must not overwrite a concurrent edit")
+	updated, err = store.UpdateSystemToolSchemaIfMatch(ctx, key, row.Schema, original)
+	require.NoError(t, err)
+	require.True(t, updated)
+
+	for _, tc := range []struct {
+		name, bindings string
+		want           []string
+	}{
+		{"original", `["worker"]`, []string{"reader"}},
+		{"reordered", `["planner","worker"]`, []string{"reader"}},
+		{"custom", `["custom"]`, []string{"custom"}},
+		{"extra", `["worker","planner","custom"]`, []string{"worker", "planner", "custom"}},
+		{"unbound", `[]`, []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, store.UpdateTool(ctx, key, "user description", original, json.RawMessage(tc.bindings), false))
+			require.NoError(t, store.ReplaceSystemToolBindings(ctx, key, [][]string{{"worker"}, {"worker", "planner"}}, []string{"reader"}))
+			row, err := store.GetTool(ctx, key)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, row.Agents)
+			require.Equal(t, "user description", row.Description)
+			require.False(t, row.Enabled)
+			require.JSONEq(t, string(original), string(row.Schema))
+		})
+	}
+
+	const custom = "conditional_custom"
+	require.NoError(t, store.CreateCustomTool(ctx, &Tool{Key: custom, Description: "original", Schema: original, Agents: []string{"worker"}, Kind: "http"}))
+	for _, key := range []string{custom, "missing_migration_tool"} {
+		require.NoError(t, store.UpdateSystemToolDescriptionIfMatch(ctx, key, "original", "changed"))
+		require.NoError(t, store.AddSystemToolSchemaProperty(ctx, key, "optional", property))
+		updated, err := store.UpdateSystemToolSchemaIfMatch(ctx, key, original, json.RawMessage(`{}`))
+		require.NoError(t, err)
+		require.False(t, updated)
+		require.NoError(t, store.ReplaceSystemToolBindings(ctx, key, [][]string{{"worker"}}, []string{"reader"}))
+	}
+	row, err = store.GetTool(ctx, custom)
+	require.NoError(t, err)
+	require.Equal(t, "original", row.Description)
+	require.JSONEq(t, string(original), string(row.Schema))
+	require.Equal(t, []string{"worker"}, row.Agents)
+}

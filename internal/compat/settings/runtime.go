@@ -14,7 +14,6 @@ type Runtime interface {
 	Snapshot() dto.SettingsState
 	PublishTraffic(bool)
 	PublishGlobalProxy(string) error
-	PublishSearch(dto.WebSearchUpdate)
 	InvalidateProfiles()
 	Rebuild() error
 	ReconcileConcurrency()
@@ -24,7 +23,6 @@ type Bindings struct {
 	SnapshotFunc             func() dto.SettingsState
 	PublishTrafficFunc       func(bool)
 	PublishGlobalProxyFunc   func(string) error
-	PublishSearchFunc        func(dto.WebSearchUpdate)
 	InvalidateProfilesFunc   func()
 	RebuildFunc              func() error
 	ReconcileConcurrencyFunc func()
@@ -33,7 +31,6 @@ type Bindings struct {
 func (b Bindings) Snapshot() dto.SettingsState           { return b.SnapshotFunc() }
 func (b Bindings) PublishTraffic(on bool)                { b.PublishTrafficFunc(on) }
 func (b Bindings) PublishGlobalProxy(proxy string) error { return b.PublishGlobalProxyFunc(proxy) }
-func (b Bindings) PublishSearch(in dto.WebSearchUpdate)  { b.PublishSearchFunc(in) }
 func (b Bindings) InvalidateProfiles()                   { b.InvalidateProfilesFunc() }
 func (b Bindings) Rebuild() error                        { return b.RebuildFunc() }
 func (b Bindings) ReconcileConcurrency()                 { b.ReconcileConcurrencyFunc() }
@@ -44,7 +41,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("settings runtime ID is required")
 	}
-	if b.SnapshotFunc == nil || b.PublishTrafficFunc == nil || b.PublishGlobalProxyFunc == nil || b.PublishSearchFunc == nil || b.InvalidateProfilesFunc == nil || b.RebuildFunc == nil || b.ReconcileConcurrencyFunc == nil {
+	if b.SnapshotFunc == nil || b.PublishTrafficFunc == nil || b.PublishGlobalProxyFunc == nil || b.InvalidateProfilesFunc == nil || b.RebuildFunc == nil || b.ReconcileConcurrencyFunc == nil {
 		return nil, errors.New("settings bindings are incomplete")
 	}
 	id, value := cfg.RuntimeID, &b

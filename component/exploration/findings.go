@@ -349,7 +349,7 @@ func (s *service) FindingRetests(ctx context.Context, id int64) ([]dto.FindingRe
 	if _, err := s.finding(id); err != nil {
 		return nil, err
 	}
-	rows, err := s.findings.ListFindingRetests(id)
+	rows, err := s.retests.ListFindingRetests(id)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +367,7 @@ func (s *service) ActiveFindingRetests(ctx context.Context) ([]dto.ActiveFinding
 	if err := s.FindingsReady(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := s.findings.ListActiveFindingRetests(ctx)
+	rows, err := s.retests.ListActiveFindingRetests(ctx)
 	if err != nil {
 		return nil, err
 	}

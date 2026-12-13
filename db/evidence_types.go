@@ -65,24 +65,6 @@ type TrafficEvidenceSnapshot struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-type FindingTrafficBinding struct {
-	ID         int64                   `json:"id,string"`
-	FindingID  int64                   `json:"finding_id,string"`
-	SnapshotID string                  `json:"snapshot_id"`
-	Role       string                  `json:"role"`
-	Note       string                  `json:"note"`
-	Position   int                     `json:"position"`
-	CreatedAt  time.Time               `json:"created_at"`
-	Snapshot   TrafficEvidenceSnapshot `json:"snapshot"`
-}
-
-type FindingTraffic struct {
-	FindingID     int64                   `json:"finding_id,string"`
-	Version       int64                   `json:"version"`
-	ReportVersion int64                   `json:"report_version"`
-	Bindings      []FindingTrafficBinding `json:"bindings"`
-}
-
 type PreparedTrafficEvidence struct {
 	Ref      TrafficRef
 	Snapshot TrafficEvidenceSnapshot
@@ -111,18 +93,6 @@ func TrafficSnapshotID(snapshot TrafficEvidenceSnapshot) string {
 	raw, _ := json.Marshal(snapshot)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
-}
-
-type RecordFindingInput struct {
-	TaskID, ExplorationID, IntentID                      int64
-	VulnClass, Name, Severity, Summary, Evidence, Worker string
-	AssetIDs                                             []int64
-}
-
-type RecordedFinding struct {
-	FindingID int64           `json:"finding_id,string"`
-	NodeID    int64           `json:"finding_node_id,string"`
-	Traffic   *FindingTraffic `json:"traffic"`
 }
 
 func cleanEvidenceText(s string) string {

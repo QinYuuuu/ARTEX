@@ -12,6 +12,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	"github.com/Autumn-27/artex/internal/llmruntime"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,44 +53,38 @@ func (f *fakeStore) SetBool(key string, value bool) error {
 	return f.SetSetting(key, strconv.FormatBool(value))
 }
 
+type observedSearchState struct {
+	settingsruntime.State
+	events *[]string
+}
+
+func (s *observedSearchState) Publish(in dto.WebSearchUpdate) {
+	*s.events = append(*s.events, "publish:search")
+	s.State.Publish(in)
+}
+
 type fixture struct {
-	s          *service
-	store      *fakeStore
-	state      dto.SettingsState
-	events     []string
-	recording  bool
-	rebuildErr error
-	proxyErr   error
+	s           *service
+	store       *fakeStore
+	state       dto.SettingsState
+	searchState observedSearchState
+	events      []string
+	recording   bool
+	rebuildErr  error
+	proxyErr    error
 }
 
 func newFixture() *fixture {
 	f := &fixture{}
+	f.searchState.events = &f.events
 	f.store = &fakeStore{values: map[string]string{}, events: &f.events}
-	f.s = &service{store: f.store, models: f, runtime: legacy.Bindings{
+	f.s = &service{store: f.store, models: f, searchState: &f.searchState, runtime: legacy.Bindings{
 		SnapshotFunc:       func() dto.SettingsState { return f.state },
 		PublishTrafficFunc: func(on bool) { f.events = append(f.events, "publish:traffic"); f.state.TrafficCapture = on },
 		PublishGlobalProxyFunc: func(proxy string) error {
 			f.events = append(f.events, "publish:proxy")
 			f.state.GlobalProxy = proxy
 			return f.proxyErr
-		},
-		PublishSearchFunc: func(in dto.WebSearchUpdate) {
-			f.events = append(f.events, "publish:search")
-			if in.Enabled != nil {
-				f.state.WebSearchEnabled = *in.Enabled
-			}
-			if in.Backend != nil {
-				f.state.WebSearchBackend = *in.Backend
-			}
-			if in.BraveKey != nil {
-				f.state.BraveKey = *in.BraveKey
-			}
-			if in.TavilyKey != nil {
-				f.state.TavilyKey = *in.TavilyKey
-			}
-			if in.Proxy != nil {
-				f.state.WebSearchProxy = *in.Proxy
-			}
 		},
 		InvalidateProfilesFunc:   func() { f.events = append(f.events, "invalidate") },
 		RebuildFunc:              func() error { f.events = append(f.events, "rebuild"); return f.rebuildErr },
@@ -109,7 +104,8 @@ func ptr[T any](v T) *T { return &v }
 
 func TestGetDefaultsAndSecrets(t *testing.T) {
 	f := newFixture()
-	f.state = dto.SettingsState{BraveKey: " secret-brave ", TavilyKey: "\n", GlobalProxy: "http://localhost:8080"}
+	f.state = dto.SettingsState{GlobalProxy: "http://localhost:8080"}
+	f.searchState.State.Publish(dto.WebSearchUpdate{BraveKey: ptr(" secret-brave "), TavilyKey: ptr("\n")})
 	f.store.values[settingPythonInterp] = " /usr/bin/python3 "
 	f.store.values[settingWorkers] = "invalid"
 	f.store.values[settingConcurrencyLimit] = "19" // ignored while disabled
@@ -139,7 +135,7 @@ func TestGetDefaultsAndSecrets(t *testing.T) {
 
 func TestUpdateNormalizesAndKeepsPartialValues(t *testing.T) {
 	f := newFixture()
-	f.state = dto.SettingsState{WebSearchEnabled: true, WebSearchBackend: "tavily", BraveKey: "saved", TavilyKey: "saved2", WebSearchProxy: "http://saved:80"}
+	f.searchState.State.Publish(dto.WebSearchUpdate{Enabled: ptr(true), Backend: ptr("tavily"), BraveKey: ptr("saved"), TavilyKey: ptr("saved2"), Proxy: ptr("http://saved:80")})
 	f.store.values[settingConcurrencyOn] = "true"
 	f.store.values[settingConcurrencyLimit] = "9"
 	out, err := f.s.Update(t.Context(), dto.SettingsPatch{
@@ -158,7 +154,7 @@ func TestUpdateNormalizesAndKeepsPartialValues(t *testing.T) {
 	require.False(t, out.BraveKeySet)
 	require.True(t, out.TavilyKeySet)
 	require.Empty(t, out.WebSearchProxy)
-	require.Equal(t, "saved2", f.state.TavilyKey)
+	require.Equal(t, "saved2", f.searchState.Snapshot().TavilyKey)
 	require.NotContains(t, f.events, "write:"+settingTavilyKey)
 	require.Equal(t, []string{
 		"write:" + settingNotifyPublicBaseURL, "write:" + settingNotifyDigestMinutes, "write:" + settingWorkers,
@@ -248,10 +244,10 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 		f.store.failKey = settingTavilyKey
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{WebSearchEnabled: ptr(true), WebSearchBackend: ptr(" "), BraveKey: ptr(" raw "), TavilyKey: ptr("new"), WebSearchProxy: ptr("http://proxy:80")})
 		require.Error(t, err)
-		require.Equal(t, "ddgs", f.state.WebSearchBackend)
-		require.True(t, f.state.WebSearchEnabled)
-		require.Equal(t, " raw ", f.state.BraveKey)
-		require.Empty(t, f.state.TavilyKey)
+		require.Equal(t, "ddgs", f.searchState.Snapshot().WebSearchBackend)
+		require.True(t, f.searchState.Snapshot().WebSearchEnabled)
+		require.Equal(t, " raw ", f.searchState.Snapshot().BraveKey)
+		require.Empty(t, f.searchState.Snapshot().TavilyKey)
 		require.NotContains(t, f.events, "write:"+settingWebSearchProxy)
 		require.NotContains(t, f.events, "rebuild")
 	})
@@ -289,7 +285,7 @@ func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
 	f := newFixture()
 	models := &llmruntime.Runtime{}
 	f.s.models = models
-	reader := &service{store: f.store, runtime: f.s.runtime, models: models}
+	reader := &service{store: f.store, runtime: f.s.runtime, models: models, searchState: &f.searchState}
 	// The live recorder state, rather than a persisted or Server snapshot, is authoritative.
 	models.SetRecordingEnabled(true)
 	out, err := reader.Get(t.Context())
