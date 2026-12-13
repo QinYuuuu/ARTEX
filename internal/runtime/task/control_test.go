@@ -19,6 +19,12 @@ type controlHandle struct {
 }
 
 func (h *controlHandle) LifecycleState() LifecycleState { return h.state }
+func (h *controlHandle) Lifecycle() Lifecycle {
+	return Lifecycle{Status: h.state.Status, Paused: h.state.Paused, Queued: h.state.Queued}
+}
+func (h *controlHandle) ApplyLifecycle(state Lifecycle) {
+	h.state.Status, h.state.Paused, h.state.Queued = state.Status, state.Paused, state.Queued
+}
 func (h *controlHandle) TaskLLMState() LLMState         { return h.llm }
 func (h *controlHandle) SetTaskLLMState(state LLMState) { h.llm = state }
 func (h *controlHandle) NotifyCancelled(iid int64, summary, reason string) {
@@ -72,9 +78,9 @@ func (s *controlStore) Insert(dto.TaskCreate) (Handle, error) { return nil, nil 
 func (s *controlStore) Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	return dto.TaskDeleteResult{}, nil
 }
-func (s *controlStore) ApplyPause(string) error {
+func (s *controlStore) ApplyPause(string) (string, error) {
 	s.paused++
-	return s.pauseErr
+	return "", s.pauseErr
 }
 
 func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngine, *controlScheduler, *controlStore) {
@@ -95,13 +101,14 @@ func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngi
 }
 
 func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
-	task := &controlHandle{fixtureHandle: "7"}
+	task := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running", Queued: true}}
 	registry, engine, scheduler, store := controlRegistry(t, task)
 	out, err := registry.PauseTask("7")
 	require.NoError(t, err)
 	require.Equal(t, dto.TaskControlResult{ID: "7", Paused: true, Status: "paused"}, out)
 	require.Equal(t, []PauseCause{PauseByUser}, engine.pauses)
 	require.Equal(t, 1, store.paused)
+	require.Equal(t, LifecycleState{Status: "running", Paused: true}, task.LifecycleState())
 	require.Equal(t, 1, scheduler.reconciled)
 }
 
@@ -112,6 +119,7 @@ func TestPauseTaskCompensatesWhenCommitFails(t *testing.T) {
 	store.pauseErr = failure
 	_, err := registry.PauseTask("7")
 	require.ErrorIs(t, err, failure)
+	require.False(t, task.LifecycleState().Paused)
 	require.Equal(t, 1, engine.resumes)
 	require.Zero(t, scheduler.reconciled)
 }

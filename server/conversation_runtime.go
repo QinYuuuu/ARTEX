@@ -22,7 +22,7 @@ type conversationExecution struct{ s *Server }
 
 // Begin shares the application lifecycle admission with background turns.
 func (e conversationExecution) Begin(parent context.Context) (context.Context, func(), bool) {
-	return e.s.m.life.users.Begin(parent)
+	return e.s.life.users.Begin(parent)
 }
 
 // Runner resolves the existing per-conversation ChatAgent without adding a
@@ -32,7 +32,7 @@ func (e conversationExecution) Runner(c dto.Conversation) (convruntime.ChatRunne
 	if chat == nil {
 		return nil, apperrors.New(apperrors.Unavailable, e.s.agents.ChatUnavailableReason())
 	}
-	return conversationRunner{dir: e.s.m.dir, chat: chat}, nil
+	return conversationRunner{dir: e.s.dir, chat: chat}, nil
 }
 
 type conversationRunner struct {

@@ -6,7 +6,7 @@ import (
 )
 
 func TestEngineActiveLLMCallsConcurrent(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	const taskID = "42"
 	const calls = 64
 

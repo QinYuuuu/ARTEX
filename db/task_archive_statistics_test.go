@@ -10,6 +10,7 @@ import (
 
 func TestTaskArchiveStatisticsQueries(t *testing.T) {
 	d, _ := initTestDB(t)
+	ledger := NewUsageStoreWithDB(d)
 	require.NoError(t, d.EnsureLLMUsageTable())
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("archive statistics", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
@@ -52,14 +53,14 @@ func TestTaskArchiveStatisticsQueries(t *testing.T) {
 		{TaskID: task.ID, Skill: "missing", Found: false},
 		{TaskID: task.ID + 100, ExplorationID: task.ExplorationID + 100, Skill: "unrelated", Found: true},
 	} {
-		require.NoError(t, d.InsertSkillUsage(&usage))
+		require.NoError(t, ledger.InsertSkillUsage(&usage))
 	}
 	for _, usage := range []ToolUsage{
 		{TaskID: task.ID, ExplorationID: task.ExplorationID, ToolKey: "tool"},
 		{ExplorationID: task.ExplorationID, ToolKey: "tool"},
 		{TaskID: task.ID + 100, ExplorationID: task.ExplorationID + 100, ToolKey: "unrelated"},
 	} {
-		require.NoError(t, d.InsertToolUsage(&usage))
+		require.NoError(t, ledger.InsertToolUsage(&usage))
 	}
 	_, err = d.AddFinding(task.ID, 0, "class", "first", SeverityHigh, "", "", "worker", nil)
 	require.NoError(t, err)

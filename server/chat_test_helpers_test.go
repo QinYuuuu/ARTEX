@@ -15,8 +15,8 @@ func chatHandlerForTest(t *testing.T, s *Server) *chathandler.Handler {
 	t.Helper()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
-	h, err := chathandler.New(cfg, s.m.dir)
+	t.Cleanup(s.shutdownForTest)
+	h, err := chathandler.New(cfg, s.dir)
 	require.NoError(t, err)
 	return h
 }

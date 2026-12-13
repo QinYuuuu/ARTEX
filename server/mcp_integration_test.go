@@ -139,28 +139,30 @@ func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s := &Server{m: &Manager{life: &Lifetime{}, pg: pg}, ctx: ctx}
+	s := &Server{life: &Lifetime{}, pg: pg, ctx: ctx}
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
-	s.m.life.cron.StartMCPDiscovery(s.ctx, cfg)
+	s.life.cron.StartMCPDiscovery(s.ctx, cfg)
 	select {
 	case <-listing:
 	case <-time.After(5 * time.Second):
 		t.Fatal("startup discovery did not start")
 	}
-	done := make(chan error, 1)
-	go func() { done <- s.m.Close() }()
+	done := make(chan struct{})
+	go func() {
+		s.shutdownForTest()
+		close(done)
+	}()
 	select {
-	case err := <-done:
-		require.NoError(t, err)
+	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("shutdown did not wait and finish")
 	}
 	select {
 	case <-released:
 	default:
-		t.Fatal("manager closed before discovery client cleanup")
+		t.Fatal("server stopped before discovery client cleanup")
 	}
-	require.NoError(t, pg.PingContext(t.Context()), "manager shutdown must not close the borrowed database")
-	require.Same(t, pg, db.GetDB(), "manager shutdown must not unpublish the shared database")
+	require.NoError(t, pg.PingContext(t.Context()), "server shutdown must not close the borrowed database")
+	require.Same(t, pg, db.GetDB(), "server shutdown must not unpublish the shared database")
 }

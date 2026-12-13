@@ -20,6 +20,8 @@ func (h fixtureHandle) TaskSnapshot(status string) dto.Task {
 func (h fixtureHandle) TaskID() string                         { return string(h) }
 func (h fixtureHandle) TaskExplorationID() int64               { return 70 }
 func (h fixtureHandle) LifecycleState() LifecycleState         { return LifecycleState{} }
+func (h fixtureHandle) Lifecycle() Lifecycle                   { return Lifecycle{} }
+func (h fixtureHandle) ApplyLifecycle(Lifecycle)               {}
 func (h fixtureHandle) TaskLLMState() LLMState                 { return LLMState{} }
 func (h fixtureHandle) SetTaskLLMState(LLMState)               {}
 func (h fixtureHandle) NotifyCancelled(int64, string, string)  {}
@@ -92,6 +94,36 @@ func TestRegistryExistsAndExplorationIDUseExactIDs(t *testing.T) {
 	require.False(t, r.Exists("7"))
 	_, ok = r.ExplorationID("7")
 	require.False(t, ok)
+}
+
+func TestRegistryLookupExactAndLifecycleStatus(t *testing.T) {
+	var r Registry
+	active := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running"}}
+	r.Write(func(w Writer) {
+		w.Put(active)
+		w.SetActive("7")
+	})
+	task, ok := r.LookupExact("7")
+	require.True(t, ok)
+	require.Same(t, active, task)
+	require.Equal(t, "running", r.LifecycleStatus("7"))
+	// Display status is derived independently of the raw lifecycle field.
+	q := &Queries{registry: &r}
+	require.Equal(t, "created", q.Get("7").Status)
+	for _, id := range []string{"", "active", "007", "unknown"} {
+		task, ok := r.LookupExact(id)
+		require.False(t, ok)
+		require.Nil(t, task)
+		require.Empty(t, r.LifecycleStatus(id))
+	}
+	require.Same(t, active, r.Resolve(""))
+	require.Same(t, active, r.Resolve("active"))
+	require.Nil(t, r.Resolve("unknown"))
+	r.Forget("7", 7)
+	task, ok = r.LookupExact("7")
+	require.False(t, ok)
+	require.Nil(t, task)
+	require.Empty(t, r.LifecycleStatus("7"))
 }
 
 func TestRegistryPublicationIsAtomic(t *testing.T) {

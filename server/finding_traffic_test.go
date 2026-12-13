@@ -21,7 +21,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/component/taskarchive"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
@@ -29,27 +28,21 @@ import (
 
 func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(string, string, string) *httptest.ResponseRecorder) {
 	t.Helper()
-	m, err := newTestManager(t, t.TempDir(), "127.0.0.1:0")
-	require.NoError(t, err)
-	require.NotNil(t, m.traffic)
-	task, err := createTestTask(m, "traffic evidence API", "local evidence", nil, 0, 0)
+	s := newTestServer(t, t.TempDir(), "127.0.0.1:0")
+	require.NotNil(t, s.traffic)
+	task, err := createTestTask(s, "traffic evidence API", "local evidence", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tid, _ := strconv.ParseInt(task.ID, 10, 64)
 	t.Cleanup(func() {
-		m.pg.Exec(`DELETE FROM task_archives WHERE task_id=$1`, tid)
-		m.taskStore.DeleteTaskCascadePrepared(tid, false, false, false, nil)
+		s.pg.Exec(`DELETE FROM task_archives WHERE task_id=$1`, tid)
+		s.taskStore.DeleteTaskCascadePrepared(tid, false, false, false, nil)
 	})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	s, serverErr := New(ctx, m, &config.Config{SkillDir: t.TempDir()})
-	if serverErr != nil {
-		t.Fatal(serverErr)
-	}
-	// The archive test below replaces the cancelled service context. Wait for
-	// all startup workers, including snapshot persistence, before reusing it.
-	m.life.cron.Stop()
+	// The archive test below replaces the service context. Wait for all startup
+	// workers, including snapshot persistence, before reusing it.
+	startTestServer(t, s)
+	s.life.cron.Stop()
 	h, token := routerForTest(t, s, "dev")
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -70,11 +63,11 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 
 func seedServerEvidenceFlow(t *testing.T, s *Server, id string, body []byte) {
 	t.Helper()
-	_, err := s.m.traffic.DB().Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path) VALUES(?,1,'evidence.local','POST','/','http://evidence.local/',200,'application/octet-stream',0,?,'')`, id, len(body))
+	_, err := s.traffic.DB().Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path) VALUES(?,1,'evidence.local','POST','/','http://evidence.local/',200,'application/octet-stream',0,?,'')`, id, len(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.m.traffic.DB().Exec(`INSERT INTO exchange_bodies(id,req_head,resp_head,req_body,resp_body) VALUES(?,'POST / HTTP/1.1','HTTP/1.1 200 OK',?,?)`, id, []byte{}, body)
+	_, err = s.traffic.DB().Exec(`INSERT INTO exchange_bodies(id,req_head,resp_head,req_body,resp_body) VALUES(?,'POST / HTTP/1.1','HTTP/1.1 200 OK',?,?)`, id, []byte{}, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +75,7 @@ func seedServerEvidenceFlow(t *testing.T, s *Server, id string, body []byte) {
 
 func TestFindingTrafficToolUpgradePreservesCustomization(t *testing.T) {
 	s, _, _ := trafficEvidenceServer(t)
-	pg := s.m.pg
+	pg := s.pg
 	worker, err := pg.GetAgentByKey("worker")
 	if err != nil || worker == nil {
 		t.Fatal("missing worker", err)
@@ -177,18 +170,18 @@ func TestFindingTrafficAPIAndExport(t *testing.T) {
 	if w = req("GET", fmt.Sprintf("%s/%d/body?side=response&offset=20001", base, first), ""); w.Code != 422 {
 		t.Fatal(w.Code, w.Body)
 	}
-	if _, err := s.m.traffic.DeleteHost("evidence.local"); err != nil {
+	if _, err := s.traffic.DeleteHost("evidence.local"); err != nil {
 		t.Fatal(err)
 	}
 	if w = req("GET", fmt.Sprintf("%s/%d/body?side=response&download=1", base, first), ""); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), body) {
 		t.Fatal("download after original removal failed")
 	}
 	// IDs belong to the requested finding; cross-finding detail cannot be read.
-	finding, err := s.m.pg.GetFinding(f.FindingID)
+	finding, err := s.pg.GetFinding(f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := s.m.taskStore.GetTask(*finding.TaskID)
+	task, err := s.taskStore.GetTask(*finding.TaskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +233,7 @@ func TestFindingTrafficAPIAndExport(t *testing.T) {
 	}
 	// Corrupt body must fail before an attachment response is sent.
 	snap := list.Bindings[0].Snapshot
-	path := filepath.Join(s.m.dir, "evidence", "blobs", snap.RespHash[:2], snap.RespHash+".bin")
+	path := filepath.Join(s.dir, "evidence", "blobs", snap.RespHash[:2], snap.RespHash+".bin")
 	if err = os.WriteFile(path, []byte("corrupt"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -260,25 +253,25 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	finding, err := s.m.pg.GetFinding(f.FindingID)
+	finding, err := s.pg.GetFinding(f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tid := *finding.TaskID
-	sharedTask, err := createTestTask(s.m, "shared evidence", "fixture", nil, 0, 0)
+	sharedTask, err := createTestTask(s, "shared evidence", "fixture", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sid, _ := strconv.ParseInt(sharedTask.ID, 10, 64)
-	defer s.m.taskStore.DeleteTaskCascadePrepared(sid, false, false, false, nil)
+	defer s.taskStore.DeleteTaskCascadePrepared(sid, false, false, false, nil)
 	shared, err := s.evidence.Record(ctx, db.RecordFindingInput{TaskID: sid, ExplorationID: sharedTask.ExpID, Summary: "shared", Severity: "low"}, []db.TrafficRef{{TrafficID: "original"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.m.traffic.DeleteHost("evidence.local"); err != nil {
+	if _, err = s.traffic.DeleteHost("evidence.local"); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.m.ApplyTaskPause(strconv.FormatInt(tid, 10)); err != nil {
+	if err = taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), strconv.FormatInt(tid, 10)); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := s.bindRuntime()
@@ -287,7 +280,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	archives, err := taskarchive.NewManagement(cfg)
 	require.NoError(t, err)
-	worker, err := taskarchive.NewWorker(cfg, s.m.dir)
+	worker, err := taskarchive.NewWorker(cfg, s.dir)
 	require.NoError(t, err)
 	// The startup worker is stopped. Consume its initial wake, if pending.
 	select {
@@ -302,19 +295,19 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	job, err := archives.Queue(ctx, strconv.FormatInt(tid, 10))
 	require.NoError(t, err)
 	consumeWake()
-	if err = s.m.pg.EditFindingTraffic(ctx, f.FindingID, list.Bindings[0].ID, 1, nil, nil, true, nil); err == nil {
+	if err = s.pg.EditFindingTraffic(ctx, f.FindingID, list.Bindings[0].ID, 1, nil, nil, true, nil); err == nil {
 		t.Fatal("write allowed after archive queued")
 	}
 	require.NoError(t, worker.RunOne(ctx))
 	consumeWake() // Check the queue again after a successful job.
-	if got, _ := s.m.pg.GetFinding(f.FindingID); got != nil {
+	if got, _ := s.pg.GetFinding(f.FindingID); got != nil {
 		t.Fatal("archive retained hot finding")
 	}
 	if err = s.evidence.Collect(ctx, time.Now().Add(48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.evidence.WithBinding(ctx, shared.FindingID, shared.Traffic.Bindings[0].ID, func(b db.FindingTrafficBinding) error {
-		r, _, err := findingfiles.New(filepath.Join(s.m.dir, "evidence")).OpenBody(b.Snapshot, "response")
+		r, _, err := findingfiles.New(filepath.Join(s.dir, "evidence")).OpenBody(b.Snapshot, "response")
 		if r != nil {
 			r.Close()
 		}
@@ -326,21 +319,21 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	consumeWake()
 	// Force a database error after validated body installation; then retry normally.
-	if _, err = s.m.pg.Exec(`CREATE FUNCTION fail_evidence_restore_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'restore fixture failure'; END $$`); err != nil {
+	if _, err = s.pg.Exec(`CREATE FUNCTION fail_evidence_restore_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'restore fixture failure'; END $$`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.m.pg.Exec(`CREATE TRIGGER fail_evidence_restore_test BEFORE INSERT ON finding_traffic_bindings FOR EACH ROW EXECUTE FUNCTION fail_evidence_restore_test()`); err != nil {
+	if _, err = s.pg.Exec(`CREATE TRIGGER fail_evidence_restore_test BEFORE INSERT ON finding_traffic_bindings FOR EACH ROW EXECUTE FUNCTION fail_evidence_restore_test()`); err != nil {
 		t.Fatal(err)
 	}
-	defer s.m.pg.Exec(`DROP FUNCTION IF EXISTS fail_evidence_restore_test() CASCADE`)
+	defer s.pg.Exec(`DROP FUNCTION IF EXISTS fail_evidence_restore_test() CASCADE`)
 	if err = worker.RunOne(ctx); err == nil {
 		t.Fatal("expected restore failure")
 	}
 	require.Empty(t, signal.Wake(), "failed restore woke the worker")
-	if got, _ := s.m.pg.GetFinding(f.FindingID); got != nil {
+	if got, _ := s.pg.GetFinding(f.FindingID); got != nil {
 		t.Fatal("partial restore")
 	}
-	if _, err = s.m.pg.Exec(`DROP FUNCTION fail_evidence_restore_test() CASCADE`); err != nil {
+	if _, err = s.pg.Exec(`DROP FUNCTION fail_evidence_restore_test() CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = archives.Restore(ctx, job.ID)
@@ -348,7 +341,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	consumeWake()
 	require.NoError(t, worker.RunOne(ctx))
 	consumeWake()
-	restored, err := s.m.pg.GetFindingTraffic(ctx, f.FindingID)
+	restored, err := s.pg.GetFindingTraffic(ctx, f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +350,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 		t.Fatalf("restored: %+v", restored)
 	}
 	if err = s.evidence.WithBinding(ctx, f.FindingID, b.ID, func(b db.FindingTrafficBinding) error {
-		r, _, err := findingfiles.New(filepath.Join(s.m.dir, "evidence")).OpenBody(b.Snapshot, "response")
+		r, _, err := findingfiles.New(filepath.Join(s.dir, "evidence")).OpenBody(b.Snapshot, "response")
 		if err != nil {
 			return err
 		}
@@ -413,16 +406,16 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 	if joined.String() != text {
 		t.Fatal("UTF-8 character split damaged preview")
 	}
-	finding, err := s.m.pg.GetFinding(f.FindingID)
+	finding, err := s.pg.GetFinding(f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := s.m.CreateTaskWithOptions("inherited evidence API", "fixture", db.TaskCreateOptions{SourceTaskIDs: []int64{*finding.TaskID}})
+	child, err := s.createTaskWithOptions("inherited evidence API", "fixture", db.TaskCreateOptions{SourceTaskIDs: []int64{*finding.TaskID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cid, _ := strconv.ParseInt(child.ID, 10, 64)
-	defer s.m.taskStore.DeleteTaskCascadePrepared(cid, false, false, false, nil)
+	defer s.taskStore.DeleteTaskCascadePrepared(cid, false, false, false, nil)
 	base := fmt.Sprintf("/api/exploration/findings/%d/traffic", f.FindingID)
 	suffix := "?context_task=" + child.ID
 	if w := req("GET", base+suffix, ""); w.Code != 200 {
@@ -441,14 +434,14 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 			t.Fatal(method, w.Code, w.Body)
 		}
 	}
-	if _, err = s.m.traffic.DeleteHost("evidence.local"); err != nil {
+	if _, err = s.traffic.DeleteHost("evidence.local"); err != nil {
 		t.Fatal(err)
 	}
 	result, err := s.toolUpdateFindingReport().Call(ctx, json.RawMessage(fmt.Sprintf(`{"finding_id":%d,"evidence_version":1,"report":"## 证据报告\n\n证据 #%d：已验证完整请求响应"}`, f.NodeID, list.Bindings[0].ID)), nil)
 	if err != nil || result.IsError {
 		t.Fatal(result, err)
 	}
-	updated, err := s.m.pg.GetFinding(f.FindingID)
+	updated, err := s.pg.GetFinding(f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}

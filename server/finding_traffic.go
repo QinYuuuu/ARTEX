@@ -16,7 +16,7 @@ import (
 // subsequent user unbinding of the evidence reader intact.
 func (s *Server) seedFindingTrafficTools() {
 	const flag = "finding_traffic_tools_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
 	for _, key := range []string{"report_finding", "update_finding_report"} {
@@ -52,18 +52,18 @@ func (s *Server) seedFindingTrafficTools() {
 		if len(properties[name]) == 0 {
 			return
 		}
-		err = s.m.pg.Tools().AddSystemToolSchemaProperty(context.Background(), key, name, properties[name])
+		err = s.pg.Tools().AddSystemToolSchemaProperty(context.Background(), key, name, properties[name])
 		if err != nil {
 			log.Printf("[evidence] upgrade tool %s: %v", key, err)
 			return
 		}
 	}
-	if reporter, _ := s.m.pg.GetAgentByKey("reporter"); reporter != nil {
-		if err := s.m.pg.AddAgentToToolBinding("reporter", []string{"get_finding_traffic"}); err != nil {
+	if reporter, _ := s.pg.GetAgentByKey("reporter"); reporter != nil {
+		if err := s.pg.AddAgentToToolBinding("reporter", []string{"get_finding_traffic"}); err != nil {
 			return
 		}
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }
 
 func trafficSummary(in *db.FindingTraffic) *db.FindingTraffic {
@@ -94,7 +94,7 @@ func (s *Server) toolGetFindingTraffic() actool.CoreTool {
 				return actool.Errorf(err.Error()), nil
 			}
 			if len(a.BindingID) == 0 {
-				list, err := s.m.pg.GetFindingTraffic(ctx, id)
+				list, err := s.pg.GetFindingTraffic(ctx, id)
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}

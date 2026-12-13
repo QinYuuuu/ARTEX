@@ -344,6 +344,11 @@ packages:
           pkgname: mock_db
           structname: MockTaskArchiveStore
           filename: task_archive_store.go
+      UsageStore:
+        config:
+          pkgname: mock_db
+          structname: MockUsageStore
+          filename: usage_store.go
       StatisticsStore:
         config:
           pkgname: mock_db

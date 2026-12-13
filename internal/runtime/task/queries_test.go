@@ -95,6 +95,23 @@ func TestTaskQueriesOrderingAndExactIDs(t *testing.T) {
 	}
 }
 
+func TestRegistryOrderedReturnsFreshList(t *testing.T) {
+	var r Registry
+	pinned := queryHandle{fixtureHandle: "1", pin: 42}
+	older, newer := fixtureHandle("9"), fixtureHandle("10")
+	r.Write(func(w Writer) {
+		w.Put(older)
+		w.Put(newer)
+		w.Put(pinned)
+	})
+	list := r.Ordered()
+	require.Equal(t, []Handle{pinned, newer, older}, list)
+	list[0] = nil
+	require.Equal(t, pinned, r.Ordered()[0])
+	r.Forget("1", 1)
+	require.Equal(t, []Handle{newer, older}, r.Ordered())
+}
+
 func TestTaskQueriesReadEngineAfterRemoval(t *testing.T) {
 	r := &Registry{}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("7")) })

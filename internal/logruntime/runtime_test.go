@@ -118,6 +118,8 @@ func TestPersistenceRestoreAndStop(t *testing.T) {
 		close(cancelled)
 		return 0, ctx.Err()
 	}).Once()
+	// Starting before a store is available must leave initialization retryable.
+	s.startPersistence(t.Context(), nil)()
 	stop := s.startPersistence(t.Context(), store)
 	// Repeated startup must not restore or create a second writer.
 	s.startPersistence(t.Context(), store)()

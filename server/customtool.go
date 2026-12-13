@@ -67,11 +67,11 @@ func timeoutOr(ms, def int) time.Duration {
 // shell-kind tools are environment hints only — they surface in the Bash tool
 // description via ToolResolve and do NOT create callable tool entries here.
 func (s *Server) customTools() ([]actool.CoreTool, error) {
-	rows, err := s.m.pg.ListCustomTools()
+	rows, err := s.pg.ListCustomTools()
 	if err != nil {
 		return nil, err
 	}
-	runner := s.m.customToolRunner()
+	runner := s.customToolRunner()
 	out := make([]actool.CoreTool, 0, len(rows))
 	for _, t := range rows {
 		if t.Kind == "shell" {

@@ -48,8 +48,8 @@ func StartCapture() { log.SetOutput(shared) }
 
 // StartPersistence is called by the existing database lifecycle owner, never by
 // a Handler or Component constructor. Its stop waits before that owner closes the pool.
-func StartPersistence(ctx context.Context, pg *db.DB) func() {
-	return shared.startPersistence(ctx, db.NewLogStoreWithDB(pg))
+func StartPersistence(ctx context.Context, store db.LogStore) func() {
+	return shared.startPersistence(ctx, store)
 }
 
 func (s *sink) startPersistence(parent context.Context, store db.LogStore) func() {

@@ -26,9 +26,9 @@ func jsonResult(v any) (actool.Result, error) {
 }
 
 // 本文件实现 P2「跨任务编排工具集」(docs/跑分编排 §2 P2)。这些是 host 工具——需要
-// 访问 Manager(任意任务的 Store)、Engine(暂停)、以及建任务流程,所以住在 server 层。
+// 访问任意任务的 Store、Engine(暂停)、以及建任务流程,所以住在 server 层。
 // 读类工具把「现有 per-task 工具」重定向到目标任务的 store 上跑(建一个临时 ToolSet
-// 并 Call 其对应工具),从而复用完全相同的逻辑;控制类(spawn/pause)直接调 Manager/Engine。
+// 并 Call 其对应工具),从而复用完全相同的逻辑;控制类(spawn/pause)直接调 Server/Engine。
 // 它们像流量工具一样 seed 进 tools 表、按 agent 绑定(只绑给编排 agent 才可见)。
 
 // hostTools is the runtime host-tool provider fed to ToolAugment: traffic tools
@@ -39,7 +39,7 @@ func jsonResult(v any) (actool.Result, error) {
 //
 //nolint:unused // used as the hostTools provider in wireAgentAugment
 func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
-	tools := append(s.m.HostTools(), s.orchestrationTools()...)
+	tools := append(s.HostTools(), s.orchestrationTools()...)
 	tools = append(tools, s.findingRetestTools()...)
 	tools = append(tools, s.platformTools()...) // 平台操作工具(建改 skill/工具/MCP，给 Auto 用)
 	custom, err := s.customTools()
@@ -52,7 +52,7 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 	// name into a deferred entry only for agents it's actually bound to (so we don't
 	// advertise a tool the per-agent binding will drop from the callable set).
 	deferred := map[string][]string{}
-	rows, _ := s.m.pg.ListCustomTools()
+	rows, _ := s.pg.ListCustomTools()
 	for _, t := range rows {
 		if t.Deferred && t.Enabled {
 			deferred[t.Key] = t.Agents
@@ -155,7 +155,7 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	if strings.TrimSpace(head.TaskID) == "" {
 		return actool.Errorf("task_id 为必填"), nil
 	}
-	t, ok := s.m.Task(head.TaskID)
+	t, ok := lookupTask(s.taskRegistry(), head.TaskID)
 	if !ok {
 		return actool.Errorf("task 不存在: " + head.TaskID), nil
 	}
@@ -164,8 +164,8 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	delete(m, "task_id")
 	inner, _ := json.Marshal(m)
 	tsx := agent.NewToolSet(t.Store, "orchestrator")
-	if s.m.assets != nil {
-		tsx.SetAssetStore(s.m.assets, s.m.assets.Companies())
+	if s.assets != nil {
+		tsx.SetAssetStore(s.assets, s.assets.Companies())
 	}
 	tsx.SetNotify(t.Notify)         // 通用唤醒（无专用回调的写操作走它；读工具为 no-op）
 	tsx.SetNotifyHint(t.NotifyHint) // add_hint → 记一条「人新增了 N 条战略提示：…」触发并唤醒 planner
@@ -179,16 +179,16 @@ func (s *Server) toolListTasks() actool.CoreTool {
 		"列出所有任务(id/描述/目标/状态/运行时长/父任务/LLM 配置)，编排 agent 用它掌握全局、看哪些任务卡太久、各自用哪个 LLM。运行时长：运行中=创建→现在，终态=创建→最后活动(秒)。llm_profile：任务 planner/worker 用的配置名，(激活配置)=跟随全局激活。",
 		objSchema(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
-			lastAct, _ := s.m.pg.LastActivityAll()
+			lastAct, _ := s.pg.LastActivityAll()
 			// id -> name to resolve each task's pinned LLM profile.
 			profName := map[int64]string{}
-			if profs, err := s.m.pg.ListProfiles(); err == nil {
+			if profs, err := s.pg.ListProfiles(); err == nil {
 				for _, p := range profs {
 					profName[p.ID] = p.Name
 				}
 			}
 			out := make([]map[string]any, 0)
-			for _, t := range s.m.List() {
+			for _, t := range taskHandles(s.taskRegistry().Ordered()) {
 				status := s.deriveTaskStatus(t)
 				end := lastAct[t.ExpID]
 				if live := s.engine.LastActivity(t.ID); live > end {
@@ -225,7 +225,7 @@ func (s *Server) toolListLLMProfiles() actool.CoreTool {
 		"列出可用的 LLM 配置(profile)：id、名称、模型、格式、是否为当前激活配置。用 id 给 spawn_task 的 llm_profile_id 参数指定子任务专属 LLM（如侦察用便宜模型、利用用强模型）。不含 API Key。",
 		objSchema(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
-			profs, err := s.m.pg.ListProfiles()
+			profs, err := s.pg.ListProfiles()
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -284,7 +284,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				if err != nil || id <= 0 || seenSources[id] {
 					return actool.Errorf("关联任务 id 无效或重复"), nil
 				}
-				if _, ok := s.m.Task(strconv.FormatInt(id, 10)); !ok {
+				if !s.taskRegistry().Exists(strconv.FormatInt(id, 10)) {
 					return actool.Errorf(fmt.Sprintf("关联任务 #%d 不存在", id)), nil
 				}
 				seenSources[id] = true
@@ -293,12 +293,12 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			// LLM profile resolution: explicit id > inherit parent's pin > active(nil).
 			var pin *int64
 			if id := parseProfileID(a.LLMProfileID); id > 0 {
-				if _, ok := s.m.modelRuntime().LoadProfileConfig(id); !ok {
+				if _, ok := s.modelRuntime().LoadProfileConfig(id); !ok {
 					return actool.Errorf(fmt.Sprintf("LLM 配置 #%d 不存在或未设置 API Key", id)), nil
 				}
 				pin = &id
 			} else if a.ParentRef != "" {
-				if pt, ok := s.m.Task(a.ParentRef); ok {
+				if pt, ok := lookupTask(s.taskRegistry(), a.ParentRef); ok {
 					pin = pt.LLMProfileID
 				}
 			}
@@ -306,7 +306,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			if pin != nil {
 				llmIDs = []int64{*pin}
 			}
-			t, err := s.m.CreateTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
+			t, err := s.createTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
 				SourceTaskIDs:        sourceIDs,
 				LLMProfileIDs:        llmIDs,
 				TimeoutSeconds:       a.TimeoutSeconds,
@@ -318,7 +318,7 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 			if a.ParentRef != "" {
 				t.ParentRef = a.ParentRef
 				if id, e := strconv.ParseInt(t.ID, 10, 64); e == nil {
-					_ = s.m.taskStore.SetParentRef(id, a.ParentRef)
+					_ = s.taskStore.SetParentRef(id, a.ParentRef)
 				}
 			}
 			s.taskAdmission().Launch(s.engine, t, a.Description+" "+a.Goal, a.SeedFirstIntent)
@@ -334,12 +334,12 @@ func (s *Server) toolPauseTask() actool.CoreTool {
 				TaskID string `json:"task_id"`
 			}
 			_ = json.Unmarshal(in, &a)
-			t, ok := s.m.Task(a.TaskID)
+			t, ok := lookupTask(s.taskRegistry(), a.TaskID)
 			if !ok {
 				return actool.Errorf("task 不存在: " + a.TaskID), nil
 			}
 			exec := s.taskExecution(s.ctx)
-			if _, err := taskruntime.PauseTask(s.m.taskRegistry(), &exec, t.ID, taskruntime.PauseByOrchestrator); err != nil {
+			if _, err := taskruntime.PauseTask(s.taskRegistry(), &exec, t.ID, taskruntime.PauseByOrchestrator); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("task paused: " + a.TaskID), nil
@@ -441,7 +441,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 			if nodeID <= 0 {
 				return actool.Errorf("finding_id 无效"), nil
 			}
-			n, err := s.m.pg.SetFindingReportVersionByNodeID(ctx, nodeID, a.Report, a.EvidenceVersion)
+			n, err := s.pg.SetFindingReportVersionByNodeID(ctx, nodeID, a.Report, a.EvidenceVersion)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -479,11 +479,11 @@ func (s *Server) seedOrchestrationTools() {
 		if t.Name() == "bind_finding_traffic" {
 			bindings = json.RawMessage(`["reporter"]`)
 		}
-		_ = s.m.pg.SeedTool(t.Name(), t.Description(), schema, bindings)
+		_ = s.pg.SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
 	for _, t := range s.platformTools() {
 		schema, _ := json.Marshal(t.InputSchema())
-		_ = s.m.pg.SeedTool(t.Name(), t.Description(), schema, autoAgents)
+		_ = s.pg.SeedTool(t.Name(), t.Description(), schema, autoAgents)
 	}
 	s.refreshBuiltinToolSchemas()
 	s.seedAutoDefaultBindings()
@@ -514,13 +514,13 @@ func (s *Server) seedOrchestrationTools() {
 // Bump the flag whenever these tools' schemas/descriptions change in code.
 func (s *Server) refreshBuiltinToolSchemas() {
 	const flag = "tool_schema_refresh_v7_list_facts_paging"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
 	tools := append(s.orchestrationTools(), s.platformTools()...)
 	for _, t := range tools {
 		schema, _ := json.Marshal(t.InputSchema())
-		if err := s.m.pg.RefreshToolDefaults(t.Name(), t.Description(), schema); err != nil {
+		if err := s.pg.RefreshToolDefaults(t.Name(), t.Description(), schema); err != nil {
 			log.Printf("[tools] refresh %s schema failed: %v", t.Name(), err)
 		}
 	}
@@ -537,11 +537,11 @@ func (s *Server) refreshBuiltinToolSchemas() {
 			continue
 		}
 		schema, _ := json.Marshal(sd.Schema)
-		if err := s.m.pg.RefreshToolDefaults(sd.Key, sd.Desc, schema); err != nil {
+		if err := s.pg.RefreshToolDefaults(sd.Key, sd.Desc, schema); err != nil {
 			log.Printf("[tools] refresh %s desc failed: %v", sd.Key, err)
 		}
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 	log.Printf("[tools] 已刷新 orchestration/platform 工具 schema 到代码默认(一次性)")
 }
 
@@ -552,14 +552,14 @@ func (s *Server) refreshBuiltinToolSchemas() {
 // in the UI. A user's own binding to another agent is untouched (we only strip planner).
 func (s *Server) unbindGoalMetDefault() {
 	const flag = "goal_met_unbind_default_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	if err := s.m.pg.RemoveAgentFromTool("planner", "goal_met"); err != nil {
+	if err := s.pg.RemoveAgentFromTool("planner", "goal_met"); err != nil {
 		log.Printf("[tools] goal_met 解绑 planner 失败: %v", err)
 		return
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }
 
 // reseedGoalsPrompt 把 goals 目标拆解器的提示词刷成【当前代码默认】——因为默认正文新增了
@@ -569,11 +569,11 @@ func (s *Server) unbindGoalMetDefault() {
 // 以后默认再变就 bump 这个 flag。全新库无需处理(SeedPromptIfEmpty 已 seed 最新默认)。
 func (s *Server) reseedGoalsPrompt() {
 	const flag = "goals_prompt_constraint_step_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
-	a, err := s.m.pg.GetAgentByKey("goals")
+	defer func() { _ = s.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
+	a, err := s.pg.GetAgentByKey("goals")
 	if err != nil || a == nil {
 		return // 全新库尚未建 agent 行时,seedPrompts 会直接 seed 最新默认,无需此迁移
 	}
@@ -582,10 +582,10 @@ func (s *Server) reseedGoalsPrompt() {
 		return
 	}
 	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+	if cur, err := s.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
 		return
 	}
-	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+	if _, err := s.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
 		log.Printf("[prompts] goals 提示词重刷为新默认失败: %v", err)
 		return
 	}
@@ -599,11 +599,11 @@ func (s *Server) reseedGoalsPrompt() {
 // (SeedPromptIfEmpty 已 seed 最新默认)。与 reseedGoalsPrompt 完全同构。
 func (s *Server) reseedMainAgentPrompt() {
 	const flag = "mainagent_prompt_goalless_intent_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
-	a, err := s.m.pg.GetAgentByKey("mainagent")
+	defer func() { _ = s.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
+	a, err := s.pg.GetAgentByKey("mainagent")
 	if err != nil || a == nil {
 		return // 全新库尚未建 agent 行时,seedPrompts 会直接 seed 最新默认,无需此迁移
 	}
@@ -612,10 +612,10 @@ func (s *Server) reseedMainAgentPrompt() {
 		return
 	}
 	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+	if cur, err := s.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
 		return
 	}
-	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+	if _, err := s.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
 		log.Printf("[prompts] mainagent 提示词重刷为新默认失败: %v", err)
 		return
 	}
@@ -630,11 +630,11 @@ func (s *Server) reseedMainAgentPrompt() {
 // reseedGoalsPrompt 完全同构。
 func (s *Server) reseedPlannerPrompt() {
 	const flag = "planner_prompt_compact_realistic_v2"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
-	a, err := s.m.pg.GetAgentByKey("planner")
+	defer func() { _ = s.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
+	a, err := s.pg.GetAgentByKey("planner")
 	if err != nil || a == nil {
 		return // 全新库尚未建 agent 行时,seedPrompts 会直接 seed 最新默认,无需此迁移
 	}
@@ -643,10 +643,10 @@ func (s *Server) reseedPlannerPrompt() {
 		return
 	}
 	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+	if cur, err := s.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
 		return
 	}
-	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+	if _, err := s.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
 		log.Printf("[prompts] planner 提示词重刷为新默认失败: %v", err)
 		return
 	}
@@ -660,11 +660,11 @@ func (s *Server) reseedPlannerPrompt() {
 // settings flag 守卫 → 只做一次。全新库无需处理。与 reseedGoalsPrompt 完全同构。
 func (s *Server) reseedWorkerPrompt() {
 	const flag = "worker_prompt_compact_v4"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
-	a, err := s.m.pg.GetAgentByKey("worker")
+	defer func() { _ = s.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
+	a, err := s.pg.GetAgentByKey("worker")
 	if err != nil || a == nil {
 		return // 全新库尚未建 agent 行时,seedPrompts 会直接 seed 最新默认,无需此迁移
 	}
@@ -673,10 +673,10 @@ func (s *Server) reseedWorkerPrompt() {
 		return
 	}
 	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+	if cur, err := s.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
 		return
 	}
-	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
+	if _, err := s.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
 		log.Printf("[prompts] worker 提示词重刷为新默认失败: %v", err)
 		return
 	}
@@ -705,11 +705,11 @@ const reporterToolCallMessageV1 = "上面刚有一个漏洞被 report_finding �
 // evidence_version，但没有任何东西告诉 reporter 去用它。一次性，且只覆盖未被改动的文案。
 func (s *Server) upgradeReporterTriggerMessage() {
 	const flag = "reporter_trigger_evidence_version_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 只尝试一次
-	triggers, err := s.m.pg.ListTriggersFor("reporter")
+	defer func() { _ = s.pg.SetSetting(flag, "true") }() // 只尝试一次
+	triggers, err := s.pg.ListTriggersFor("reporter")
 	if err != nil {
 		log.Printf("[reporter] 读取触发器失败: %v", err)
 		return
@@ -719,7 +719,7 @@ func (s *Server) upgradeReporterTriggerMessage() {
 			continue // 用户改过或不是 finding 触发器，不动。
 		}
 		t.ToolCallMessage = reporterToolCallMessage
-		if err := s.m.pg.UpdateTrigger(t); err != nil {
+		if err := s.pg.UpdateTrigger(t); err != nil {
 			log.Printf("[reporter] 升级触发消息失败: %v", err)
 			return
 		}
@@ -733,31 +733,31 @@ func (s *Server) upgradeReporterTriggerMessage() {
 // 依赖：orchestration 工具已在本函数上方 SeedTool 入库，故绑定得上。
 func (s *Server) seedReporterAgent() {
 	const flag = "reporter_agent_seed_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
+	defer func() { _ = s.pg.SetSetting(flag, "true") }() // 无论成功与否只尝试一次
 
-	if exist, _ := s.m.pg.GetAgentByKey("reporter"); exist != nil {
+	if exist, _ := s.pg.GetAgentByKey("reporter"); exist != nil {
 		return // key 已被占用(用户手建过)——不覆盖
 	}
-	a, err := s.m.pg.CreateAgent("reporter", "报告撰写",
+	a, err := s.pg.CreateAgent("reporter", "报告撰写",
 		"漏洞详细报告撰写：发现漏洞时自动触发，查取证据与执行过程后写 Markdown 报告并回写。")
 	if err != nil {
 		log.Printf("[reporter] 创建 agent 失败: %v", err)
 		return
 	}
-	if err := s.m.pg.SeedPromptIfEmpty(a.ID, agent.ReporterDefaultPrompt); err != nil {
+	if err := s.pg.SeedPromptIfEmpty(a.ID, agent.ReporterDefaultPrompt); err != nil {
 		log.Printf("[reporter] seed prompt 失败: %v", err)
 	}
 	// 触发运行策略：parallel + none —— 一漏洞一报告、多个 finding 并发各写各的。
 	// merge 必须为 none：否则(默认 all)一波 finding 会被合并成一次运行，并行就没意义。
 	// maxParallel=5：同时最多 5 个报告会话，避免瞬时太多 LLM 调用。
-	if err := s.m.pg.SetAgentTriggerBehavior("reporter", "parallel", "none", 5); err != nil {
+	if err := s.pg.SetAgentTriggerBehavior("reporter", "parallel", "none", 5); err != nil {
 		log.Printf("[reporter] 设置触发运行策略失败: %v", err)
 	}
 	// 绑定它需要的工具：写报告 + 读证据/执行过程/态势。
-	if err := s.m.pg.AddAgentToToolBinding("reporter", []string{
+	if err := s.pg.AddAgentToToolBinding("reporter", []string{
 		"update_finding_report", "get_task_node_detail", "list_task_findings",
 		"get_task_worker_trace", "list_task_worker_traces", "search_task_worker_traces",
 		"get_task_graph",
@@ -766,7 +766,7 @@ func (s *Server) seedReporterAgent() {
 	}
 	// 触发器：report_finding 被调用即触发（工具返回 "finding recorded: <id>" 带上 finding_id，
 	// 任务 id 也在触发消息里）。
-	if _, err := s.m.pg.CreateTrigger(&db.AgentTrigger{
+	if _, err := s.pg.CreateTrigger(&db.AgentTrigger{
 		AgentKey:        "reporter",
 		Enabled:         true,
 		OnToolCall:      true,
@@ -782,14 +782,14 @@ func (s *Server) seedReporterAgent() {
 // conversation-context agents can call it without requiring an intent_id.
 func (s *Server) seedAutoReportFindingBinding() {
 	const flag = "auto_report_finding_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	if err := s.m.pg.AddAgentToToolBinding("auto", []string{"report_finding"}); err != nil {
+	if err := s.pg.AddAgentToToolBinding("auto", []string{"report_finding"}); err != nil {
 		log.Printf("[auto] report_finding 默认绑定失败: %v", err)
 		return
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }
 
 // seedPlannerDefaultBindings adds "planner" to report_finding's binding ONCE
@@ -798,14 +798,14 @@ func (s *Server) seedAutoReportFindingBinding() {
 // get it via PlannerTools(); this only backfills without overriding a user unbind.
 func (s *Server) seedPlannerDefaultBindings() {
 	const flag = "planner_report_finding_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	if err := s.m.pg.AddAgentToToolBinding("planner", []string{"report_finding"}); err != nil {
+	if err := s.pg.AddAgentToToolBinding("planner", []string{"report_finding"}); err != nil {
 		log.Printf("[planner] report_finding 默认绑定失败: %v", err)
 		return
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }
 
 // seedPlannerListAssetsBinding adds "planner" to list_assets's binding ONCE
@@ -815,14 +815,14 @@ func (s *Server) seedPlannerDefaultBindings() {
 // user unbind.
 func (s *Server) seedPlannerListAssetsBinding() {
 	const flag = "planner_list_assets_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	if err := s.m.pg.AddAgentToToolBinding("planner", []string{"list_assets"}); err != nil {
+	if err := s.pg.AddAgentToToolBinding("planner", []string{"list_assets"}); err != nil {
 		log.Printf("[planner] list_assets 默认绑定失败: %v", err)
 		return
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }
 
 // seedCompanyScopeRebind changes add_company_scope's default binding ONCE on
@@ -833,18 +833,18 @@ func (s *Server) seedPlannerListAssetsBinding() {
 // One-shot + flag-guarded so a user who later re-binds worker isn't overridden.
 func (s *Server) seedCompanyScopeRebind() {
 	const flag = "company_scope_rebind_v1" // worker→planner 默认绑定切换
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	if err := s.m.pg.AddAgentToToolBinding("planner", []string{"add_company_scope"}); err != nil {
+	if err := s.pg.AddAgentToToolBinding("planner", []string{"add_company_scope"}); err != nil {
 		log.Printf("[planner] add_company_scope 默认绑定失败: %v", err)
 		return
 	}
-	if err := s.m.pg.RemoveAgentFromTool("worker", "add_company_scope"); err != nil {
+	if err := s.pg.RemoveAgentFromTool("worker", "add_company_scope"); err != nil {
 		log.Printf("[worker] add_company_scope 解绑失败: %v", err)
 		return
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }
 
 // seedWorkerReadToolsUnbind strips the read-context tools off worker's default
@@ -861,18 +861,18 @@ func (s *Server) seedCompanyScopeRebind() {
 // repairs DBs whose old run stripped them.
 func (s *Server) seedWorkerReadToolsUnbind() {
 	const flag = "worker_readtools_unbind_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
 	for _, k := range []string{
 		"list_facts", "list_companies", "list_worker_traces",
 	} {
-		if err := s.m.pg.RemoveAgentFromTool("worker", k); err != nil {
+		if err := s.pg.RemoveAgentFromTool("worker", k); err != nil {
 			log.Printf("[worker] %s 从 worker 解绑失败: %v", k, err)
 			return // 出错则不落 flag，下次启动重试
 		}
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }
 
 // seedWorkerReadbackRebind re-binds the cross-work look-back / drill-down tools onto
@@ -883,16 +883,16 @@ func (s *Server) seedWorkerReadToolsUnbind() {
 // One-shot + flag-guarded so a user who later deliberately unbinds them isn't overridden.
 func (s *Server) seedWorkerReadbackRebind() {
 	const flag = "worker_readback_rebind_v2" // v2: 追加 node_detail
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
-	if err := s.m.pg.AddAgentToToolBinding("worker", []string{
+	if err := s.pg.AddAgentToToolBinding("worker", []string{
 		"search_all_worker_traces", "get_worker_trace", "node_detail",
 	}); err != nil {
 		log.Printf("[worker] 回看/详情工具补绑失败: %v", err)
 		return // 出错则不落 flag，下次启动重试
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }
 
 // seedAutoDefaultBindings adds "auto" to the task-op + platform tools' bindings
@@ -901,7 +901,7 @@ func (s *Server) seedWorkerReadbackRebind() {
 // after a user deliberately unbinds.
 func (s *Server) seedAutoDefaultBindings() {
 	const flag = "auto_default_bindings_v3" // v3: 替换旧资产工具名，加入 insert_assets/add_company_scope
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
 	}
 	keys := make([]string, 0, len(platformToolKeys)+12)
@@ -911,9 +911,9 @@ func (s *Server) seedAutoDefaultBindings() {
 	keys = append(keys, platformToolKeys...)
 	// 资产工具：Auto 操作平台常要看/登记资产、管理公司范围。
 	keys = append(keys, "insert_assets", "add_company_scope", "list_assets")
-	if err := s.m.pg.AddAgentToToolBinding("auto", keys); err != nil {
+	if err := s.pg.AddAgentToToolBinding("auto", keys); err != nil {
 		log.Printf("[auto] 默认绑定失败: %v", err)
 		return
 	}
-	_ = s.m.pg.SetSetting(flag, "true")
+	_ = s.pg.SetSetting(flag, "true")
 }

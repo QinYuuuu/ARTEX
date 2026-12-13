@@ -75,5 +75,5 @@ func (x taskScheduler) WithLock(run func() error) error {
 }
 
 func (x taskScheduler) Reconcile() {
-	x.s.m.life.cron.Reconcile(x.s.ctx, x.s.reconcileConcurrency)
+	x.s.life.cron.Reconcile(x.s.ctx, x.s.reconcileConcurrency)
 }

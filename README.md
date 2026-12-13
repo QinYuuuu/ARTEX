@@ -480,7 +480,7 @@ flowchart TB
   subgraph SRV["server（Go net/http）"]
     API["REST /api/*　JWT 鉴权　SSE"]
     ENG["engine 调度循环"]
-    MGR["Manager　任务/引擎/store 生命周期"]
+    SRVRT["Server 运行时　资源/组件绑定/引擎"]
   end
   subgraph AG["agent（norma SDK）"]
     GO["goals　目标分解 + 提取范围"]
@@ -500,7 +500,7 @@ flowchart TB
   end
 
   UI -->|HTTP| API
-  API --> MGR --> ENG
+  API --> SRVRT --> ENG
   ENG --> PL
   ENG --> WK
   API --> MA
@@ -520,7 +520,7 @@ flowchart TB
 | 层 | 职责 |
 | --- | --- |
 | **前端** | Next.js 静态导出，`go:embed` 内嵌进单二进制；可视化任务/资产/探索链路/覆盖图，人在环路对话 |
-| **server** | `net/http` 路由 + JWT 鉴权 + SSE；`Manager` 托管任务、引擎、DB store 的生命周期 |
+| **server** | `net/http` 路由 + JWT 鉴权 + SSE；`Server` 持有运行时数据面与组件绑定，`Lifetime` 统一释放共享资源，`Engine` 执行任务 |
 | **engine** | 每任务一个 `plannerLoop` + N 个 worker goroutine；意图领取、超时/暂停/drain |
 | **agent** | goals / planner / worker / mainagent，`ToolSet` 把双图暴露成 LLM 工具 |
 | **db** | 双图的 Postgres 落地（pgx）；schema 随 `go:embed` 每次启动幂等建表 |

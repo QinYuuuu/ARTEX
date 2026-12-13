@@ -9,14 +9,14 @@ import (
 )
 
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
-	m := &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{
+	s := &Server{life: &Lifetime{}, registry: registryForTest(map[string]*Task{
 		"1": {ID: "1"},
 		"2": {ID: "2", SourceTaskIDs: []int64{1}},
 	}, "2")}
-	s := &Server{m: m, ctx: t.Context()}
+	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
+	t.Cleanup(s.shutdownForTest)
 	for range 2 {
 		_, err := archivehandler.New(cfg)
 		require.NoError(t, err)
@@ -26,17 +26,17 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 	require.Empty(t, signal.Wake(), "constructing handlers must not wake or start archive jobs")
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, s.m.ResolveTask("2"), registry.Resolve("2"))
+	require.Same(t, s.taskRegistry().Resolve("2"), registry.Resolve("2"))
 	sources := registry.TaskSources("2")
 	require.Equal(t, []int64{1}, sources)
 	sources[0] = 99
 	require.Equal(t, []int64{1}, registry.TaskSources("2"))
-	s.m.taskRegistry().Forget("1", 1)
+	s.taskRegistry().Forget("1", 1)
 	require.Empty(t, registry.TaskSources("2"))
 
 	_, _, err = taskruntime.LookupArchiveWorker(cfg)
 	require.NoError(t, err)
-	require.NoError(t, s.m.Close())
+	s.shutdownForTest()
 	_, _, err = taskruntime.LookupArchiveWorker(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	_, _, err = taskruntime.LookupArchives(cfg)

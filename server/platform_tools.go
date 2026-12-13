@@ -55,10 +55,10 @@ func (s *Server) toolDeleteAssetsByHost() actool.CoreTool {
 			"host": strParam("要删除的 host：域名/子域名/IP。完全匹配，如 example.com 或 a.example.com 或 1.2.3.4"),
 		}, "host"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if s.m.pg == nil {
+			if s.pg == nil {
 				return actool.Errorf("资产库未初始化"), nil
 			}
-			as := s.m.pg.Assets()
+			as := s.pg.Assets()
 			var a struct {
 				Host string `json:"host"`
 			}
@@ -222,10 +222,10 @@ func (s *Server) toolCreateCustomTool() actool.CoreTool {
 			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
 			}
-			if exist, _ := s.m.pg.GetTool(a.Key); exist != nil {
+			if exist, _ := s.pg.GetTool(a.Key); exist != nil {
 				return actool.Errorf("该 key 已存在: " + a.Key), nil
 			}
-			if err := s.m.pg.CreateCustomTool(toDBTool(a)); err != nil {
+			if err := s.pg.CreateCustomTool(toDBTool(a)); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("custom tool created: " + a.Key), nil
@@ -238,7 +238,7 @@ func (s *Server) toolUpdateCustomTool() actool.CoreTool {
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a customToolToolInput
 			_ = json.Unmarshal(in, &a)
-			existing, _ := s.m.pg.GetTool(a.Key)
+			existing, _ := s.pg.GetTool(a.Key)
 			if existing == nil || existing.System {
 				return actool.Errorf("只能修改自定义工具: " + a.Key), nil
 			}
@@ -248,7 +248,7 @@ func (s *Server) toolUpdateCustomTool() actool.CoreTool {
 			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
 			}
-			if err := s.m.pg.UpdateCustomTool(toDBTool(a)); err != nil {
+			if err := s.pg.UpdateCustomTool(toDBTool(a)); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("custom tool updated: " + a.Key), nil
@@ -313,7 +313,7 @@ func (s *Server) toolCreateMCP() actool.CoreTool {
 			if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Transport) == "" {
 				return actool.Errorf("name / transport 必填"), nil
 			}
-			id, err := s.m.pg.SaveMCP(a.toDB())
+			id, err := s.pg.SaveMCP(a.toDB())
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -330,7 +330,7 @@ func (s *Server) toolUpdateMCP() actool.CoreTool {
 			if a.ID == 0 {
 				return actool.Errorf("id 必填"), nil
 			}
-			if _, err := s.m.pg.SaveMCP(a.toDB()); err != nil {
+			if _, err := s.pg.SaveMCP(a.toDB()); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text(fmt.Sprintf("mcp updated: id=%d", a.ID)), nil

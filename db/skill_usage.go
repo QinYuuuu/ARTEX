@@ -10,7 +10,7 @@ import (
 )
 
 // SkillUsage is one Skill() invocation — the always-on skill call ledger. Written
-// from the Skill meta-tool's OnInvoke hook (server/assembly.go), one row per load.
+// by the metering wrapper before each call, including unknown skill names.
 // Carries only dimensions (which skill, which agent, which task/session), never the
 // caller's args text — args_len is kept so an "empty vs substantial context" split
 // is still possible without storing prompt content, mirroring llm_usage.
@@ -30,12 +30,18 @@ type SkillUsage struct {
 
 // InsertSkillUsage appends one ledger row. Best-effort: callers log and continue on
 // error (a lost metering row must never break a skill invocation).
-func (d *DB) InsertSkillUsage(u *SkillUsage) error {
-	_, err := d.Exec(`
-INSERT INTO skill_usage(skill, agent_key, task_id, exploration_id, intent_id, session_id, args_len, found)
-VALUES ($1, NULLIF($2,''), $3, $4, $5, NULLIF($6,''), $7, $8)`,
-		u.Skill, u.AgentKey, nullIfZero(u.TaskID), nullIfZero(u.ExplorationID),
-		nullIfZero(u.IntentID), u.SessionID, u.ArgsLen, u.Found)
+func (s *usageStore) InsertSkillUsage(u *SkillUsage) error {
+	values := map[string]any{
+		"skill":          u.Skill,
+		"args_len":       u.ArgsLen,
+		"found":          u.Found,
+		"agent_key":      nullIfEmpty(u.AgentKey),
+		"session_id":     nullIfEmpty(u.SessionID),
+		"task_id":        nullIfZero(u.TaskID),
+		"exploration_id": nullIfZero(u.ExplorationID),
+		"intent_id":      nullIfZero(u.IntentID),
+	}
+	_, err := s.db.Core.NewInsert().Model(&values).Table("skill_usage").Exec(context.Background())
 	return err
 }
 

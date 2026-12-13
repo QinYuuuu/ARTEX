@@ -9,10 +9,11 @@ import (
 
 func TestSkillStoreQueries(t *testing.T) {
 	d, _ := initTestDB(t)
+	ledger := NewUsageStoreWithDB(d)
 	store := d.Skills()
-	require.NoError(t, d.InsertSkillUsage(&SkillUsage{Skill: "demo", AgentKey: "worker", TaskID: 42, SessionID: "session", ArgsLen: 12, Found: true}))
-	require.NoError(t, d.InsertSkillUsage(&SkillUsage{Skill: "demo", Found: false}))
-	require.NoError(t, d.InsertSkillUsage(&SkillUsage{Skill: "demo", Found: true}))
+	require.NoError(t, ledger.InsertSkillUsage(&SkillUsage{Skill: "demo", AgentKey: "worker", TaskID: 42, SessionID: "session", ArgsLen: 12, Found: true}))
+	require.NoError(t, ledger.InsertSkillUsage(&SkillUsage{Skill: "demo", Found: false}))
+	require.NoError(t, ledger.InsertSkillUsage(&SkillUsage{Skill: "demo", Found: true}))
 	calls, err := store.RecentSkillCalls(t.Context(), "demo", 0)
 	require.NoError(t, err)
 	require.Len(t, calls, 2)

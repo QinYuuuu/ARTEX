@@ -15,29 +15,26 @@ import (
 	explorationhandler "github.com/Autumn-27/artex/api/handler/exploration"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
 	marker := fmt.Sprintf("__server_finding_groups_%d__", time.Now().UnixNano())
 	createdTaskIDs := []int64{}
 	defer func() {
-		_, _ = m.pg.Exec(`DELETE FROM findings WHERE vulnclass=$1`, marker)
+		_, _ = s.pg.Exec(`DELETE FROM findings WHERE vulnclass=$1`, marker)
 		for _, taskID := range createdTaskIDs {
-			_, _ = m.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil)
+			_, _ = s.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil)
 		}
 	}()
 
-	taskA, err := createTestTask(m, "finding group A", "goal", nil, 0, 0)
+	taskA, err := createTestTask(s, "finding group A", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	createdTaskIDs = append(createdTaskIDs, mustTaskID(t, taskA.ID))
-	taskB, err := createTestTask(m, "finding group B", "goal", nil, 0, 0)
+	taskB, err := createTestTask(s, "finding group B", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,18 +48,18 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 		{taskA.ID, db.SeverityHigh},
 		{taskB.ID, db.SeverityLow},
 	} {
-		if _, err := m.pg.AddFinding(mustTaskID(t, seed.taskID), 0, marker, "", seed.severity,
+		if _, err := s.pg.AddFinding(mustTaskID(t, seed.taskID), 0, marker, "", seed.severity,
 			fmt.Sprintf("finding %d", i), "", "test", nil); err != nil {
 			t.Fatalf("AddFinding[%d]: %v", i, err)
 		}
 	}
 
-	s := &Server{m: m}
+	s.engine = s.buildEngine()
 	cfg, err := s.bindRuntime()
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := explorationhandler.New(cfg, m.dir)
+	h, err := explorationhandler.New(cfg, s.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,13 +133,9 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 }
 
 func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
 
-	task, err := createTestTask(m, "deepen finding", "goal", nil, 0, 0)
+	task, err := createTestTask(s, "deepen finding", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,19 +145,20 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
-	defer m.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil)
-	findingID, err := m.pg.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
+	defer s.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil)
+	findingID, err := s.pg.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.pg.DeleteFinding(findingID)
-	if err := m.SetTaskStatus(task.ID, "done"); err != nil {
+	defer s.pg.DeleteFinding(findingID)
+	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // admission is exercised without starting background planner/worker work
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx}
+	s.engine = s.buildEngine()
+	s.ctx = ctx
 	h := explorationHandlerForTest(t, s)
 	live, unsubscribe := s.engine.Broadcaster().Subscribe(task.ID)
 	defer unsubscribe()
@@ -231,7 +225,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 
 	// The retained finding can no longer be deepened after its task and node are
 	// deleted; this must be a conflict rather than silently creating orphan work.
-	if _, err := m.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil); err != nil {
+	if _, err := s.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	req = httptest.NewRequest(http.MethodPost, "/api/exploration/findings/1/deepen", bytes.NewBufferString(`{"description":"retry"}`))
@@ -244,25 +238,21 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 }
 
 func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	task, err := createTestTask(m, "deepen rollback", "leave no orphan intent", nil, 0, 0)
+	s := newTestServer(t, t.TempDir(), "")
+	task, err := createTestTask(s, "deepen rollback", "leave no orphan intent", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
 	defer func() {
-		_, _ = m.pg.Exec(`UPDATE tasks SET deleted_at=NULL WHERE id=$1`, taskID)
-		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
+		_, _ = s.pg.Exec(`UPDATE tasks SET deleted_at=NULL WHERE id=$1`, taskID)
+		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
 	}()
 	findingNodeID, err := task.Store.AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	findingID, err := m.pg.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
+	findingID, err := s.pg.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,21 +261,22 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var activitiesBefore int
-	if err := m.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Store.ID()).Scan(&activitiesBefore); err != nil {
+	if err := s.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Store.ID()).Scan(&activitiesBefore); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetTaskStatus(task.ID, "done"); err != nil {
+	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	// Keep the in-memory handle and graph available while forcing the atomic
 	// admission UPDATE to reject this soft-deleted row.
-	if _, err := m.pg.Exec(`UPDATE tasks SET deleted_at=now() WHERE id=$1`, taskID); err != nil {
+	if _, err := s.pg.Exec(`UPDATE tasks SET deleted_at=now() WHERE id=$1`, taskID); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx}
+	s.engine = s.buildEngine()
+	s.ctx = ctx
 	h := explorationHandlerForTest(t, s)
 	req := httptest.NewRequest(http.MethodPost, "/api/exploration/findings/1/deepen",
 		bytes.NewBufferString(`{"description":"this intent must be rolled back"}`))
@@ -303,7 +294,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 		t.Fatalf("failed admission left an orphan follow-up: before=%d after=%d nodes=%+v", len(before), len(after), after)
 	}
 	var activitiesAfter int
-	if err := m.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Store.ID()).Scan(&activitiesAfter); err != nil {
+	if err := s.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Store.ID()).Scan(&activitiesAfter); err != nil {
 		t.Fatal(err)
 	}
 	if activitiesAfter != activitiesBefore {

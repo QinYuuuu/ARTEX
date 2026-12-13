@@ -10,6 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 // 任务级超时协调器(见 docs/任务级超时与收尾设计.md §4/§8.5)。
@@ -100,7 +101,7 @@ func (e *Engine) stampFirstRun(t *Task) {
 	if _, loaded := e.stamped.LoadOrStore(t.ID, true); loaded {
 		return
 	}
-	dl, err := e.m.StampTaskFirstRun(t.ID)
+	dl, err := taskruntime.StampFirstRun(e.registry, e.tasks, t.ID, t.TimeoutSeconds)
 	if err != nil {
 		log.Printf("[deadline] task %s 盖章 first_run 失败: %v", t.ID, err)
 		e.stamped.Delete(t.ID) // 允许下次重试
@@ -159,7 +160,7 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 			return
 		default:
 		}
-		if db.IsTerminal(e.m.TaskStatus(t.ID)) {
+		if db.IsTerminal(e.registry.LifecycleStatus(t.ID)) {
 			return // already finished (goals met / failed) — nothing to time out
 		}
 		dl := e.taskDeadline(t)
@@ -219,7 +220,7 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 	if met {
 		status = "done"
 	}
-	won, err := e.m.SetTaskStatusGuarded(t.ID, status)
+	won, err := taskruntime.SetStatusGuarded(e.registry, e.tasks, t.ID, status)
 	switch {
 	case err != nil:
 		log.Printf("[deadline] task %s 落终态失败: %v", t.ID, err)
@@ -242,7 +243,7 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
 		if sleepCtx(ctx, deadlinePollInterval) {
 			return false
 		}
-		if db.IsTerminal(e.m.TaskStatus(t.ID)) {
+		if db.IsTerminal(e.registry.LifecycleStatus(t.ID)) {
 			return false
 		}
 		if e.IsDeleting(t.ID) {
@@ -261,7 +262,7 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
 		Summary: fmt.Sprintf("任务超时收尾·终局判定(第 %d 轮)", e.nextPlannerRound(t.ID))})
 	tTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	e.BeginLLMCall(t.ID)
-	met, reason, err := planner.Plan(fctx, tTaskID, e.m.assets, t.Store, t.Goal, t.drainTriggers(), emit)
+	met, reason, err := planner.Plan(fctx, tTaskID, e.assets, t.Store, t.Goal, t.drainTriggers(), emit)
 	e.EndLLMCall(t.ID)
 	if err != nil {
 		log.Printf("[deadline] task %s 终局规划出错: %v", t.ID, err)

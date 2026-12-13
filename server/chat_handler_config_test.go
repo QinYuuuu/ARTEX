@@ -13,14 +13,14 @@ import (
 
 func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	m := &Manager{life: &Lifetime{}}
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
-	s := &Server{m: m, ctx: t.Context()}
+	s := &Server{life: &Lifetime{}}
+	t.Cleanup(s.shutdownForTest)
+	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	startChatForTest(t, s, "7", nil)
 	for _, version := range []string{"dev", "v1.2.3"} {
-		h, err := chathandler.New(cfg, s.m.dir)
+		h, err := chathandler.New(cfg, s.dir)
 		require.NoError(t, err)
 		require.NotNil(t, h)
 		api, token := routerForTest(t, s, version)
@@ -45,23 +45,25 @@ func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing
 		require.Equal(t, s.chatExecution(), execution)
 	}
 	require.Nil(t, db.GetDB(), "constructing handlers must not initialize a database")
-	require.Len(t, m.life.releases, 1)
-	require.NoError(t, m.Close())
+	require.Len(t, s.life.releases, 1)
+	s.shutdownForTest()
 	_, err = chatruntime.LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	_, err = chatruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	_, err = chathandler.New(cfg, s.m.dir)
+	_, err = chathandler.New(cfg, s.dir)
 	require.ErrorContains(t, err, "not initialized")
 }
 
 func TestRuntimeConfigReturnsIndependentStartupSnapshot(t *testing.T) {
 	t.Setenv("ARTEX_BTW_MAX_OUTPUT_TOKENS", "8192")
 	t.Setenv("ARTEX_SKILL_DIR", "changed-environment")
-	m := &Manager{life: &Lifetime{}}
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
-	s := &Server{m: m, ctx: t.Context(), skillDir: t.TempDir(),
-		configPath: filepath.Join(t.TempDir(), "startup.json"), sideRequestOutputTokens: 2048}
+	s := &Server{life: &Lifetime{}}
+	t.Cleanup(s.shutdownForTest)
+	s.ctx = t.Context()
+	s.skillDir = t.TempDir()
+	s.configPath = filepath.Join(t.TempDir(), "startup.json")
+	s.sideRequestOutputTokens = 2048
 	bound, err := s.bindRuntime()
 	require.NoError(t, err)
 	cfg := s.RuntimeConfig()
@@ -75,5 +77,5 @@ func TestRuntimeConfigReturnsIndependentStartupSnapshot(t *testing.T) {
 	cfg.SkillDir = ""
 	require.NotEmpty(t, s.RuntimeConfig().RuntimeID)
 	require.Equal(t, s.skillDir, s.RuntimeConfig().SkillDir)
-	require.Len(t, m.life.releases, 1)
+	require.Len(t, s.life.releases, 1)
 }

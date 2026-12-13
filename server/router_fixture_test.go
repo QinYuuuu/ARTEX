@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/api/router"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -15,16 +14,15 @@ func routerForTest(t testing.TB, s *Server, version string) (http.Handler, strin
 	t.Helper()
 	cfg := s.RuntimeConfig()
 	key := make([]byte, 32)
-	h, err := router.New(&cfg, s.m.dir, version, key)
+	h, err := router.New(&cfg, s.dir, version, key)
 	require.NoError(t, err)
 	token, err := testutil.SignToken(key)
 	require.NoError(t, err)
 	return h, token
 }
 
-func newTestRouter(t *testing.T, m *Manager) (http.Handler, string) {
+func newTestRouter(t *testing.T, s *Server) (http.Handler, string) {
 	t.Helper()
-	s, err := New(t.Context(), m, &config.Config{SkillDir: t.TempDir()})
-	require.NoError(t, err)
+	startTestServer(t, s)
 	return routerForTest(t, s, "dev")
 }

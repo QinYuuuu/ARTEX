@@ -8,10 +8,10 @@ import (
 // many times a model_error work is re-run and how long to back off between runs.
 func (e *Engine) modelErrorRetryPolicy() (retries int, backoff time.Duration) {
 	retries, backoff = modelErrorRetries, modelErrorRetryBackoff
-	if e == nil || e.m == nil || e.m.pg == nil {
+	if e == nil || e.pg == nil {
 		return retries, backoff
 	}
-	rule := e.m.pg.LLMRetryPolicy().Intent
+	rule := e.pg.LLMRetryPolicy().Intent
 	if rule.Attempts != 0 {
 		retries = max(rule.Attempts, 0)
 	}
@@ -34,10 +34,10 @@ func (e *Engine) modelErrorRetryPolicy() (retries int, backoff time.Duration) {
 // 是整条意图的总量闸，不该跟着换端点而变。语义与 SDK 的 emptyRetries() 同构:
 // 0 = 默认 defaultEmptyTurnNudges;-1(负) = 关闭空转续跑;>0 = 用该值。
 func (e *Engine) emptyTurnNudgeLimit() int {
-	if e == nil || e.m == nil || e.m.pg == nil {
+	if e == nil || e.pg == nil {
 		return defaultEmptyTurnNudges
 	}
-	switch n := e.m.pg.LLMRetryPolicy().Empty.Attempts; {
+	switch n := e.pg.LLMRetryPolicy().Empty.Attempts; {
 	case n == 0:
 		return defaultEmptyTurnNudges
 	case n < 0:

@@ -18,6 +18,11 @@ type Handle interface {
 	TaskExplorationID() int64
 	// LifecycleState returns the live pause/queue/terminal flags used by control.
 	LifecycleState() LifecycleState
+	// Lifecycle returns the complete mutable lifecycle under the handle's lock.
+	Lifecycle() Lifecycle
+	// ApplyLifecycle publishes a committed lifecycle transition. The handle keeps
+	// its own lock; inherited-scope fields are left untouched.
+	ApplyLifecycle(Lifecycle)
 	// TaskLLMState returns a detached provider-chain snapshot.
 	TaskLLMState() LLMState
 	// SetTaskLLMState publishes a committed chain; revision ordering is enforced
@@ -88,6 +93,25 @@ func (r *Registry) exact(id string) Handle {
 	state.mu.RLock()
 	defer state.mu.RUnlock()
 	return state.entries.tasks[id]
+}
+
+// LookupExact is for runtime callers that need the live handle. Component
+// readers use Queries.Get to obtain a detached snapshot.
+func (r *Registry) LookupExact(id string) (Handle, bool) {
+	task := r.exact(id)
+	return task, task != nil
+}
+
+// LifecycleStatus reads the stored status while the task is still registered.
+// Queries.TaskStatus separately derives the display status from the engine.
+func (r *Registry) LifecycleStatus(id string) string {
+	var status string
+	r.Read(func(tasks View) {
+		if task := tasks.Get(id); task != nil {
+			status = task.LifecycleState().Status
+		}
+	})
+	return status
 }
 
 func (r *Registry) Exists(id string) bool { return r.exact(id) != nil }

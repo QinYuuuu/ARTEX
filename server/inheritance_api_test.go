@@ -12,24 +12,21 @@ import (
 )
 
 func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
+	defer s.shutdownForTest()
 
-	source, err := m.CreateTaskWithOptions("detail source", "source goal", db.TaskCreateOptions{})
+	source, err := s.createTaskWithOptions("detail source", "source goal", db.TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sourceID := mustTaskID(t, source.ID)
-	current, err := m.CreateTaskWithOptions("detail current", "current goal", db.TaskCreateOptions{SourceTaskIDs: []int64{sourceID}})
+	current, err := s.createTaskWithOptions("detail current", "current goal", db.TaskCreateOptions{SourceTaskIDs: []int64{sourceID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = m.DeleteTask(current.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(source.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(current.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(source.ID, dto.TaskDeleteOptions{})
 	})
 
 	plannerStep, err := source.Store.AppendActivity(db.Activity{
@@ -52,7 +49,7 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h, token := newTestRouter(t, m)
+	h, token := newTestRouter(t, s)
 	fetchDetail := func(stepID int64) string {
 		req := httptest.NewRequest(http.MethodGet,
 			fmt.Sprintf("/api/exploration/activity/%d?task=%s", stepID, current.ID), nil)
@@ -84,7 +81,7 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete source: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	currentAfter, ok := m.Task(current.ID)
+	currentAfter, ok := lookupTask(s.taskRegistry(), current.ID)
 	if !ok || len(currentAfter.SourceTaskIDs) != 0 {
 		t.Fatalf("deleted source remained in live task DTO state: %+v", currentAfter)
 	}

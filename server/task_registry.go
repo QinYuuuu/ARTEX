@@ -104,15 +104,10 @@ func (t *Task) UpdateCategory(update func(*int64, string) (*int64, string)) {
 	})
 }
 
-// The registry owns membership and publication locks. This adapter keeps the
-// legacy Task payload private to server until its value/handle split is complete.
-func (m *Manager) taskRegistry() *taskruntime.Registry {
-	m.taskRuntimeOnce.Do(func() {
-		if m.taskRuntime == nil {
-			m.taskRuntime = &taskruntime.Registry{}
-		}
-	})
-	return m.taskRuntime
+// Only the legacy server needs the concrete task payload.
+func lookupTask(registry *taskruntime.Registry, id string) (*Task, bool) {
+	handle, ok := registry.LookupExact(id)
+	return taskHandle(handle), ok
 }
 
 func taskHandle(handle taskruntime.Handle) *Task {

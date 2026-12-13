@@ -3,22 +3,12 @@ package db
 import "testing"
 
 func TestToolUsageLedger(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
-
+	d, _ := initTestDB(t)
+	ledger := NewUsageStoreWithDB(d)
 	const (
 		toolA = "zz_test_tool_usage_a"
 		toolB = "zz_test_tool_usage_b"
 	)
-	cleanup := func() {
-		_, _ = d.Exec(`DELETE FROM tool_usage WHERE tool_key IN ($1,$2)`, toolA, toolB)
-	}
-	cleanup()
-	defer cleanup()
-
 	rows := []*ToolUsage{
 		{ToolKey: toolA, AgentKey: "worker", TaskID: 991, ExplorationID: 5, IntentID: 7},
 		{ToolKey: toolA, AgentKey: "planner", TaskID: 992, ExplorationID: 6},
@@ -26,7 +16,7 @@ func TestToolUsageLedger(t *testing.T) {
 		{ToolKey: toolB, AgentKey: "worker", TaskID: 991},
 	}
 	for _, row := range rows {
-		if err := d.InsertToolUsage(row); err != nil {
+		if err := ledger.InsertToolUsage(row); err != nil {
 			t.Fatalf("insert %s: %v", row.ToolKey, err)
 		}
 	}
