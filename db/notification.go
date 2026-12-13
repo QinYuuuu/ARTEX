@@ -408,26 +408,6 @@ func assetDisplayName(typ, domain, ip, url, appName, bundleID string) string {
 	}
 }
 
-// SetFindingStatusWithNotify 更新漏洞处置状态，并在同一事务里登记一条状态变更
-// 推送事件。
-//
-// 返回 from=变更前的状态；found=漏洞是否存在；notified=事件是否登记成功。
-//
-// 三条刻意的行为：
-//   - 状态未实际变化时不登记事件。前端抽屉重复提交同一个值、或自动化脚本
-//     幂等重放，都不该产出推送噪音。
-//   - 漏洞不存在时返回 found=false 且不做任何写入，由调用方翻译成 404。
-//   - 事件登记失败不影响状态更新（见 RecordNotificationEventTx 的保存点说明），
-//     所以 notified=false 时状态已经改成功了，调用方不应因此报错。
-func (d *DB) SetFindingStatusWithNotify(ctx context.Context, id int64, status string) (from string, found bool, notified bool, err error) {
-	err = d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		var txErr error
-		from, found, _, notified, txErr = SetFindingStatusTx(ctx, tx, id, status)
-		return txErr
-	})
-	return from, found, notified, err
-}
-
 // SetFindingStatusTx 在**调用方的事务**内更新漏洞状态并登记状态变更推送事件。
 //
 // 抽成事务级函数是为了让所有改状态的路径共用同一套语义——此前只有

@@ -61,7 +61,7 @@ func trafficSummary(in *db.FindingTraffic) dto.FindingTraffic {
 }
 
 func (s *service) FindingTraffic(ctx context.Context, id int64) (dto.FindingTraffic, error) {
-	row, err := s.findings.GetFindingTraffic(ctx, id)
+	row, err := s.trafficBindings.GetFindingTraffic(ctx, id)
 	if err != nil {
 		return dto.FindingTraffic{}, evidenceError(err)
 	}
@@ -88,7 +88,7 @@ func (s *service) BindFindingTraffic(ctx context.Context, id int64, refs []dto.T
 }
 
 func (s *service) EditFindingTraffic(ctx context.Context, in dto.FindingTrafficEdit) error {
-	return evidenceError(s.findings.EditFindingTraffic(ctx, in.FindingID, in.BindingID, in.Version, in.Role, in.Note, in.Delete, in.Order))
+	return evidenceError(s.trafficBindings.EditFindingTraffic(ctx, in.FindingID, in.BindingID, in.Version, in.Role, in.Note, in.Delete, in.Order))
 }
 
 func (s *service) FindingTrafficDetail(ctx context.Context, id, bid int64) (dto.FindingTrafficDetail, error) {

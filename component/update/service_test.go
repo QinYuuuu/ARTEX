@@ -20,8 +20,8 @@ func TestConstructorsShareRuntimeAndReleaseCache(t *testing.T) {
 		SnapshotFunc:           func() dto.SettingsState { return dto.SettingsState{} },
 		PublishTrafficFunc:     func(bool) {},
 		PublishGlobalProxyFunc: func(string) error { return nil },
-		PublishSearchFunc:      func(dto.WebSearchUpdate) {}, InvalidateProfilesFunc: func() {},
-		RebuildFunc: func() error { return nil }, ReconcileConcurrencyFunc: func() {},
+		InvalidateProfilesFunc: func() {},
+		RebuildFunc:            func() error { return nil }, ReconcileConcurrencyFunc: func() {},
 	})
 	require.NoError(t, err)
 	t.Cleanup(cleanup)

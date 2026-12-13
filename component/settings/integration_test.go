@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	"github.com/Autumn-27/artex/internal/llmruntime"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,6 +80,9 @@ func TestSettingsPostgresRoundTrip(t *testing.T) {
 	releaseModels, err := llmruntime.Bind(cfg, models)
 	require.NoError(t, err)
 	t.Cleanup(releaseModels)
+	releaseSearch, err := settingsruntime.Bind(cfg, &f.searchState.State)
+	require.NoError(t, err)
+	t.Cleanup(releaseSearch)
 	for i := range 2 {
 		s, err := New(cfg)
 		require.NoError(t, err)

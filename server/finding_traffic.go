@@ -61,8 +61,7 @@ func (s *Server) seedFindingTrafficTools() {
 		if len(properties[name]) == 0 {
 			return
 		}
-		_, err = s.m.pg.Exec(`UPDATE tools SET schema=jsonb_set(schema,ARRAY['properties',$2::text],$3::jsonb,true),updated_at=now()
-WHERE key=$1 AND system AND NOT(COALESCE(schema->'properties','{}'::jsonb) ? $2)`, key, name, string(properties[name]))
+		err = s.m.pg.Tools().AddSystemToolSchemaProperty(context.Background(), key, name, properties[name])
 		if err != nil {
 			log.Printf("[evidence] upgrade tool %s: %v", key, err)
 			return

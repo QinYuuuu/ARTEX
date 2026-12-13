@@ -17,7 +17,7 @@ func TestRuntimeRegistrationAndRelease(t *testing.T) {
 	bindings := Bindings{
 		SnapshotFunc:           func() dto.SettingsState { return dto.SettingsState{TrafficCapture: true} },
 		PublishTrafficFunc:     func(bool) {},
-		PublishGlobalProxyFunc: func(string) error { return nil }, PublishSearchFunc: func(dto.WebSearchUpdate) {},
+		PublishGlobalProxyFunc: func(string) error { return nil },
 		InvalidateProfilesFunc: func() {}, RebuildFunc: func() error { return nil }, ReconcileConcurrencyFunc: func() {},
 	}
 	release, err := Register(cfg, bindings)

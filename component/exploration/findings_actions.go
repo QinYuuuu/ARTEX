@@ -105,14 +105,14 @@ func (s *service) StartFindingRetest(ctx context.Context, in dto.FindingRetestSt
 	if utf8.RuneCountInString(notes) > maxFindingRetestNotesRunes {
 		return invalid(apperrors.Invalid, fmt.Sprintf("复测补充说明最多 %d 个字符", maxFindingRetestNotesRunes))
 	}
-	finding, err := s.retests.GetFinding(in.FindingID)
+	finding, err := s.findings.GetFinding(in.FindingID)
 	if err != nil {
 		return dto.FindingRetestStartResult{}, err
 	}
 	if finding == nil {
 		return invalid(apperrors.NotFound, "finding not found")
 	}
-	agent, err := s.retests.GetAgentByKey(db.FindingRetestAgentKey)
+	agent, err := s.agents.GetAgentByKey(db.FindingRetestAgentKey)
 	if err != nil {
 		return dto.FindingRetestStartResult{}, err
 	}
@@ -120,7 +120,7 @@ func (s *service) StartFindingRetest(ctx context.Context, in dto.FindingRetestSt
 		return invalid(apperrors.Conflict, "漏洞复测 Agent 不存在或未启用，请在 Agent 管理中配置 retester")
 	}
 	for _, key := range findingRetestToolKeys {
-		tool, err := s.retests.GetTool(key)
+		tool, err := s.tools.GetTool(ctx, key)
 		if err != nil {
 			return dto.FindingRetestStartResult{}, err
 		}

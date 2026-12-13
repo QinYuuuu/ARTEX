@@ -48,6 +48,75 @@ func (_m *MockToolStore) EXPECT() *MockToolStore_Expecter {
 	return &MockToolStore_Expecter{mock: &_m.Mock}
 }
 
+// AddSystemToolSchemaProperty provides a mock function for the type MockToolStore
+func (_mock *MockToolStore) AddSystemToolSchemaProperty(context1 context.Context, s string, s1 string, rawMessage json.RawMessage) error {
+	ret := _mock.Called(context1, s, s1, rawMessage)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AddSystemToolSchemaProperty")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, json.RawMessage) error); ok {
+		r0 = returnFunc(context1, s, s1, rawMessage)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockToolStore_AddSystemToolSchemaProperty_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddSystemToolSchemaProperty'
+type MockToolStore_AddSystemToolSchemaProperty_Call struct {
+	*mock.Call
+}
+
+// AddSystemToolSchemaProperty is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - s1 string
+//   - rawMessage json.RawMessage
+func (_e *MockToolStore_Expecter) AddSystemToolSchemaProperty(context1 any, s any, s1 any, rawMessage any) *MockToolStore_AddSystemToolSchemaProperty_Call {
+	return &MockToolStore_AddSystemToolSchemaProperty_Call{Call: _e.mock.On("AddSystemToolSchemaProperty", context1, s, s1, rawMessage)}
+}
+
+func (_c *MockToolStore_AddSystemToolSchemaProperty_Call) Run(run func(context1 context.Context, s string, s1 string, rawMessage json.RawMessage)) *MockToolStore_AddSystemToolSchemaProperty_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 json.RawMessage
+		if args[3] != nil {
+			arg3 = args[3].(json.RawMessage)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockToolStore_AddSystemToolSchemaProperty_Call) Return(err error) *MockToolStore_AddSystemToolSchemaProperty_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockToolStore_AddSystemToolSchemaProperty_Call) RunAndReturn(run func(context1 context.Context, s string, s1 string, rawMessage json.RawMessage) error) *MockToolStore_AddSystemToolSchemaProperty_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CreateCustomTool provides a mock function for the type MockToolStore
 func (_mock *MockToolStore) CreateCustomTool(context1 context.Context, tool *db.Tool) error {
 	ret := _mock.Called(context1, tool)
@@ -292,6 +361,75 @@ func (_c *MockToolStore_ListTools_Call) RunAndReturn(run func(context1 context.C
 	return _c
 }
 
+// ReplaceSystemToolBindings provides a mock function for the type MockToolStore
+func (_mock *MockToolStore) ReplaceSystemToolBindings(context1 context.Context, s string, stringss [][]string, strings []string) error {
+	ret := _mock.Called(context1, s, stringss, strings)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReplaceSystemToolBindings")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, [][]string, []string) error); ok {
+		r0 = returnFunc(context1, s, stringss, strings)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockToolStore_ReplaceSystemToolBindings_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReplaceSystemToolBindings'
+type MockToolStore_ReplaceSystemToolBindings_Call struct {
+	*mock.Call
+}
+
+// ReplaceSystemToolBindings is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - stringss [][]string
+//   - strings []string
+func (_e *MockToolStore_Expecter) ReplaceSystemToolBindings(context1 any, s any, stringss any, strings any) *MockToolStore_ReplaceSystemToolBindings_Call {
+	return &MockToolStore_ReplaceSystemToolBindings_Call{Call: _e.mock.On("ReplaceSystemToolBindings", context1, s, stringss, strings)}
+}
+
+func (_c *MockToolStore_ReplaceSystemToolBindings_Call) Run(run func(context1 context.Context, s string, stringss [][]string, strings []string)) *MockToolStore_ReplaceSystemToolBindings_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 [][]string
+		if args[2] != nil {
+			arg2 = args[2].([][]string)
+		}
+		var arg3 []string
+		if args[3] != nil {
+			arg3 = args[3].([]string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockToolStore_ReplaceSystemToolBindings_Call) Return(err error) *MockToolStore_ReplaceSystemToolBindings_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockToolStore_ReplaceSystemToolBindings_Call) RunAndReturn(run func(context1 context.Context, s string, stringss [][]string, strings []string) error) *MockToolStore_ReplaceSystemToolBindings_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SetSetting provides a mock function for the type MockToolStore
 func (_mock *MockToolStore) SetSetting(s string, s1 string) error {
 	ret := _mock.Called(s, s1)
@@ -402,6 +540,153 @@ func (_c *MockToolStore_UpdateCustomTool_Call) Return(err error) *MockToolStore_
 }
 
 func (_c *MockToolStore_UpdateCustomTool_Call) RunAndReturn(run func(context1 context.Context, tool *db.Tool) error) *MockToolStore_UpdateCustomTool_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateSystemToolDescriptionIfMatch provides a mock function for the type MockToolStore
+func (_mock *MockToolStore) UpdateSystemToolDescriptionIfMatch(context1 context.Context, s string, s1 string, s2 string) error {
+	ret := _mock.Called(context1, s, s1, s2)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateSystemToolDescriptionIfMatch")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) error); ok {
+		r0 = returnFunc(context1, s, s1, s2)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockToolStore_UpdateSystemToolDescriptionIfMatch_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateSystemToolDescriptionIfMatch'
+type MockToolStore_UpdateSystemToolDescriptionIfMatch_Call struct {
+	*mock.Call
+}
+
+// UpdateSystemToolDescriptionIfMatch is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - s1 string
+//   - s2 string
+func (_e *MockToolStore_Expecter) UpdateSystemToolDescriptionIfMatch(context1 any, s any, s1 any, s2 any) *MockToolStore_UpdateSystemToolDescriptionIfMatch_Call {
+	return &MockToolStore_UpdateSystemToolDescriptionIfMatch_Call{Call: _e.mock.On("UpdateSystemToolDescriptionIfMatch", context1, s, s1, s2)}
+}
+
+func (_c *MockToolStore_UpdateSystemToolDescriptionIfMatch_Call) Run(run func(context1 context.Context, s string, s1 string, s2 string)) *MockToolStore_UpdateSystemToolDescriptionIfMatch_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockToolStore_UpdateSystemToolDescriptionIfMatch_Call) Return(err error) *MockToolStore_UpdateSystemToolDescriptionIfMatch_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockToolStore_UpdateSystemToolDescriptionIfMatch_Call) RunAndReturn(run func(context1 context.Context, s string, s1 string, s2 string) error) *MockToolStore_UpdateSystemToolDescriptionIfMatch_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateSystemToolSchemaIfMatch provides a mock function for the type MockToolStore
+func (_mock *MockToolStore) UpdateSystemToolSchemaIfMatch(context1 context.Context, s string, rawMessage json.RawMessage, rawMessage1 json.RawMessage) (bool, error) {
+	ret := _mock.Called(context1, s, rawMessage, rawMessage1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateSystemToolSchemaIfMatch")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, json.RawMessage, json.RawMessage) (bool, error)); ok {
+		return returnFunc(context1, s, rawMessage, rawMessage1)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, json.RawMessage, json.RawMessage) bool); ok {
+		r0 = returnFunc(context1, s, rawMessage, rawMessage1)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, json.RawMessage, json.RawMessage) error); ok {
+		r1 = returnFunc(context1, s, rawMessage, rawMessage1)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockToolStore_UpdateSystemToolSchemaIfMatch_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateSystemToolSchemaIfMatch'
+type MockToolStore_UpdateSystemToolSchemaIfMatch_Call struct {
+	*mock.Call
+}
+
+// UpdateSystemToolSchemaIfMatch is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - rawMessage json.RawMessage
+//   - rawMessage1 json.RawMessage
+func (_e *MockToolStore_Expecter) UpdateSystemToolSchemaIfMatch(context1 any, s any, rawMessage any, rawMessage1 any) *MockToolStore_UpdateSystemToolSchemaIfMatch_Call {
+	return &MockToolStore_UpdateSystemToolSchemaIfMatch_Call{Call: _e.mock.On("UpdateSystemToolSchemaIfMatch", context1, s, rawMessage, rawMessage1)}
+}
+
+func (_c *MockToolStore_UpdateSystemToolSchemaIfMatch_Call) Run(run func(context1 context.Context, s string, rawMessage json.RawMessage, rawMessage1 json.RawMessage)) *MockToolStore_UpdateSystemToolSchemaIfMatch_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 json.RawMessage
+		if args[2] != nil {
+			arg2 = args[2].(json.RawMessage)
+		}
+		var arg3 json.RawMessage
+		if args[3] != nil {
+			arg3 = args[3].(json.RawMessage)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockToolStore_UpdateSystemToolSchemaIfMatch_Call) Return(b bool, err error) *MockToolStore_UpdateSystemToolSchemaIfMatch_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockToolStore_UpdateSystemToolSchemaIfMatch_Call) RunAndReturn(run func(context1 context.Context, s string, rawMessage json.RawMessage, rawMessage1 json.RawMessage) (bool, error)) *MockToolStore_UpdateSystemToolSchemaIfMatch_Call {
 	_c.Call.Return(run)
 	return _c
 }

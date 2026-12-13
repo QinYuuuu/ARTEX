@@ -48,8 +48,8 @@ func (_m *MockFindingRetestStore) EXPECT() *MockFindingRetestStore_Expecter {
 }
 
 // CreateFindingRetest provides a mock function for the type MockFindingRetestStore
-func (_mock *MockFindingRetestStore) CreateFindingRetest(context1 context.Context, n int64, s string) (*db.FindingRetest, *db.Conversation, bool, error) {
-	ret := _mock.Called(context1, n, s)
+func (_mock *MockFindingRetestStore) CreateFindingRetest(ctx context.Context, findingID int64, notes string) (*db.FindingRetest, *db.Conversation, bool, error) {
+	ret := _mock.Called(ctx, findingID, notes)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CreateFindingRetest")
@@ -60,29 +60,29 @@ func (_mock *MockFindingRetestStore) CreateFindingRetest(context1 context.Contex
 	var r2 bool
 	var r3 error
 	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, string) (*db.FindingRetest, *db.Conversation, bool, error)); ok {
-		return returnFunc(context1, n, s)
+		return returnFunc(ctx, findingID, notes)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, string) *db.FindingRetest); ok {
-		r0 = returnFunc(context1, n, s)
+		r0 = returnFunc(ctx, findingID, notes)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*db.FindingRetest)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, int64, string) *db.Conversation); ok {
-		r1 = returnFunc(context1, n, s)
+		r1 = returnFunc(ctx, findingID, notes)
 	} else {
 		if ret.Get(1) != nil {
 			r1 = ret.Get(1).(*db.Conversation)
 		}
 	}
 	if returnFunc, ok := ret.Get(2).(func(context.Context, int64, string) bool); ok {
-		r2 = returnFunc(context1, n, s)
+		r2 = returnFunc(ctx, findingID, notes)
 	} else {
 		r2 = ret.Get(2).(bool)
 	}
 	if returnFunc, ok := ret.Get(3).(func(context.Context, int64, string) error); ok {
-		r3 = returnFunc(context1, n, s)
+		r3 = returnFunc(ctx, findingID, notes)
 	} else {
 		r3 = ret.Error(3)
 	}
@@ -95,14 +95,14 @@ type MockFindingRetestStore_CreateFindingRetest_Call struct {
 }
 
 // CreateFindingRetest is a helper method to define mock.On call
-//   - context1 context.Context
-//   - n int64
-//   - s string
-func (_e *MockFindingRetestStore_Expecter) CreateFindingRetest(context1 any, n any, s any) *MockFindingRetestStore_CreateFindingRetest_Call {
-	return &MockFindingRetestStore_CreateFindingRetest_Call{Call: _e.mock.On("CreateFindingRetest", context1, n, s)}
+//   - ctx context.Context
+//   - findingID int64
+//   - notes string
+func (_e *MockFindingRetestStore_Expecter) CreateFindingRetest(ctx any, findingID any, notes any) *MockFindingRetestStore_CreateFindingRetest_Call {
+	return &MockFindingRetestStore_CreateFindingRetest_Call{Call: _e.mock.On("CreateFindingRetest", ctx, findingID, notes)}
 }
 
-func (_c *MockFindingRetestStore_CreateFindingRetest_Call) Run(run func(context1 context.Context, n int64, s string)) *MockFindingRetestStore_CreateFindingRetest_Call {
+func (_c *MockFindingRetestStore_CreateFindingRetest_Call) Run(run func(ctx context.Context, findingID int64, notes string)) *MockFindingRetestStore_CreateFindingRetest_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -130,55 +130,243 @@ func (_c *MockFindingRetestStore_CreateFindingRetest_Call) Return(findingRetest 
 	return _c
 }
 
-func (_c *MockFindingRetestStore_CreateFindingRetest_Call) RunAndReturn(run func(context1 context.Context, n int64, s string) (*db.FindingRetest, *db.Conversation, bool, error)) *MockFindingRetestStore_CreateFindingRetest_Call {
+func (_c *MockFindingRetestStore_CreateFindingRetest_Call) RunAndReturn(run func(ctx context.Context, findingID int64, notes string) (*db.FindingRetest, *db.Conversation, bool, error)) *MockFindingRetestStore_CreateFindingRetest_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
-// GetAgentByKey provides a mock function for the type MockFindingRetestStore
-func (_mock *MockFindingRetestStore) GetAgentByKey(s string) (*db.Agent, error) {
-	ret := _mock.Called(s)
+// FailPendingRetestForConversation provides a mock function for the type MockFindingRetestStore
+func (_mock *MockFindingRetestStore) FailPendingRetestForConversation(conversationID int64, reason string) error {
+	ret := _mock.Called(conversationID, reason)
 
 	if len(ret) == 0 {
-		panic("no return value specified for GetAgentByKey")
+		panic("no return value specified for FailPendingRetestForConversation")
 	}
 
-	var r0 *db.Agent
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string) (*db.Agent, error)); ok {
-		return returnFunc(s)
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string) error); ok {
+		r0 = returnFunc(conversationID, reason)
+	} else {
+		r0 = ret.Error(0)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string) *db.Agent); ok {
-		r0 = returnFunc(s)
+	return r0
+}
+
+// MockFindingRetestStore_FailPendingRetestForConversation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FailPendingRetestForConversation'
+type MockFindingRetestStore_FailPendingRetestForConversation_Call struct {
+	*mock.Call
+}
+
+// FailPendingRetestForConversation is a helper method to define mock.On call
+//   - conversationID int64
+//   - reason string
+func (_e *MockFindingRetestStore_Expecter) FailPendingRetestForConversation(conversationID any, reason any) *MockFindingRetestStore_FailPendingRetestForConversation_Call {
+	return &MockFindingRetestStore_FailPendingRetestForConversation_Call{Call: _e.mock.On("FailPendingRetestForConversation", conversationID, reason)}
+}
+
+func (_c *MockFindingRetestStore_FailPendingRetestForConversation_Call) Run(run func(conversationID int64, reason string)) *MockFindingRetestStore_FailPendingRetestForConversation_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingRetestStore_FailPendingRetestForConversation_Call) Return(err error) *MockFindingRetestStore_FailPendingRetestForConversation_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockFindingRetestStore_FailPendingRetestForConversation_Call) RunAndReturn(run func(conversationID int64, reason string) error) *MockFindingRetestStore_FailPendingRetestForConversation_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// FindingRetestForConversation provides a mock function for the type MockFindingRetestStore
+func (_mock *MockFindingRetestStore) FindingRetestForConversation(ctx context.Context, conversationID int64) (*db.FindingRetest, error) {
+	ret := _mock.Called(ctx, conversationID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for FindingRetestForConversation")
+	}
+
+	var r0 *db.FindingRetest
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) (*db.FindingRetest, error)); ok {
+		return returnFunc(ctx, conversationID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) *db.FindingRetest); ok {
+		r0 = returnFunc(ctx, conversationID)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.Agent)
+			r0 = ret.Get(0).(*db.FindingRetest)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(string) error); ok {
-		r1 = returnFunc(s)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
+		r1 = returnFunc(ctx, conversationID)
 	} else {
 		r1 = ret.Error(1)
 	}
 	return r0, r1
 }
 
-// MockFindingRetestStore_GetAgentByKey_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetAgentByKey'
-type MockFindingRetestStore_GetAgentByKey_Call struct {
+// MockFindingRetestStore_FindingRetestForConversation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindingRetestForConversation'
+type MockFindingRetestStore_FindingRetestForConversation_Call struct {
 	*mock.Call
 }
 
-// GetAgentByKey is a helper method to define mock.On call
-//   - s string
-func (_e *MockFindingRetestStore_Expecter) GetAgentByKey(s any) *MockFindingRetestStore_GetAgentByKey_Call {
-	return &MockFindingRetestStore_GetAgentByKey_Call{Call: _e.mock.On("GetAgentByKey", s)}
+// FindingRetestForConversation is a helper method to define mock.On call
+//   - ctx context.Context
+//   - conversationID int64
+func (_e *MockFindingRetestStore_Expecter) FindingRetestForConversation(ctx any, conversationID any) *MockFindingRetestStore_FindingRetestForConversation_Call {
+	return &MockFindingRetestStore_FindingRetestForConversation_Call{Call: _e.mock.On("FindingRetestForConversation", ctx, conversationID)}
 }
 
-func (_c *MockFindingRetestStore_GetAgentByKey_Call) Run(run func(s string)) *MockFindingRetestStore_GetAgentByKey_Call {
+func (_c *MockFindingRetestStore_FindingRetestForConversation_Call) Run(run func(ctx context.Context, conversationID int64)) *MockFindingRetestStore_FindingRetestForConversation_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
+		var arg0 context.Context
 		if args[0] != nil {
-			arg0 = args[0].(string)
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingRetestStore_FindingRetestForConversation_Call) Return(findingRetest *db.FindingRetest, err error) *MockFindingRetestStore_FindingRetestForConversation_Call {
+	_c.Call.Return(findingRetest, err)
+	return _c
+}
+
+func (_c *MockFindingRetestStore_FindingRetestForConversation_Call) RunAndReturn(run func(ctx context.Context, conversationID int64) (*db.FindingRetest, error)) *MockFindingRetestStore_FindingRetestForConversation_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// FinishFindingRetest provides a mock function for the type MockFindingRetestStore
+func (_mock *MockFindingRetestStore) FinishFindingRetest(id int64, status string, reason string) error {
+	ret := _mock.Called(id, status, reason)
+
+	if len(ret) == 0 {
+		panic("no return value specified for FinishFindingRetest")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string, string) error); ok {
+		r0 = returnFunc(id, status, reason)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockFindingRetestStore_FinishFindingRetest_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FinishFindingRetest'
+type MockFindingRetestStore_FinishFindingRetest_Call struct {
+	*mock.Call
+}
+
+// FinishFindingRetest is a helper method to define mock.On call
+//   - id int64
+//   - status string
+//   - reason string
+func (_e *MockFindingRetestStore_Expecter) FinishFindingRetest(id any, status any, reason any) *MockFindingRetestStore_FinishFindingRetest_Call {
+	return &MockFindingRetestStore_FinishFindingRetest_Call{Call: _e.mock.On("FinishFindingRetest", id, status, reason)}
+}
+
+func (_c *MockFindingRetestStore_FinishFindingRetest_Call) Run(run func(id int64, status string, reason string)) *MockFindingRetestStore_FinishFindingRetest_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingRetestStore_FinishFindingRetest_Call) Return(err error) *MockFindingRetestStore_FinishFindingRetest_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockFindingRetestStore_FinishFindingRetest_Call) RunAndReturn(run func(id int64, status string, reason string) error) *MockFindingRetestStore_FinishFindingRetest_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListActiveFindingRetests provides a mock function for the type MockFindingRetestStore
+func (_mock *MockFindingRetestStore) ListActiveFindingRetests(ctx context.Context) ([]db.ActiveFindingRetest, error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListActiveFindingRetests")
+	}
+
+	var r0 []db.ActiveFindingRetest
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]db.ActiveFindingRetest, error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) []db.ActiveFindingRetest); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]db.ActiveFindingRetest)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFindingRetestStore_ListActiveFindingRetests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListActiveFindingRetests'
+type MockFindingRetestStore_ListActiveFindingRetests_Call struct {
+	*mock.Call
+}
+
+// ListActiveFindingRetests is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockFindingRetestStore_Expecter) ListActiveFindingRetests(ctx any) *MockFindingRetestStore_ListActiveFindingRetests_Call {
+	return &MockFindingRetestStore_ListActiveFindingRetests_Call{Call: _e.mock.On("ListActiveFindingRetests", ctx)}
+}
+
+func (_c *MockFindingRetestStore_ListActiveFindingRetests_Call) Run(run func(ctx context.Context)) *MockFindingRetestStore_ListActiveFindingRetests_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
 		}
 		run(
 			arg0,
@@ -187,56 +375,56 @@ func (_c *MockFindingRetestStore_GetAgentByKey_Call) Run(run func(s string)) *Mo
 	return _c
 }
 
-func (_c *MockFindingRetestStore_GetAgentByKey_Call) Return(agent *db.Agent, err error) *MockFindingRetestStore_GetAgentByKey_Call {
-	_c.Call.Return(agent, err)
+func (_c *MockFindingRetestStore_ListActiveFindingRetests_Call) Return(activeFindingRetests []db.ActiveFindingRetest, err error) *MockFindingRetestStore_ListActiveFindingRetests_Call {
+	_c.Call.Return(activeFindingRetests, err)
 	return _c
 }
 
-func (_c *MockFindingRetestStore_GetAgentByKey_Call) RunAndReturn(run func(s string) (*db.Agent, error)) *MockFindingRetestStore_GetAgentByKey_Call {
+func (_c *MockFindingRetestStore_ListActiveFindingRetests_Call) RunAndReturn(run func(ctx context.Context) ([]db.ActiveFindingRetest, error)) *MockFindingRetestStore_ListActiveFindingRetests_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
-// GetFinding provides a mock function for the type MockFindingRetestStore
-func (_mock *MockFindingRetestStore) GetFinding(n int64) (*db.DBFinding, error) {
-	ret := _mock.Called(n)
+// ListFindingRetests provides a mock function for the type MockFindingRetestStore
+func (_mock *MockFindingRetestStore) ListFindingRetests(findingID int64) ([]*db.FindingRetest, error) {
+	ret := _mock.Called(findingID)
 
 	if len(ret) == 0 {
-		panic("no return value specified for GetFinding")
+		panic("no return value specified for ListFindingRetests")
 	}
 
-	var r0 *db.DBFinding
+	var r0 []*db.FindingRetest
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (*db.DBFinding, error)); ok {
-		return returnFunc(n)
+	if returnFunc, ok := ret.Get(0).(func(int64) ([]*db.FindingRetest, error)); ok {
+		return returnFunc(findingID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) *db.DBFinding); ok {
-		r0 = returnFunc(n)
+	if returnFunc, ok := ret.Get(0).(func(int64) []*db.FindingRetest); ok {
+		r0 = returnFunc(findingID)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.DBFinding)
+			r0 = ret.Get(0).([]*db.FindingRetest)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(n)
+		r1 = returnFunc(findingID)
 	} else {
 		r1 = ret.Error(1)
 	}
 	return r0, r1
 }
 
-// MockFindingRetestStore_GetFinding_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetFinding'
-type MockFindingRetestStore_GetFinding_Call struct {
+// MockFindingRetestStore_ListFindingRetests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListFindingRetests'
+type MockFindingRetestStore_ListFindingRetests_Call struct {
 	*mock.Call
 }
 
-// GetFinding is a helper method to define mock.On call
-//   - n int64
-func (_e *MockFindingRetestStore_Expecter) GetFinding(n any) *MockFindingRetestStore_GetFinding_Call {
-	return &MockFindingRetestStore_GetFinding_Call{Call: _e.mock.On("GetFinding", n)}
+// ListFindingRetests is a helper method to define mock.On call
+//   - findingID int64
+func (_e *MockFindingRetestStore_Expecter) ListFindingRetests(findingID any) *MockFindingRetestStore_ListFindingRetests_Call {
+	return &MockFindingRetestStore_ListFindingRetests_Call{Call: _e.mock.On("ListFindingRetests", findingID)}
 }
 
-func (_c *MockFindingRetestStore_GetFinding_Call) Run(run func(n int64)) *MockFindingRetestStore_GetFinding_Call {
+func (_c *MockFindingRetestStore_ListFindingRetests_Call) Run(run func(findingID int64)) *MockFindingRetestStore_ListFindingRetests_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -249,74 +437,87 @@ func (_c *MockFindingRetestStore_GetFinding_Call) Run(run func(n int64)) *MockFi
 	return _c
 }
 
-func (_c *MockFindingRetestStore_GetFinding_Call) Return(dBFinding *db.DBFinding, err error) *MockFindingRetestStore_GetFinding_Call {
-	_c.Call.Return(dBFinding, err)
+func (_c *MockFindingRetestStore_ListFindingRetests_Call) Return(findingRetests []*db.FindingRetest, err error) *MockFindingRetestStore_ListFindingRetests_Call {
+	_c.Call.Return(findingRetests, err)
 	return _c
 }
 
-func (_c *MockFindingRetestStore_GetFinding_Call) RunAndReturn(run func(n int64) (*db.DBFinding, error)) *MockFindingRetestStore_GetFinding_Call {
+func (_c *MockFindingRetestStore_ListFindingRetests_Call) RunAndReturn(run func(findingID int64) ([]*db.FindingRetest, error)) *MockFindingRetestStore_ListFindingRetests_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
-// GetTool provides a mock function for the type MockFindingRetestStore
-func (_mock *MockFindingRetestStore) GetTool(s string) (*db.Tool, error) {
-	ret := _mock.Called(s)
+// RecordFindingRetestResult provides a mock function for the type MockFindingRetestStore
+func (_mock *MockFindingRetestStore) RecordFindingRetestResult(ctx context.Context, conversationID int64, verdict string, summary string, evidence string) error {
+	ret := _mock.Called(ctx, conversationID, verdict, summary, evidence)
 
 	if len(ret) == 0 {
-		panic("no return value specified for GetTool")
+		panic("no return value specified for RecordFindingRetestResult")
 	}
 
-	var r0 *db.Tool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string) (*db.Tool, error)); ok {
-		return returnFunc(s)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string) *db.Tool); ok {
-		r0 = returnFunc(s)
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, string, string, string) error); ok {
+		r0 = returnFunc(ctx, conversationID, verdict, summary, evidence)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.Tool)
-		}
+		r0 = ret.Error(0)
 	}
-	if returnFunc, ok := ret.Get(1).(func(string) error); ok {
-		r1 = returnFunc(s)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
+	return r0
 }
 
-// MockFindingRetestStore_GetTool_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetTool'
-type MockFindingRetestStore_GetTool_Call struct {
+// MockFindingRetestStore_RecordFindingRetestResult_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RecordFindingRetestResult'
+type MockFindingRetestStore_RecordFindingRetestResult_Call struct {
 	*mock.Call
 }
 
-// GetTool is a helper method to define mock.On call
-//   - s string
-func (_e *MockFindingRetestStore_Expecter) GetTool(s any) *MockFindingRetestStore_GetTool_Call {
-	return &MockFindingRetestStore_GetTool_Call{Call: _e.mock.On("GetTool", s)}
+// RecordFindingRetestResult is a helper method to define mock.On call
+//   - ctx context.Context
+//   - conversationID int64
+//   - verdict string
+//   - summary string
+//   - evidence string
+func (_e *MockFindingRetestStore_Expecter) RecordFindingRetestResult(ctx any, conversationID any, verdict any, summary any, evidence any) *MockFindingRetestStore_RecordFindingRetestResult_Call {
+	return &MockFindingRetestStore_RecordFindingRetestResult_Call{Call: _e.mock.On("RecordFindingRetestResult", ctx, conversationID, verdict, summary, evidence)}
 }
 
-func (_c *MockFindingRetestStore_GetTool_Call) Run(run func(s string)) *MockFindingRetestStore_GetTool_Call {
+func (_c *MockFindingRetestStore_RecordFindingRetestResult_Call) Run(run func(ctx context.Context, conversationID int64, verdict string, summary string, evidence string)) *MockFindingRetestStore_RecordFindingRetestResult_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
+		var arg0 context.Context
 		if args[0] != nil {
-			arg0 = args[0].(string)
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
 		}
 		run(
 			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
 		)
 	})
 	return _c
 }
 
-func (_c *MockFindingRetestStore_GetTool_Call) Return(tool *db.Tool, err error) *MockFindingRetestStore_GetTool_Call {
-	_c.Call.Return(tool, err)
+func (_c *MockFindingRetestStore_RecordFindingRetestResult_Call) Return(err error) *MockFindingRetestStore_RecordFindingRetestResult_Call {
+	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *MockFindingRetestStore_GetTool_Call) RunAndReturn(run func(s string) (*db.Tool, error)) *MockFindingRetestStore_GetTool_Call {
+func (_c *MockFindingRetestStore_RecordFindingRetestResult_Call) RunAndReturn(run func(ctx context.Context, conversationID int64, verdict string, summary string, evidence string) error) *MockFindingRetestStore_RecordFindingRetestResult_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -368,6 +569,72 @@ func (_c *MockFindingRetestStore_RecoverInterruptedRetests_Call) Return(err erro
 }
 
 func (_c *MockFindingRetestStore_RecoverInterruptedRetests_Call) RunAndReturn(run func(context1 context.Context) error) *MockFindingRetestStore_RecoverInterruptedRetests_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// StartFindingRetest provides a mock function for the type MockFindingRetestStore
+func (_mock *MockFindingRetestStore) StartFindingRetest(ctx context.Context, id int64) (bool, error) {
+	ret := _mock.Called(ctx, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for StartFindingRetest")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) (bool, error)); ok {
+		return returnFunc(ctx, id)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) bool); ok {
+		r0 = returnFunc(ctx, id)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
+		r1 = returnFunc(ctx, id)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockFindingRetestStore_StartFindingRetest_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StartFindingRetest'
+type MockFindingRetestStore_StartFindingRetest_Call struct {
+	*mock.Call
+}
+
+// StartFindingRetest is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id int64
+func (_e *MockFindingRetestStore_Expecter) StartFindingRetest(ctx any, id any) *MockFindingRetestStore_StartFindingRetest_Call {
+	return &MockFindingRetestStore_StartFindingRetest_Call{Call: _e.mock.On("StartFindingRetest", ctx, id)}
+}
+
+func (_c *MockFindingRetestStore_StartFindingRetest_Call) Run(run func(ctx context.Context, id int64)) *MockFindingRetestStore_StartFindingRetest_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockFindingRetestStore_StartFindingRetest_Call) Return(b bool, err error) *MockFindingRetestStore_StartFindingRetest_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockFindingRetestStore_StartFindingRetest_Call) RunAndReturn(run func(ctx context.Context, id int64) (bool, error)) *MockFindingRetestStore_StartFindingRetest_Call {
 	_c.Call.Return(run)
 	return _c
 }

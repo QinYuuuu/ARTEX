@@ -30,8 +30,8 @@ func TestWebSearchSavedFallbackAndUnsavedOverrides(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture()
-			f.state = dto.SettingsState{WebSearchBackend: "tavily", BraveKey: "saved-brave", TavilyKey: "saved-tavily", WebSearchProxy: "http://saved:80"}
-			before := f.state
+			f.searchState.State.Publish(dto.WebSearchUpdate{Backend: ptr("tavily"), BraveKey: ptr("saved-brave"), TavilyKey: ptr("saved-tavily"), Proxy: ptr("http://saved:80")})
+			before := f.searchState.Snapshot()
 			var probeCtx context.Context
 			f.s.search = probeFunc(func(ctx context.Context, cfg websearch.Config, query string, limit int) (int, error) {
 				probeCtx = ctx
@@ -45,7 +45,7 @@ func TestWebSearchSavedFallbackAndUnsavedOverrides(t *testing.T) {
 			})
 			out := f.s.TestWebSearch(t.Context(), tc.in)
 			require.Equal(t, dto.WebSearchTestResult{OK: true, Count: 2, Backend: tc.want.Backend}, out)
-			require.Equal(t, before, f.state)
+			require.Equal(t, before, f.searchState.Snapshot())
 			require.Empty(t, f.events)
 			require.Empty(t, f.store.values)
 			require.ErrorIs(t, probeCtx.Err(), context.Canceled, "release the timeout context after probing")

@@ -12,10 +12,7 @@ func (s *Server) settingsRuntime() legacy.Bindings {
 			m.mu.RLock()
 			defer m.mu.RUnlock()
 			return dto.SettingsState{
-				TrafficCapture:   m.trafficOn,
-				WebSearchEnabled: m.webSearchOn, WebSearchBackend: m.webSearchBackend,
-				BraveKey: m.braveKey, TavilyKey: m.tavilyKey,
-				WebSearchProxy: m.webSearchProxy, GlobalProxy: m.globalProxy,
+				TrafficCapture: m.trafficOn, GlobalProxy: m.globalProxy,
 			}
 		},
 		PublishTrafficFunc: func(on bool) {
@@ -35,25 +32,6 @@ func (s *Server) settingsRuntime() legacy.Bindings {
 			}
 			s.m.syncBrowserMCPProxy()
 			return nil
-		},
-		PublishSearchFunc: func(in dto.WebSearchUpdate) {
-			s.m.mu.Lock()
-			defer s.m.mu.Unlock()
-			if in.Enabled != nil {
-				s.m.webSearchOn = *in.Enabled
-			}
-			if in.Backend != nil {
-				s.m.webSearchBackend = *in.Backend
-			}
-			if in.BraveKey != nil {
-				s.m.braveKey = *in.BraveKey
-			}
-			if in.TavilyKey != nil {
-				s.m.tavilyKey = *in.TavilyKey
-			}
-			if in.Proxy != nil {
-				s.m.webSearchProxy = *in.Proxy
-			}
 		},
 		InvalidateProfilesFunc: s.invalidateProfileAgents,
 		RebuildFunc: func() error {

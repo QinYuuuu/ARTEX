@@ -19,6 +19,7 @@ import (
 	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
@@ -177,6 +178,12 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseModelRuntime)
+		releaseSearch, err := settingsruntime.Bind(&cfg, &s.m.searchState)
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseSearch)
 		releaseSettings, err := settingscompat.Register(&cfg, s.settingsRuntime())
 		if err != nil {
 			s.apiErr = err

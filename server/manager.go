@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
@@ -23,6 +24,7 @@ import (
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	"github.com/Autumn-27/artex/internal/llmruntime"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/server/cron"
 	"github.com/Autumn-27/artex/traffic"
@@ -224,16 +226,11 @@ type Manager struct {
 
 	taskRuntime     *taskruntime.Registry
 	taskRuntimeOnce sync.Once
-	// mu protects settings and resource bindings, not the task registry.
-	mu        sync.RWMutex
-	trafficOn bool // 流量捕获开关（默认关；settings.traffic_capture）
-	// 联网搜索开关与来源（默认关；settings.web_search_*）。brave-free 需要 braveKey；tavily 需要 tavilyKey。
-	// webSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关。
-	webSearchOn      bool
-	webSearchBackend string
-	braveKey         string
-	tavilyKey        string
-	webSearchProxy   string
+	// mu protects traffic settings and resource bindings. Task and search state
+	// carry their own locks.
+	mu          sync.RWMutex
+	trafficOn   bool // 流量捕获开关（默认关；settings.traffic_capture）
+	searchState settingsruntime.State
 	// globalProxy is the egress proxy all target traffic routes through
 	// (http/https/socks5, optional user:pass). Empty = direct. When traffic
 	// capture is on it becomes the MITM's upstream; when capture is off it is
@@ -375,23 +372,16 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
 	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
-	// LLM 录制开关（默认关）。录制器每次调用时读取此标志。
 	// Load persisted web-search config (default: off, ddgs).
-	m.webSearchOn = pg.GetBool(settingWebSearchOn, false)
-	if v, ok, _ := pg.GetSetting(settingWebSearchBackend); ok && v != "" {
-		m.webSearchBackend = v
-	} else {
-		m.webSearchBackend = defaultWebSearchBackend
+	searchOn := pg.GetBool(settingWebSearchOn, false)
+	backend, ok, _ := pg.GetSetting(settingWebSearchBackend)
+	if !ok || backend == "" {
+		backend = defaultWebSearchBackend
 	}
-	if v, ok, _ := pg.GetSetting(settingBraveKey); ok {
-		m.braveKey = v
-	}
-	if v, ok, _ := pg.GetSetting(settingTavilyKey); ok {
-		m.tavilyKey = v
-	}
-	if v, ok, _ := pg.GetSetting(settingWebSearchProxy); ok {
-		m.webSearchProxy = v
-	}
+	braveKey, _, _ := pg.GetSetting(settingBraveKey)
+	tavilyKey, _, _ := pg.GetSetting(settingTavilyKey)
+	searchProxy, _, _ := pg.GetSetting(settingWebSearchProxy)
+	m.searchState.Publish(dto.WebSearchUpdate{Enabled: &searchOn, Backend: &backend, BraveKey: &braveKey, TavilyKey: &tavilyKey, Proxy: &searchProxy})
 	// Global egress proxy (default: direct). When capture is on, feed it to the
 	// MITM as its upstream so recorded traffic exits through it; when capture is
 	// off, ProxyAddr hands it to agents directly (bash env / WebFetch).
@@ -429,13 +419,12 @@ func (m *Manager) NoaCompactionEnabled() bool {
 // backend ("ddgs" | "brave-free" | "tavily"), the Brave API key, the Tavily API
 // key (each empty unless set), and the dedicated egress proxy (empty = direct).
 func (m *Manager) WebSearch() (on bool, backend, braveKey, tavilyKey, proxy string) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	backend = m.webSearchBackend
+	state := m.searchState.Snapshot()
+	backend = state.WebSearchBackend
 	if backend == "" {
 		backend = defaultWebSearchBackend
 	}
-	return m.webSearchOn, backend, m.braveKey, m.tavilyKey, m.webSearchProxy
+	return state.WebSearchEnabled, backend, state.BraveKey, state.TavilyKey, state.WebSearchProxy
 }
 
 // WebSearchOpts returns the config as the agent-package struct the server pushes

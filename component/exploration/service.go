@@ -20,6 +20,9 @@ import (
 type service struct {
 	findings        db.FindingStore
 	retests         db.FindingRetestStore
+	trafficBindings db.FindingTrafficBindingStore
+	agents          db.AgentStore
+	tools           db.ToolStore
 	statistics      db.StatisticsStore
 	archives        db.TaskArchiveStore
 	evidence        evidenceStore
@@ -48,14 +51,17 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		return nil, err
 	}
 	s := &service{
-		findings:  db.NewFindingStore(),
-		retests:   db.NewFindingRetestStore(),
-		downloads: explorationruntime.Get(),
-		evidence:  evidence,
-		registry:  queries.Registry(),
-		queries:   queries,
-		runtime:   runtime,
-		store:     db.NewExplorationStore,
+		findings:        db.NewFindingStore(),
+		retests:         db.NewFindingRetestStore(),
+		trafficBindings: db.NewFindingTrafficBindingStore(),
+		agents:          db.NewAgentStore(),
+		tools:           db.NewToolStore(),
+		downloads:       explorationruntime.Get(),
+		evidence:        evidence,
+		registry:        queries.Registry(),
+		queries:         queries,
+		runtime:         runtime,
+		store:           db.NewExplorationStore,
 	}
 	s.bindingEvidence = func() (evidenceBinder, error) { return evidence, nil }
 	if s.findings != nil {

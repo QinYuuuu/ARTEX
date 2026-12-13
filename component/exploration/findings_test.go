@@ -76,7 +76,9 @@ func TestFindingContextPermissionsAndTrafficSummaries(t *testing.T) {
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Forbidden, app.Kind)
 	bindings := []db.FindingTrafficBinding{{ID: 4, Snapshot: db.TrafficEvidenceSnapshot{ReqHead: "request secret", RespHead: "response secret", RespHash: "hash"}}}
-	store.EXPECT().GetFindingTraffic(t.Context(), int64(9)).Return(&db.FindingTraffic{FindingID: 9, Version: 2, Bindings: bindings}, nil).Once()
+	trafficStore := mockdb.NewMockFindingTrafficBindingStore(t)
+	s.trafficBindings = trafficStore
+	trafficStore.EXPECT().GetFindingTraffic(t.Context(), int64(9)).Return(&db.FindingTraffic{FindingID: 9, Version: 2, Bindings: bindings}, nil).Once()
 	summary, err := s.FindingTraffic(t.Context(), 9)
 	require.NoError(t, err)
 	require.Empty(t, summary.Bindings[0].Snapshot.ReqHead)

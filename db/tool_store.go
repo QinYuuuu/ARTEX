@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/uptrace/bun"
 )
 
 // ToolStore owns catalog persistence through the shared Bun connection pool.
@@ -14,6 +16,10 @@ type ToolStore interface {
 	UpdateCustomTool(context.Context, *Tool) error
 	DeleteCustomTool(context.Context, string) error
 	UpsertToolForce(context.Context, string, string, json.RawMessage, json.RawMessage) error
+	UpdateSystemToolDescriptionIfMatch(context.Context, string, string, string) error
+	UpdateSystemToolSchemaIfMatch(context.Context, string, json.RawMessage, json.RawMessage) (bool, error)
+	AddSystemToolSchemaProperty(context.Context, string, string, json.RawMessage) error
+	ReplaceSystemToolBindings(context.Context, string, [][]string, []string) error
 	SetSetting(string, string) error
 }
 type toolStore struct{ db *DB }
@@ -102,3 +108,58 @@ func (s *toolStore) UpsertToolForce(ctx context.Context, key, desc string, schem
 }
 
 func (s *toolStore) SetSetting(key, value string) error { return s.db.SetSetting(key, value) }
+
+// UpdateSystemToolDescriptionIfMatch preserves descriptions edited since the
+// original default was installed. Missing and custom tools are left untouched.
+func (s *toolStore) UpdateSystemToolDescriptionIfMatch(ctx context.Context, key, previous, description string) error {
+	_, err := s.db.Core.NewUpdate().Table("tools").
+		Set("description = ?", description).Set("updated_at = now()").
+		Where("key = ? AND system AND description = ?", key, previous).Exec(ctx)
+	return err
+}
+
+// UpdateSystemToolSchemaIfMatch reports whether the expected schema was still
+// current, so callers can retry a migration without overwriting concurrent edits.
+func (s *toolStore) UpdateSystemToolSchemaIfMatch(ctx context.Context, key string, previous, schema json.RawMessage) (bool, error) {
+	result, err := s.db.Core.NewUpdate().Table("tools").
+		Set("schema = ?::jsonb", string(schema)).Set("updated_at = now()").
+		Where("key = ? AND system AND schema = ?::jsonb", key, string(previous)).Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+// AddSystemToolSchemaProperty adds only an absent optional property. The JSONB
+// update preserves all other schema fields and any existing property definition.
+func (s *toolStore) AddSystemToolSchemaProperty(ctx context.Context, key, name string, property json.RawMessage) error {
+	_, err := s.db.Core.NewUpdate().Table("tools").
+		Set("schema = jsonb_set(schema, ARRAY['properties', ?::text], ?::jsonb, true)", name, string(property)).
+		Set("updated_at = now()").Where("key = ? AND system", key).
+		Where("NOT jsonb_exists(COALESCE(schema->'properties', '{}'::jsonb), ?)", name).Exec(ctx)
+	return err
+}
+
+// ReplaceSystemToolBindings replaces only a previous default list (regardless
+// of ordering). Customized lists and enabled flags survive the migration.
+func (s *toolStore) ReplaceSystemToolBindings(ctx context.Context, key string, previous [][]string, bindings []string) error {
+	if len(previous) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(bindings)
+	if err != nil {
+		return err
+	}
+	query := s.db.Core.NewUpdate().Table("tools").Set("agents = ?::jsonb", string(raw)).
+		Where("key = ? AND system", key)
+	query = query.WhereGroup(" AND ", func(q *bun.UpdateQuery) *bun.UpdateQuery {
+		for _, agents := range previous {
+			value, _ := json.Marshal(agents)
+			q = q.WhereOr("(agents @> ?::jsonb AND jsonb_array_length(agents) = ?)", string(value), len(agents))
+		}
+		return q
+	})
+	_, err = query.Exec(ctx)
+	return err
+}

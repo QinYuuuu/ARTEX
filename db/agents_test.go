@@ -1,0 +1,94 @@
+package db
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestFindingRetesterSeedAtomicity(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := NewAgentStoreWithDB(d)
+	ctx := t.Context()
+	const flag = "finding_retester_seed_v1"
+	require.NoError(t, d.SetSetting(flag, "false"))
+	// Reject the last write, after both the agent and prompt have been inserted.
+	_, err := d.Exec(`ALTER TABLE settings ADD CONSTRAINT test_seed_flag CHECK (key <> 'finding_retester_seed_v1' OR value <> 'true')`)
+	require.NoError(t, err)
+	require.Error(t, store.SeedFindingRetester(ctx, "initial prompt"))
+	a, err := d.GetAgentByKey(FindingRetestAgentKey)
+	require.NoError(t, err)
+	require.Nil(t, a)
+	var prompts int
+	require.NoError(t, d.QueryRow(`SELECT count(*) FROM agent_prompts WHERE template_text='initial prompt'`).Scan(&prompts))
+	require.Zero(t, prompts)
+	value, _, err := d.GetSetting(flag)
+	require.NoError(t, err)
+	require.Equal(t, "false", value)
+	_, err = d.Exec(`ALTER TABLE settings DROP CONSTRAINT test_seed_flag`)
+	require.NoError(t, err)
+	require.NoError(t, store.SeedFindingRetester(ctx, "initial prompt"))
+	a, err = d.GetAgentByKey(FindingRetestAgentKey)
+	require.NoError(t, err)
+	require.NotNil(t, a)
+	require.False(t, a.Builtin)
+	prompt, err := d.CurrentPrompt(a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "initial prompt", prompt)
+	_, err = d.SavePrompt(a.ID, "user prompt", "test", "test")
+	require.NoError(t, err)
+	require.NoError(t, store.SeedFindingRetester(ctx, "replacement"))
+	prompt, err = d.CurrentPrompt(a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "user prompt", prompt)
+	require.NoError(t, d.DeleteAgent(FindingRetestAgentKey))
+	require.NoError(t, store.SeedFindingRetester(ctx, "replacement"))
+	a, err = d.GetAgentByKey(FindingRetestAgentKey)
+	require.NoError(t, err)
+	require.Nil(t, a, "a completed seed must not recreate an agent deleted by the user")
+}
+
+func TestFindingRetesterSeedExistingAgent(t *testing.T) {
+	d, _ := initTestDB(t)
+	a, err := d.CreateAgent(FindingRetestAgentKey, "custom", "custom description")
+	require.NoError(t, err)
+	_, err = d.SavePrompt(a.ID, "custom prompt", "test", "test")
+	require.NoError(t, err)
+	require.NoError(t, NewAgentStoreWithDB(d).SeedFindingRetester(t.Context(), "default"))
+	got, err := d.GetAgentByKey(a.Key)
+	require.NoError(t, err)
+	require.Equal(t, a, got)
+	prompt, err := d.CurrentPrompt(a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "custom prompt", prompt)
+	value, found, err := d.GetSetting("finding_retester_seed_v1")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "true", value)
+}
+
+func TestFindingRetesterSeedConcurrent(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := NewAgentStoreWithDB(d)
+	const workers = 8
+	start, results := make(chan struct{}), make(chan error, workers)
+	for range workers {
+		go func() {
+			<-start
+			results <- store.SeedFindingRetester(t.Context(), "default")
+		}()
+	}
+	close(start)
+	for range workers {
+		require.NoError(t, <-results)
+	}
+	a, err := d.GetAgentByKey(FindingRetestAgentKey)
+	require.NoError(t, err)
+	require.NotNil(t, a)
+	versions, err := d.ListPromptVersions(a.ID)
+	require.NoError(t, err)
+	require.Len(t, versions, 1)
+	var triggers int
+	require.NoError(t, d.QueryRow(`SELECT count(*) FROM agent_triggers WHERE agent_key=$1`, a.Key).Scan(&triggers))
+	require.Zero(t, triggers)
+}
