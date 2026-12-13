@@ -9,8 +9,50 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+// delayedListener keeps Serve in Accept while Shutdown closes its listeners.
+type delayedListener struct {
+	release chan struct{}
+	closes  int
+}
+
+func (l *delayedListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+func (l *delayedListener) Accept() (net.Conn, error) {
+	<-l.release
+	return nil, net.ErrClosed
+}
+
+func (l *delayedListener) Close() error {
+	l.closes++
+	if l.closes > 1 {
+		return net.ErrClosed
+	}
+	return nil
+}
+
+func TestGracefulServerClosesListenerOnceWhileAcceptReturns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &delayedListener{release: make(chan struct{})}
+		ctx, stop := context.WithCancel(t.Context())
+		s := NewGracefulServer(GraceServerOpt{}, nil)
+		done := make(chan error, 1)
+		go func() { done <- s.serve(ctx, l) }()
+		synctest.Wait() // Serve has registered the listener and entered Accept.
+		stop()
+		synctest.Wait() // Shutdown is waiting for Serve to exit.
+		close(l.release)
+		if err := <-done; err != nil {
+			t.Errorf("normal shutdown returned %v", err)
+		}
+		if l.closes != 1 {
+			t.Errorf("listener closed %d times, want 1", l.closes)
+		}
+	})
+}
 
 type shutdownListener struct {
 	net.Listener
