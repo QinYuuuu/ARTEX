@@ -186,11 +186,17 @@ type Asset interface {
 	Delete(context.Context, []int64) (int64, error)
 }
 
-// Settings owns the public runtime settings view and ordered partial updates.
+// Settings owns settings reads, the public runtime view, and ordered partial updates.
 type Settings interface {
 	Get(context.Context) (dto.Settings, error)
 	Update(context.Context, dto.SettingsPatch) (dto.Settings, error)
 	TestWebSearch(context.Context, dto.WebSearchTestInput) dto.WebSearchTestResult
+
+	// Configuration reads do not require initialized runtime resources.
+	Workers() int
+	ConcurrencyLimit() (bool, int)
+	NoaCompactionEnabled() bool
+	WebSearchOptions(dto.WebSearchState) dto.WebSearchOptions
 }
 
 // Chat exposes task chat and attachment use cases without HTTP or runtime handles.

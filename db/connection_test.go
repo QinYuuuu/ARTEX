@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/tests"
+	appconfig "github.com/Autumn-27/artex/config"
 	database "github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
@@ -93,10 +94,10 @@ func TestSharedDBLifecycle(t *testing.T) {
 	require.ErrorIs(t, database.MigrateDB(t.Context()), database.ErrDBUninitialized)
 	t.Setenv("ARTEX_CONFIG", filepath.Join(t.TempDir(), "missing.json"))
 	t.Setenv("ARTEX_PG_DSN", "")
-	require.ErrorContains(t, database.InitDB(), "database configuration")
+	require.ErrorContains(t, database.InitDB(&appconfig.Config{}), "database configuration")
 	require.Nil(t, database.GetDB(), "failed initialization must not publish a connection")
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
-	require.NoError(t, database.InitDB())
+	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.Nil(t, database.GetDB(), "connection initialization must not publish an unmigrated database")
 	observer, err := database.NewDB(t.Context(), config)
 	require.NoError(t, err)
@@ -111,7 +112,7 @@ func TestSharedDBLifecycle(t *testing.T) {
 	var wg sync.WaitGroup
 	for range callers {
 		wg.Go(func() {
-			if err := database.InitDB(); err != nil {
+			if err := database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}); err != nil {
 				errorsCh <- err
 				return
 			}
@@ -133,7 +134,8 @@ func TestSharedDBLifecycle(t *testing.T) {
 	different := config
 	different.DSN += "&application_name=other"
 	t.Setenv("ARTEX_PG_DSN", different.DSN)
-	require.ErrorIs(t, database.InitDB(), database.ErrDBAlreadyInitialized)
+	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}), "initialization must use the supplied snapshot instead of re-reading the environment")
+	require.ErrorIs(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: different.DSN}}), database.ErrDBAlreadyInitialized)
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
 	require.Same(t, shared, database.GetDB())
 	require.NoError(t, shared.BunDB.PingContext(t.Context()))
@@ -148,7 +150,7 @@ func TestSharedDBLifecycle(t *testing.T) {
 	require.NoError(t, database.CloseDB())
 	require.Nil(t, database.GetDB())
 	require.Error(t, shared.BunDB.PingContext(t.Context()))
-	require.NoError(t, database.InitDB())
+	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.Nil(t, database.GetDB())
 	require.NoError(t, database.MigrateDB(t.Context()))
 	require.NotSame(t, shared, database.GetDB())
@@ -164,7 +166,7 @@ func TestSharedDBSchemaFailureAllowsRetry(t *testing.T) {
 	require.NoError(t, err)
 	config.DSN += "&application_name=artex_shared_schema_failure"
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
-	require.NoError(t, database.InitDB())
+	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.ErrorContains(t, database.MigrateDB(t.Context()), "apply schema")
 	require.Nil(t, database.GetDB(), "failed schema initialization must not publish a pool")
 	require.Eventually(t, func() bool {
@@ -174,7 +176,7 @@ func TestSharedDBSchemaFailureAllowsRetry(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond, "failed initialization must close its sessions")
 	_, err = observer.Exec("DROP TABLE companies CASCADE")
 	require.NoError(t, err)
-	require.NoError(t, database.InitDB())
+	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.NoError(t, database.MigrateDB(t.Context()))
 	require.NotNil(t, database.GetDB())
 	var builtins int
@@ -190,7 +192,7 @@ func TestSharedDBCloseBeforeMigration(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, observer.Close()) })
 	config.DSN += "&application_name=artex_pending_migration"
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
-	require.NoError(t, database.InitDB())
+	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.Nil(t, database.GetDB())
 	require.NoError(t, database.CloseDB())
 	require.Eventually(t, func() bool {
@@ -199,12 +201,12 @@ func TestSharedDBCloseBeforeMigration(t *testing.T) {
 		return err == nil && count == 0
 	}, 5*time.Second, 10*time.Millisecond, "CloseDB must release even an unpublished connection")
 	require.ErrorIs(t, database.MigrateDB(t.Context()), database.ErrDBUninitialized)
-	require.NoError(t, database.InitDB())
+	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	require.ErrorIs(t, database.MigrateDB(ctx), context.Canceled)
 	require.Nil(t, database.GetDB())
-	require.NoError(t, database.InitDB())
+	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.NoError(t, database.MigrateDB(t.Context()))
 	require.NotNil(t, database.GetDB())
 }

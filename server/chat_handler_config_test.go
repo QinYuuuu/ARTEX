@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 
 	chathandler "github.com/Autumn-27/artex/api/handler/chat"
@@ -44,4 +45,20 @@ func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing
 	require.ErrorContains(t, err, "not initialized")
 	_, err = chathandler.New(cfg, s.m.dir)
 	require.ErrorContains(t, err, "not initialized")
+}
+
+func TestHTTPBindingsUseCapturedStartupValues(t *testing.T) {
+	t.Setenv("ARTEX_BTW_MAX_OUTPUT_TOKENS", "8192")
+	t.Setenv("ARTEX_SKILL_DIR", "changed-environment")
+	m := &Manager{}
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	s := &Server{m: m, ctx: t.Context(), skillDir: t.TempDir(),
+		configPath: filepath.Join(t.TempDir(), "startup.json"), sideRequestOutputTokens: 2048}
+	cfg, err := s.httpConfig()
+	require.NoError(t, err)
+	require.Equal(t, s.skillDir, cfg.SkillDir)
+	require.Equal(t, s.configPath, cfg.FilePath)
+	require.Equal(t, 2048, cfg.SideRequestOutputTokens)
+	require.Empty(t, cfg.Database.DSN, "HTTP bindings must not retain database credentials")
+	require.NotEmpty(t, cfg.RuntimeID)
 }

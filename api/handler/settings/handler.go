@@ -17,11 +17,7 @@ import (
 type Handler struct{ settings component.Settings }
 
 func New(cfg *config.Config) (*Handler, error) {
-	service, err := settingscomponent.New(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &Handler{settings: service}, nil
+	return &Handler{settings: settingscomponent.New(cfg)}, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

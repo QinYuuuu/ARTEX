@@ -2,7 +2,6 @@ package settings
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
@@ -10,31 +9,30 @@ import (
 )
 
 func (s *service) webSearch() (bool, string, string, string, string) {
-	state := s.searchState.Snapshot()
-	backend := state.WebSearchBackend
-	if backend == "" {
-		backend = defaultWebSearchBackend
-	}
-	return state.WebSearchEnabled, backend, state.BraveKey, state.TavilyKey, state.WebSearchProxy
+	state := s.state.Snapshot()
+	return state.WebSearchEnabled, parseWebSearchBackend(state.WebSearchBackend), state.BraveKey, state.TavilyKey, state.WebSearchProxy
 }
 
 func (s *service) Get(context.Context) (dto.Settings, error) {
 	if s.store == nil {
 		return dto.Settings{}, apperrors.New(apperrors.Unavailable, "database unavailable")
 	}
+	bound, err := s.withRuntime()
+	if err != nil {
+		return dto.Settings{}, err
+	}
+	s = bound
 	on, backend, braveKey, tavilyKey, proxy := s.webSearch()
 	pyStored, _, _ := s.store.GetSetting(settingPythonInterp)
-	concOn, concLimit := s.concurrencyLimit()
+	concOn, concLimit := s.ConcurrencyLimit()
 	if concLimit == 0 {
 		concLimit = defaultConcurrencyLimit
 	}
-	state := s.runtime.Snapshot()
+	state := s.state.RuntimeSnapshot()
 	base, _, _ := s.store.GetSetting(settingNotifyPublicBaseURL)
-	digest := notifyDefaultDigestMinutes
+	digest := defaultNotifyDigestMinutes
 	if v, ok, _ := s.store.GetSetting(settingNotifyDigestMinutes); ok {
-		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 {
-			digest = n
-		}
+		digest = parseNotifyDigestMinutes(v)
 	}
 	return dto.Settings{
 		TrafficCapture:      state.TrafficCapture,
@@ -44,13 +42,13 @@ func (s *service) Get(context.Context) (dto.Settings, error) {
 		BraveKeySet:    strings.TrimSpace(braveKey) != "",
 		TavilyKeySet:   strings.TrimSpace(tavilyKey) != "",
 		WebSearchProxy: proxy, GlobalProxy: state.GlobalProxy,
-		PythonInterpreter: strings.TrimSpace(pyStored), Workers: s.workers(),
+		PythonInterpreter: strings.TrimSpace(pyStored), Workers: s.Workers(),
 		ConcurrencyEnabled: concOn, ConcurrencyLimit: concLimit,
 		LLMPoolEnabled:           s.store.GetBool(settingLLMPoolOn, false),
 		LLMPoolBindFallback:      s.store.GetBool(settingLLMPoolBindFallback, false),
 		ConstraintsInjectPlanner: s.store.GetBool(settingConstraintsInjectPlanner, true),
 		ConstraintsInjectWorker:  s.store.GetBool(settingConstraintsInjectWorker, true),
-		NoaCompaction:            s.store.GetBool(settingNoaCompaction, false),
+		NoaCompaction:            s.NoaCompactionEnabled(),
 		NotifyEnabled:            s.store.GetBool(settingNotifyEnabled, true),
 		NotifyBaseURL:            base, NotifyDigestMins: digest,
 	}, nil

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -18,7 +19,7 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	}
 	defer m.Close()
 	td := t.TempDir()
-	s, serverErr := New(context.Background(), m, td, make([]byte, 32))
+	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td}, make([]byte, 32))
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}
@@ -71,7 +72,7 @@ func TestResolveChatAgentHonoursConversationProfile(t *testing.T) {
 	}
 	defer m.Close()
 	td := t.TempDir()
-	s, serverErr := New(context.Background(), m, td, make([]byte, 32))
+	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td}, make([]byte, 32))
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/tests/testcontainer"
+	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -47,7 +48,7 @@ func InitSharedTestDB(t testing.TB) *db.DB {
 	config := StartPostgres(t)
 	t.Setenv("ARTEX_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
-	if err := db.InitDB(); err != nil {
+	if err := db.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}); err != nil {
 		t.Fatalf("initialize shared test database: %v", err)
 	}
 	// Callers register runtime cleanup afterwards, so their users stop before

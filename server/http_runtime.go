@@ -38,8 +38,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 				return
 			}
 		}
-		cfg := config.Load()
-		cfg.SkillDir = s.skillDir // Preserve the directory already resolved at startup.
+		cfg := config.Config{SkillDir: s.skillDir, FilePath: s.configPath, SideRequestOutputTokens: s.sideRequestOutputTokens}
 		cfg.RuntimeID = uuid.NewString()
 		ctx := s.ctx
 		if ctx == nil {
@@ -178,13 +177,19 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseModelRuntime)
-		releaseSearch, err := settingsruntime.Bind(&cfg, &s.m.searchState)
+		releaseSettingsState, err := settingsruntime.Bind(&cfg, &s.m.settingsState)
 		if err != nil {
 			s.apiErr = err
 			return
 		}
-		releases = append(releases, releaseSearch)
-		releaseSettings, err := settingscompat.Register(&cfg, s.settingsRuntime())
+		releases = append(releases, releaseSettingsState)
+		releaseSettings, err := settingscompat.Register(&cfg, settingscompat.Bindings{
+			TrafficChangedFunc:       s.m.syncBrowserMCPProxy,
+			ApplyGlobalProxyFunc:     s.m.applyGlobalProxy,
+			InvalidateProfilesFunc:   s.invalidateProfileAgents,
+			RebuildFunc:              s.rebuildModels,
+			ReconcileConcurrencyFunc: func() { s.m.cron.Reconcile(s.ctx, s.reconcileConcurrency) },
+		})
 		if err != nil {
 			s.apiErr = err
 			return

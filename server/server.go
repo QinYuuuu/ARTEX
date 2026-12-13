@@ -40,9 +40,11 @@ type Server struct {
 	engine *Engine
 	ctx    context.Context
 
-	skillDir  string // root directory for skill subdirectories
-	skillSync component.SkillSync
-	jwtKey    []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
+	configPath              string
+	sideRequestOutputTokens int
+	skillDir                string // root directory for skill subdirectories
+	skillSync               component.SkillSync
+	jwtKey                  []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
@@ -106,11 +108,11 @@ type triggeredRun struct {
 	mergeable bool   // true for finding/goal event triggers (merge by taskID)
 }
 
-func New(ctx context.Context, m *Manager, skillDir string, key []byte) (*Server, error) {
+func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Server, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("JWT signing key must contain 32 bytes")
 	}
-	syncer, err := skillsync.New(skillDir)
+	syncer, err := skillsync.New(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("initialize skill sync: %w", err)
 	}
@@ -121,7 +123,7 @@ func New(ctx context.Context, m *Manager, skillDir string, key []byte) (*Server,
 		return nil, fmt.Errorf("server resource owner is stopping")
 	}
 	context.AfterFunc(ctx, releaseContext)
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: append([]byte(nil), key...),
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: cfg.SkillDir, configPath: cfg.FilePath, sideRequestOutputTokens: cfg.SideRequestOutputTokens, jwtKey: append([]byte(nil), key...),
 		triggerQ:      map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -142,11 +144,11 @@ func New(ctx context.Context, m *Manager, skillDir string, key []byte) (*Server,
 		}
 	})
 	m.mu.Unlock()
-	cfg, err := s.httpConfig()
+	runtimeConfig, err := s.httpConfig()
 	if err != nil {
 		return nil, fmt.Errorf("initialize runtime bindings: %w", err)
 	}
-	s.sideMaintenance, err = siderequest.NewMaintenance(cfg)
+	s.sideMaintenance, err = siderequest.NewMaintenance(runtimeConfig)
 	if err != nil {
 		return nil, fmt.Errorf("initialize side request maintenance: %w", err)
 	}

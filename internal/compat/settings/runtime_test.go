@@ -3,7 +3,6 @@ package settings
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/stretchr/testify/require"
 )
@@ -14,10 +13,10 @@ func TestRuntimeRegistrationAndRelease(t *testing.T) {
 	require.ErrorContains(t, err, "not initialized")
 	_, err = Register(cfg, Bindings{})
 	require.ErrorContains(t, err, "incomplete")
+	calls := 0
 	bindings := Bindings{
-		SnapshotFunc:           func() dto.SettingsState { return dto.SettingsState{TrafficCapture: true} },
-		PublishTrafficFunc:     func(bool) {},
-		PublishGlobalProxyFunc: func(string) error { return nil },
+		TrafficChangedFunc:     func() { calls++ },
+		ApplyGlobalProxyFunc:   func(string) error { return nil },
 		InvalidateProfilesFunc: func() {}, RebuildFunc: func() error { return nil }, ReconcileConcurrencyFunc: func() {},
 	}
 	release, err := Register(cfg, bindings)
@@ -28,8 +27,9 @@ func TestRuntimeRegistrationAndRelease(t *testing.T) {
 	for range 2 {
 		runtime, err := Get(cfg)
 		require.NoError(t, err)
-		require.True(t, runtime.Snapshot().TrafficCapture)
+		runtime.TrafficChanged()
 	}
+	require.Equal(t, 2, calls)
 	release()
 	_, err = Get(cfg)
 	require.ErrorContains(t, err, "not initialized")

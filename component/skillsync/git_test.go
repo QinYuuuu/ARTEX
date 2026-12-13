@@ -12,7 +12,6 @@ import (
 	mock_gitclient "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/gitclient"
 	"github.com/Autumn-27/artex/builder/gitclient"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/config"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +19,7 @@ import (
 var _ gitclient.Client = (*mock_gitclient.MockClient)(nil)
 
 func TestStopCancelsAndWaitsForActiveSync(t *testing.T) {
-	c := config.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", IntervalSeconds: 60}
+	c := dto.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", IntervalSeconds: 60}
 	client := mock_gitclient.NewMockClient(t)
 	client.EXPECT().ValidateRemoteURL(c.URL).Return(nil)
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -32,7 +31,7 @@ func TestStopCancelsAndWaitsForActiveSync(t *testing.T) {
 			<-release
 			return "", ctx.Err()
 		}).Once()
-	s, err := newService(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
+	s, err := newService(t.TempDir(), func() (dto.SkillGitSource, error) { return c, nil }, client)
 	require.NoError(t, err)
 	require.NoError(t, s.Start(t.Context()))
 	<-entered
@@ -58,9 +57,9 @@ func TestStopCancelsAndWaitsForActiveSync(t *testing.T) {
 func TestSyncGitFailurePreservesSnapshot(t *testing.T) {
 	for _, stage := range []string{"ls-remote", "clone", "rev-parse", "ls-tree", "checkout"} {
 		t.Run(stage, func(t *testing.T) {
-			c := config.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", TokenEnv: "READ_TOKEN", IntervalSeconds: 60}
+			c := dto.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", TokenEnv: "READ_TOKEN", IntervalSeconds: 60}
 			client := mock_gitclient.NewMockClient(t)
-			created, err := newService(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
+			created, err := newService(t.TempDir(), func() (dto.SkillGitSource, error) { return c, nil }, client)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,12 +114,12 @@ func TestSyncGitFailurePreservesSnapshot(t *testing.T) {
 }
 
 func TestPushGitFailurePreservesDraftAndUsesWriteToken(t *testing.T) {
-	c := config.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", IntervalSeconds: 60, TokenEnv: "READ_TOKEN", PushTokenEnv: "WRITE_TOKEN", PushEnabled: true}
+	c := dto.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", IntervalSeconds: 60, TokenEnv: "READ_TOKEN", PushTokenEnv: "WRITE_TOKEN", PushEnabled: true}
 	client := mock_gitclient.NewMockClient(t)
 	client.EXPECT().ValidateRemoteURL(c.URL).Return(nil).Once()
 	failure := errors.New("push repository unavailable")
 	client.EXPECT().Run(mock.Anything, c.URL, c.PushTokenEnv, "", []string{"ls-remote", "--exit-code", "--heads", c.URL, "refs/heads/main"}).Return("", failure).Once()
-	s, err := newService(t.TempDir(), func() (config.SkillGitSource, error) { return c, nil }, client)
+	s, err := newService(t.TempDir(), func() (dto.SkillGitSource, error) { return c, nil }, client)
 	if err != nil {
 		t.Fatal(err)
 	}

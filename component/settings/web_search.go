@@ -12,6 +12,11 @@ import (
 // TestWebSearch probes unsaved settings without persisting or publishing them.
 // Provider errors are results, preserving the test button's HTTP 200 contract.
 func (s *service) TestWebSearch(ctx context.Context, in dto.WebSearchTestInput) dto.WebSearchTestResult {
+	bound, err := s.withRuntime()
+	if err != nil {
+		return dto.WebSearchTestResult{Error: err.Error()}
+	}
+	s = bound
 	_, backend, braveKey, tavilyKey, _ := s.webSearch()
 	if strings.TrimSpace(in.Backend) != "" {
 		backend = in.Backend

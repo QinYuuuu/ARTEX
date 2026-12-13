@@ -34,6 +34,12 @@ func TestConcurrentPublicationKeepsSnapshotsConsistent(t *testing.T) {
 		wg.Go(func() {
 			for range 200 {
 				state.Publish(dto.WebSearchUpdate{BraveKey: &key, TavilyKey: &key})
+				state.PublishTraffic(key == "first")
+				state.PublishGlobalProxy(key)
+				runtime := state.RuntimeSnapshot()
+				if runtime.GlobalProxy != "first" && runtime.GlobalProxy != "second" {
+					t.Error("runtime snapshot lost the published proxy")
+				}
 				snapshot := state.Snapshot()
 				if snapshot.BraveKey != snapshot.TavilyKey {
 					t.Error("snapshot contains fields from different publications")
@@ -42,6 +48,20 @@ func TestConcurrentPublicationKeepsSnapshotsConsistent(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestRuntimeSnapshotCopiesValuesAndClearsFields(t *testing.T) {
+	var state State
+	state.PublishTraffic(true)
+	state.PublishGlobalProxy("http://proxy:80")
+	snapshot := state.RuntimeSnapshot()
+	require.Equal(t, dto.SettingsState{TrafficCapture: true, GlobalProxy: "http://proxy:80"}, snapshot)
+	snapshot.GlobalProxy = "local"
+	require.Equal(t, "http://proxy:80", state.RuntimeSnapshot().GlobalProxy)
+	state.PublishTraffic(false)
+	require.Equal(t, "http://proxy:80", state.RuntimeSnapshot().GlobalProxy)
+	state.PublishGlobalProxy("")
+	require.Equal(t, dto.SettingsState{}, state.RuntimeSnapshot())
 }
 
 func TestBindingIsolationAndRelease(t *testing.T) {
@@ -59,6 +79,8 @@ func TestBindingIsolationAndRelease(t *testing.T) {
 	state := &State{}
 	on := true
 	state.Publish(dto.WebSearchUpdate{Enabled: &on})
+	state.PublishTraffic(true)
+	state.PublishGlobalProxy("http://proxy:80")
 	release, err := Bind(cfg, state)
 	require.NoError(t, err)
 	t.Cleanup(release)
@@ -79,6 +101,7 @@ func TestBindingIsolationAndRelease(t *testing.T) {
 	_, err = Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	require.True(t, state.Snapshot().WebSearchEnabled, "release must not clear borrowed state")
+	require.Equal(t, dto.SettingsState{TrafficCapture: true, GlobalProxy: "http://proxy:80"}, state.RuntimeSnapshot())
 	got, err := Lookup(otherCfg)
 	require.NoError(t, err)
 	require.Same(t, other, got)

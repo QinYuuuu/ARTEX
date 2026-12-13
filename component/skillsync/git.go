@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/Autumn-27/artex/common/dto"
 	"io/fs"
 	"net/url"
 	"os"
@@ -13,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/builder/gitclient"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/norma/skill"
 )
 
@@ -23,7 +23,7 @@ var (
 	envPattern    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-func validateConfig(c config.SkillGitSource, git gitclient.Client) error {
+func validateConfig(c dto.SkillGitSource, git gitclient.Client) error {
 	if c.IntervalSeconds < 60 || c.IntervalSeconds > 86400 {
 		return errors.New("skill_git_source.interval_seconds 必须在 60–86400 之间")
 	}

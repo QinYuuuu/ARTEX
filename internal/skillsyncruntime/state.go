@@ -9,7 +9,6 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
 )
 
 // State is shared by every reader and operation of one skill sync service.
@@ -18,7 +17,7 @@ type State struct {
 	mu         sync.Mutex
 	pushMu     sync.Mutex
 	status     dto.SkillSyncStatus
-	lastConfig config.SkillGitSource
+	lastConfig dto.SkillGitSource
 	stopped    bool
 	syncCancel context.CancelFunc
 	syncDone   chan struct{}
@@ -58,7 +57,7 @@ func (s *State) Publish(snapshot dto.SkillSnapshot, commit func() error) error {
 	return nil
 }
 
-func (s *State) Due(c config.SkillGitSource) bool {
+func (s *State) Due(c dto.SkillGitSource) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.status.Running && (c != s.lastConfig || s.status.LastAttempt == nil || time.Since(*s.status.LastAttempt) >= time.Duration(c.IntervalSeconds)*time.Second)
@@ -66,7 +65,7 @@ func (s *State) Due(c config.SkillGitSource) bool {
 
 // Start admits one manual or scheduled sync, using the caller's application
 // lifetime. The component supplies a single operation, not a polling loop.
-func (s *State) Start(ctx context.Context, c config.SkillGitSource, run func(context.Context) error) error {
+func (s *State) Start(ctx context.Context, c dto.SkillGitSource, run func(context.Context) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

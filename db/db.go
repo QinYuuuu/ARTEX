@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/config"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/uptrace/bun"
@@ -91,15 +92,14 @@ func NewDB(ctx context.Context, config DBConfig) (*DB, error) {
 	return &DB{DB: sqlDB, Operator: Operator{Core: bunDB}, BunDB: bunDB, pgxPool: pool}, nil
 }
 
-// InitDB resolves the application database configuration and opens the shared
-// connection. The application must call MigrateDB before stores can borrow it
-// through GetDB. Repeated calls with the same configuration reuse the connection.
-func InitDB() error {
-	dsn, source, err := DSN()
-	if err != nil {
-		return fmt.Errorf("database configuration: %w", err)
+// InitDB opens the shared connection using the resolved startup snapshot.
+// MigrateDB must complete before stores can borrow it through GetDB.
+// Repeated calls with the same connection configuration reuse the pool.
+func InitDB(cfg *config.Config) error {
+	if cfg == nil || strings.TrimSpace(cfg.Database.DSN) == "" {
+		return errors.New("database configuration: DSN is required")
 	}
-	config := DBConfig{Dialect: DialectPostgres, DSN: dsn}
+	config := DBConfig{Dialect: DialectPostgres, DSN: cfg.Database.DSN}
 	shared.Lock()
 	defer shared.Unlock()
 	if shared.db != nil {
@@ -108,7 +108,7 @@ func InitDB() error {
 		}
 		return nil
 	}
-	slog.Info("database configuration resolved", "source", source)
+	slog.Info("database configuration resolved", "source", cfg.DatabaseSource)
 	if err := ensureDatabase(config.DSN); err != nil {
 		return err
 	}

@@ -47,6 +47,59 @@ func (_m *MockSettings) EXPECT() *MockSettings_Expecter {
 	return &MockSettings_Expecter{mock: &_m.Mock}
 }
 
+// ConcurrencyLimit provides a mock function for the type MockSettings
+func (_mock *MockSettings) ConcurrencyLimit() (bool, int) {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for ConcurrencyLimit")
+	}
+
+	var r0 bool
+	var r1 int
+	if returnFunc, ok := ret.Get(0).(func() (bool, int)); ok {
+		return returnFunc()
+	}
+	if returnFunc, ok := ret.Get(0).(func() bool); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func() int); ok {
+		r1 = returnFunc()
+	} else {
+		r1 = ret.Get(1).(int)
+	}
+	return r0, r1
+}
+
+// MockSettings_ConcurrencyLimit_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ConcurrencyLimit'
+type MockSettings_ConcurrencyLimit_Call struct {
+	*mock.Call
+}
+
+// ConcurrencyLimit is a helper method to define mock.On call
+func (_e *MockSettings_Expecter) ConcurrencyLimit() *MockSettings_ConcurrencyLimit_Call {
+	return &MockSettings_ConcurrencyLimit_Call{Call: _e.mock.On("ConcurrencyLimit")}
+}
+
+func (_c *MockSettings_ConcurrencyLimit_Call) Run(run func()) *MockSettings_ConcurrencyLimit_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockSettings_ConcurrencyLimit_Call) Return(b bool, n int) *MockSettings_ConcurrencyLimit_Call {
+	_c.Call.Return(b, n)
+	return _c
+}
+
+func (_c *MockSettings_ConcurrencyLimit_Call) RunAndReturn(run func() (bool, int)) *MockSettings_ConcurrencyLimit_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Get provides a mock function for the type MockSettings
 func (_mock *MockSettings) Get(context1 context.Context) (dto.Settings, error) {
 	ret := _mock.Called(context1)
@@ -103,6 +156,50 @@ func (_c *MockSettings_Get_Call) Return(settings dto.Settings, err error) *MockS
 }
 
 func (_c *MockSettings_Get_Call) RunAndReturn(run func(context1 context.Context) (dto.Settings, error)) *MockSettings_Get_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// NoaCompactionEnabled provides a mock function for the type MockSettings
+func (_mock *MockSettings) NoaCompactionEnabled() bool {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for NoaCompactionEnabled")
+	}
+
+	var r0 bool
+	if returnFunc, ok := ret.Get(0).(func() bool); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	return r0
+}
+
+// MockSettings_NoaCompactionEnabled_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NoaCompactionEnabled'
+type MockSettings_NoaCompactionEnabled_Call struct {
+	*mock.Call
+}
+
+// NoaCompactionEnabled is a helper method to define mock.On call
+func (_e *MockSettings_Expecter) NoaCompactionEnabled() *MockSettings_NoaCompactionEnabled_Call {
+	return &MockSettings_NoaCompactionEnabled_Call{Call: _e.mock.On("NoaCompactionEnabled")}
+}
+
+func (_c *MockSettings_NoaCompactionEnabled_Call) Run(run func()) *MockSettings_NoaCompactionEnabled_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockSettings_NoaCompactionEnabled_Call) Return(b bool) *MockSettings_NoaCompactionEnabled_Call {
+	_c.Call.Return(b)
+	return _c
+}
+
+func (_c *MockSettings_NoaCompactionEnabled_Call) RunAndReturn(run func() bool) *MockSettings_NoaCompactionEnabled_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -226,6 +323,101 @@ func (_c *MockSettings_Update_Call) Return(settings dto.Settings, err error) *Mo
 }
 
 func (_c *MockSettings_Update_Call) RunAndReturn(run func(context1 context.Context, settingsPatch dto.SettingsPatch) (dto.Settings, error)) *MockSettings_Update_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// WebSearchOptions provides a mock function for the type MockSettings
+func (_mock *MockSettings) WebSearchOptions(webSearchState dto.WebSearchState) dto.WebSearchOptions {
+	ret := _mock.Called(webSearchState)
+
+	if len(ret) == 0 {
+		panic("no return value specified for WebSearchOptions")
+	}
+
+	var r0 dto.WebSearchOptions
+	if returnFunc, ok := ret.Get(0).(func(dto.WebSearchState) dto.WebSearchOptions); ok {
+		r0 = returnFunc(webSearchState)
+	} else {
+		r0 = ret.Get(0).(dto.WebSearchOptions)
+	}
+	return r0
+}
+
+// MockSettings_WebSearchOptions_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WebSearchOptions'
+type MockSettings_WebSearchOptions_Call struct {
+	*mock.Call
+}
+
+// WebSearchOptions is a helper method to define mock.On call
+//   - webSearchState dto.WebSearchState
+func (_e *MockSettings_Expecter) WebSearchOptions(webSearchState any) *MockSettings_WebSearchOptions_Call {
+	return &MockSettings_WebSearchOptions_Call{Call: _e.mock.On("WebSearchOptions", webSearchState)}
+}
+
+func (_c *MockSettings_WebSearchOptions_Call) Run(run func(webSearchState dto.WebSearchState)) *MockSettings_WebSearchOptions_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 dto.WebSearchState
+		if args[0] != nil {
+			arg0 = args[0].(dto.WebSearchState)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockSettings_WebSearchOptions_Call) Return(webSearchOptions dto.WebSearchOptions) *MockSettings_WebSearchOptions_Call {
+	_c.Call.Return(webSearchOptions)
+	return _c
+}
+
+func (_c *MockSettings_WebSearchOptions_Call) RunAndReturn(run func(webSearchState dto.WebSearchState) dto.WebSearchOptions) *MockSettings_WebSearchOptions_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Workers provides a mock function for the type MockSettings
+func (_mock *MockSettings) Workers() int {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for Workers")
+	}
+
+	var r0 int
+	if returnFunc, ok := ret.Get(0).(func() int); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	return r0
+}
+
+// MockSettings_Workers_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Workers'
+type MockSettings_Workers_Call struct {
+	*mock.Call
+}
+
+// Workers is a helper method to define mock.On call
+func (_e *MockSettings_Expecter) Workers() *MockSettings_Workers_Call {
+	return &MockSettings_Workers_Call{Call: _e.mock.On("Workers")}
+}
+
+func (_c *MockSettings_Workers_Call) Run(run func()) *MockSettings_Workers_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockSettings_Workers_Call) Return(n int) *MockSettings_Workers_Call {
+	_c.Call.Return(n)
+	return _c
+}
+
+func (_c *MockSettings_Workers_Call) RunAndReturn(run func() int) *MockSettings_Workers_Call {
 	_c.Call.Return(run)
 	return _c
 }

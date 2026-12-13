@@ -1,10 +1,19 @@
 package dto
 
-import (
-	"time"
+import "time"
 
-	"github.com/Autumn-27/artex/config"
-)
+// SkillGitSource configures skill distribution and optional bot pushes. URL
+// credentials take precedence over token environment variables; skillsync strips
+// them from API responses, Git arguments and persisted remote URLs.
+type SkillGitSource struct {
+	Enabled         bool   `json:"enabled"`
+	URL             string `json:"url"`
+	Branch          string `json:"branch"`
+	IntervalSeconds int    `json:"interval_seconds"`
+	TokenEnv        string `json:"token_env,omitempty"`
+	PushEnabled     bool   `json:"push_enabled"`
+	PushTokenEnv    string `json:"push_token_env,omitempty"`
+}
 
 type SkillSnapshot struct {
 	URL       string `json:"url"`
@@ -14,15 +23,15 @@ type SkillSnapshot struct {
 }
 
 type SkillSyncStatus struct {
-	Config      config.SkillGitSource `json:"config"`
-	ConfigError string                `json:"config_error,omitempty"`
-	Running     bool                  `json:"running"`
-	Managed     bool                  `json:"managed"`
-	SkillRoot   string                `json:"skill_root"`
-	Current     *SkillSnapshot        `json:"current,omitempty"`
-	LastAttempt *time.Time            `json:"last_attempt,omitempty"`
-	LastSuccess *time.Time            `json:"last_success,omitempty"`
-	LastError   string                `json:"last_error,omitempty"`
+	Config      SkillGitSource `json:"config"`
+	ConfigError string         `json:"config_error,omitempty"`
+	Running     bool           `json:"running"`
+	Managed     bool           `json:"managed"`
+	SkillRoot   string         `json:"skill_root"`
+	Current     *SkillSnapshot `json:"current,omitempty"`
+	LastAttempt *time.Time     `json:"last_attempt,omitempty"`
+	LastSuccess *time.Time     `json:"last_success,omitempty"`
+	LastError   string         `json:"last_error,omitempty"`
 }
 
 // SkillFileChange edits one file below a skill directory. A nil Content is required

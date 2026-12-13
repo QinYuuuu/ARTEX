@@ -22,3 +22,15 @@ func (m *Manager) trafficBindings() trafficcompat.Bindings {
 		},
 	}
 }
+
+// applyGlobalProxy updates the transport after settings has published the value.
+// A transport failure preserves that value and prevents the browser sync.
+func (m *Manager) applyGlobalProxy(proxy string) error {
+	if m.traffic != nil {
+		if err := m.traffic.SetUpstreamProxy(proxy); err != nil {
+			return err
+		}
+	}
+	m.syncBrowserMCPProxy()
+	return nil
+}

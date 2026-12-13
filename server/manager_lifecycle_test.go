@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/tests"
+	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
@@ -71,7 +72,7 @@ func TestManagerCloseJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T
 }
 
 func TestServerConstructionRejectsInvalidKey(t *testing.T) {
-	s, err := New(t.Context(), &Manager{}, t.TempDir(), []byte("short"))
+	s, err := New(t.Context(), &Manager{}, &appconfig.Config{SkillDir: t.TempDir()}, []byte("short"))
 	require.Error(t, err)
 	require.Nil(t, s)
 }
@@ -105,7 +106,7 @@ func TestManagerCloseWaitsWithoutHoldingResourceLock(t *testing.T) {
 
 func TestNewManagerRequiresInitializedDatabase(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(&appconfig.Config{DataDir: t.TempDir()})
 	require.ErrorIs(t, err, db.ErrDBUninitialized)
 	require.Nil(t, m)
 	require.Nil(t, db.GetDB(), "constructing a manager must not initialize the database")
@@ -115,13 +116,13 @@ func TestManagerBorrowsSharedDatabase(t *testing.T) {
 	config := tests.StartPostgres(t)
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
 	t.Cleanup(func() { require.NoError(t, db.CloseDB()) })
-	require.NoError(t, db.InitDB())
-	pending, err := NewManager(t.TempDir(), "")
+	require.NoError(t, db.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
+	pending, err := NewManager(&appconfig.Config{DataDir: t.TempDir()})
 	require.ErrorIs(t, err, db.ErrDBUninitialized)
 	require.Nil(t, pending, "Manager must not use a connection before migration completes")
 	require.NoError(t, db.MigrateDB(t.Context()))
 	pg := db.GetDB()
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(&appconfig.Config{DataDir: t.TempDir()})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	require.Same(t, pg, m.PG())

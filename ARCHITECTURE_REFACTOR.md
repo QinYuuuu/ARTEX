@@ -81,7 +81,11 @@ Token 三条只读路由由 `api/handler/tokens` → `component/tokens` → `db.
 
 PostgreSQL 统一保留在根目录 `db/`，与 `builder/` 同属基础设施层。`db.DB` 的 Bun 执行器和兼容 SQL 入口共用 pgx 连接池，事务沿用当前执行器；schema／seed 位于 `db/schema.go`。分类 Store 已统一为接口、私有实现及 Bun 查询／事务，不另建连接或事务。
 
-数据库生命周期由 `cmd/artex` 管理：`InitDB` → `MigrateDB` → 业务恢复，迁移成功后才发布 `GetDB`，失败清理并允许重试；退出先等待资源使用者，再 `CloseDB`。Manager 和 Store 借用共享连接，不关闭它；普通组件内部创建 Store，不隐式连接或触发恢复，数据库兼容绑定已删除。未初始化时保留原不可用／只读空结果语义。跨层测试使用 `common/tests.InitSharedTestDB` 在隔离 PostgreSQL 上显式初始化，禁止并行替换共享池；Store 使用独立连接，组件使用 mock/fake。启动测试覆盖发布、重试、关闭所有权和恢复只执行一次。
+启动配置统一由 `cmd/artex` 调用 `config.LoadConfig(config.Options)` 加载一次。`config` 仅导出这一个函数及必要值类型，解析文件／环境变量／显式命令行覆盖、默认值和绝对路径，返回静态快照；不创建目录、连接数据库或启动后台工作。`db.InitDB(cfg)`、`server.NewManager(cfg)`、`server.New(..., cfg, ...)` 接收同一快照并保存所需字段，HTTP 绑定使用 Server 已保存的值，不再次读取环境或配置文件。保留原数据库优先级、缺失数据库配置报错、文件读取失败时的环境回退及命令行显式空值语义；目录创建和资源生命周期由入口负责。迁移期 `RuntimeID` 仍作为应用绑定标识，由原资源所有者生成，不属于文件配置。
+
+运行期间更新的数据库设置继续归 `component/settings` 和共享运行状态管理，不进入启动配置。`SkillGitSource` 值类型迁至 `common/dto`，`builder/file/skills.SourceConfig` 只保存启动时选定的配置文件路径，按原调用时机重新读取 `skill_git_source`；同步、校验及状态发布继续由原组件／运行模块负责。删除 config 中的独立路径、数据库和 Skill Git 读取函数；删除数据库中隐式读取配置的 `DSN()`，原依赖该入口的测试改用隔离 PostgreSQL，避免读取业务配置。
+
+数据库生命周期由 `cmd/artex` 管理：`InitDB(cfg)` → `MigrateDB` → 业务恢复，迁移成功后才发布 `GetDB`，失败清理并允许重试；退出先等待资源使用者，再 `CloseDB`。Manager 和 Store 借用共享连接，不关闭它；普通组件内部创建 Store，不隐式连接或触发恢复，数据库兼容绑定已删除。未初始化时保留原不可用／只读空结果语义。跨层测试使用 `common/tests.InitSharedTestDB` 在隔离 PostgreSQL 上显式初始化，禁止并行替换共享池；Store 使用独立连接，组件使用 mock/fake。启动测试覆盖发布、重试、关闭所有权和恢复只执行一次。
 
 应用启动按执行方式拆分：`server/startup` 承接复测的重启恢复、默认提示词与 Python 配置播种，以及归档恢复步骤的顺序和失败门禁；归档文件打包、解包、暂存日志、回滚、提交及中断恢复已迁至 `builder/file/taskarchive`；Server 暂保留跨数据库、证据、流量与文件的业务编排。`server/cron.Manager` 管理应用级后台任务，按名称防止重复启动，统一取消并等待退出；技能同步、调度与通知轮询、旁路快照、归档、MCP 发现、证据清理和日志持久化接入同一生命周期。具体后台任务的启动、频率和取消／等待入口统一位于 `server/cron`：调度、通知、归档、快照、技能轮询、证据清理、MCP 发现、日志持久化、代理监听及更新维护各有命名入口。通知的单次投递已迁至 `component/notify`，通过 `db.NotificationDeliveryStore` 复用原有领取和状态转换查询；`internal/notifyruntime` 持有按应用身份共享的渠道限流桶及锁，组件构造只获取已发布状态，退出时随资源绑定释放。`cron.StartNotifier` 构造投递组件并串行调用 `DeliverPending`。触发器单次业务处理暂留 `server/trigger_dispatch.go`，通过回调接入 cron，不再自行运行循环。`cron.Manager.Submit` 跟踪每次临时后台操作，模型健康状态写入与按需并发协调不再裸起 goroutine；关闭时拒绝新提交并等待已接收操作完成。技能组件提供单次 `Poll` 和 `Stop`，轮询退出会取消并等待已准入的 Git 同步。代理监听先停止并等待，录制存储随后由资源所有者关闭。日志和更新运行模块继续唯一持有各自队列、状态和工作句柄，cron 接管其启动和停止；聊天、单任务执行及请求内协程继续跟随相应业务运行生命周期。迁移期间由 `server.Manager` 持有 cron 管理器，`Close` 先释放自身锁，再停止后台任务和释放绑定，最后由入口关闭共享数据库。任务注册表由独立运行模块管理；业务编排和任务级执行句柄继续逐步收敛至组件及其运行模块，不由 cron 承担。
 
@@ -373,13 +377,15 @@ ScopeSentry 五条路由由 `api/handler/assetsync` → `component/assetsync` �
 
 `component` 根包的公开接口统一收敛到 `component/interface.go`，业务实现保留在各自子包，根包不导入实现子包。
 
-`GET/PUT /api/settings` 已迁入 `api/handler/settings` 和 `component/settings`。Handler 负责 JSON 与 HTTP 错误映射，组件负责默认值、校验、部分更新、密钥存在标志及配置写入编排。`db.SettingsStore` 的接口、私有实现和旧 DB 方法的兼容转发统一放在 `db/settings.go`，使用共享 Bun 连接池，不修改 schema。保留逐项写入及部分失败、每次持久化后发布对应缓存、轮询配置更新后失效模型缓存、最后重载模型的顺序；任务并发配置写入后仍由运行时异步协调。
+`GET/PUT /api/settings` 已迁入 `api/handler/settings` 和 `component/settings`。Handler 负责 JSON 与 HTTP 错误映射，动态设置的解析、默认值、业务校验、部分更新、密钥存在标志及写入编排均由设置模块负责。`db.SettingsStore` 的接口、私有实现和旧 DB 方法的兼容转发统一放在 `db/settings.go`，使用共享 Bun 连接池，不修改 schema。保留逐项写入及部分失败、每次持久化后发布对应缓存、轮询配置更新后失效模型缓存、最后重载模型的顺序；任务并发配置写入后仍由运行时异步协调。
 
-Web 搜索配置缓存及配套锁已由 `internal/runtime/settings.State` 唯一持有，`component/settings` 直接借用按应用身份发布的实例完成读取与发布。Manager 启动时加载原配置，现有运行读取复用同一实例；删除 Manager 的五个独立缓存字段、Server 的 `PublishSearch` 回调及 Settings 兼容快照中的搜索字段。保留开关与后端均落库后一起发布、密钥与代理逐项落库后发布、失败保留已提交部分且不重载的顺序，以及默认后端、空值清除和密钥存在标志。重复构造不重置状态，退出释放绑定不清空已借用状态；组件与运行模块测试覆盖部分失败、并发快照、应用隔离、重复构造及释放，Server 测试只验证原读取入口与绑定共用状态。
+Web 搜索、流量捕获开关及全局代理的状态和配套锁统一由 `internal/runtime/settings.State` 持有，`component/settings` 借用按应用身份发布的实例完成读取与发布。Manager 仅持有该运行句柄；原 `trafficOn`、`globalProxy` 字段及 Server 的快照、状态发布回调已删除。`server/startup.InitializeSettings` 通过 `db.SettingsStore` 读取持久化值，在接受请求前发布启动状态；组件接口不再提供启动专用读取。保留搜索开关与后端均落库后一起发布、密钥与代理逐项落库后发布、失败保留已提交部分且不重载的顺序，以及默认后端、空值清除和密钥存在标志。流量与全局代理也由组件先持久化、再发布共享状态、最后调用资源所有者执行副作用；代理应用失败仍保留已发布值。重复构造不重置状态，释放绑定不清空已借用状态；组件用 fake 验证写入及副作用顺序，运行模块独立验证并发快照、应用隔离和释放。
 
-LLM 录制开关由 `component/settings` 直接读取和更新已绑定的 `internal/llmruntime.Runtime`，与录制器共用同一原子状态。写入仍先持久化，成功后发布；重复构造只查找绑定，不重置开关。Settings 兼容快照中的录制字段、`PublishRecording` 回调及 `Manager.LLMRecordEnabled` 已删除。定时任务仍由 `server/cron` 管理。
+Manager 的配置读取与设置变更统一使用 `component/settings.New(cfg)` 和 `component.Settings`，由同一个私有实现借用 `db.SettingsStore`；动态设置解析与默认值位于 `component/settings/parse.go`，不放入启动配置包。删除 `Manager.Workers`、`ConcurrencyLimit`、`NoaCompactionEnabled`、`WebSearch`、`WebSearchOpts` 和 `deepSeekSearchCreds`；设置页与运行调用方通过统一组件复用读取方法和私有解析逻辑；普通存储布尔值保留 SettingsStore 的既有格式，通知汇总周期及搜索后端的读取／更新规范化归设置组件。Worker 数量、并发配置和压缩开关仍按原调用时机读取，不新增缓存；搜索选项由已发布的纯值快照组装，仅 DeepSeek 凭据即时查询激活配置，Server 只转换为旧 Agent 值类型。保留缺失／错误默认值、并发开关与普通布尔设置不同的解析语义、密钥原值及未配置密钥时关闭对应搜索选项的行为。组件构造不读取配置、不初始化状态或启动后台任务；仅需数据库的读取方法可在运行时发布前调用，完整设置读取与更新在操作开始时查找已发布资源，缺失时在任何写入前返回不可用错误；成功借用的资源引用在锁内保存，操作使用独立副本，不缓存失败；释放绑定不会清空已借用资源。Manager 暂保留启动发布与资源释放，流量／代理资源及副作用随生命周期迁移继续处理；启动专用读取及发布由 `server/startup` 负责。
 
-旧 Settings HTTP 方法、响应组装、辅助函数和 Manager 中九个配置写入方法已删除。`internal/compat/settings` 仅转发缓存快照、状态发布及运行时副作用，`server/settings_runtime.go` 保留现有状态和锁的所有权，不保存第二份状态。绑定随 HTTP 运行实例注册，并在数据库关闭前释放。Handler 与组件使用 mock/fake 测试；SettingsStore 的读写、并发 upsert、部分提交和重复构造使用隔离 PostgreSQL 容器验证。
+LLM 录制开关由 `component/settings` 直接读取和更新已绑定的 `internal/llmruntime.Runtime`，与录制器共用同一原子状态。写入仍先持久化，成功后发布；组件在首次需要时查找并借用绑定，重复构造不重置开关。Settings 兼容快照中的录制字段、`PublishRecording` 回调及 `Manager.LLMRecordEnabled` 已删除。定时任务仍由 `server/cron` 管理。
+
+旧 Settings HTTP 方法、响应组装、辅助函数和 Manager 中九个配置写入方法已删除。`server/settings_runtime.go` 及对应跨层绑定测试已移除；`internal/compat/settings` 只转发浏览器代理同步、传输层代理应用、模型缓存失效与重建、并发协调五项副作用，不保存或发布设置状态。`server/http_runtime.go` 保留资源所有者的生命周期接线，具体副作用分别放在流量、模型和调度模块，绑定在共享资源关闭前释放。更新组件直接读取共享设置状态，不再依赖该兼容层。Handler 与组件分别使用 mock/fake 验证协议和业务规则；启动读取使用 mock Store，数据库与运行模块由各自包内测试覆盖，不再增加跨层集成测试。
 
 `/api/intercept` 的 17 条路由及原根目录 `intercept/` 的规则匹配、模型兜底、审查输入、人工审批与审计策略已统一到 `component/intercept`。HTTP 入口在 `api/handler/intercept`；`guard` 仅通过 `component.InterceptPolicy.Check` 执行检查并适配工具钩子的阻止响应。共享 DTO 位于 `common/dto/intercept.go`；数据库记录、查询和原子审批更新通过 `db/intercept.go` 内的 `InterceptStore` 访问，保持原 schema、状态码、JSON 和配置格式。
 
@@ -474,7 +480,7 @@ PR CI 分别执行单测、集成测试和适用的构建检查；发布流程�
 
 分类管理已完成 `api/handler/taskcategory` → `component/taskcategory` → `db.TaskCategoryStore` 的纵向迁移。任务归类归 `component/tasks`，两者经共享注册表协调提交后发布。原 Server／Manager 入口及分类兼容层已删除，具体职责与兼容约束见文首；不再保留迁移前代码示例。
 
-版本查询及自动更新四条路由已完成 `api/handler/update` → `component/update` → `builder/updateclient` 分层。`component/release` 共享发布缓存，`internal/updateruntime` 唯一管理互斥、进度、订阅、后台任务与重启信号。`cmd/artex` 经 `cron.StartMaintenance` 初始化并负责退出等待；代理仍借用 settings 适配器。保留下载校验、回滚、缓存、取消和 SSE 契约。功能仍按待评估删除项管理，暂不扩展。
+版本查询及自动更新四条路由已完成 `api/handler/update` → `component/update` → `builder/updateclient` 分层。`component/release` 共享发布缓存，`internal/updateruntime` 唯一管理互斥、进度、订阅、后台任务与重启信号。`cmd/artex` 经 `cron.StartMaintenance` 初始化并负责退出等待；代理直接读取共享 settings 状态。保留下载校验、回滚、缓存、取消和 SSE 契约。功能仍按待评估删除项管理，暂不扩展。
 
 分类和更新单测无需完整 Server 或真实数据库：
 

@@ -74,7 +74,7 @@ type SettingsPatch struct {
 	NotifyDigestMins *int    `json:"notify_digest_interval_min"`
 }
 
-// SettingsState contains settings still supplied by the legacy runtime.
+// SettingsState is a value snapshot of shared capture and egress configuration.
 type SettingsState struct {
 	TrafficCapture bool
 	GlobalProxy    string
@@ -88,6 +88,19 @@ type WebSearchState struct {
 	BraveKey         string
 	TavilyKey        string
 	WebSearchProxy   string
+}
+
+// WebSearchOptions contains internal search configuration, including credentials.
+// It is never returned by the settings HTTP API.
+type WebSearchOptions struct {
+	Enabled         bool
+	Backend         string
+	BraveKey        string
+	TavilyKey       string
+	Proxy           string
+	DeepSeekBaseURL string
+	DeepSeekAPIKey  string
+	DeepSeekModel   string
 }
 
 // WebSearchUpdate publishes only successfully persisted fields.

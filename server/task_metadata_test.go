@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/testutil"
 )
 
@@ -18,7 +19,7 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	s, serverErr := New(context.Background(), m, t.TempDir(), make([]byte, 32))
+	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: t.TempDir()}, make([]byte, 32))
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}

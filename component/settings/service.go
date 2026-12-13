@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Autumn-27/artex/builder/websearch"
 	"github.com/Autumn-27/artex/common/dto"
@@ -20,14 +21,19 @@ import (
 )
 
 type service struct {
-	store       db.SettingsStore
-	runtime     legacy.Runtime
-	models      recordingState
-	search      websearch.Client
-	searchState searchState
+	cfg        *config.Config
+	bindingsMu sync.Mutex // protects borrowed runtime references, not settings values
+	store      db.SettingsStore
+	runtime    legacy.Runtime
+	models     recordingState
+	search     websearch.Client
+	state      settingsState
 }
 
-type searchState interface {
+type settingsState interface {
+	RuntimeSnapshot() dto.SettingsState
+	PublishTraffic(bool)
+	PublishGlobalProxy(string)
 	Snapshot() dto.WebSearchState
 	Publish(dto.WebSearchUpdate)
 }
@@ -37,20 +43,42 @@ type recordingState interface {
 	SetRecordingEnabled(bool)
 }
 
-func New(cfg *config.Config) (component.Settings, error) {
-	runtime, err := legacy.Get(cfg)
-	if err != nil {
-		return nil, err
+// New borrows the initialized database without reading settings or starting work.
+// Runtime bindings are resolved on first use so startup reads can use the same
+// component before the application has published all of its runtime resources.
+func New(cfg *config.Config) component.Settings {
+	return &service{cfg: cfg, store: db.NewSettingsStore(), search: websearch.New()}
+}
+
+// withRuntime retains successfully borrowed resources across binding release.
+// Failed lookups can be retried; each operation uses a copy without sharing the
+// binding lock. This never initializes or resets the resources themselves.
+func (s *service) withRuntime() (*service, error) {
+	s.bindingsMu.Lock()
+	defer s.bindingsMu.Unlock()
+	bound := &service{cfg: s.cfg, store: s.store, search: s.search,
+		runtime: s.runtime, models: s.models, state: s.state}
+	var err error
+	if bound.runtime == nil {
+		bound.runtime, err = legacy.Get(s.cfg)
+		if err != nil {
+			return nil, apperrors.New(apperrors.Unavailable, err.Error())
+		}
 	}
-	models, err := llmruntime.Lookup(cfg)
-	if err != nil {
-		return nil, err
+	if bound.models == nil {
+		bound.models, err = llmruntime.Lookup(s.cfg)
+		if err != nil {
+			return nil, apperrors.New(apperrors.Unavailable, err.Error())
+		}
 	}
-	state, err := settingsruntime.Lookup(cfg)
-	if err != nil {
-		return nil, err
+	if bound.state == nil {
+		bound.state, err = settingsruntime.Lookup(s.cfg)
+		if err != nil {
+			return nil, apperrors.New(apperrors.Unavailable, err.Error())
+		}
 	}
-	return &service{store: db.NewSettingsStore(), runtime: runtime, models: models, search: websearch.New(), searchState: state}, nil
+	s.runtime, s.models, s.state = bound.runtime, bound.models, bound.state
+	return bound, nil
 }
 
 // Update intentionally retains sequential partial writes; it is not a transaction.
@@ -59,6 +87,11 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 	if s.store == nil {
 		return dto.Settings{}, apperrors.New(apperrors.Unavailable, "database unavailable")
 	}
+	bound, err := s.withRuntime()
+	if err != nil {
+		return dto.Settings{}, err
+	}
+	s = bound
 	if req.ConstraintsInjectPlanner != nil {
 		if err := s.store.SetBool(settingConstraintsInjectPlanner, *req.ConstraintsInjectPlanner); err != nil {
 			return dto.Settings{}, err
@@ -108,7 +141,7 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 	}
 	if req.ConcurrencyEnabled != nil || req.ConcurrencyLimit != nil {
 		// 部分 PUT:未给的字段用当前值兜底,避免只改一个把另一个重置。
-		curOn, curLimit := s.concurrencyLimit()
+		curOn, curLimit := s.ConcurrencyLimit()
 		if curLimit == 0 {
 			curLimit = defaultConcurrencyLimit
 		}
@@ -223,7 +256,8 @@ func (s *service) setTrafficEnabled(on bool) error {
 	if err := s.store.SetBool(settingTrafficCapture, on); err != nil {
 		return err
 	}
-	s.runtime.PublishTraffic(on)
+	s.state.PublishTraffic(on)
+	s.runtime.TrafficChanged()
 	return nil
 }
 
@@ -237,65 +271,37 @@ func (s *service) setGlobalProxy(raw string) error {
 	if err := s.store.SetSetting(settingGlobalProxy, raw); err != nil {
 		return err
 	}
-	return s.runtime.PublishGlobalProxy(raw)
+	s.state.PublishGlobalProxy(raw)
+	return s.runtime.ApplyGlobalProxy(raw)
 }
 
 func (s *service) setWebSearch(on bool, backend string, braveKey, tavilyKey, proxy *string) error {
-	backend = strings.TrimSpace(backend)
-	if backend == "" {
-		backend = defaultWebSearchBackend
-	}
+	backend = normalizeWebSearchBackend(backend)
 	if err := s.store.SetBool(settingWebSearchOn, on); err != nil {
 		return err
 	}
 	if err := s.store.SetSetting(settingWebSearchBackend, backend); err != nil {
 		return err
 	}
-	s.searchState.Publish(dto.WebSearchUpdate{Enabled: &on, Backend: &backend})
+	s.state.Publish(dto.WebSearchUpdate{Enabled: &on, Backend: &backend})
 	if braveKey != nil {
 		if err := s.store.SetSetting(settingBraveKey, *braveKey); err != nil {
 			return err
 		}
-		s.searchState.Publish(dto.WebSearchUpdate{BraveKey: braveKey})
+		s.state.Publish(dto.WebSearchUpdate{BraveKey: braveKey})
 	}
 	if tavilyKey != nil {
 		if err := s.store.SetSetting(settingTavilyKey, *tavilyKey); err != nil {
 			return err
 		}
-		s.searchState.Publish(dto.WebSearchUpdate{TavilyKey: tavilyKey})
+		s.state.Publish(dto.WebSearchUpdate{TavilyKey: tavilyKey})
 	}
 	if proxy != nil {
 		p := strings.TrimSpace(*proxy)
 		if err := s.store.SetSetting(settingWebSearchProxy, p); err != nil {
 			return err
 		}
-		s.searchState.Publish(dto.WebSearchUpdate{Proxy: &p})
+		s.state.Publish(dto.WebSearchUpdate{Proxy: &p})
 	}
 	return nil
-}
-
-func (s *service) workers() int {
-	v, ok, err := s.store.GetSetting(settingWorkers)
-	if err != nil || !ok {
-		return defaultWorkers
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil || n <= 0 {
-		return defaultWorkers
-	}
-	return n
-}
-
-func (s *service) concurrencyLimit() (enabled bool, limit int) {
-	on, _, _ := s.store.GetSetting(settingConcurrencyOn)
-	if strings.TrimSpace(on) != "true" {
-		return false, 0
-	}
-	limit = defaultConcurrencyLimit
-	if v, ok, _ := s.store.GetSetting(settingConcurrencyLimit); ok {
-		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
-			limit = n
-		}
-	}
-	return true, limit
 }

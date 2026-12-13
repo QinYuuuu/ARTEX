@@ -8,10 +8,11 @@ import (
 )
 
 // State is initialized at application startup and borrowed by settings readers.
-// Its zero value represents disabled search with no credentials or proxy.
+// Its zero value disables capture and search, with no credentials or proxy.
 type State struct {
-	mu    sync.RWMutex
-	value dto.WebSearchState
+	mu      sync.RWMutex
+	value   dto.WebSearchState
+	runtime dto.SettingsState
 }
 
 func (s *State) Snapshot() dto.WebSearchState {
@@ -40,4 +41,25 @@ func (s *State) Publish(in dto.WebSearchUpdate) {
 	if in.Proxy != nil {
 		s.value.WebSearchProxy = *in.Proxy
 	}
+}
+
+// RuntimeSnapshot returns the capture and egress settings shared by all users.
+func (s *State) RuntimeSnapshot() dto.SettingsState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.runtime
+}
+
+// PublishTraffic and PublishGlobalProxy publish persisted values before their
+// external effects run. Neither method performs I/O while holding the state lock.
+func (s *State) PublishTraffic(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runtime.TrafficCapture = on
+}
+
+func (s *State) PublishGlobalProxy(proxy string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runtime.GlobalProxy = proxy
 }

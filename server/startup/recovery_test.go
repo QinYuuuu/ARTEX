@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/tests"
+	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +20,7 @@ func TestStartupRecoveryIsExplicit(t *testing.T) {
 	config := tests.StartPostgres(t)
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
 	t.Cleanup(func() { require.NoError(t, db.CloseDB()) })
-	require.NoError(t, db.InitDB())
+	require.NoError(t, db.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.ErrorIs(t, RecoverInterruptedRetests(t.Context()), db.ErrDBUninitialized)
 	require.NoError(t, db.MigrateDB(t.Context()))
 	pg := db.GetDB()
@@ -34,7 +35,7 @@ VALUES ($1, $2, '{}', 'existing error') RETURNING id`, finding, status).Scan(&id
 	}
 
 	// Connection reuse, migration and Store construction must not reset live work.
-	require.NoError(t, db.InitDB())
+	require.NoError(t, db.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.NoError(t, db.MigrateDB(t.Context()))
 	for range 2 {
 		require.NotNil(t, db.NewFindingRetestStore())

@@ -8,6 +8,7 @@ import (
 
 	skillhandler "github.com/Autumn-27/artex/api/handler/skill"
 	"github.com/Autumn-27/artex/component/skillsync"
+	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
 	"github.com/stretchr/testify/require"
 )
@@ -17,7 +18,7 @@ func TestSkillSourceSharesServiceUntilManagerClose(t *testing.T) {
 	require.NoError(t, os.WriteFile(configPath, []byte(`{"skill_git_source":{"enabled":false,"url":"https://example.invalid/skills.git"}}`), 0600))
 	t.Setenv("ARTEX_CONFIG", configPath)
 	root := t.TempDir()
-	syncer, err := skillsync.New(root)
+	syncer, err := skillsync.New(&appconfig.Config{SkillDir: root, FilePath: configPath})
 	require.NoError(t, err)
 	m := &Manager{}
 	s := &Server{m: m, ctx: t.Context(), skillDir: root, skillSync: syncer, engine: NewEngine(m)}

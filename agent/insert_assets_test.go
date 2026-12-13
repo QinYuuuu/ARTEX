@@ -6,21 +6,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 )
 
-// testDB opens a DB connection, skipping if PG is unavailable.
+// testDB uses the isolated PostgreSQL fixture; short mode skips container tests.
 func testDB(t *testing.T) *db.DB {
 	t.Helper()
-	dsn, _, err := db.DSN()
-	if err != nil {
-		t.Skipf("no database config (%v)", err)
-	}
-	d, err := db.Open(dsn)
-	if err != nil {
-		t.Skipf("postgres unavailable (%v)", err)
-	}
-	return d
+	return tests.InitTestDB(t)
 }
 
 // callInsertAssets calls the insert_assets tool with the given payload.
