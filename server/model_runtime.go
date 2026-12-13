@@ -1,7 +1,7 @@
 package server
 
 import (
-	"github.com/Autumn-27/artex/component/agents"
+	"github.com/Autumn-27/artex/component/agentoptions"
 	"github.com/Autumn-27/artex/config"
 	evidence "github.com/Autumn-27/artex/internal/compat/findingevidence"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
@@ -19,7 +19,7 @@ func (m *Manager) modelRuntime() *llmruntime.Runtime {
 
 // Bind the application resources once. No agent is built during registration.
 func (s *Server) bindModelExecution(cfg *config.Config) (func(), error) {
-	options, err := agents.NewRunOptions(cfg)
+	options, err := agentoptions.New(cfg)
 	if err != nil {
 		return nil, err
 	}

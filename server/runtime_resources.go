@@ -9,25 +9,25 @@ import (
 	"github.com/google/uuid"
 )
 
-// initRuntimeBindings publishes resources once while Manager still owns their lifecycle.
-func (m *Manager) initRuntimeBindings() error {
+// initRuntimeBindings publishes the bindings released after all server users exit.
+func (m *Manager) initRuntimeBindings() (func(), error) {
 	cfg := &config.Config{RuntimeID: uuid.NewString()}
 	state := &interceptruntime.State{}
 	releaseState, err := interceptruntime.Bind(cfg, state)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	models := &llmruntime.ReviewModels{}
 	releaseModels, err := llmruntime.BindReviewModels(cfg, models)
 	if err != nil {
 		releaseState()
-		return err
+		return nil, err
 	}
 	service, err := intercept.New(cfg)
 	if err != nil {
 		releaseModels()
 		releaseState()
-		return err
+		return nil, err
 	}
 	m.interceptModels = models
 	m.interceptState = state
@@ -36,9 +36,8 @@ func (m *Manager) initRuntimeBindings() error {
 	if err != nil {
 		releaseModels()
 		releaseState()
-		return err
+		return nil, err
 	}
 	m.resourceConfig = cfg
-	m.releaseRuntimeBindings = func() { releaseTraffic(); releaseModels(); releaseState() }
-	return nil
+	return func() { releaseTraffic(); releaseModels(); releaseState() }, nil
 }

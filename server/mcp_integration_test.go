@@ -139,10 +139,10 @@ func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s := &Server{m: &Manager{pg: pg}, ctx: ctx}
+	s := &Server{m: &Manager{life: &Lifetime{}, pg: pg}, ctx: ctx}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
-	s.m.cron.StartMCPDiscovery(s.ctx, cfg)
+	s.m.life.cron.StartMCPDiscovery(s.ctx, cfg)
 	select {
 	case <-listing:
 	case <-time.After(5 * time.Second):

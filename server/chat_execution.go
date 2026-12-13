@@ -19,7 +19,7 @@ type chatExecution struct{ s *Server }
 func (s *Server) chatExecution() chatruntime.Execution { return chatExecution{s: s} }
 
 func (e chatExecution) BeginTurn() (context.Context, func(), bool) {
-	return e.s.m.users.Begin(e.s.ctx)
+	return e.s.m.life.users.Begin(e.s.ctx)
 }
 
 func (e chatExecution) MainSegment(taskID string) int {

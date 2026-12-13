@@ -24,7 +24,7 @@ type conversationExecution struct{ s *Server }
 
 // Begin shares the application lifecycle admission with background turns.
 func (e conversationExecution) Begin(parent context.Context) (context.Context, func(), bool) {
-	return e.s.m.users.Begin(parent)
+	return e.s.m.life.users.Begin(parent)
 }
 
 // Runner resolves the existing per-conversation ChatAgent without adding a
@@ -62,19 +62,6 @@ func (r conversationRunner) Chat(ctx context.Context, agentKey, sessionID, messa
 			})
 		})
 	return err
-}
-
-func conversationDTO(c *db.Conversation) dto.Conversation {
-	return dto.Conversation{
-		ID:           c.ID,
-		AgentKey:     c.AgentKey,
-		Title:        c.Title,
-		LLMProfileID: c.LLMProfileID,
-		Pinned:       c.Pinned,
-		PinnedAt:     c.PinnedAt,
-		CreatedAt:    c.CreatedAt,
-		UpdatedAt:    c.UpdatedAt,
-	}
 }
 
 // conversationService constructs the background turn entry point once. The

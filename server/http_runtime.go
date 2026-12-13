@@ -28,13 +28,16 @@ import (
 // Config carries an identity value, never services, contexts, or factories.
 func (s *Server) httpConfig() (*config.Config, error) {
 	s.apiOnce.Do(func() {
-		if s.m != nil {
-			s.m.mu.Lock()
-			defer s.m.mu.Unlock()
-			if s.m.closed {
-				s.apiErr = fmt.Errorf("server resource owner is closed")
-				return
-			}
+		if s.m == nil || s.m.life == nil {
+			s.apiErr = fmt.Errorf("server lifetime is unavailable")
+			return
+		}
+		life := s.m.life
+		life.mu.Lock()
+		defer life.mu.Unlock()
+		if life.closed {
+			s.apiErr = fmt.Errorf("server resource owner is closed")
+			return
 		}
 		cfg := config.Config{SkillDir: s.skillDir, FilePath: s.configPath, SideRequestOutputTokens: s.sideRequestOutputTokens}
 		cfg.RuntimeID = uuid.NewString()
@@ -79,35 +82,25 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releases = append(releases, releaseExploration)
 
-		state := &interceptruntime.State{}
-		if s.m != nil {
-			if s.m.interceptState == nil {
-				s.m.interceptState = state
-			} else {
-				state = s.m.interceptState
-			}
+		if s.m.interceptState == nil {
+			s.m.interceptState = &interceptruntime.State{}
 		}
-		releaseState, err := interceptruntime.Bind(&cfg, state)
+		releaseState, err := interceptruntime.Bind(&cfg, s.m.interceptState)
 		if err != nil {
 			s.apiErr = err
 			return
 		}
 		releases = append(releases, releaseState)
-		models := &llmruntime.ReviewModels{}
-		if s.m != nil {
-			if s.m.interceptModels == nil {
-				s.m.interceptModels = models
-			} else {
-				models = s.m.interceptModels
-			}
+		if s.m.interceptModels == nil {
+			s.m.interceptModels = &llmruntime.ReviewModels{}
 		}
-		releaseModels, err := llmruntime.BindReviewModels(&cfg, models)
+		releaseModels, err := llmruntime.BindReviewModels(&cfg, s.m.interceptModels)
 		if err != nil {
 			s.apiErr = err
 			return
 		}
 		releases = append(releases, releaseModels)
-		if s.m != nil && s.m.interceptor == nil {
+		if s.m.interceptor == nil {
 			policy, err := intercept.New(&cfg)
 			if err != nil {
 				s.apiErr = err
@@ -138,7 +131,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseConversationState)
-		triggerState, err := triggerruntime.New(ctx, &s.m.users)
+		triggerState, err := triggerruntime.New(ctx, &life.users)
 		if err != nil {
 			s.apiErr = err
 			return
@@ -171,7 +164,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		releaseSettings, err := settingscompat.Register(&cfg, settingscompat.Bindings{
 			TrafficChangedFunc:       s.m.syncBrowserMCPProxy,
 			ApplyGlobalProxyFunc:     s.m.applyGlobalProxy,
-			ReconcileConcurrencyFunc: func() { s.m.cron.Reconcile(s.ctx, s.reconcileConcurrency) },
+			ReconcileConcurrencyFunc: func() { life.cron.Reconcile(s.ctx, s.reconcileConcurrency) },
 		})
 		if err != nil {
 			s.apiErr = err
@@ -192,11 +185,13 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releases = append(releases, releaseModelRuntime)
 
-		if s.m != nil {
-			s.m.resourceReleases = append(s.m.resourceReleases, releaseResources)
-		} else {
-			context.AfterFunc(ctx, releaseResources)
-		}
+		life.releases = append(life.releases, func() {
+			// A final write can outlive the periodic worker. Flush before unbinding.
+			if s.sideMaintenance != nil {
+				s.sideMaintenance.Flush()
+			}
+			releaseResources()
+		})
 		s.apiConfig = &cfg
 	})
 	return s.apiConfig, s.apiErr

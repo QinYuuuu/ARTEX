@@ -1,5 +1,5 @@
-// Package agents owns Agent configuration and prompt management use cases.
-package agents
+// Package agentconfigs owns Agent configuration and prompt management use cases.
+package agentconfigs
 
 import (
 	"context"
@@ -26,10 +26,10 @@ type service struct {
 	runtime agentRuntime
 }
 
-var _ component.Agents = (*service)(nil)
+var _ component.AgentConfigs = (*service)(nil)
 var reAgentKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-func New(cfg *config.Config) (component.Agents, error) {
+func New(cfg *config.Config) (component.AgentConfigs, error) {
 	runtime, err := llmruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, err

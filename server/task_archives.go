@@ -31,7 +31,7 @@ func (s *Server) startTaskArchiveWorker() {
 	if !worker.Recover() {
 		return
 	}
-	s.m.cron.StartTaskArchives(s.ctx, signal.Wake(), func() error { return worker.RunOne(s.ctx) })
+	s.m.life.cron.StartTaskArchives(s.ctx, signal.Wake(), func() error { return worker.RunOne(s.ctx) })
 	signal.NotifyWorker()
 }
 

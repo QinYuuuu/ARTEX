@@ -17,8 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestManagerCloseJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
-	m := &Manager{}
+func TestLifetimeJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
+	var app Lifetime
+	m := &Manager{life: &app}
 	e := NewEngine(m)
 	rt := e.registerTaskRoutines(context.Background(), "1", 1)
 	require.NotNil(t, rt)
@@ -34,13 +35,13 @@ func TestManagerCloseJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T
 		close(cleaning)
 		<-release
 	})
-	userCtx, finish, ok := m.users.Begin(context.Background())
+	userCtx, finish, ok := app.users.Begin(context.Background())
 	require.True(t, ok)
 	t.Cleanup(finish)
 	resourcesReleased := make(chan struct{})
-	m.resourceReleases = append(m.resourceReleases, func() { close(resourcesReleased) })
+	app.releases = append(app.releases, func() { close(resourcesReleased) })
 	done := make(chan struct{})
-	go func() { _ = m.Close(); close(done) }()
+	go func() { app.Shutdown(agent.AbortShutdown); close(done) }()
 	select {
 	case <-cleaning:
 	case <-time.After(3 * time.Second):
@@ -62,7 +63,7 @@ func TestManagerCloseJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
-		t.Fatal("Close failed to join task routines")
+		t.Fatal("Shutdown failed to join task routines")
 	}
 	select {
 	case <-resourcesReleased:
@@ -72,41 +73,63 @@ func TestManagerCloseJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T
 }
 
 func TestServerConstructionRejectsInvalidKey(t *testing.T) {
-	s, err := New(t.Context(), &Manager{}, &appconfig.Config{SkillDir: t.TempDir()}, []byte("short"))
+	s, err := New(t.Context(), &Manager{life: &Lifetime{}}, &appconfig.Config{SkillDir: t.TempDir()}, []byte("short"))
 	require.Error(t, err)
 	require.Nil(t, s)
 }
 
-func TestManagerCloseWaitsWithoutHoldingResourceLock(t *testing.T) {
-	m := &Manager{}
-	workerExited := false
-	require.True(t, m.cron.Go(t.Context(), "fixture", func(ctx context.Context) {
-		<-ctx.Done()
-		m.mu.Lock()
-		workerExited = true
-		m.mu.Unlock()
-	}))
-	released := 0
-	m.resourceReleases = append(m.resourceReleases, func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		require.True(t, workerExited, "workers must finish before resources are released")
-		released++
-	})
-	done := make(chan struct{})
-	go func() { _ = m.Close(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("Close deadlocked with worker cleanup")
+func TestLifetimeShutdownOrderAndConcurrentCallers(t *testing.T) {
+	var app Lifetime
+	var order []string
+	record := func(step string) {
+		// Both workers and release callbacks must be able to take this lock.
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		order = append(order, step)
 	}
-	require.NoError(t, m.Close())
-	require.Equal(t, 1, released)
+	user, finish, ok := app.users.Begin(t.Context())
+	require.True(t, ok)
+	require.True(t, app.cron.Go(t.Context(), "fixture", func(ctx context.Context) {
+		<-ctx.Done()
+		<-user.Done()
+		record("worker")
+	}))
+	app.closeModels = func() { record("models") }
+	app.releases = []func(){func() { record("bindings") }}
+	app.releaseResources = func() { record("resources") }
+
+	done := make(chan struct{}, 2)
+	for range 2 {
+		go func() {
+			app.Shutdown(agent.AbortShutdown)
+			done <- struct{}{}
+		}()
+	}
+	select {
+	case <-user.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown did not signal users")
+	}
+	require.ErrorIs(t, context.Cause(user), agent.AbortShutdown)
+	s := &Server{m: &Manager{life: &app}}
+	_, err := s.httpConfig()
+	require.ErrorContains(t, err, "closed")
+	finish()
+	for range 2 {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("shutdown deadlocked with worker cleanup")
+		}
+	}
+	require.Equal(t, []string{"worker", "models", "bindings", "resources"}, order)
+	require.False(t, app.cron.Go(t.Context(), "late", func(context.Context) {}))
+	require.Empty(t, app.releases)
 }
 
 func TestNewManagerRequiresInitializedDatabase(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	m, err := NewManager(&appconfig.Config{DataDir: t.TempDir()})
+	m, err := new(Lifetime).NewManager(&appconfig.Config{DataDir: t.TempDir()})
 	require.ErrorIs(t, err, db.ErrDBUninitialized)
 	require.Nil(t, m)
 	require.Nil(t, db.GetDB(), "constructing a manager must not initialize the database")
@@ -117,22 +140,26 @@ func TestManagerBorrowsSharedDatabase(t *testing.T) {
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
 	t.Cleanup(func() { require.NoError(t, db.CloseDB()) })
 	require.NoError(t, db.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
-	pending, err := NewManager(&appconfig.Config{DataDir: t.TempDir()})
+	var app Lifetime
+	pending, err := app.NewManager(&appconfig.Config{DataDir: t.TempDir()})
 	require.ErrorIs(t, err, db.ErrDBUninitialized)
 	require.Nil(t, pending, "Manager must not use a connection before migration completes")
 	require.NoError(t, db.MigrateDB(t.Context()))
 	pg := db.GetDB()
-	m, err := NewManager(&appconfig.Config{DataDir: t.TempDir()})
+	m, err := app.NewManager(&appconfig.Config{DataDir: t.TempDir()})
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	t.Cleanup(func() { app.Shutdown(agent.AbortShutdown) })
+	require.Same(t, &app, m.life)
+	_, err = app.NewManager(&appconfig.Config{DataDir: t.TempDir()})
+	require.ErrorContains(t, err, "already in use")
 	require.Same(t, pg, m.PG())
 	require.Same(t, taskruntime.Get(), m.taskRegistry())
 	s := &Server{m: m, ctx: t.Context()}
 	_, err = s.httpConfig()
 	require.NoError(t, err)
-	require.NoError(t, m.Close())
+	app.Shutdown(agent.AbortShutdown)
 	require.Same(t, pg, db.GetDB())
-	require.NoError(t, pg.PingContext(t.Context()), "closing the manager must leave the shared pool open")
+	require.NoError(t, pg.PingContext(t.Context()), "application shutdown must leave the shared pool open")
 	require.NoError(t, db.CloseDB())
 	require.Nil(t, db.GetDB())
 	require.Error(t, pg.PingContext(t.Context()))
@@ -142,7 +169,7 @@ func TestManagerInitializationFailureLeavesBorrowedDatabaseOpen(t *testing.T) {
 	pg := tests.InitTestDB(t)
 	path := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	m, err := newManager(path, "", pg, registryForTest(nil, ""))
+	m, err := new(Lifetime).newManager(path, "", pg, registryForTest(nil, ""), nil)
 	require.Error(t, err)
 	require.Nil(t, m)
 	require.NoError(t, pg.PingContext(t.Context()))

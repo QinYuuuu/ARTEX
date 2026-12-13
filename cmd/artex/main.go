@@ -104,8 +104,6 @@ func run() int {
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, shutdown := context.WithCancelCause(context.Background())
-	defer shutdown(agent.AbortShutdown)
 
 	if err := db.InitDB(&cfg); err != nil {
 		slog.Error("initialize database", "error", err)
@@ -125,17 +123,18 @@ func run() int {
 		return 1
 	}
 
-	mgr, err := server.NewManager(&cfg)
+	// On every exit, stop maintenance, cancel the application context,
+	// join workers and release bindings before the database pool closes.
+	var app server.Lifetime
+	defer app.Shutdown(agent.AbortShutdown)
+	ctx, shutdown := context.WithCancelCause(context.Background())
+	defer shutdown(agent.AbortShutdown)
+
+	mgr, err := app.NewManager(&cfg)
 	if err != nil {
 		slog.Error("initialize manager", "error", err)
 		return 1
 	}
-	defer func() {
-		shutdown(agent.AbortShutdown)
-		if err := mgr.Close(); err != nil {
-			slog.Error("close manager", "error", err)
-		}
-	}()
 
 	// Maintenance stops after HTTP shutdown and before shared stores close.
 	stopMaintenance := cron.StartMaintenance(context.Background(), dto.UpdateBootState{

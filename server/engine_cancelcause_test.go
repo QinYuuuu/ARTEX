@@ -203,7 +203,7 @@ func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
 }
 
 func TestBootstrapAdmissionClearsQueuedPauseBarrier(t *testing.T) {
-	m := &Manager{}
+	m := &Manager{life: &Lifetime{}}
 	defer m.Close()
 	e := NewEngine(m)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -55,7 +55,7 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	}
 	// The archive test below replaces the cancelled service context. Wait for
 	// all startup workers, including snapshot persistence, before reusing it.
-	m.cron.Stop()
+	m.life.cron.Stop()
 	token, err := testutil.SignToken(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)

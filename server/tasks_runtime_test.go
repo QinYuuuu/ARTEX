@@ -19,7 +19,7 @@ import (
 )
 
 func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
-	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7", Status: "done", SourceTaskIDs: []int64{1}, LLMProfileIDs: []int64{2}}}, "7")}, ctx: t.Context(), engine: NewEngine(nil)}
+	s := &Server{m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7", Status: "done", SourceTaskIDs: []int64{1}, LLMProfileIDs: []int64{2}}}, "7")}, ctx: t.Context(), engine: NewEngine(nil)}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
@@ -53,7 +53,7 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 
 func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 	s := &Server{
-		m: &Manager{taskRuntime: registryForTest(map[string]*Task{
+		m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{
 			"7": {ID: "7", Status: "done"},
 			"8": {ID: "8", Queued: true},
 		}, "7"),
@@ -70,12 +70,14 @@ func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 	h.SetActive(w, r)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.JSONEq(t, `{"active":"8"}`, w.Body.String())
-	require.Equal(t, "8", s.m.ActiveTask().ID)
-	require.True(t, s.m.ActiveTask().lifecycleSnapshot().Queued)
+	active := s.m.ResolveTask("active")
+	require.NotNil(t, active)
+	require.Equal(t, "8", active.ID)
+	require.True(t, active.lifecycleSnapshot().Queued)
 	require.False(t, s.engine.Started("8"))
 	_, err = taskhandler.New(cfg)
 	require.NoError(t, err)
-	require.Equal(t, "8", s.m.ActiveTask().ID, "constructing another handler must preserve selection")
+	require.Equal(t, "8", s.m.ResolveTask("active").ID, "constructing another handler must preserve selection")
 }
 
 func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
@@ -84,7 +86,7 @@ func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
 		"7": {ID: "7", Description: "first", Goal: "first goal", Store: pg.Exploration(70)},
 		"8": {ID: "8", Description: "second", Goal: "second goal", Store: pg.Exploration(80)},
 	}, "7")
-	m := &Manager{taskRuntime: registry}
+	m := &Manager{life: &Lifetime{}, taskRuntime: registry}
 	for _, id := range []string{"7", "8"} {
 		require.True(t, registry.SelectActive(id))
 		source, ok := registry.ReportSource("")
@@ -115,7 +117,7 @@ func TestTaskMetadataUpdatesOnlyDisplayFields(t *testing.T) {
 
 func TestTaskConstraintsShareOperationBarrier(t *testing.T) {
 	task := &Task{ID: "7", ExpID: 70}
-	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}
+	m := &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}
 	s := &Server{m: m, ctx: t.Context(), engine: NewEngine(m)}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	cfg, err := s.httpConfig()
@@ -190,7 +192,7 @@ func TestTaskGoalListIsScopedToRequestedTask(t *testing.T) {
 	require.NoError(t, err)
 	second, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	require.Equal(t, second.ID, m.ActiveTask().ID)
+	require.Equal(t, second.ID, m.ResolveTask("active").ID)
 	_, err = first.Store.AddGoal(map[string]any{"text": "first goal"}, "human")
 	require.NoError(t, err)
 
@@ -329,7 +331,7 @@ func TestTaskGoalAdditionLinksAndResumesOnlyOwningTask(t *testing.T) {
 	require.NoError(t, err)
 	other, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	require.Equal(t, other.ID, m.ActiveTask().ID)
+	require.Equal(t, other.ID, m.ResolveTask("active").ID)
 	require.NoError(t, m.SetTaskStatus(owner.ID, "done"))
 	s := newAdmissionTestServer(m, func(*Task) bool { return false })
 	cfg, err := s.httpConfig()

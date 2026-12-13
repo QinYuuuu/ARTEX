@@ -1,4 +1,4 @@
-package agents
+package agentconfigs
 
 import (
 	"github.com/Autumn-27/artex/common/dto"

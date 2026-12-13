@@ -35,7 +35,7 @@ func TestPreparationPrecedesBodyDecoding(t *testing.T) {
 		{"database", "", 500, errors.New("query failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := mockcomponent.NewMockAgents(t)
+			c := mockcomponent.NewMockAgentConfigs(t)
 			c.On("Prepare", mock.Anything, "custom", tc.action).Return(dto.AgentTarget{}, tc.err).Once()
 			h := &Handler{agents: c}
 			fn := h.SavePrompt
@@ -60,7 +60,7 @@ func TestConfigProfileThreeStatesAndBudgetEcho(t *testing.T) {
 		{name: "bind", body: `{"max_turns":-2,"run_seconds":-3,"llm_profile_id":8}`, present: true, id: new(int64(8))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := mockcomponent.NewMockAgents(t)
+			c := mockcomponent.NewMockAgentConfigs(t)
 			a := dto.AgentTarget{ID: 7, Key: "custom"}
 			c.On("Prepare", mock.Anything, "custom", "").Return(a, nil).Once()
 			c.On("SaveConfig", mock.Anything, a, mock.MatchedBy(func(in dto.AgentConfigPatch) bool {
@@ -79,7 +79,7 @@ func TestConfigProfileThreeStatesAndBudgetEcho(t *testing.T) {
 
 func TestConfigRejectsInvalidProfileEncoding(t *testing.T) {
 	for _, body := range []string{`{"llm_profile_id":"8"}`, `{"llm_profile_id":1.5}`, `{"llm_profile_id":{}}`} {
-		c := mockcomponent.NewMockAgents(t)
+		c := mockcomponent.NewMockAgentConfigs(t)
 		c.On("Prepare", mock.Anything, "custom", "").Return(dto.AgentTarget{Key: "custom"}, nil).Once()
 		w := request((&Handler{agents: c}).SaveConfig, body)
 		require.Equal(t, 400, w.Code)
@@ -89,7 +89,7 @@ func TestConfigRejectsInvalidProfileEncoding(t *testing.T) {
 
 func TestPreviewRetainsLenientDecodeAndRenderErrorStatus(t *testing.T) {
 	for _, body := range []string{"", "{", `{}`} {
-		c := mockcomponent.NewMockAgents(t)
+		c := mockcomponent.NewMockAgentConfigs(t)
 		a := dto.AgentTarget{Key: "custom"}
 		c.On("Prepare", mock.Anything, "custom", "").Return(a, nil).Once()
 		c.On("PreviewPrompt", mock.Anything, a, dto.AgentPreviewInput{}).Return(dto.AgentPreview{Error: "missing variable"}).Once()
@@ -101,18 +101,18 @@ func TestPreviewRetainsLenientDecodeAndRenderErrorStatus(t *testing.T) {
 
 func TestCreateAndTriggerProtocolErrors(t *testing.T) {
 	t.Run("availability before JSON", func(t *testing.T) {
-		c := mockcomponent.NewMockAgents(t)
+		c := mockcomponent.NewMockAgentConfigs(t)
 		c.On("Ready", mock.Anything).Return(apperrors.New(apperrors.Unavailable, "offline")).Once()
 		require.Equal(t, 503, request((&Handler{agents: c}).Create, "{").Code)
 	})
 	t.Run("duplicate", func(t *testing.T) {
-		c := mockcomponent.NewMockAgents(t)
+		c := mockcomponent.NewMockAgentConfigs(t)
 		c.On("Ready", mock.Anything).Return(nil).Once()
 		c.On("Create", mock.Anything, dto.AgentCreate{Key: "custom", Name: "name"}).Return(dto.Agent{}, apperrors.New(apperrors.Conflict, "该 key 已存在")).Once()
 		require.Equal(t, 409, request((&Handler{agents: c}).Create, `{"key":"custom","name":"name"}`).Code)
 	})
 	t.Run("bad trigger ID before JSON", func(t *testing.T) {
-		c := mockcomponent.NewMockAgents(t)
+		c := mockcomponent.NewMockAgentConfigs(t)
 		c.On("Ready", mock.Anything).Return(nil).Once()
 		h := &Handler{agents: c}
 		r := httptest.NewRequest("PATCH", "/", strings.NewReader("{"))

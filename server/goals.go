@@ -224,7 +224,7 @@ func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 
 func (s *Server) startAdmittedTask(t *Task, mode string) {
 	if mode == "bootstrap" {
-		_, finish, ok := s.m.users.Begin(s.ctx)
+		_, finish, ok := s.m.life.users.Begin(s.ctx)
 		if !ok {
 			return
 		}

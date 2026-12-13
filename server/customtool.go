@@ -30,10 +30,6 @@ import (
 
 var reToolKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// ---------- Python 解释器(检测 + 入库 + 覆盖) ----------
-
-const settingPythonInterp = "python_interpreter"
-
 func (s *Server) pythonInterpreter() string {
 	return toolcomponent.NewInterpreter().Resolve()
 }
