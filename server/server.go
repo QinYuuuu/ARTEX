@@ -18,6 +18,7 @@ import (
 	"github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/component/skillsync"
 	toolcomponent "github.com/Autumn-27/artex/component/tool"
+	triggercomponent "github.com/Autumn-27/artex/component/trigger"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
@@ -64,18 +65,12 @@ type Server struct {
 	chatTurns         chatruntime.State
 	conversationTurns convruntime.State
 
-	// triggerQ buffers P3 trigger fires PER AGENT. A per-agent "pump" launches runs up
-	// to a concurrency limit derived from the agent's策略: serial → limit 1 (+ optional
-	// merge); parallel → limit = trigger_max_parallel (0=∞), no merge. triggerActive
-	// counts in-flight runs per agent (replaces a boolean drain flag); a run's
-	// completion decrements it and re-pumps to fill the freed slot. triggerCfg caches
-	// the agent's last-read策略 so the pump never queries the DB while holding queueMu.
-	// Distinct agents always run concurrently. Queue is in-memory (matches conversation state); a
-	// restart drops pending fires — the scheduler re-fires from watermarks next tick.
-	queueMu       sync.Mutex
-	triggerQ      map[string][]triggeredRun
-	triggerActive map[string]int
-	triggerCfg    map[string]triggerBehavior
+	// conversationService lazily constructs the background turn entry point from
+	// the runtime bindings published by httpConfig. Trigger queue state lives in
+	// internal/runtime/trigger.
+	conversationOnce sync.Once
+	conversation     component.Conversation
+	conversationErr  error
 
 	// profChatAgents caches a per-profile ChatAgent (chat page), keyed by profile id.
 	// Built lazily on first use; invalidated when any profile is saved/activated/deleted
@@ -95,19 +90,6 @@ type Server struct {
 	sideMaintenance component.SideRequestMaintenance
 }
 
-// triggeredRun is one queued P3 trigger fire awaiting its turn for an agent.
-// taskID + mergeable let the drainer coalesce several event triggers (finding/goal)
-// from the SAME task into one conversation before it starts (interval fires don't merge).
-type triggeredRun struct {
-	agentKey  string
-	title     string
-	message   string // 事件正文(触发语 + 工具/入参/返回等);不含任务描述/目标头
-	taskID    int64  // source task for finding/goal triggers; 0 for interval/none
-	taskDesc  string // 任务描述(任务级,同任务相同);合并时只渲染一次
-	taskGoal  string // 任务目标(任务级,同任务相同);合并时只渲染一次
-	mergeable bool   // true for finding/goal event triggers (merge by taskID)
-}
-
 func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Server, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("JWT signing key must contain 32 bytes")
@@ -124,8 +106,6 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 	}
 	context.AfterFunc(ctx, releaseContext)
 	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: cfg.SkillDir, configPath: cfg.FilePath, sideRequestOutputTokens: cfg.SideRequestOutputTokens, jwtKey: append([]byte(nil), key...),
-		triggerQ:      map[string][]triggeredRun{},
-		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		taskAgents:     map[string]*taskAgentBundle{}}
 	s.skillSync = syncer
@@ -234,8 +214,19 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		}
 		s.m.cron.StartEvidenceGC(s.ctx, s.evidenceStore())
 		toolcomponent.NewInterpreter().Seed() // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
-		scheduler := newScheduler(s)
-		s.m.cron.StartScheduler(s.ctx, scheduler.init, scheduler.tick) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
+		conversations, convErr := s.conversationService()
+		if convErr != nil {
+			log.Printf("[trigger] conversation service: %v", convErr)
+		} else if triggers, err := triggercomponent.New(runtimeConfig, conversations, func() bool {
+			return s.chatAgentRef() != nil
+		}); err != nil {
+			log.Printf("[trigger] initialize: %v", err)
+		} else {
+			s.m.cron.StartScheduler(s.ctx, triggers.Init, func() {
+				s.reconcileConcurrency()
+				triggers.Tick()
+			}) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
+		}
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
 		// 与触发器的业务节奏不同，且两者失败互不牵连——推送卡住不该影响 agent 触发。
 		if cfg, err := s.httpConfig(); err != nil {

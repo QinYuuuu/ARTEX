@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"strconv"
 
 	"github.com/Autumn-27/artex/common/dto"
@@ -33,9 +34,12 @@ func (s *Server) explorationRuntime() explorationcompat.Bindings {
 		},
 		StoppingFunc: func() bool { return s.ctx != nil && s.ctx.Err() != nil },
 		StartConversationFunc: func(c dto.Conversation, message string) {
-			conversation := conversationRecord(c)
-			s.conversationTurns.MarkBusy(conversation.ID)
-			s.runConversation(conversation, message)
+			service, err := s.conversationService()
+			if err != nil {
+				log.Printf("[retest] start conversation: %v", err)
+				return
+			}
+			service.StartTurn(c, dto.ConversationTurn{Message: message})
 		},
 	}
 }

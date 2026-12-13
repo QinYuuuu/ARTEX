@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	agentscompat "github.com/Autumn-27/artex/internal/compat/agents"
-	convcompat "github.com/Autumn-27/artex/internal/compat/conversation"
 	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
 	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
 	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
@@ -22,6 +21,7 @@ import (
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
 	"github.com/google/uuid"
 )
@@ -134,18 +134,23 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseChatState)
-		releaseConversationState, err := convruntime.Bind(&cfg, &s.conversationTurns)
+		releaseConversationState, err := convruntime.Bind(&cfg, ctx, &s.conversationTurns, s.conversationExecution())
 		if err != nil {
 			s.apiErr = err
 			return
 		}
 		releases = append(releases, releaseConversationState)
-		releaseConversations, err := convcompat.Register(&cfg, ctx, s.conversationRuntime())
+		triggerState, err := triggerruntime.New(ctx, &s.m.users)
 		if err != nil {
 			s.apiErr = err
 			return
 		}
-		releases = append(releases, releaseConversations)
+		releaseTriggerState, err := triggerruntime.Bind(&cfg, triggerState)
+		if err != nil {
+			s.apiErr = err
+			return
+		}
+		releases = append(releases, releaseTriggerState)
 		releaseSkills, err := skillsyncruntime.Bind(&cfg, ctx, s.skillSync)
 		if err != nil {
 			s.apiErr = err

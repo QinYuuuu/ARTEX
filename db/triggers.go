@@ -297,3 +297,27 @@ ORDER BY n.id`)
 	}
 	return out, rows.Err()
 }
+
+// TriggerDispatchStore is the read/write surface the trigger scheduler needs:
+// enabled trigger configurations, monotonic event watermarks and the scheduler
+// state key/value store. It borrows the initialized shared connection.
+type TriggerDispatchStore interface {
+	ListEnabledTriggers() ([]*AgentTrigger, error)
+	TouchTriggerFire(id int64) error
+	GetSchedState(key string) (string, error)
+	SetSchedState(key, value string) error
+	NewFindingsSince(lastID int64) ([]TaskEvent, error)
+	TimedOutTasksSince(lastID int64) ([]TaskEvent, error)
+	NewTasksSince(lastID int64) ([]TaskEvent, error)
+	NewToolCallsSince(lastID int64) ([]TaskEvent, error)
+	MetGoals() ([]TaskEvent, error)
+}
+
+// NewTriggerDispatchStore borrows the initialized shared connection.
+func NewTriggerDispatchStore() TriggerDispatchStore {
+	d := GetDB()
+	if d == nil {
+		return nil
+	}
+	return d
+}

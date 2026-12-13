@@ -3,9 +3,7 @@ package conversation
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +16,6 @@ import (
 	"github.com/Autumn-27/artex/component/internal/llmprofile"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/conversation"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
@@ -28,21 +25,26 @@ const maxAgentKeyRunes = 120
 const maxDeleteBatch = 100
 
 type service struct {
-	store    db.ConversationStore
-	profiles llmprofile.Reader
-	runtime  legacy.Runtime
-	turns    *convruntime.State
-	sideRuns *sideruntime.State
-	mentions component.ChatMentions
-	ctx      context.Context
+	store     db.ConversationStore
+	retests   db.FindingRetestStore
+	profiles  llmprofile.Reader
+	execution convruntime.Execution
+	turns     *convruntime.State
+	sideRuns  *sideruntime.State
+	mentions  component.ChatMentions
+	ctx       context.Context
 }
 
 func New(cfg *config.Config) (component.Conversation, error) {
-	runtime, ctx, err := legacy.Get(cfg)
+	turns, err := convruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
-	turns, err := convruntime.Lookup(cfg)
+	execution, err := convruntime.LookupExecution(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create conversation component: %w", err)
+	}
+	appCtx, err := convruntime.LookupContext(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
@@ -55,13 +57,14 @@ func New(cfg *config.Config) (component.Conversation, error) {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
 	return &service{
-		store:    db.NewConversationStore(),
-		profiles: db.NewLLMStore(),
-		runtime:  runtime,
-		turns:    turns,
-		sideRuns: requests,
-		mentions: mentions,
-		ctx:      ctx,
+		store:     db.NewConversationStore(),
+		retests:   db.NewFindingRetestStore(),
+		profiles:  db.NewLLMStore(),
+		execution: execution,
+		turns:     turns,
+		sideRuns:  requests,
+		mentions:  mentions,
+		ctx:       appCtx,
 	}, nil
 }
 
@@ -305,53 +308,4 @@ func (s *service) Stop(ctx context.Context, c dto.Conversation) (string, error) 
 		return "stopping", nil
 	}
 	return "idle", nil
-}
-
-func (s *service) Send(ctx context.Context, c dto.Conversation, in dto.ChatInput) error {
-	msg := strings.TrimSpace(in.Message)
-	if msg == "" && len(in.Attachments) == 0 {
-		return apperrors.New(apperrors.Invalid, "消息不能为空")
-	}
-	// Reference preparation keeps the existing application context; request
-	// cancellation must not change the lifetime of a detached conversation turn.
-	agentMessage, err := s.mentions.Compose(s.ctx, msg)
-	if err != nil {
-		return err
-	}
-	if err := s.runtime.CheckModel(c); err != nil {
-		return err
-	}
-	if !s.turns.Acquire(c.ID) {
-		return apperrors.New(apperrors.Conflict, "该会话正在处理上一条消息，请稍候")
-	}
-	ua := db.Activity{Worker: c.AgentKey, Kind: "user", Summary: firstLine(msg, 200), Detail: msg}
-	if len(in.Attachments) > 0 {
-		blob, _ := json.Marshal(map[string]any{"text": msg, "attachments": in.Attachments})
-		ua.Detail = string(blob)
-	}
-	// Preserve best-effort persistence and its order before starting the run.
-	if _, err := s.store.AppendConvActivity(c.ID, ua); err != nil {
-		log.Printf("[conv %d] append user msg failed: %v", c.ID, err)
-	}
-	if c.Title == "" || c.Title == "新对话" {
-		title := firstLine(msg, 40)
-		if title == "" {
-			title = "附件消息"
-		}
-		_ = s.store.RenameConversation(c.ID, title)
-	}
-	_ = s.store.TouchConversation(c.ID)
-	s.runtime.Start(c, agentMessage, in.Attachments, msg)
-	return nil
-}
-
-func firstLine(s string, limit int) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
-		s = s[:i]
-	}
-	if len([]rune(s)) > limit {
-		s = string([]rune(s)[:limit]) + "…"
-	}
-	return s
 }

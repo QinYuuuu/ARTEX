@@ -231,6 +231,26 @@ type Conversation interface {
 	Detail(context.Context, dto.Conversation, int64) (string, error)
 	Send(context.Context, dto.Conversation, dto.ChatInput) error
 	Stop(context.Context, dto.Conversation) (string, error)
+	// StartTurn and RunTurn execute an already-composed background turn without
+	// an HTTP request. Callers own conversation creation and its user record.
+	StartTurn(dto.Conversation, dto.ConversationTurn)
+	RunTurn(dto.Conversation, dto.ConversationTurn)
+	// RunNew creates a conversation for agentKey, records the user turn and runs
+	// it synchronously through cleanup. Background trigger callers use it so
+	// conversation persistence stays in this component.
+	RunNew(agentKey, title, message string) error
+}
+
+// Trigger owns trigger condition evaluation, queue merge rules, message
+// assembly and the business run for one fired event. Queue state and concurrency
+// admission stay in internal/runtime/trigger.
+type Trigger interface {
+	// Init seeds the event watermarks on the scheduler's first pass.
+	Init()
+	// Tick evaluates every enabled trigger once and submits due events.
+	Tick()
+	// Fire submits one already-assembled event.
+	Fire(dto.TriggerFire)
 }
 
 // LLM is the management boundary for /api/llm and its subresources.
