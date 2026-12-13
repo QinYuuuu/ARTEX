@@ -13,7 +13,7 @@ func (s *Server) startTaskArchiveWorker() {
 	if s.m == nil || s.m.taskArchives == nil {
 		return
 	}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	if err != nil {
 		log.Printf("[task-archive] initialize config: %v", err)
 		return

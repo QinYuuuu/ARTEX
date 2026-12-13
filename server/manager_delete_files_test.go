@@ -104,7 +104,7 @@ FOR EACH ROW WHEN (OLD.id = %d) EXECUTE FUNCTION %s()`, triggerName, taskID, fun
 	}
 
 	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,7 +70,7 @@ func newNotifyFixture(t *testing.T) *notifyFixture {
 		t.Fatal(err)
 	}
 
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	if err != nil {
 		t.Fatal(err)
 	}

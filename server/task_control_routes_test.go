@@ -1,14 +1,10 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	appconfig "github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 func TestWorkerControlRoutes(t *testing.T) {
@@ -18,16 +14,7 @@ func TestWorkerControlRoutes(t *testing.T) {
 	}
 	defer m.Close()
 
-	td := t.TempDir()
-	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td}, make([]byte, 32))
-	if serverErr != nil {
-		t.Fatal(serverErr)
-	}
-	h := s.Handler("dev")
-	token, err := testutil.SignToken(s.jwtKey)
-	if err != nil {
-		t.Fatalf("sign jwt: %v", err)
-	}
+	h, token := newTestRouter(t, m)
 
 	request := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"action":"pause"}`))

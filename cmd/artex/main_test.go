@@ -4,12 +4,30 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/api/httpbase"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/selfupdate"
 )
+
+func TestLoadJWTKeyChecksStartupKeyLength(t *testing.T) {
+	cfg := &config.Config{BaseDir: t.TempDir(), DataDir: t.TempDir()}
+	key, err := loadJWTKey(cfg)
+	if err != nil || len(key) != 32 {
+		t.Fatalf("generated key length = %d, error = %v", len(key), err)
+	}
+	// The storage layer preserves longer legacy keys. Startup still requires 32 bytes.
+	if err := os.WriteFile(filepath.Join(cfg.BaseDir, "jwt.key"), append(key, 'x'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := loadJWTKey(cfg); err == nil || key != nil {
+		t.Fatal("accepted an oversized signing key")
+	}
+}
 
 func TestRunHTTPStopAndRestartPreserveCauseAndExitCode(t *testing.T) {
 	for _, restart := range []bool{false, true} {

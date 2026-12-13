@@ -73,7 +73,7 @@ func setRetestProvider(t *testing.T, s *Server, complete func(context.Context, [
 		_ = json.NewEncoder(w).Encode(map[string]any{"role": "assistant", "type": "message", "content": []llm.ContentBlock{block}, "stop_reason": reason})
 	}))
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
-	if _, err := s.httpConfig(); err != nil {
+	if _, err := s.bindRuntime(); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.agents.Apply(dto.ModelConfig{Format: llm.FormatAnthropic, Model: "test", APIKey: "test", BaseURL: srv.URL}, ""); err != nil {
@@ -244,7 +244,7 @@ func TestRetestStopsFailuresAndNoVerdict(t *testing.T) {
 					Retest db.FindingRetest `json:"retest"`
 				}
 				_ = json.Unmarshal(w.Body.Bytes(), &body)
-				stop := retestRequest(s.conversationHandlerForTest().Stop, "POST", *body.Retest.ConversationID, `{}`)
+				stop := retestRequest(conversationHandlerForTest(t, s).Stop, "POST", *body.Retest.ConversationID, `{}`)
 				if stop.Code != 200 || !strings.Contains(stop.Body.String(), "stopping") {
 					t.Fatalf("immediate stop: %d %s", stop.Code, stop.Body)
 				}

@@ -22,7 +22,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/stretchr/testify/require"
 )
@@ -49,24 +48,21 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s, serverErr := New(ctx, m, &config.Config{SkillDir: t.TempDir()}, make([]byte, 32))
+	s, serverErr := New(ctx, m, &config.Config{SkillDir: t.TempDir()})
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}
 	// The archive test below replaces the cancelled service context. Wait for
 	// all startup workers, including snapshot persistence, before reusing it.
 	m.life.cron.Stop()
-	token, err := testutil.SignToken(s.jwtKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h, token := routerForTest(t, s, "dev")
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		s.Handler("dev").ServeHTTP(w, r)
+		h.ServeHTTP(w, r)
 		return w
 	}
 	input := db.RecordFindingInput{TaskID: tid, ExplorationID: task.ExpID, Worker: "test", VulnClass: "TEST", Summary: "bound evidence", Name: "Evidence API", Severity: "low"}
@@ -290,7 +286,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if err = s.m.ApplyTaskPause(strconv.FormatInt(tid, 10)); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	_, signal, err := taskruntime.LookupArchives(cfg)
 	require.NoError(t, err)

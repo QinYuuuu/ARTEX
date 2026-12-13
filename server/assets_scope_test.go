@@ -208,7 +208,7 @@ func companyHTTPFixture(t *testing.T) (*Manager, *companyhandler.Handler) {
 	pg := tests.InitSharedTestDB(t)
 	m := &Manager{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), taskRuntime: registryForTest(make(map[string]*Task), "")}
 	s := &Server{m: m, ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	h, err := companyhandler.New(cfg)

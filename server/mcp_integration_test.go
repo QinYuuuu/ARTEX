@@ -140,7 +140,7 @@ func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s := &Server{m: &Manager{life: &Lifetime{}, pg: pg}, ctx: ctx}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	s.m.life.cron.StartMCPDiscovery(s.ctx, cfg)
 	select {

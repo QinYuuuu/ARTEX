@@ -51,11 +51,11 @@
 
 状态查询由 `api/handler/status` → `component/status` 负责，使用既有 Store 与 `internal/runtime/task.TaskReader`，无 Server 业务回调。保留 `/api/health` 免登录及版本字段、`/api/stats` 鉴权与任务选择、404／降级、null 和秒级心跳；`POST /api/gc` 保持鉴权及 `200 {"removed":0}` 占位响应。协议、组件和绑定生命周期测试覆盖这些契约。
 
-静态资源统一在 `api/webui`：普通构建保留开发提示，`embedui` 从 `api/webui/dist` 嵌入，保持文件、目录页面、HTML 和 SPA 回退顺序。Router 内部创建 Handler，构建脚本、Docker 和 Release 使用同一路径；两种构建均有静态响应和鉴权测试。旧 `server/webui_*.go` 与 `internal/compat/legacyhttp` 已删除，`Server.Handler` 仅调用 Router。
+静态资源统一在 `api/webui`：普通构建保留开发提示，`embedui` 从 `api/webui/dist` 嵌入，保持文件、目录页面、HTML 和 SPA 回退顺序。Router 内部创建 Handler，构建脚本、Docker 和 Release 使用同一路径；两种构建均有静态响应和鉴权测试。旧 `server/webui_*.go` 与 `internal/compat/legacyhttp` 已删除。
 
 已清理无调用的 `Manager.Enrich` / `DequeueTask`、仅旧测试使用的 `SetTaskPaused` / `Engine.SetAgentResolver`，测试改用现行暂停／模型解析入口；Server 中的 Task／Goal／Constraint／Activity DTO 别名已收敛为 `common/dto` 类型，仍被调用的值转换函数和运行时适配保留。
 
-Server 包内的 `routes.go` 仅保留 HTTP Handler 入口，应用资源绑定集中在 `http_runtime.go`。`model_runtime.go` 绑定模型运行资源，当前任务唤醒由任务注册表负责，约束注入开关由 `component/settings` 读取。删除屏障与等待退出归入 `task_lifecycle.go`，移除 `server_mgmt.go`。附件消息组装位于 `chat_attachments.go`，直接复用 `dto.ChatAttachment`。
+`cmd/artex` 直接构造 Router 和 HTTP 服务。`server/routes.go` 已删除，应用资源绑定集中在 `server/runtime_bindings.go`。`model_runtime.go` 绑定模型运行资源，当前任务唤醒由任务注册表负责，约束注入开关由 `component/settings` 读取。删除屏障与等待退出归入 `task_lifecycle.go`，移除 `server_mgmt.go`。附件消息组装位于 `chat_attachments.go`，直接复用 `dto.ChatAttachment`。
 
 任务相关路由定义统一集中在 `api/router/tasks.go`，涵盖任务管理、分类、模板、归档、任务聊天、任务拦截、活跃任务、报告和审计入口。按 Handler 保留分组注册函数，其他业务的路由入口转调相应任务注册函数，HTTP 路径不变。任务侧问路由保留在 `api/router/side_questions.go`。
 
@@ -83,7 +83,7 @@ Token 三条只读路由由 `api/handler/tokens` → `component/tokens` → `db.
 
 PostgreSQL 统一保留在根目录 `db/`，与 `builder/` 同属基础设施层。`db.DB` 的 Bun 执行器和兼容 SQL 入口共用 pgx 连接池，事务沿用当前执行器；schema／seed 位于 `db/schema.go`。分类 Store 已统一为接口、私有实现及 Bun 查询／事务，不另建连接或事务。
 
-启动配置统一由 `cmd/artex` 调用 `config.LoadConfig(config.Options)` 加载一次。`config` 仅导出这一个函数及必要值类型，解析文件／环境变量／显式命令行覆盖、默认值和绝对路径，返回静态快照；不创建目录、连接数据库或启动后台工作。`db.InitDB(cfg)`、`app.NewManager(cfg)`、`server.New(..., cfg, ...)` 接收同一快照并保存所需字段，HTTP 绑定使用 Server 已保存的值，不再次读取环境或配置文件。保留原数据库优先级、缺失数据库配置报错、文件读取失败时的环境回退及命令行显式空值语义；目录创建和资源生命周期由入口负责。迁移期 `RuntimeID` 仍作为应用绑定标识，由原资源所有者生成，不属于文件配置。
+启动配置统一由 `cmd/artex` 调用 `config.LoadConfig(config.Options)` 加载一次。`config` 仅导出这一个函数及必要值类型，解析文件／环境变量／显式命令行覆盖、默认值和绝对路径，返回静态快照；不创建目录、连接数据库或启动后台工作。`db.InitDB(cfg)`、`app.NewManager(cfg)`、`server.New(ctx, mgr, cfg)` 接收同一快照并保存所需字段。`Server.RuntimeConfig()` 按值返回已发布的 RuntimeID、技能目录、配置文件路径和旁路输出上限，排除数据库凭据。读取副本不会重新绑定资源或读取环境和文件。保留原数据库优先级、缺失数据库配置报错、文件读取失败时的环境回退及命令行显式空值语义；目录创建和资源生命周期由入口负责。迁移期 `RuntimeID` 仍作为应用绑定标识，由原资源所有者生成，不属于文件配置。
 
 运行期间更新的数据库设置继续归 `component/settings` 和共享运行状态管理，不进入启动配置。`SkillGitSource` 值类型迁至 `common/dto`，`builder/file/skills.SourceConfig` 只保存启动时选定的配置文件路径，按原调用时机重新读取 `skill_git_source`；同步、校验及状态发布继续由原组件／运行模块负责。删除 config 中的独立路径、数据库和 Skill Git 读取函数；删除数据库中隐式读取配置的 `DSN()`，原依赖该入口的测试改用隔离 PostgreSQL，避免读取业务配置。
 
@@ -333,7 +333,9 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 不能只把 `Server` 改名为 `Service`，或把 `Manager` 整体移动到 `component`。按状态的唯一所有者拆分，业务迁移完成后再移走兼容入口。
 
-路由和 API／前端分流已统一到 `api/router`，CORS／鉴权归 `api/middleware`，静态资源归 `api/webui`。Router 内部创建 Handler，旧 `NewLegacy` 和 `internal/compat/legacyhttp` 已删除。`Server.Handler(version)` 仅保留入口转发，版本号由 `cmd/artex` 按值传给 Router，并共用于健康检查与更新接口；`server.BuildVersion` 全局变量已删除，默认 `dev` 与 Release 的 `main.version` 链接参数保持不变。`httpConfig` 负责发布尚在迁移中的资源绑定。
+路由和 API／前端分流已统一到 `api/router`，CORS／鉴权归 `api/middleware`，静态资源归 `api/webui`。Router 内部创建 Handler，旧 `NewLegacy` 和 `internal/compat/legacyhttp` 已删除。`cmd/artex` 在启动 Server 前加载并校验 32 字节 JWT 密钥。运行资源发布成功后，入口将运行配置副本、绝对数据目录、版本号和密钥交给 `router.New`。构造失败时入口记录错误，按原顺序释放资源并返回退出码 1。健康检查与更新接口共用版本号，默认 `dev` 与 Release 的 `main.version` 链接参数保持不变。
+
+`Server.Handler` 和 Server 中的 JWT 密钥字段已删除。普通和 `embedui` 构建下，`go list -deps ./server/...` 的生产依赖中均不应出现仓库的 `api` 包。跨层测试在 `server/router_fixture_test.go` 中独立构造 Router 并持有测试密钥。
 
 认证四条路由由 `api/handler/auth` → `component/auth` → `db.AuthStore` 处理；JWT 和密钥文件归 `builder/jwt`，请求鉴权归 middleware。密钥启动时加载一次，按值传递。保留初始化检查先于解码、`ON CONFLICT DO NOTHING` 防并发初始化、读取失败 503、token 来源优先级和有效期；旧 Server 实现已删除。
 
@@ -351,7 +353,7 @@ Git、HTTP、邮件、文件等适配器遵循相同原则。已有 `gitclient.C
 
 独立会话的忙碌标记、取消句柄及配套锁已统一由 `internal/runtime/conversation.State` 持有，HTTP 发送、后台会话和触发队列共用同一实例。组件直接完成运行状态查询、发送准入及停止／删除时的取消，`internal/compat/conversation` 的 `Running`、`Acquire`、`Cancel` 回调及 `Server.cancelConversation` 已删除。取消句柄仍在后台启动前登记，停止只发出取消信号，运行清理完成后才释放忙碌标记；生命周期拒绝启动时同步清理。状态按应用身份绑定，组件重复构造不重置状态，释放绑定不清空运行记录。任务聊天继续使用独立的 `internal/chatruntime`，触发队列的调度规则保持不变。组件与运行模块测试覆盖停止响应、并发准入、取消隔离、快照复制、状态复用及绑定释放；Server 测试仅验证执行上下文登记与生命周期拒绝后的清理。
 
-`internal/compat/conversation` 已删除：运行绑定由 Server 在 `httpConfig` 中注册，随应用生命周期释放，数据库连接由应用入口独立管理。`internal/runtime/conversation` 通过 `Execution` 窄接口取得模型解析和模型调用，`Admission` 负责应用生命周期准入；Server 适配借用模型运行模块解析 ChatAgent 并组装附件消息，不持有会话业务。触发队列的同步执行调用 `component.Conversation.RunNew`，复测创建的后台启动调用 `StartTurn`，保持只有一份会话创建与单轮执行实现。组件通过 `db.NewConversationStore()` 和 `db.NewFindingRetestStore()` 创建 Store，由 Store 内部获取已初始化的共享连接，不再依赖数据库兼容绑定。
+`internal/compat/conversation` 已删除：运行绑定由 Server 在 `bindRuntime` 中注册，随应用生命周期释放，数据库连接由应用入口独立管理。`internal/runtime/conversation` 通过 `Execution` 窄接口取得模型解析和模型调用，`Admission` 负责应用生命周期准入；Server 适配借用模型运行模块解析 ChatAgent 并组装附件消息，不持有会话业务。触发队列的同步执行调用 `component.Conversation.RunNew`，复测创建的后台启动调用 `StartTurn`，保持只有一份会话创建与单轮执行实现。组件通过 `db.NewConversationStore()` 和 `db.NewFindingRetestStore()` 创建 Store，由 Store 内部获取已初始化的共享连接，不再依赖数据库兼容绑定。
 
 `/api/llm` 的 17 条路由已迁入 `api/handler/llm`，在 `api/router/llm.go` 集中注册：当前配置读写、连接测试、模型列表、Profile 管理、重试策略、轮询状态与重置、调用记录查询和删除。Handler 内部创建 `component/llm`，组件负责配置规范化、密钥来源优先级、业务错误分类、结果组装和写入后的状态发布；公开入参及结果位于 `common/dto`。旧 Server HTTP 方法、Profile 响应转换和 `legacyhttp` 绑定已删除。
 
@@ -389,7 +391,7 @@ ScopeSentry 五条路由由 `api/handler/assetsync` → `component/assetsync` �
 
 日志三条路由由 `api/handler/logs` → `component/logs` → `db.LogStore`／`internal/logruntime` 处理。运行模块唯一持有日志环、订阅及游标，广播／关闭共用锁；入口启动捕获，cron 启动唯一持久化任务并在关库前等待退出。保留近期 null、历史空数组、分页、RFC3339、SSE 回放和 20 秒心跳；退出释放订阅。测试覆盖协议、并发关闭、取消和存储。
 
-`/api/traffic` 的列表、主机统计、三种删除、详情和正文下载七条路由已迁入 `api/handler/traffic`，由 `api/router/traffic.go` 注册。`component/traffic` 负责参数校验、结果组装和错误分类，`builder/store/traffic` 借用现有录制器的 SQLite 连接、文件操作与写锁，不再打开代理或数据库。`internal/compat/traffic` 仅转发原资源和捕获开关／代理状态，绑定随原 HTTP runtime 释放；录制器整体生命周期迁移后删除此适配。保留查询错误尽力返回、分页回显、禁用与空列表的不同响应、子串删除／批量精确删除、暂存文件后提交数据库再清理的原有顺序及空间回收行为。下载先打开文件，再由 `internal/trafficruntime` 持有句柄并以固定上限分块读取；Handler 只处理头部和传输，完成、断连或取消均释放文件。临时 SQLite／文件集成测试覆盖全部路由以及正文文件删除后已打开的下载仍可读完，原存储删除回滚和并发录制测试继续验证共享实现。
+`/api/traffic` 的列表、主机统计、三种删除、详情和正文下载七条路由已迁入 `api/handler/traffic`，由 `api/router/traffic.go` 注册。`component/traffic` 负责参数校验、结果组装和错误分类，`builder/store/traffic` 借用现有录制器的 SQLite 连接、文件操作与写锁，不再打开代理或数据库。`internal/compat/traffic` 仅转发原资源和捕获开关／代理状态，绑定随应用生命周期释放；录制器整体生命周期迁移后删除此适配。保留查询错误尽力返回、分页回显、禁用与空列表的不同响应、子串删除／批量精确删除、暂存文件后提交数据库再清理的原有顺序及空间回收行为。下载先打开文件，再由 `internal/trafficruntime` 持有句柄并以固定上限分块读取；Handler 只处理头部和传输，完成、断连或取消均释放文件。临时 SQLite／文件集成测试覆盖全部路由以及正文文件删除后已打开的下载仍可读完，原存储删除回滚和并发录制测试继续验证共享实现。
 
 `component` 根包的公开接口统一收敛到 `component/interface.go`，业务实现保留在各自子包，根包不导入实现子包。
 
@@ -401,13 +403,13 @@ Manager 的配置读取与设置变更统一使用 `component/settings.New(cfg)`
 
 LLM 录制开关由 `component/settings` 直接读取和更新已绑定的 `internal/runtime/llm.Runtime`，与录制器共用同一原子状态。写入仍先持久化，成功后发布；组件在首次需要时查找并借用绑定，重复构造不重置开关。Settings 兼容快照中的录制字段、`PublishRecording` 回调及 `Manager.LLMRecordEnabled` 已删除。定时任务仍由 `server/cron` 管理。
 
-旧 Settings HTTP 方法、响应组装、辅助函数和 Manager 中九个配置写入方法已删除。`server/settings_runtime.go` 及对应跨层绑定测试已移除；`internal/compat/settings` 只转发浏览器代理同步、传输层代理应用、并发协调三项副作用，不保存或发布设置状态。`server/http_runtime.go` 保留资源所有者的生命周期接线，具体副作用分别放在流量、模型和调度模块，绑定在共享资源关闭前释放。更新组件直接读取共享设置状态，不再依赖该兼容层。Handler 与组件分别使用 mock/fake 验证协议和业务规则；启动读取使用 mock Store，数据库与运行模块由各自包内测试覆盖，不再增加跨层集成测试。
+旧 Settings HTTP 方法、响应组装、辅助函数和 Manager 中九个配置写入方法已删除。`server/settings_runtime.go` 及对应跨层绑定测试已移除；`internal/compat/settings` 只转发浏览器代理同步、传输层代理应用、并发协调三项副作用，不保存或发布设置状态。`server/runtime_bindings.go` 保留资源所有者的生命周期接线，具体副作用分别放在流量、模型和调度模块，绑定在共享资源关闭前释放。更新组件直接读取共享设置状态，不再依赖该兼容层。Handler 与组件分别使用 mock/fake 验证协议和业务规则；启动读取使用 mock Store，数据库与运行模块由各自包内测试覆盖，不再增加跨层集成测试。
 
 `/api/intercept` 的 17 条路由及原根目录 `intercept/` 的规则匹配、模型兜底、审查输入、人工审批与审计策略已统一到 `component/intercept`。HTTP 入口在 `api/handler/intercept`；`guard` 仅通过 `component.InterceptPolicy.Check` 执行检查并适配工具钩子的阻止响应。共享 DTO 位于 `common/dto/intercept.go`；数据库记录、查询和原子审批更新通过 `db/intercept.go` 内的 `InterceptStore` 访问，保持原 schema、状态码、JSON 和配置格式。
 
 全局资产拦截五条路由复用 `api/handler/intercept` → `component/intercept` → `db.AssetInterceptStore`，旧 Server 实现已删除。任务规则共用 `NormalizeAssetRule`；保留内置规则排序／可编辑性、空列表、缺失响应和时间字段。Store 使用共享 Bun 执行器，测试覆盖校验、事务回滚及取消；不新增缓存或后台任务。
 
-`internal/interceptruntime` 唯一持有规则／工具缓存及锁、待审批通道，以及每轮调用的关联追踪状态。组件只获取已发布的运行实例，构造不重置状态或启动后台任务。Manager 负责启动发布，应用生命周期负责退出释放，HTTP 绑定复用同一份状态；数据库提交后再失效缓存／通知等待者，保留插入与通道注册之间的回读，以及取消、超时竞争与结果关联语义。裁判模型选择、裁决解析和失败策略由 Component 负责；Component 通过 `builder/llm/client.ReviewClient` 发起单次模型请求，Builder 负责请求序列化、流式文本收集及 `judge` 用量标记。Server 只发布按配置 ID 查找已有 Provider 的入口，保留原有缓存、限流和健康状态；Builder 不反向引用 Server 或运行模块。旧 `intercept/` 与 `internal/compat/intercept` 转发层已移除。测试按层隔离：Handler 使用 mock Component，裁判业务使用 mock Store 和 mock ReviewClient，Builder 使用 fake Provider；不启动完整 Server 或串联跨层调用。数据库查询、约束和事务单独使用隔离 PostgreSQL 容器验证。
+`internal/interceptruntime` 唯一持有规则／工具缓存及锁、待审批通道，以及每轮调用的关联追踪状态。组件只获取已发布的运行实例，构造不重置状态或启动后台任务。Manager 负责启动发布，应用生命周期负责退出释放，Server 运行绑定复用同一份状态；数据库提交后再失效缓存／通知等待者，保留插入与通道注册之间的回读，以及取消、超时竞争与结果关联语义。裁判模型选择、裁决解析和失败策略由 Component 负责；Component 通过 `builder/llm/client.ReviewClient` 发起单次模型请求，Builder 负责请求序列化、流式文本收集及 `judge` 用量标记。Server 只发布按配置 ID 查找已有 Provider 的入口，保留原有缓存、限流和健康状态；Builder 不反向引用 Server 或运行模块。旧 `intercept/` 与 `internal/compat/intercept` 转发层已移除。测试按层隔离：Handler 使用 mock Component，裁判业务使用 mock Store 和 mock ReviewClient，Builder 使用 fake Provider；不启动完整 Server 或串联跨层调用。数据库查询、约束和事务单独使用隔离 PostgreSQL 容器验证。
 
 | 当前职责 | 目标归属 | 拆分要求 |
 | --- | --- | --- |

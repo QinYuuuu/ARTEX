@@ -29,12 +29,11 @@ import (
 	"github.com/Autumn-27/artex/sidequestion"
 )
 
-// Server owns the remaining application runtime and compatibility bindings.
-// HTTP routing and request handling live in api.
+// Server owns the application runtime and compatibility bindings.
 type Server struct {
-	apiOnce   sync.Once
-	apiConfig *config.Config
-	apiErr    error
+	runtimeOnce   sync.Once
+	runtimeConfig *config.Config
+	runtimeErr    error
 
 	m      *Manager
 	engine *Engine
@@ -45,7 +44,6 @@ type Server struct {
 	sideRequestOutputTokens int
 	skillDir                string // root directory for skill subdirectories
 	skillSync               component.SkillSync
-	jwtKey                  []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 
 	// concMu serializes concurrency-cap decisions (admission + reconcile) so a
 	// scheduler tick and an HTTP settings change / task creation can't both count
@@ -57,7 +55,7 @@ type Server struct {
 	conversationTurns convruntime.State
 
 	// conversationService lazily constructs the background turn entry point from
-	// the runtime bindings published by httpConfig. Trigger queue state lives in
+	// the runtime bindings published by bindRuntime. Trigger queue state lives in
 	// internal/runtime/trigger.
 	conversationOnce sync.Once
 	conversation     component.Conversation
@@ -67,10 +65,7 @@ type Server struct {
 	sideMaintenance component.SideRequestMaintenance
 }
 
-func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Server, error) {
-	if len(key) != 32 {
-		return nil, fmt.Errorf("JWT signing key must contain 32 bytes")
-	}
+func New(ctx context.Context, m *Manager, cfg *config.Config) (*Server, error) {
 	syncer, err := skillsync.New(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("initialize skill sync: %w", err)
@@ -84,15 +79,18 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 	// Keep startup registered until New returns, even if the parent is
 	// canceled during construction. Shutdown must wait for the last binding.
 	defer context.AfterFunc(ctx, releaseContext)
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: cfg.SkillDir, configPath: cfg.FilePath, sideRequestOutputTokens: cfg.SideRequestOutputTokens, jwtKey: append([]byte(nil), key...)}
-	s.skillSync = syncer
+	s := &Server{
+		m: m, engine: NewEngine(m), ctx: ctx,
+		skillDir: cfg.SkillDir, skillSync: syncer, configPath: cfg.FilePath,
+		sideRequestOutputTokens: cfg.SideRequestOutputTokens,
+	}
 	if m.pg != nil {
 		s.ctx = sidequestion.WithPublisher(s.ctx, func(snapshot dto.SideQuestionSnapshot) {
 			s.side.PublishSnapshot(snapshot)
 		})
 	}
 	s.side = sideruntime.New(s.ctx, &m.life.users)
-	runtimeConfig, err := s.httpConfig()
+	runtimeConfig, err := s.bindRuntime()
 	if err != nil {
 		return nil, fmt.Errorf("initialize runtime bindings: %w", err)
 	}
@@ -148,13 +146,8 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		}
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
 		// 与触发器的业务节奏不同，且两者失败互不牵连——推送卡住不该影响 agent 触发。
-		if cfg, err := s.httpConfig(); err != nil {
-			slog.Warn("initialize background component configuration", "error", err)
-		} else {
-			m.life.cron.StartNotifier(s.ctx, cfg)
-			// Fill empty MCP tool caches asynchronously using the same resource identity.
-			m.life.cron.StartMCPDiscovery(s.ctx, cfg)
-		}
+		m.life.cron.StartNotifier(s.ctx, runtimeConfig)
+		m.life.cron.StartMCPDiscovery(s.ctx, runtimeConfig)
 		m.life.cron.StartLogPersistence(s.ctx, m.pg) // restore history and enable async persistence
 	}
 	// precedence: persisted DB config > env.

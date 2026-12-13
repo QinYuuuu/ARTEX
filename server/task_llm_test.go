@@ -195,7 +195,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	// Removing the final explicit entry restores the legacy/global fallback. The
 	// post-delete sync must reopen only quota-blocked work without unpausing it.
 	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	if err != nil {
 		t.Fatal(err)
 	}

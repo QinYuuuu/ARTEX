@@ -15,7 +15,7 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 		"2": {ID: "2", SourceTaskIDs: []int64{1}},
 	}, "2")}
 	s := &Server{m: m, ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
 	for range 2 {

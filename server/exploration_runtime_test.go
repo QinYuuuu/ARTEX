@@ -19,7 +19,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 		"1": {ID: "1", Store: pg.Exploration(10), Description: "first", SourceTaskIDs: []int64{3}},
 		"2": {ID: "2", Store: pg.Exploration(20)},
 	}, "1")}, ctx: t.Context(), engine: NewEngine(nil)}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
 	h, err := explorationhandler.New(cfg, t.TempDir())
@@ -62,7 +62,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 
 func explorationHandlerForTest(t testing.TB, s *Server) *explorationhandler.Handler {
 	t.Helper()
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	h, err := explorationhandler.New(cfg, s.m.dir)
 	require.NoError(t, err)

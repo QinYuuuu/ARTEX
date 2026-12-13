@@ -20,7 +20,7 @@ import (
 
 func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	s := &Server{m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7", Status: "done", SourceTaskIDs: []int64{1}, LLMProfileIDs: []int64{2}}}, "7")}, ctx: t.Context(), engine: NewEngine(nil)}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
 	for range 2 {
@@ -60,7 +60,7 @@ func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 		},
 		ctx: t.Context(), engine: NewEngine(nil),
 	}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
 	h, err := taskhandler.New(cfg)
@@ -120,7 +120,7 @@ func TestTaskConstraintsShareOperationBarrier(t *testing.T) {
 	m := &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}
 	s := &Server{m: m, ctx: t.Context(), engine: NewEngine(m)}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	tasks, err := taskcomponent.New(cfg)
 	require.NoError(t, err)
@@ -148,7 +148,7 @@ func TestTaskQueriesSharePublishedMetadataAndEngine(t *testing.T) {
 	second, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
 	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	tasks, err := taskcomponent.New(cfg)
 	require.NoError(t, err)
@@ -197,7 +197,7 @@ func TestTaskGoalListIsScopedToRequestedTask(t *testing.T) {
 	require.NoError(t, err)
 
 	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	handler, err := taskhandler.New(cfg)
 	require.NoError(t, err)
@@ -229,7 +229,7 @@ func TestTaskGoalDeleteNotifiesOnlyOwningTask(t *testing.T) {
 	gid, err := owner.Store.AddGoal(map[string]any{"text": " first goal "}, "human")
 	require.NoError(t, err)
 	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	handler, err := taskhandler.New(cfg)
 	require.NoError(t, err)
@@ -282,7 +282,7 @@ func TestTaskGoalEditResumesOnlyOwningTask(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, m.SetTaskStatus(owner.ID, "done"))
 	s := newAdmissionTestServer(m, func(*Task) bool { return false })
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	handler, err := taskhandler.New(cfg)
 	require.NoError(t, err)
@@ -334,7 +334,7 @@ func TestTaskGoalAdditionLinksAndResumesOnlyOwningTask(t *testing.T) {
 	require.Equal(t, other.ID, m.ResolveTask("active").ID)
 	require.NoError(t, m.SetTaskStatus(owner.ID, "done"))
 	s := newAdmissionTestServer(m, func(*Task) bool { return false })
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	handler, err := taskhandler.New(cfg)
 	require.NoError(t, err)

@@ -72,12 +72,6 @@ func TestLifetimeJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
 	}
 }
 
-func TestServerConstructionRejectsInvalidKey(t *testing.T) {
-	s, err := New(t.Context(), &Manager{life: &Lifetime{}}, &appconfig.Config{SkillDir: t.TempDir()}, []byte("short"))
-	require.Error(t, err)
-	require.Nil(t, s)
-}
-
 func TestLifetimeShutdownOrderAndConcurrentCallers(t *testing.T) {
 	var app Lifetime
 	var order []string
@@ -112,7 +106,7 @@ func TestLifetimeShutdownOrderAndConcurrentCallers(t *testing.T) {
 	}
 	require.ErrorIs(t, context.Cause(user), agent.AbortShutdown)
 	s := &Server{m: &Manager{life: &app}}
-	_, err := s.httpConfig()
+	_, err := s.bindRuntime()
 	require.ErrorContains(t, err, "closed")
 	finish()
 	for range 2 {
@@ -155,7 +149,7 @@ func TestManagerBorrowsSharedDatabase(t *testing.T) {
 	require.Same(t, pg, m.PG())
 	require.Same(t, taskruntime.Get(), m.taskRegistry())
 	s := &Server{m: m, ctx: t.Context()}
-	_, err = s.httpConfig()
+	_, err = s.bindRuntime()
 	require.NoError(t, err)
 	app.Shutdown(agent.AbortShutdown)
 	require.Same(t, pg, db.GetDB())

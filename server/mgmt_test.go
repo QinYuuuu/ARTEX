@@ -2,14 +2,10 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	appconfig "github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 // TestMgmtAPI exercises the PostgreSQL-backed management API through the real mux.
@@ -21,16 +17,7 @@ func TestMgmtAPI(t *testing.T) {
 	if m.pg == nil {
 		t.Skip("postgres unavailable — skipping management API test")
 	}
-	td := t.TempDir()
-	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td}, make([]byte, 32))
-	if serverErr != nil {
-		t.Fatal(serverErr)
-	}
-	h := s.Handler("dev")
-	tok, err := testutil.SignToken(s.jwtKey)
-	if err != nil {
-		t.Fatalf("sign jwt: %v", err)
-	}
+	h, token := newTestRouter(t, m)
 
 	do := func(method, path string, body any) (int, map[string]any) {
 		var r *http.Request
@@ -40,7 +27,7 @@ func TestMgmtAPI(t *testing.T) {
 		} else {
 			r = httptest.NewRequest(method, path, nil)
 		}
-		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		var out map[string]any

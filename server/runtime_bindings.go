@@ -24,19 +24,25 @@ import (
 	"github.com/google/uuid"
 )
 
-// httpConfig publishes the legacy resource bindings once per owner.
+// RuntimeConfig returns a copy of the component configuration published by New.
+// It excludes database credentials and never initializes resources.
+func (s *Server) RuntimeConfig() config.Config {
+	return *s.runtimeConfig
+}
+
+// bindRuntime publishes the shared resource bindings once per owner.
 // Config carries an identity value, never services, contexts, or factories.
-func (s *Server) httpConfig() (*config.Config, error) {
-	s.apiOnce.Do(func() {
+func (s *Server) bindRuntime() (*config.Config, error) {
+	s.runtimeOnce.Do(func() {
 		if s.m == nil || s.m.life == nil {
-			s.apiErr = fmt.Errorf("server lifetime is unavailable")
+			s.runtimeErr = fmt.Errorf("server lifetime is unavailable")
 			return
 		}
 		life := s.m.life
 		life.mu.Lock()
 		defer life.mu.Unlock()
 		if life.closed {
-			s.apiErr = fmt.Errorf("server resource owner is closed")
+			s.runtimeErr = fmt.Errorf("server resource owner is closed")
 			return
 		}
 		cfg := config.Config{SkillDir: s.skillDir, FilePath: s.configPath, SideRequestOutputTokens: s.sideRequestOutputTokens}
@@ -52,32 +58,32 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			}
 		}
 		defer func() {
-			if s.apiErr != nil {
+			if s.runtimeErr != nil {
 				releaseResources()
 			}
 		}()
 		release, err := sideruntime.Bind(&cfg, ctx, s.side)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, release)
 		releaseNotify, err := notifyruntime.Register(&cfg)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseNotify)
 
 		releaseArchives, err := archivecompat.Register(&cfg, s.taskArchiveRuntime())
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseArchives)
 		releaseExploration, err := explorationcompat.Register(&cfg, s.explorationRuntime())
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseExploration)
@@ -87,7 +93,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releaseState, err := interceptruntime.Bind(&cfg, s.m.interceptState)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseState)
@@ -96,14 +102,14 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releaseModels, err := llmruntime.BindReviewModels(&cfg, s.m.interceptModels)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseModels)
 		if s.m.interceptor == nil {
 			policy, err := intercept.New(&cfg)
 			if err != nil {
-				s.apiErr = err
+				s.runtimeErr = err
 				return
 			}
 			s.m.interceptor = policy
@@ -114,50 +120,50 @@ func (s *Server) httpConfig() (*config.Config, error) {
 		}
 		releaseRegistry, err := taskruntime.BindExecution(&cfg, s.m.taskRegistry(), reader, s.taskExecution(ctx))
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseRegistry)
 
 		releaseChatState, err := chatruntime.Bind(&cfg, &s.chatTurns, s.chatExecution())
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseChatState)
 		releaseConversationState, err := convruntime.Bind(&cfg, ctx, &s.conversationTurns, s.conversationExecution())
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseConversationState)
 		triggerState, err := triggerruntime.New(ctx, &life.users)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releaseTriggerState, err := triggerruntime.Bind(&cfg, triggerState)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseTriggerState)
 		releaseSkills, err := skillsyncruntime.Bind(&cfg, ctx, s.skillSync)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseSkills)
 		releaseTools, err := toolcompat.Register(&cfg, s.toolRuntime())
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseTools)
 
 		releaseSettingsState, err := settingsruntime.Bind(&cfg, &s.m.settingsState)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseSettingsState)
@@ -167,20 +173,20 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			ReconcileConcurrencyFunc: func() { life.cron.Reconcile(s.ctx, s.reconcileConcurrency) },
 		})
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseSettings)
 		releaseTraffic, err := trafficcompat.Register(&cfg, s.m.trafficBindings())
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseTraffic)
 
 		releaseModelRuntime, err := s.bindModelExecution(&cfg)
 		if err != nil {
-			s.apiErr = err
+			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseModelRuntime)
@@ -192,7 +198,7 @@ func (s *Server) httpConfig() (*config.Config, error) {
 			}
 			releaseResources()
 		})
-		s.apiConfig = &cfg
+		s.runtimeConfig = &cfg
 	})
-	return s.apiConfig, s.apiErr
+	return s.runtimeConfig, s.runtimeErr
 }

@@ -2,15 +2,11 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	appconfig "github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 func TestConversationBatchDeleteReportsMissing(t *testing.T) {
@@ -19,10 +15,7 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: t.TempDir()}, make([]byte, 32))
-	if serverErr != nil {
-		t.Fatal(serverErr)
-	}
+	h, token := newTestRouter(t, m)
 	first, err := m.pg.CreateConversation("mainagent", "batch-http-first", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -36,16 +29,12 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 		_ = m.pg.DeleteConversation(first.ID)
 		_ = m.pg.DeleteConversation(second.ID)
 	}()
-	token, err := testutil.SignToken(s.jwtKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	missing := int64(1<<62 - 1)
 	body, _ := json.Marshal(map[string]any{"ids": []int64{first.ID, missing, second.ID}})
 	req := httptest.NewRequest(http.MethodPost, "/api/conversations/delete/batch", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
-	s.Handler("dev").ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("batch delete status=%d body=%s", rec.Code, rec.Body.String())
 	}

@@ -16,7 +16,7 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	id := int64(3)
 	task := &Task{ID: "7", CategoryID: &id, CategoryName: "before", Status: "done"}
 	s := &Server{m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}, ctx: t.Context(), engine: NewEngine(nil)}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
 	for range 2 {
@@ -39,7 +39,7 @@ func TestTaskCategoryAssignmentsSharePublishedRegistry(t *testing.T) {
 	task, err := m.CreateTaskWithOptions("category publication", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
 	s := &Server{m: m, ctx: t.Context(), engine: NewEngine(m)}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	categories, err := categorycomponent.New(cfg)
 	require.NoError(t, err)
