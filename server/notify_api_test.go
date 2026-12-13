@@ -41,11 +41,11 @@ func newNotifyFixture(t *testing.T) *notifyFixture {
 	// 守卫「默认拒绝」的行为由 notify 包的 ssrf_test.go 覆盖。
 	t.Setenv(notify.AllowLocalTargetsEnv, "1")
 	s, _, request := trafficEvidenceServer(t)
-	pg := s.m.pg
+	pg := s.pg
 
 	// 自建一个 task：共享装置 trafficEvidenceServer 造的 task 拿不到 exploration id，
 	// 而记录漏洞必须提供它。
-	task, err := createTestTask(s.m, "通知推送测试", "推送行为验证", nil, 0, 0)
+	task, err := createTestTask(s, "通知推送测试", "推送行为验证", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

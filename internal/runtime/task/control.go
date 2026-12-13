@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -46,6 +47,19 @@ type LifecycleState struct {
 	Paused   bool
 	Queued   bool
 	Terminal bool
+}
+
+// Lifecycle is the complete mutable lifecycle published to a live handle.
+// Zero times mean the value is unset (no queue position / not completed).
+type Lifecycle struct {
+	Status      string
+	Paused      bool
+	Queued      bool
+	QueuedAt    time.Time
+	QueueMode   string
+	CompletedAt time.Time
+	FirstRunAt  time.Time
+	DeadlineAt  time.Time
 }
 
 // AgentControl is the subset of live work control exposed to task agents.
@@ -120,7 +134,7 @@ func PauseTask(registry *Registry, exec *Execution, id string, cause PauseCause)
 		wasQueued := state.Queued
 		wasEnginePaused := exec.Engine.IsPaused(id)
 		exec.Engine.Pause(id, cause)
-		if err := exec.Storage.ApplyPause(id); err != nil {
+		if err := ApplyPause(registry, exec.Storage, id); err != nil {
 			if !wasEnginePaused && !wasQueued {
 				exec.Engine.Resume(current)
 			}

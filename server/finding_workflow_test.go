@@ -40,7 +40,7 @@ func workflowTool(t *testing.T, tools []actool.CoreTool, name string) actool.Cor
 
 func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	s, initial, request := trafficEvidenceServer(t)
-	pg := s.m.pg
+	pg := s.pg
 	ctx := context.Background()
 	if _, err := pg.Exec(`DELETE FROM settings WHERE key=$1`, settingAgentTrafficBinding); err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		t.Fatal("switch was not persisted")
 	}
 	f, _ := pg.GetFinding(initial.FindingID)
-	task := s.m.ResolveTask(fmt.Sprint(*f.TaskID))
+	task := taskHandle(s.taskRegistry().Resolve(fmt.Sprint(*f.TaskID)))
 	refs := []db.TrafficRef{{TrafficID: "handoff-baseline", Role: "baseline", Note: "normal response"}, {TrafficID: "handoff-proof", Role: "proof", Note: "proves the finding"}, {TrafficID: "handoff-verification", Role: "verification", Note: "binary verification"}}
 	// Real cross-task Auto hint handler -> persisted graph -> Planner tool.
 	hintResult := workflowCall(t, ctx, s.toolAddHint(), map[string]any{"task_id": task.ID, "hints": []any{map[string]any{"text": "Report the confirmed local finding with its verified evidence", "traffic_refs": refs}}}, false)
@@ -160,7 +160,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if notices != 1 {
 		t.Fatal("failed handoff notified before commit")
 	}
-	child, err := s.m.CreateTaskWithOptions("inherited handoff", "fixture", db.TaskCreateOptions{SourceTaskIDs: []int64{*f.TaskID}})
+	child, err := s.createTaskWithOptions("inherited handoff", "fixture", db.TaskCreateOptions{SourceTaskIDs: []int64{*f.TaskID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 
 func TestFindingWorkflowMigrationPreservesUserConfiguration(t *testing.T) {
 	s, _, _ := trafficEvidenceServer(t)
-	pg := s.m.pg
+	pg := s.pg
 	for _, key := range []string{"report_finding", "add_hint", "add_task_hint", "traffic_search", "traffic_get", "traffic_blob", "bind_finding_traffic", "get_finding_traffic"} {
 		old, err := pg.GetTool(key)
 		if err != nil || old == nil {
@@ -275,7 +275,7 @@ func TestFindingWorkflowMigrationPreservesUserConfiguration(t *testing.T) {
 
 func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 	s, f, request := trafficEvidenceServer(t)
-	pg := s.m.pg
+	pg := s.pg
 	ctx := context.Background()
 	if err := pg.SetBool(settingAgentTrafficBinding, true); err != nil {
 		t.Fatal(err)

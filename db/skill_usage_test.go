@@ -6,25 +6,14 @@ import (
 
 // TestSkillUsageLedger writes a few rows and checks the three aggregates the
 // skills page relies on: per-skill totals (resolved calls only), the miss list,
-// and the recent-call list. Rows are namespaced by a unique skill name so the
-// shared dev DB stays usable and the test cleans up after itself.
+// and the recent-call list.
 func TestSkillUsageLedger(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
-
+	d, _ := initTestDB(t)
+	ledger := NewUsageStoreWithDB(d)
 	const (
 		skillA  = "zz-test-skill-a"
 		missing = "zz-test-skill-missing"
 	)
-	cleanup := func() {
-		_, _ = d.Exec(`DELETE FROM skill_usage WHERE skill IN ($1,$2)`, skillA, missing)
-	}
-	cleanup()
-	defer cleanup()
-
 	rows := []*SkillUsage{
 		{Skill: skillA, AgentKey: "worker", TaskID: 991, ExplorationID: 5, IntentID: 7, ArgsLen: 12, Found: true},
 		{Skill: skillA, AgentKey: "worker", TaskID: 991, ExplorationID: 5, ArgsLen: 0, Found: true},
@@ -34,7 +23,7 @@ func TestSkillUsageLedger(t *testing.T) {
 		{Skill: missing, AgentKey: "worker", TaskID: 991, Found: false},
 	}
 	for _, r := range rows {
-		if err := d.InsertSkillUsage(r); err != nil {
+		if err := ledger.InsertSkillUsage(r); err != nil {
 			t.Fatalf("insert %s: %v", r.Skill, err)
 		}
 	}

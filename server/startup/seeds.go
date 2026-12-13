@@ -11,14 +11,14 @@ import (
 // agent_prompts on startup — first-insert only (SeedPromptIfEmpty is a no-op once
 // any version exists), so the DB becomes the authoritative editable source while
 // user edits survive restarts. Runs after seedBuiltins has created the agent rows.
-func SeedPrompts(pg *db.DB) {
+func SeedPrompts(agents db.AgentStore) {
 	for key, tmpl := range agent.BuiltinPromptSeeds() {
-		a, err := pg.GetAgentByKey(key)
+		a, err := agents.GetAgentByKey(key)
 		if err != nil || a == nil {
 			slog.Warn("seed prompt: agent unavailable", "agent", key, "error", err)
 			continue
 		}
-		if err := pg.SeedPromptIfEmpty(a.ID, tmpl); err != nil {
+		if err := agents.SeedPromptIfEmpty(a.ID, tmpl); err != nil {
 			slog.Warn("seed prompt", "agent", key, "error", err)
 		}
 	}

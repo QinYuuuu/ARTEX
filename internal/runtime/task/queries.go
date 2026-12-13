@@ -27,7 +27,7 @@ type Queries struct {
 
 func (q *Queries) Registry() TaskRegistry { return q.registry }
 
-// Ordered returns the same display order to the manager and the API. Capture
+// Ordered returns the same display order to the runtime and the API. Capture
 // each sort key once so concurrent pin changes cannot change the comparator.
 func (r *Registry) Ordered() []Handle {
 	var tasks []Handle

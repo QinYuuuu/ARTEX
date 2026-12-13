@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type goalSpec struct {
@@ -83,7 +84,7 @@ func (s *Server) occupiesConcurrencySlot(t *Task) bool {
 
 func (s *Server) runningTaskCount(excludeID string) int {
 	count := 0
-	for _, task := range s.m.List() {
+	for _, task := range taskHandles(s.taskRegistry().Ordered()) {
 		if task.ID != excludeID && s.occupiesConcurrencySlot(task) {
 			count++
 		}
@@ -117,7 +118,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	// Delete installs its barrier under concMu as well. Re-resolve after acquiring
 	// the lock so a request that captured a task pointer before successful deletion
 	// cannot revive that stale handle after StopTask clears its Engine maps.
-	current, exists := s.m.Task(t.ID)
+	current, exists := lookupTask(s.taskRegistry(), t.ID)
 	if !exists || current != t || s.engine.IsDeleting(t.ID) {
 		return false, fmt.Errorf("task is being deleted")
 	}
@@ -149,7 +150,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	// status: a concurrent terminal transition must win instead of being silently
 	// reported as a successful follow-up admission.
 	if !wasTerminal && !wasPaused && !wasQueued && s.engine.Started(t.ID) && (!enabled || ready) {
-		if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, lifecycle.Status, false, "resume", false); err != nil {
+		if err := taskruntime.ApplyAdmission(s.taskRegistry(), s.taskStorage(), t.ID, lifecycle.Status, lifecycle.Status, false, "resume", false); err != nil {
 			return false, err
 		}
 		s.startAdmittedTask(t, "resume")
@@ -183,7 +184,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	if wasTerminal {
 		status = "running"
 	}
-	if err := s.m.ApplyTaskAdmission(t.ID, lifecycle.Status, status, shouldQueue, mode, wasQueued); err != nil {
+	if err := taskruntime.ApplyAdmission(s.taskRegistry(), s.taskStorage(), t.ID, lifecycle.Status, status, shouldQueue, mode, wasQueued); err != nil {
 		if !engineWasPaused && !wasPaused && !wasQueued {
 			s.engine.Resume(t)
 		}
@@ -213,7 +214,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 }
 
 func (s *Server) hasReadyQueuedTask(excludeID string) bool {
-	for _, task := range s.m.List() {
+	for _, task := range taskHandles(s.taskRegistry().Ordered()) {
 		lifecycle := task.lifecycleSnapshot()
 		if task.ID != excludeID && lifecycle.Queued && !lifecycle.Paused && !db.IsTerminal(lifecycle.Status) && s.engine.ReadyFor(task) {
 			return true
@@ -224,7 +225,7 @@ func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 
 func (s *Server) startAdmittedTask(t *Task, mode string) {
 	if mode == "bootstrap" {
-		_, finish, ok := s.m.life.users.Begin(s.ctx)
+		_, finish, ok := s.life.users.Begin(s.ctx)
 		if !ok {
 			return
 		}
@@ -263,7 +264,7 @@ func (s *Server) reconcileConcurrency() {
 	// must not reserve a limited running slot forever. Park it persistently so a
 	// later profile edit/recovery can re-enter through the same FIFO path.
 	if enabled {
-		for _, task := range s.m.List() {
+		for _, task := range taskHandles(s.taskRegistry().Ordered()) {
 			lifecycle := task.lifecycleSnapshot()
 			if lifecycle.Queued || lifecycle.Paused || s.engine.IsPaused(task.ID) || s.engine.IsDeleting(task.ID) ||
 				db.IsTerminal(lifecycle.Status) || s.engine.ReadyFor(task) || s.engine.ActiveLLMCalls(task.ID) > 0 {
@@ -272,7 +273,7 @@ func (s *Server) reconcileConcurrency() {
 			mode := s.resumeAdmissionMode(task)
 			s.engine.Pause(task.ID, agent.Causef("llm_unavailable_queued", "LLM 不可用，任务进入等待队列",
 				"任务当前无法解析可运行的 Planner/Worker LLM，已释放并发槽；配置恢复后按队列顺序继续"))
-			if err := s.m.EnqueueTask(task.ID, mode); err != nil {
+			if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), task.ID, mode); err != nil {
 				s.engine.Resume(task)
 				log.Printf("[concurrency] task %s 因 LLM 不可用入队失败: %v", task.ID, err)
 				continue
@@ -287,7 +288,7 @@ func (s *Server) reconcileConcurrency() {
 		lifecycle taskLifecycleState
 	}
 	queued := []queuedTask{}
-	for _, task := range s.m.List() {
+	for _, task := range taskHandles(s.taskRegistry().Ordered()) {
 		lifecycle := task.lifecycleSnapshot()
 		if lifecycle.Queued && !db.IsTerminal(lifecycle.Status) {
 			queued = append(queued, queuedTask{task: task, lifecycle: lifecycle})
@@ -340,7 +341,7 @@ func (s *Server) reconcileConcurrency() {
 		if !s.engine.beginTaskOperation(task.ID) {
 			continue
 		}
-		if err := s.m.ApplyTaskAdmission(task.ID, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
+		if err := taskruntime.ApplyAdmission(s.taskRegistry(), s.taskStorage(), task.ID, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
 			s.engine.decInflight(task.ID)
 			continue
 		}
@@ -380,13 +381,11 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	// splitter (which shredded URLs / made meaningless 2-way splits).
 	var specs []goalSpec
 	var as db.AssetStore
-	if s.m != nil {
-		as = s.m.assets
-	}
+	as = s.assets
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	s.engine.BeginLLMCall(t.ID)
 	goalRuntime := s.agents.AgentsForTask(t.ID).Goals
-	decomposed := goalRuntime.Decompose(ctx, s.m.dir, t.Goal, t.Description, as, t.Store, taskID, emit)
+	decomposed := goalRuntime.Decompose(ctx, s.dir, t.Goal, t.Description, as, t.Store, taskID, emit)
 	s.engine.EndLLMCall(t.ID)
 	for _, g := range decomposed {
 		if strings.TrimSpace(g.Text) != "" {

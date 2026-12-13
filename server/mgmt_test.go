@@ -10,14 +10,8 @@ import (
 
 // TestMgmtAPI exercises the PostgreSQL-backed management API through the real mux.
 func TestMgmtAPI(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.pg == nil {
-		t.Skip("postgres unavailable — skipping management API test")
-	}
-	h, token := newTestRouter(t, m)
+	s := newTestServer(t, t.TempDir(), "")
+	h, token := newTestRouter(t, s)
 
 	do := func(method, path string, body any) (int, map[string]any) {
 		var r *http.Request
@@ -67,14 +61,14 @@ func TestMgmtAPI(t *testing.T) {
 
 	// mcp create → visible to planner → resource-side sees planner → delete clears it
 	// Remove any leftover from prior run to keep the test idempotent.
-	m.pg.Exec(`DELETE FROM mcp_servers WHERE name = 't-itest'`)
+	s.pg.Exec(`DELETE FROM mcp_servers WHERE name = 't-itest'`)
 	code, out = do("POST", "/api/mcp", map[string]any{"name": "t-itest", "transport": "stdio", "command": "x", "enabled": true})
 	if code != 200 {
 		t.Fatalf("create mcp: %d", code)
 	}
 	mid := int64(out["id"].(float64))
 
-	ag, _ := m.pg.GetAgentByKey("planner")
+	ag, _ := s.pg.GetAgentByKey("planner")
 	code, _ = do("PUT", "/api/agents/planner/visibility", map[string]any{"mcp": []int64{mid}, "skill": []int64{}})
 	if code != 200 {
 		t.Fatalf("set visibility: %d", code)
@@ -89,8 +83,8 @@ func TestMgmtAPI(t *testing.T) {
 
 	// cleanup
 	do("DELETE", "/api/mcp/"+itoaTest(mid), nil)
-	m.pg.Exec(`DELETE FROM agent_prompts WHERE agent_id=$1`, ag.ID)
-	m.pg.Exec(`UPDATE agents SET current_prompt_id=NULL WHERE id=$1`, ag.ID)
+	s.pg.Exec(`DELETE FROM agent_prompts WHERE agent_id=$1`, ag.ID)
+	s.pg.Exec(`UPDATE agents SET current_prompt_id=NULL WHERE id=$1`, ag.ID)
 }
 
 func itoaTest(n int64) string {

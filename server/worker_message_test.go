@@ -15,7 +15,7 @@ import (
 // action. Guard that ControlWork only knows pause|cancel so a reintroduced
 // "intervene" caller fails loudly instead of silently no-op'ing.
 func TestControlWorkRejectsRemovedInterveneAction(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	err := e.ControlWork(context.Background(), 1, "intervene")
 	if err == nil || !containsUnsupported(err) {
 		t.Fatalf("intervene should be unsupported, got %v", err)
@@ -26,7 +26,7 @@ func TestControlWorkRejectsRemovedInterveneAction(t *testing.T) {
 // a silent success — the same guard the message handler relies on when a run has
 // already finished between the UI read and the request.
 func TestControlWorkConflictsWhenNoWorkRegistered(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	err := e.ControlWork(context.Background(), 42, "pause")
 	if !errors.Is(err, errWorkControlConflict) {
 		t.Fatalf("pause with no work = %v, want errWorkControlConflict", err)

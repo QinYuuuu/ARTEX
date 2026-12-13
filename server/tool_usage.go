@@ -11,30 +11,26 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-type toolUsageRecorder interface {
-	InsertToolUsage(*db.ToolUsage) error
-}
-
 // meteredTool records one row immediately before a catalog tool is invoked. It
 // embeds the resolved tool so schema overrides, defaults and permission behavior
 // remain unchanged.
 type meteredTool struct {
 	actool.CoreTool
-	recorder toolUsageRecorder
+	store    db.UsageStore
 	toolKey  string
 	agentKey string
 	ri       agent.RunInfo
 }
 
-func meterTool(t actool.CoreTool, recorder toolUsageRecorder, toolKey, agentKey string, ri agent.RunInfo) actool.CoreTool {
-	if recorder == nil {
+func meterTool(t actool.CoreTool, store db.UsageStore, toolKey, agentKey string, ri agent.RunInfo) actool.CoreTool {
+	if store == nil {
 		return t
 	}
-	return &meteredTool{CoreTool: t, recorder: recorder, toolKey: toolKey, agentKey: agentKey, ri: ri}
+	return &meteredTool{CoreTool: t, store: store, toolKey: toolKey, agentKey: agentKey, ri: ri}
 }
 
 func (m *meteredTool) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
-	if err := m.recorder.InsertToolUsage(&db.ToolUsage{
+	if err := m.store.InsertToolUsage(&db.ToolUsage{
 		ToolKey:       m.toolKey,
 		AgentKey:      m.agentKey,
 		TaskID:        m.ri.TaskID,

@@ -13,12 +13,13 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-func newAdmissionTestServer(m *Manager, available func(*Task) bool) *Server {
+func configureAdmissionForTest(s *Server, available func(*Task) bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	e := NewEngine(m)
+	e := s.buildEngine()
 	planner, worker := new(agent.Planner), new(agent.Worker)
 	e.SetAuthoritativeAgentResolver(func(task *Task) (*agent.Planner, *agent.Worker) {
 		if available == nil || available(task) {
@@ -26,52 +27,45 @@ func newAdmissionTestServer(m *Manager, available func(*Task) bool) *Server {
 		}
 		return nil, nil
 	})
-	return &Server{m: m, engine: e, ctx: ctx}
+	s.engine = e
+	s.ctx = ctx
 }
 
-func restoreConcurrencySetting(t *testing.T, m *Manager) func() {
+func restoreConcurrencySetting(t *testing.T, s *Server) func() {
 	t.Helper()
-	enabled, limit := settingscomponent.New(m.resourceConfig).ConcurrencyLimit()
+	enabled, limit := settingscomponent.New(s.resourceConfig).ConcurrencyLimit()
 	if limit < 1 {
 		limit = 5
 	}
 	return func() {
-		if err := setAdmissionConcurrency(m, enabled, limit); err != nil {
+		if err := setAdmissionConcurrency(s, enabled, limit); err != nil {
 			t.Errorf("restore concurrency setting: %v", err)
 		}
 	}
 }
 
 func TestAdmitAlreadyRunningTaskDoesNotQueueAfterLimitDecrease(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
 
-	oldEnabled, oldLimit := settingscomponent.New(m.resourceConfig).ConcurrencyLimit()
-	if oldLimit < 1 {
-		oldLimit = 5
-	}
-	defer setAdmissionConcurrency(m, oldEnabled, oldLimit)
-	if err := setAdmissionConcurrency(m, true, 1); err != nil {
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, true, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	running, err := createTestTask(m, "already admitted", "accept follow-up", nil, 0, 0)
+	running, err := createTestTask(s, "already admitted", "accept follow-up", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	holder, err := createTestTask(m, "other admitted task", "occupy lowered limit", nil, 0, 0)
+	holder, err := createTestTask(s, "other admitted task", "occupy lowered limit", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(running.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(running.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
 	}()
 
-	s := newAdmissionTestServer(m, nil)
+	configureAdmissionForTest(s, nil)
 	// Simulate a task whose long-lived loops were admitted before the limit was
 	// lowered. The other live task makes the current count exceed the new limit.
 	s.engine.started.Store(running.ID, true)
@@ -85,34 +79,30 @@ func TestAdmitAlreadyRunningTaskDoesNotQueueAfterLimitDecrease(t *testing.T) {
 }
 
 func TestAdmissionDoesNotOverwriteConcurrentTerminalStatus(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	defer restoreConcurrencySetting(t, m)()
-	if err := setAdmissionConcurrency(m, false, 5); err != nil {
+	s := newTestServer(t, t.TempDir(), "")
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, false, 5); err != nil {
 		t.Fatal(err)
 	}
 
-	task, err := createTestTask(m, "stale admission", "preserve terminal writer", nil, 0, 0)
+	task, err := createTestTask(s, "stale admission", "preserve terminal writer", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{}) }()
+	defer func() { s.deleteTestTask(task.ID, dto.TaskDeleteOptions{}) }()
 
 	// Model an Engine terminal commit after admission captured its in-memory
 	// snapshot but before the scheduler UPDATE. Direct DB use intentionally leaves
 	// the live handle stale at its old status for this deterministic interleaving.
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
-	if err := m.taskStore.SetStatus(taskID, "done"); err != nil {
+	if err := s.taskStore.SetStatus(taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	s := newAdmissionTestServer(m, nil)
+	configureAdmissionForTest(s, nil)
 	if _, err := s.admitTask(task, "resume"); err == nil {
 		t.Fatal("stale admission overwrote a concurrent terminal transition")
 	}
-	stored, err := m.taskStore.GetTask(taskID)
+	stored, err := s.taskStore.GetTask(taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,39 +112,31 @@ func TestAdmissionDoesNotOverwriteConcurrentTerminalStatus(t *testing.T) {
 }
 
 func TestAdmitKeepsQueuedBootstrapMode(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
 
-	oldEnabled, oldLimit := settingscomponent.New(m.resourceConfig).ConcurrencyLimit()
-	if oldLimit < 1 {
-		oldLimit = 5
-	}
-	defer setAdmissionConcurrency(m, oldEnabled, oldLimit)
-	if err := setAdmissionConcurrency(m, true, 1); err != nil {
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, true, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	holder, err := createTestTask(m, "queue holder", "occupy slot", nil, 0, 0)
+	holder, err := createTestTask(s, "queue holder", "occupy slot", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	queuedTask, err := createTestTask(m, "queued bootstrap", "must decompose goals", nil, 0, 0)
+	queuedTask, err := createTestTask(s, "queued bootstrap", "must decompose goals", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(queuedTask.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(queuedTask.ID, dto.TaskDeleteOptions{})
 	}()
-	if err := m.EnqueueTask(queuedTask.ID, "bootstrap"); err != nil {
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), queuedTask.ID, "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
 	firstQueuedAt := queuedTask.QueuedAt
 
-	s := newAdmissionTestServer(m, nil)
+	configureAdmissionForTest(s, nil)
 	queued, err := s.admitTask(queuedTask, "resume")
 	if err != nil {
 		t.Fatal(err)
@@ -165,37 +147,33 @@ func TestAdmitKeepsQueuedBootstrapMode(t *testing.T) {
 }
 
 func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	defer restoreConcurrencySetting(t, m)()
-	if err := setAdmissionConcurrency(m, true, 1); err != nil {
+	s := newTestServer(t, t.TempDir(), "")
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, true, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	holder, err := createTestTask(m, "slot holder", "hold", nil, 0, 0)
+	holder, err := createTestTask(s, "slot holder", "hold", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := createTestTask(m, "terminal follow-up", "must wait", nil, 0, 0)
+	task, err := createTestTask(s, "terminal follow-up", "must wait", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
 	}()
 	intentID, err := task.Store.AddIntent(map[string]any{"summary": "follow-up"}, 10, nil, "human")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.SetTaskStatus(task.ID, "done"); err != nil {
+	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 
-	s := newAdmissionTestServer(m, nil)
+	configureAdmissionForTest(s, nil)
 	queued, err := s.admitTask(task, "resume")
 	if err != nil {
 		t.Fatal(err)
@@ -213,40 +191,36 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 }
 
 func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	defer restoreConcurrencySetting(t, m)()
-	if err := setAdmissionConcurrency(m, true, 1); err != nil {
+	s := newTestServer(t, t.TempDir(), "")
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, true, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	holder, err := createTestTask(m, "timeout revival holder", "occupy slot", nil, 0, 0)
+	holder, err := createTestTask(s, "timeout revival holder", "occupy slot", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := createTestTask(m, "timed out follow-up", "run with a fresh clock", nil, 120, 0)
+	task, err := createTestTask(s, "timed out follow-up", "run with a fresh clock", nil, 120, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
 	}()
-	if _, err := m.StampTaskFirstRun(task.ID); err != nil {
+	if _, err := taskruntime.StampFirstRun(s.taskRegistry(), s.taskStorage(), task.ID, task.TimeoutSeconds); err != nil {
 		t.Fatal(err)
 	}
 	oldClock := task.lifecycleSnapshot()
 	if oldClock.FirstRunAt == 0 || oldClock.DeadlineAt == 0 {
 		t.Fatalf("test setup did not stamp the original clock: %+v", oldClock)
 	}
-	if err := m.SetTaskStatus(task.ID, "timeout"); err != nil {
+	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.ID, "timeout"); err != nil {
 		t.Fatal(err)
 	}
 
-	s := newAdmissionTestServer(m, nil)
+	configureAdmissionForTest(s, nil)
 	// A live lifecycle is required to register a replacement coordinator. Mark
 	// the main loops as already started so this fixture never runs real agents.
 	s.ctx = t.Context()
@@ -274,7 +248,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	if _, ok := s.engine.stamped.Load(task.ID); ok {
 		t.Fatal("timed-out task retained the old first-run stamp")
 	}
-	stored, err := m.taskStore.GetTask(mustTaskID(t, task.ID))
+	stored, err := s.taskStore.GetTask(mustTaskID(t, task.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +259,7 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	// Release the only slot and promote the revived task. The existing-loop
 	// marker keeps Agent calls out of this coordinator lifecycle test.
 	s.engine.Pause(holder.ID, agent.AbortPausedByUser)
-	if err := m.ApplyTaskPause(holder.ID); err != nil {
+	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), holder.ID); err != nil {
 		t.Fatal(err)
 	}
 	s.reconcileConcurrency()
@@ -304,30 +278,26 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 
 func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 	t.Setenv("ARTEX_PG_DSN", tests.StartPostgres(t).DSN)
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	defer restoreConcurrencySetting(t, m)()
-	if err := setAdmissionConcurrency(m, true, 1); err != nil {
+	s := newTestServer(t, t.TempDir(), "")
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, true, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	holder, err := createTestTask(m, "slot holder", "hold", nil, 0, 0)
+	holder, err := createTestTask(s, "slot holder", "hold", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := createTestTask(m, "pause queued", "resume later", nil, 0, 0)
+	task, err := createTestTask(s, "pause queued", "resume later", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
 	}()
-	s := newAdmissionTestServer(m, nil)
-	if err := m.ApplyTaskPause(task.ID); err != nil {
+	configureAdmissionForTest(s, nil)
+	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), task.ID); err != nil {
 		t.Fatal(err)
 	}
 	s.engine.Pause(task.ID, agent.AbortPausedByUser)
@@ -355,35 +325,31 @@ func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 }
 
 func TestReadyFIFOIsAdmittedBeforeNewTask(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	defer restoreConcurrencySetting(t, m)()
-	if err := setAdmissionConcurrency(m, true, 2); err != nil {
+	s := newTestServer(t, t.TempDir(), "")
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, true, 2); err != nil {
 		t.Fatal(err)
 	}
 
-	holder, err := createTestTask(m, "slot holder", "hold", nil, 0, 0)
+	holder, err := createTestTask(s, "slot holder", "hold", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	older, err := createTestTask(m, "older queued", "first", nil, 0, 0)
+	older, err := createTestTask(s, "older queued", "first", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	incoming, err := createTestTask(m, "new admission", "second", nil, 0, 0)
+	incoming, err := createTestTask(s, "new admission", "second", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(older.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(incoming.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(older.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(incoming.ID, dto.TaskDeleteOptions{})
 	}()
-	s := newAdmissionTestServer(m, nil)
-	if err := m.EnqueueTask(older.ID, "resume"); err != nil {
+	configureAdmissionForTest(s, nil)
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), older.ID, "resume"); err != nil {
 		t.Fatal(err)
 	}
 	s.engine.Pause(older.ID, agent.AbortPausedByOrchestrator)
@@ -402,31 +368,27 @@ func TestReadyFIFOIsAdmittedBeforeNewTask(t *testing.T) {
 }
 
 func TestUnavailableTaskReleasesSlotForReadyQueue(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	defer restoreConcurrencySetting(t, m)()
-	if err := setAdmissionConcurrency(m, true, 1); err != nil {
+	s := newTestServer(t, t.TempDir(), "")
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, true, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	unavailable, err := createTestTask(m, "unavailable llm", "park", nil, 0, 0)
+	unavailable, err := createTestTask(s, "unavailable llm", "park", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ready, err := createTestTask(m, "ready queued", "run", nil, 0, 0)
+	ready, err := createTestTask(s, "ready queued", "run", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(unavailable.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(ready.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(unavailable.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(ready.ID, dto.TaskDeleteOptions{})
 	}()
-	s := newAdmissionTestServer(m, func(task *Task) bool { return task.ID != unavailable.ID })
+	configureAdmissionForTest(s, func(task *Task) bool { return task.ID != unavailable.ID })
 	s.engine.started.Store(unavailable.ID, true)
-	if err := m.EnqueueTask(ready.ID, "resume"); err != nil {
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), ready.ID, "resume"); err != nil {
 		t.Fatal(err)
 	}
 	s.engine.Pause(ready.ID, agent.AbortPausedByOrchestrator)
@@ -441,33 +403,29 @@ func TestUnavailableTaskReleasesSlotForReadyQueue(t *testing.T) {
 }
 
 func TestUnavailableTaskWaitsForActiveLLMCallBeforeParking(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	defer restoreConcurrencySetting(t, m)()
-	if err := setAdmissionConcurrency(m, true, 1); err != nil {
+	s := newTestServer(t, t.TempDir(), "")
+	defer restoreConcurrencySetting(t, s)()
+	if err := setAdmissionConcurrency(s, true, 1); err != nil {
 		t.Fatal(err)
 	}
 
-	active, err := createTestTask(m, "active profile edit", "finish current call", nil, 0, 0)
+	active, err := createTestTask(s, "active profile edit", "finish current call", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	waiting, err := createTestTask(m, "waiting task", "respect active call", nil, 0, 0)
+	waiting, err := createTestTask(s, "waiting task", "respect active call", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(active.ID, dto.TaskDeleteOptions{})
-		_, _ = m.DeleteTask(waiting.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(active.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(waiting.ID, dto.TaskDeleteOptions{})
 	}()
 
 	available := map[string]bool{active.ID: true, waiting.ID: true}
-	s := newAdmissionTestServer(m, func(task *Task) bool { return available[task.ID] })
+	configureAdmissionForTest(s, func(task *Task) bool { return available[task.ID] })
 	s.engine.started.Store(active.ID, true)
-	if err := m.EnqueueTask(waiting.ID, "resume"); err != nil {
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), waiting.ID, "resume"); err != nil {
 		t.Fatal(err)
 	}
 	s.engine.Pause(waiting.ID, agent.AbortPausedByOrchestrator)
@@ -495,13 +453,9 @@ func TestUnavailableTaskWaitsForActiveLLMCallBeforeParking(t *testing.T) {
 }
 
 func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
 
-	profileID, err := m.pg.SaveProfile(&db.LLMProfile{
+	profileID, err := s.pg.SaveProfile(&db.LLMProfile{
 		Name:   fmt.Sprintf("invalid-resolution-%d", time.Now().UnixNano()),
 		Format: "openai",
 		Model:  "invalid-model",
@@ -511,19 +465,20 @@ func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTaskWithOptions("invalid resolution", "report unavailable", db.TaskCreateOptions{
+	task, err := s.createTaskWithOptions("invalid resolution", "report unavailable", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{profileID},
 	})
 	if err != nil {
-		_ = m.pg.DeleteProfile(profileID)
+		_ = s.pg.DeleteProfile(profileID)
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
-		_ = m.pg.DeleteProfile(profileID)
+		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		_ = s.pg.DeleteProfile(profileID)
 	}()
 
-	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	s.engine = s.buildEngine()
+	s.ctx = t.Context()
 	roles, err := taskComponentForTest(t, s).LLMResolution(t.Context(), task.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -537,44 +492,41 @@ func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 // An Agent binding outranks the task's LLM chain; roles left unbound keep using
 // the chain, so binding one role does not move the others off it.
 func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
 
 	stamp := time.Now().UnixNano()
-	boundID, err := m.pg.SaveProfile(&db.LLMProfile{
+	boundID, err := s.pg.SaveProfile(&db.LLMProfile{
 		Name: fmt.Sprintf("bound-resolution-%d", stamp), Format: "openai",
 		Model: "bound-model", APIKey: "test-key",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	chainID, err := m.pg.SaveProfile(&db.LLMProfile{
+	chainID, err := s.pg.SaveProfile(&db.LLMProfile{
 		Name: fmt.Sprintf("chain-resolution-%d", stamp), Format: "openai",
 		Model: "chain-model", APIKey: "test-key",
 	})
 	if err != nil {
-		_ = m.pg.DeleteProfile(boundID)
+		_ = s.pg.DeleteProfile(boundID)
 		t.Fatal(err)
 	}
-	task, err := m.CreateTaskWithOptions("binding precedence", "prefer the bound profile", db.TaskCreateOptions{
+	task, err := s.createTaskWithOptions("binding precedence", "prefer the bound profile", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{chainID},
 	})
 	if err != nil {
-		_ = m.pg.DeleteProfile(boundID)
-		_ = m.pg.DeleteProfile(chainID)
+		_ = s.pg.DeleteProfile(boundID)
+		_ = s.pg.DeleteProfile(chainID)
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
-		_ = m.pg.SetAgentLLMProfile("worker", nil)
-		_ = m.pg.DeleteProfile(boundID)
-		_ = m.pg.DeleteProfile(chainID)
+		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		_ = s.pg.SetAgentLLMProfile("worker", nil)
+		_ = s.pg.DeleteProfile(boundID)
+		_ = s.pg.DeleteProfile(chainID)
 	}()
 
-	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	s.engine = s.buildEngine()
+	s.ctx = t.Context()
 	tasks := taskComponentForTest(t, s)
 	roles, err := tasks.LLMResolution(t.Context(), task.ID)
 	if err != nil {
@@ -584,7 +536,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 		t.Fatalf("resolution=%+v, want the task chain while no binding exists", got)
 	}
 
-	if err := m.pg.SetAgentLLMProfile("worker", &boundID); err != nil {
+	if err := s.pg.SetAgentLLMProfile("worker", &boundID); err != nil {
 		t.Fatal(err)
 	}
 	roles, err = tasks.LLMResolution(t.Context(), task.ID)
@@ -605,18 +557,15 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 }
 
 func TestTaskLLMResolutionReportsDatabaseFailure(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	task, err := createTestTask(s, "resolution storage failure", "return server error", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Close()
-	task, err := createTestTask(m, "resolution storage failure", "return server error", nil, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	s.engine = s.buildEngine()
+	s.ctx = t.Context()
 	tasks := taskComponentForTest(t, s)
-	if err := m.pg.Close(); err != nil {
+	if err := s.pg.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -626,21 +575,17 @@ func TestTaskLLMResolutionReportsDatabaseFailure(t *testing.T) {
 }
 
 func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	task, err := createTestTask(s, "orchestrated pause", "persist queued pause", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Close()
-	task, err := createTestTask(m, "orchestrated pause", "persist queued pause", nil, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{}) }()
-	if err := m.EnqueueTask(task.ID, "bootstrap"); err != nil {
+	defer func() { s.deleteTestTask(task.ID, dto.TaskDeleteOptions{}) }()
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), task.ID, "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
 
-	s := newAdmissionTestServer(m, nil)
+	configureAdmissionForTest(s, nil)
 	s.engine.Pause(task.ID, agent.Causef("queued_for_admission", "queued", "test queue barrier"))
 	input, err := json.Marshal(map[string]string{"task_id": task.ID})
 	if err != nil {
@@ -652,7 +597,7 @@ func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {
 	if !task.Paused || task.Queued || task.QueueMode != "bootstrap" || !s.engine.IsPaused(task.ID) {
 		t.Fatalf("tool pause did not persist/dequeue task: %+v enginePaused=%v", task, s.engine.IsPaused(task.ID))
 	}
-	stored, err := m.taskStore.GetTask(mustTaskID(t, task.ID))
+	stored, err := s.taskStore.GetTask(mustTaskID(t, task.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,18 +607,14 @@ func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {
 }
 
 func TestPauseTaskToolUsesOrchestratorCancellationCause(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	task, err := createTestTask(s, "orchestrated pause cause", "keep audit reason", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Close()
-	task, err := createTestTask(m, "orchestrated pause cause", "keep audit reason", nil, 0, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{}) }()
+	defer func() { s.deleteTestTask(task.ID, dto.TaskDeleteOptions{}) }()
 
-	s := newAdmissionTestServer(m, nil)
+	configureAdmissionForTest(s, nil)
 	execCtx := s.engine.execContextFor(context.Background(), task.ID)
 	input, err := json.Marshal(map[string]string{"task_id": task.ID})
 	if err != nil {
@@ -688,9 +629,9 @@ func TestPauseTaskToolUsesOrchestratorCancellationCause(t *testing.T) {
 }
 
 // setAdmissionConcurrency configures the fixture without invoking settings HTTP effects.
-func setAdmissionConcurrency(m *Manager, enabled bool, limit int) error {
-	if err := m.pg.SetSetting("task_concurrency_limit", strconv.Itoa(limit)); err != nil {
+func setAdmissionConcurrency(s *Server, enabled bool, limit int) error {
+	if err := s.pg.SetSetting("task_concurrency_limit", strconv.Itoa(limit)); err != nil {
 		return err
 	}
-	return m.pg.SetBool("task_concurrency_enabled", enabled)
+	return s.pg.SetBool("task_concurrency_enabled", enabled)
 }

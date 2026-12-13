@@ -20,7 +20,7 @@ func (s lifecycleStore) Insert(in dto.TaskCreate) (Handle, error) { return s.ins
 func (s lifecycleStore) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	return s.remove(id, opts)
 }
-func (s lifecycleStore) ApplyPause(string) error { return nil }
+func (s lifecycleStore) ApplyPause(string) (string, error) { return "", nil }
 
 type lifecycleRunner struct {
 	begin   func(string) (func(), bool)

@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/component/intercept"
@@ -29,168 +29,151 @@ func (s *Server) RuntimeConfig() config.Config {
 	return *s.runtimeConfig
 }
 
-// bindRuntime publishes the shared resource bindings once per owner.
-// Config carries an identity value, never services, contexts, or factories.
+// runtimeReleases unwinds successful bindings in reverse registration order,
+// both on partial startup failure and after the last user has stopped.
+type runtimeReleases []func()
+
+func (r *runtimeReleases) add(release func(), err error) error {
+	if err != nil {
+		return err
+	}
+	*r = append(*r, release)
+	return nil
+}
+
+func (r runtimeReleases) release() {
+	for i := len(r) - 1; i >= 0; i-- {
+		r[i]()
+	}
+}
+
 func (s *Server) bindRuntime() (*config.Config, error) {
 	s.runtimeOnce.Do(func() {
-		if s.m == nil || s.m.life == nil {
-			s.runtimeErr = fmt.Errorf("server lifetime is unavailable")
+		if s.life == nil {
+			s.runtimeErr = errors.New("server lifetime is unavailable")
 			return
 		}
-		life := s.m.life
-		life.mu.Lock()
-		defer life.mu.Unlock()
-		if life.closed {
-			s.runtimeErr = fmt.Errorf("server resource owner is closed")
+		s.life.mu.Lock()
+		defer s.life.mu.Unlock()
+		if s.life.closed {
+			s.runtimeErr = errors.New("server resource owner is closed")
 			return
 		}
-		cfg := config.Config{SkillDir: s.skillDir, FilePath: s.configPath, SideRequestOutputTokens: s.sideRequestOutputTokens}
-		cfg.RuntimeID = uuid.NewString()
-		ctx := s.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		var releases []func()
-		releaseResources := func() {
-			for i := len(releases) - 1; i >= 0; i-- {
-				releases[i]()
-			}
-		}
-		defer func() {
-			if s.runtimeErr != nil {
-				releaseResources()
-			}
-		}()
-		release, err := sideruntime.Bind(&cfg, ctx, s.side)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, release)
-		releaseNotify, err := notifyruntime.Register(&cfg)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseNotify)
-
-		var activities explorationruntime.Stream
-		if s.engine != nil {
-			activities = s.engine.Broadcaster()
-		}
-		releaseExploration, err := explorationruntime.Bind(&cfg, ctx, activities, explorationChat{s: s})
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseExploration)
-
-		if s.m.interceptState == nil {
-			s.m.interceptState = &interceptruntime.State{}
-		}
-		releaseState, err := interceptruntime.Bind(&cfg, s.m.interceptState)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseState)
-		if s.m.interceptModels == nil {
-			s.m.interceptModels = &llmruntime.ReviewModels{}
-		}
-		releaseModels, err := llmruntime.BindReviewModels(&cfg, s.m.interceptModels)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseModels)
-		if s.m.interceptor == nil {
-			policy, err := intercept.New(&cfg)
-			if err != nil {
-				s.runtimeErr = err
-				return
-			}
-			s.m.interceptor = policy
-		}
-		var reader taskruntime.EngineReader
-		if s.engine != nil {
-			reader = s.engine
-		}
-		releaseRegistry, err := taskruntime.BindExecution(&cfg, s.m.taskRegistry(), reader, s.taskExecution(ctx))
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseRegistry)
-
-		releaseChatState, err := chatruntime.Bind(&cfg, &s.chatTurns, s.chatExecution())
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseChatState)
-		releaseConversationState, err := convruntime.Bind(&cfg, ctx, &s.conversationTurns, s.conversationExecution())
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseConversationState)
-		triggerState, err := triggerruntime.New(ctx, &life.users)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releaseTriggerState, err := triggerruntime.Bind(&cfg, triggerState)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseTriggerState)
-		releaseSkills, err := skillsyncruntime.Bind(&cfg, ctx, s.skillSync)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseSkills)
-		releaseTools, err := toolruntime.Bind(&cfg, s.toolCatalog(), s.m.customToolRunner())
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseTools)
-
-		releaseSettingsState, err := settingsruntime.Bind(&cfg, &s.m.settingsState)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseSettingsState)
-		releaseTraffic, err := trafficruntime.Bind(&cfg, s.m.agentProxy())
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseTraffic)
-
-		s.evidence, err = exploration.NewFindingEvidence(&cfg, s.m.dir)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releaseModelRuntime, err := s.bindModelExecution(&cfg)
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseModelRuntime)
-
-		life.releases = append(life.releases, func() {
-			// A final write can outlive the periodic worker. Flush before unbinding.
-			if s.sideMaintenance != nil {
-				s.sideMaintenance.Flush()
-			}
-			releaseResources()
-		})
-		s.runtimeConfig = &cfg
+		s.runtimeConfig, s.runtimeErr = s.registerRuntime()
 	})
 	return s.runtimeConfig, s.runtimeErr
+}
+
+// registerRuntime runs under Lifetime.mu. Hand ownership to Shutdown only
+// after all bindings succeed.
+func (s *Server) registerRuntime() (_ *config.Config, err error) {
+	life := s.life
+	cfg := config.Config{
+		RuntimeID:               uuid.NewString(),
+		SkillDir:                s.skillDir,
+		FilePath:                s.configPath,
+		SideRequestOutputTokens: s.sideRequestOutputTokens,
+	}
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var releases runtimeReleases
+	defer func() {
+		if err != nil {
+			releases.release()
+		}
+	}()
+
+	if err := releases.add(sideruntime.Bind(&cfg, ctx, s.side)); err != nil {
+		return nil, err
+	}
+	if err := releases.add(notifyruntime.Register(&cfg)); err != nil {
+		return nil, err
+	}
+
+	var reader taskruntime.EngineReader
+	var activities explorationruntime.Stream
+	if s.engine != nil {
+		reader = s.engine
+		activities = s.engine.Broadcaster()
+	}
+	if err := releases.add(explorationruntime.Bind(&cfg, ctx, activities, explorationChat{s: s})); err != nil {
+		return nil, err
+	}
+
+	if err := s.bindIntercept(&cfg, &releases); err != nil {
+		return nil, err
+	}
+	if err := releases.add(taskruntime.BindExecution(&cfg, s.taskRegistry(), reader, s.taskExecution(ctx))); err != nil {
+		return nil, err
+	}
+
+	if err := releases.add(chatruntime.Bind(&cfg, &s.chatTurns, s.chatExecution())); err != nil {
+		return nil, err
+	}
+	if err := releases.add(convruntime.Bind(&cfg, ctx, &s.conversationTurns, s.conversationExecution())); err != nil {
+		return nil, err
+	}
+	triggerState, err := triggerruntime.New(ctx, &life.users)
+	if err != nil {
+		return nil, err
+	}
+	if err := releases.add(triggerruntime.Bind(&cfg, triggerState)); err != nil {
+		return nil, err
+	}
+	if err := releases.add(skillsyncruntime.Bind(&cfg, ctx, s.skillSync)); err != nil {
+		return nil, err
+	}
+	if err := releases.add(toolruntime.Bind(&cfg, s.toolCatalog(), s.customToolRunner())); err != nil {
+		return nil, err
+	}
+
+	if err := releases.add(settingsruntime.Bind(&cfg, &s.settingsState)); err != nil {
+		return nil, err
+	}
+	if err := releases.add(trafficruntime.Bind(&cfg, s.agentProxy())); err != nil {
+		return nil, err
+	}
+
+	s.evidence, err = exploration.NewFindingEvidence(&cfg, s.dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := releases.add(s.bindModelExecution(&cfg)); err != nil {
+		return nil, err
+	}
+
+	life.releases = append(life.releases, func() {
+		// A final write can outlive the periodic worker. Flush before unbinding.
+		if s.sideMaintenance != nil {
+			s.sideMaintenance.Flush()
+		}
+		releases.release()
+	})
+	return &cfg, nil
+}
+
+// Both runtime identities refer to the same policy and state.
+func (s *Server) bindIntercept(cfg *config.Config, releases *runtimeReleases) error {
+	if s.interceptState == nil {
+		s.interceptState = &interceptruntime.State{}
+	}
+	if err := releases.add(interceptruntime.Bind(cfg, s.interceptState)); err != nil {
+		return err
+	}
+	if s.interceptModels == nil {
+		s.interceptModels = &llmruntime.ReviewModels{}
+	}
+	if err := releases.add(llmruntime.BindReviewModels(cfg, s.interceptModels)); err != nil {
+		return err
+	}
+	if s.interceptor == nil {
+		policy, err := intercept.New(cfg)
+		if err != nil {
+			return err
+		}
+		s.interceptor = policy
+	}
+	return nil
 }

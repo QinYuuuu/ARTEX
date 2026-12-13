@@ -10,7 +10,7 @@ import (
 )
 
 func TestPauseCancelsWithNamedCause(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	execCtx := e.execContextFor(context.Background(), "t1")
 	workCtx, workCancel := context.WithCancelCause(execCtx)
 	defer workCancel(nil)
@@ -21,7 +21,7 @@ func TestPauseCancelsWithNamedCause(t *testing.T) {
 }
 
 func TestKillWorkCancelsOnlyThatWorkWithNamedCause(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	execCtx := e.execContextFor(context.Background(), "t1")
 	workCtx, workCancel := context.WithCancelCause(execCtx)
 	e.registerWork(42, workCancel)
@@ -47,7 +47,7 @@ func TestControlWorkCarriesUserActionCause(t *testing.T) {
 		{action: "cancel", code: "work_cancelled_by_user"},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			e := NewEngine(nil)
+			e := newEngine()
 			ctx, cancel := context.WithCancelCause(context.Background())
 			e.registerWork(42, cancel)
 			done := make(chan error, 1)
@@ -69,7 +69,7 @@ func TestControlWorkCarriesUserActionCause(t *testing.T) {
 }
 
 func TestControlWorkReturnsSettlementError(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	ctx, cancel := context.WithCancelCause(context.Background())
 	e.registerWork(42, cancel)
 	done := make(chan error, 1)
@@ -84,7 +84,7 @@ func TestControlWorkReturnsSettlementError(t *testing.T) {
 }
 
 func TestControlWorkWaitHonorsContextAndReleasesReservation(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	_, cancel := context.WithCancelCause(context.Background())
 	e.registerWork(42, cancel)
 	waitCtx, stop := context.WithTimeout(context.Background(), 20*time.Millisecond)
@@ -104,7 +104,7 @@ func TestControlWorkWaitHonorsContextAndReleasesReservation(t *testing.T) {
 }
 
 func TestControlWorkRejectsConcurrentController(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	ctx, cancel := context.WithCancelCause(context.Background())
 	e.registerWork(42, cancel)
 	first := make(chan error, 1)
@@ -131,7 +131,7 @@ func TestSettleDrainAndGoalMetCausesAreDistinct(t *testing.T) {
 		{agent.AbortSettleDrainTimeout, "settle_drain_timeout"},
 		{agent.AbortGoalMet, "goal_met"},
 	} {
-		e := NewEngine(nil)
+		e := newEngine()
 		ctx := e.execContextFor(context.Background(), "t1")
 		e.cancelExec("t1", tc.cause)
 		if code, _, _, _ := agent.AbortReason(ctx); code != tc.code {
@@ -141,7 +141,7 @@ func TestSettleDrainAndGoalMetCausesAreDistinct(t *testing.T) {
 }
 
 func TestExecContextWhilePausedCarriesRaceGuardCause(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	e.Pause("t1", agent.AbortPausedByUser)
 	ctx := e.execContextFor(context.Background(), "t1")
 	if ctx.Err() == nil {
@@ -153,7 +153,7 @@ func TestExecContextWhilePausedCarriesRaceGuardCause(t *testing.T) {
 }
 
 func TestResumeYieldsFreshContext(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	old := e.execContextFor(context.Background(), "t1")
 	e.Pause("t1", agent.AbortPausedByUser)
 	if old.Err() == nil {
@@ -166,7 +166,7 @@ func TestResumeYieldsFreshContext(t *testing.T) {
 }
 
 func TestTaskPauseCauseSurvivesImmediateResume(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	task := &Task{ID: "t1", notify: make(chan struct{}, 1)}
 	old := e.execContextFor(context.Background(), task.ID)
 	e.Pause(task.ID, agent.AbortPausedByUser)
@@ -192,7 +192,7 @@ func TestDeleteCancellationReturnsRunningIntentToFrontier(t *testing.T) {
 }
 
 func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
-	e := NewEngine(nil)
+	e := newEngine()
 	task := &Task{ID: "t1", notify: make(chan struct{}, 1)}
 	e.paused.Store(task.ID, true)
 	e.deleting.Store(task.ID, true)
@@ -203,13 +203,14 @@ func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
 }
 
 func TestBootstrapAdmissionClearsQueuedPauseBarrier(t *testing.T) {
-	m := &Manager{life: &Lifetime{}}
-	defer m.Close()
-	e := NewEngine(m)
+	s := &Server{life: &Lifetime{}}
+	defer s.shutdownForTest()
+	e := s.buildEngine()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	task := &Task{ID: "t1", notify: make(chan struct{}, 1)}
-	s := &Server{m: m, engine: e, ctx: ctx}
+	s.engine = e
+	s.ctx = ctx
 	e.Pause(task.ID, agent.AbortPausedByUser)
 
 	s.startAdmittedTask(task, "bootstrap")

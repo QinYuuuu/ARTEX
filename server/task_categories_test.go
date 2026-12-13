@@ -13,13 +13,9 @@ import (
 // before touching the database, and it reports unknown ids per task instead of
 // failing the whole batch.
 func TestTaskCategoryBatchRoute(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
 
-	h, token := newTestRouter(t, m)
+	h, token := newTestRouter(t, s)
 
 	post := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/tasks/category/batch", strings.NewReader(body))

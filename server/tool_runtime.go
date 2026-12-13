@@ -29,8 +29,8 @@ type customToolRunner struct {
 	proxy trafficruntime.AgentProxy
 }
 
-func (m *Manager) customToolRunner() customToolRunner {
-	return customToolRunner{dir: m.dir, proxy: m.agentProxy()}
+func (s *Server) customToolRunner() customToolRunner {
+	return customToolRunner{dir: s.dir, proxy: s.agentProxy()}
 }
 
 func (s customToolRunner) Test(ctx context.Context, in dto.ToolTestInput) dto.ToolTestResult {

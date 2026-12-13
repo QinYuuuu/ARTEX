@@ -17,12 +17,8 @@ import (
 // TestCoreTaskLifecyclePG exercises the migrated core (tasks/exploration on PG)
 // through the real HTTP mux: create → goal nodes seeded → list → delete cascade.
 func TestCoreTaskLifecyclePG(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	h, token := newTestRouter(t, m)
+	s := newTestServer(t, t.TempDir(), "")
+	h, token := newTestRouter(t, s)
 
 	do := func(method, path string, body any) (int, map[string]any) {
 		var r *http.Request
@@ -67,8 +63,9 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 
 	// the exploration owns goal node(s) — goal seeding is async, poll briefly
 	var goals []*db.Node
+	var err error
 	for i := 0; i < 30; i++ {
-		goals, err = m.pg.Exploration(expID).ListByKind("goal", 10)
+		goals, err = s.pg.Exploration(expID).ListByKind("goal", 10)
 		if err != nil || len(goals) > 0 {
 			break
 		}
@@ -99,7 +96,7 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 	}
 
 	// delete → cascade removes the exploration subgraph and selected related data
-	taskDir := filepath.Join(m.dir, "tasks", id)
+	taskDir := filepath.Join(s.dir, "tasks", id)
 	if err := os.MkdirAll(taskDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +104,8 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcriptBase := "exp" + strconv.FormatInt(expID, 10) + "-main"
-	transcriptPath := filepath.Join(m.dir, "transcripts", transcriptBase+".jsonl")
-	sidechainPath := filepath.Join(m.dir, "transcripts", transcriptBase)
+	transcriptPath := filepath.Join(s.dir, "transcripts", transcriptBase+".jsonl")
+	sidechainPath := filepath.Join(s.dir, "transcripts", transcriptBase)
 	if err := os.MkdirAll(filepath.Join(sidechainPath, "subagents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -119,14 +116,14 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 		t.Fatal(err)
 	}
 	nid, _ := strconv.ParseInt(id, 10, 64)
-	findingID, err := m.pg.AddFinding(nid, 0, "__core_task_delete__", "", db.SeverityHigh, "summary", "evidence", "tester", nil)
+	findingID, err := s.pg.AddFinding(nid, 0, "__core_task_delete__", "", db.SeverityHigh, "summary", "evidence", "tester", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.pg.EnsureLLMRecordsTable(); err != nil {
+	if err := s.pg.EnsureLLMRecordsTable(); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.pg.InsertLLMRecord(&db.LLMRecord{TaskID: id, SessionID: "delete-test", Status: "ok", RequestBody: "secret"}); err != nil {
+	if err := s.pg.InsertLLMRecord(&db.LLMRecord{TaskID: id, SessionID: "delete-test", Status: "ok", RequestBody: "secret"}); err != nil {
 		t.Fatal(err)
 	}
 	// A non-canonical path still resolves to the one canonical task key for the
@@ -156,18 +153,18 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 			t.Fatalf("task transcript should be deleted (%s), stat err=%v", path, err)
 		}
 	}
-	if got, _ := m.taskStore.GetTask(nid); got != nil {
+	if got, _ := s.taskStore.GetTask(nid); got != nil {
 		t.Fatalf("task should be deleted from PG")
 	}
-	if finding, err := m.pg.GetFinding(findingID); err != nil || finding != nil {
+	if finding, err := s.pg.GetFinding(findingID); err != nil || finding != nil {
 		t.Fatalf("finding should be deleted, got finding=%+v err=%v", finding, err)
 	}
 	var llmRecords int
-	if err := m.pg.QueryRow(`SELECT count(*) FROM llm_records WHERE task_id=$1`, id).Scan(&llmRecords); err != nil || llmRecords != 0 {
+	if err := s.pg.QueryRow(`SELECT count(*) FROM llm_records WHERE task_id=$1`, id).Scan(&llmRecords); err != nil || llmRecords != 0 {
 		t.Fatalf("task LLM records should be deleted, count=%d err=%v", llmRecords, err)
 	}
 	var n int
-	m.pg.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1`, expID).Scan(&n)
+	s.pg.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1`, expID).Scan(&n)
 	if n != 0 {
 		t.Fatalf("exploration nodes should be cascade-deleted, got %d", n)
 	}

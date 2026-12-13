@@ -19,10 +19,10 @@ import (
 )
 
 func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
-	s := &Server{m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7", Status: "done", SourceTaskIDs: []int64{1}, LLMProfileIDs: []int64{2}}}, "7")}, ctx: t.Context(), engine: NewEngine(nil)}
+	s := &Server{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": {ID: "7", Status: "done", SourceTaskIDs: []int64{1}, LLMProfileIDs: []int64{2}}}, "7"), ctx: t.Context(), engine: newEngine()}
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
+	t.Cleanup(s.shutdownForTest)
 	for range 2 {
 		_, err := taskhandler.New(cfg)
 		require.NoError(t, err)
@@ -33,7 +33,7 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, runtime, again)
 	require.Same(t, registry, shared)
-	require.Equal(t, "7", s.m.taskRegistry().ActiveID())
+	require.Equal(t, "7", s.taskRegistry().ActiveID())
 	require.Len(t, runtime.List(), 1)
 	snapshot := runtime.Get("7")
 	require.Equal(t, "done", snapshot.Status)
@@ -44,7 +44,7 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	require.Nil(t, runtime.Get("007"))
 	require.Zero(t, runtime.LastActivity("7"))
 	require.False(t, s.engine.Started("7"), "constructing handlers must not start work")
-	require.NoError(t, s.m.Close())
+	s.shutdownForTest()
 	_, err = taskruntime.LookupQueries(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	_, _, err = taskruntime.LookupExecution(cfg)
@@ -53,16 +53,15 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 
 func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 	s := &Server{
-		m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{
+		life: &Lifetime{}, registry: registryForTest(map[string]*Task{
 			"7": {ID: "7", Status: "done"},
 			"8": {ID: "8", Queued: true},
 		}, "7"),
-		},
-		ctx: t.Context(), engine: NewEngine(nil),
+		ctx: t.Context(), engine: newEngine(),
 	}
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
+	t.Cleanup(s.shutdownForTest)
 	h, err := taskhandler.New(cfg)
 	require.NoError(t, err)
 	r := httptest.NewRequest(http.MethodPost, "/api/active", strings.NewReader(`{"id":"8"}`))
@@ -70,14 +69,14 @@ func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 	h.SetActive(w, r)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	require.JSONEq(t, `{"active":"8"}`, w.Body.String())
-	active := s.m.ResolveTask("active")
+	active := taskHandle(s.taskRegistry().Resolve("active"))
 	require.NotNil(t, active)
 	require.Equal(t, "8", active.ID)
 	require.True(t, active.lifecycleSnapshot().Queued)
 	require.False(t, s.engine.Started("8"))
 	_, err = taskhandler.New(cfg)
 	require.NoError(t, err)
-	require.Equal(t, "8", s.m.ResolveTask("active").ID, "constructing another handler must preserve selection")
+	require.Equal(t, "8", s.taskRegistry().ActiveID(), "constructing another handler must preserve selection")
 }
 
 func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
@@ -86,12 +85,11 @@ func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
 		"7": {ID: "7", Description: "first", Goal: "first goal", Store: pg.Exploration(70)},
 		"8": {ID: "8", Description: "second", Goal: "second goal", Store: pg.Exploration(80)},
 	}, "7")
-	m := &Manager{life: &Lifetime{}, taskRuntime: registry}
 	for _, id := range []string{"7", "8"} {
 		require.True(t, registry.SelectActive(id))
 		source, ok := registry.ReportSource("")
 		require.True(t, ok)
-		task := m.ResolveTask("active")
+		task := taskHandle(registry.Resolve("active"))
 		require.Equal(t, id, task.ID)
 		require.Equal(t, dto.TaskReportSource{Description: task.Description, Goal: task.Goal, ExplorationID: task.Store.ID()}, source)
 	}
@@ -117,14 +115,15 @@ func TestTaskMetadataUpdatesOnlyDisplayFields(t *testing.T) {
 
 func TestTaskConstraintsShareOperationBarrier(t *testing.T) {
 	task := &Task{ID: "7", ExpID: 70}
-	m := &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}
-	s := &Server{m: m, ctx: t.Context(), engine: NewEngine(m)}
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	s := &Server{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": task}, "")}
+	s.ctx = t.Context()
+	s.engine = s.buildEngine()
+	t.Cleanup(s.shutdownForTest)
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	tasks, err := taskcomponent.New(cfg)
 	require.NoError(t, err)
-	expID, ok := m.taskRegistry().ExplorationID("7")
+	expID, ok := s.taskRegistry().ExplorationID("7")
 	require.True(t, ok)
 	require.EqualValues(t, 70, expID)
 
@@ -141,13 +140,13 @@ func TestTaskConstraintsShareOperationBarrier(t *testing.T) {
 }
 
 func TestTaskQueriesSharePublishedMetadataAndEngine(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	first, err := s.createTaskWithOptions("first", "goal", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	first, err := m.CreateTaskWithOptions("first", "goal", db.TaskCreateOptions{})
+	second, err := s.createTaskWithOptions("second", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	second, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
-	require.NoError(t, err)
-	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	s.engine = s.buildEngine()
+	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	tasks, err := taskcomponent.New(cfg)
@@ -166,7 +165,7 @@ func TestTaskQueriesSharePublishedMetadataAndEngine(t *testing.T) {
 	require.Equal(t, second.ID, list.Active)
 	require.Len(t, list.Tasks, 2)
 	require.Equal(t, first.ID, list.Tasks[0].ID)
-	require.Equal(t, m.List()[0].ID, list.Tasks[0].ID)
+	require.Equal(t, s.taskRegistry().Ordered()[0].TaskID(), list.Tasks[0].ID)
 	require.Equal(t, updated.PinnedAt, list.Tasks[0].PinnedAt)
 	require.Equal(t, s.engine.LastActivity(first.ID), list.Tasks[0].LastActivity)
 	require.Positive(t, list.Tasks[0].LastActivity)
@@ -186,17 +185,17 @@ func TestTaskQueriesSharePublishedMetadataAndEngine(t *testing.T) {
 }
 
 func TestTaskGoalListIsScopedToRequestedTask(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	first, err := s.createTaskWithOptions("first", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	first, err := m.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
+	second, err := s.createTaskWithOptions("second", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	second, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
-	require.NoError(t, err)
-	require.Equal(t, second.ID, m.ResolveTask("active").ID)
+	require.Equal(t, second.ID, s.taskRegistry().ActiveID())
 	_, err = first.Store.AddGoal(map[string]any{"text": "first goal"}, "human")
 	require.NoError(t, err)
 
-	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	s.engine = s.buildEngine()
+	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	handler, err := taskhandler.New(cfg)
@@ -220,15 +219,15 @@ func TestTaskGoalListIsScopedToRequestedTask(t *testing.T) {
 }
 
 func TestTaskGoalDeleteNotifiesOnlyOwningTask(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	owner, err := s.createTaskWithOptions("first", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	owner, err := m.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
-	require.NoError(t, err)
-	other, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
+	other, err := s.createTaskWithOptions("second", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
 	gid, err := owner.Store.AddGoal(map[string]any{"text": " first goal "}, "human")
 	require.NoError(t, err)
-	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	s.engine = s.buildEngine()
+	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	handler, err := taskhandler.New(cfg)
@@ -271,17 +270,16 @@ func TestTaskGoalDeleteNotifiesOnlyOwningTask(t *testing.T) {
 }
 
 func TestTaskGoalEditResumesOnlyOwningTask(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	require.NoError(t, setAdmissionConcurrency(s, true, 1))
+	owner, err := s.createTaskWithOptions("first", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	require.NoError(t, setAdmissionConcurrency(m, true, 1))
-	owner, err := m.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
-	require.NoError(t, err)
-	other, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
+	other, err := s.createTaskWithOptions("second", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
 	gid, err := owner.Store.AddGoal(map[string]any{"text": "before"}, "human")
 	require.NoError(t, err)
-	require.NoError(t, m.SetTaskStatus(owner.ID, "done"))
-	s := newAdmissionTestServer(m, func(*Task) bool { return false })
+	require.NoError(t, taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), owner.ID, "done"))
+	configureAdmissionForTest(s, func(*Task) bool { return false })
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	handler, err := taskhandler.New(cfg)
@@ -324,16 +322,15 @@ func TestTaskGoalEditResumesOnlyOwningTask(t *testing.T) {
 }
 
 func TestTaskGoalAdditionLinksAndResumesOnlyOwningTask(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	require.NoError(t, setAdmissionConcurrency(s, true, 1))
+	owner, err := s.createTaskWithOptions("first", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	require.NoError(t, setAdmissionConcurrency(m, true, 1))
-	owner, err := m.CreateTaskWithOptions("first", "", db.TaskCreateOptions{})
+	other, err := s.createTaskWithOptions("second", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	other, err := m.CreateTaskWithOptions("second", "", db.TaskCreateOptions{})
-	require.NoError(t, err)
-	require.Equal(t, other.ID, m.ResolveTask("active").ID)
-	require.NoError(t, m.SetTaskStatus(owner.ID, "done"))
-	s := newAdmissionTestServer(m, func(*Task) bool { return false })
+	require.Equal(t, other.ID, s.taskRegistry().ActiveID())
+	require.NoError(t, taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), owner.ID, "done"))
+	configureAdmissionForTest(s, func(*Task) bool { return false })
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	handler, err := taskhandler.New(cfg)

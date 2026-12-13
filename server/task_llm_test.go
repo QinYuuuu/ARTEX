@@ -42,7 +42,7 @@ func TestTaskDTOUsesEmptyArrays(t *testing.T) {
 func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
 	t.Parallel()
 	task := &Task{ID: "7"}
-	engine := NewEngine(nil)
+	engine := newEngine()
 	var wg sync.WaitGroup
 	for writer := 0; writer < 2; writer++ {
 		wg.Add(1)
@@ -108,7 +108,7 @@ func TestEngineReadyForTaskOverride(t *testing.T) {
 
 func TestResolvedTaskStatusKeepsExhaustedStartedTaskRunning(t *testing.T) {
 	t.Parallel()
-	engine := NewEngine(nil)
+	engine := newEngine()
 	engine.started.Store("7", true)
 	task := &Task{ID: "7", Status: "running"}
 	profileID := int64(11)
@@ -140,18 +140,15 @@ func TestAuthoritativeTaskResolverDoesNotFallBackWhenChainUnavailable(t *testing
 }
 
 func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
+	s := newTestServer(t, t.TempDir(), "")
+	defer s.shutdownForTest()
 
 	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("exhausted task must not call a model")
 		w.WriteHeader(http.StatusBadRequest)
 	}))
 	defer local.Close()
-	profileID, err := m.pg.SaveProfile(&db.LLMProfile{
+	profileID, err := s.pg.SaveProfile(&db.LLMProfile{
 		Name:    fmt.Sprintf("delete-quota-fallback-%d", time.Now().UnixNano()),
 		Format:  "openai",
 		Model:   "test-model",
@@ -161,16 +158,16 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := m.CreateTaskWithOptions("quota fallback", "resume intent", db.TaskCreateOptions{
+	task, err := s.createTaskWithOptions("quota fallback", "resume intent", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{profileID},
 	})
 	if err != nil {
-		_ = m.pg.DeleteProfile(profileID)
+		_ = s.pg.DeleteProfile(profileID)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
-		_ = m.pg.DeleteProfile(profileID)
+		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		_ = s.pg.DeleteProfile(profileID)
 	})
 
 	intentID, err := task.Store.AddIntent(map[string]any{"action": "retry after fallback"}, 1, nil, "planner")
@@ -178,23 +175,24 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 		t.Fatal(err)
 	}
 	taskID := mustTaskID(t, task.ID)
-	persisted, err := m.taskStore.GetTask(taskID)
+	persisted, err := s.taskStore.GetTask(taskID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if transition, err := m.taskStore.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskID, profileID, persisted.LLMChainRevision, "insufficient_quota"); err != nil || !transition.ChainExhausted {
+	if transition, err := s.taskStore.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskID, profileID, persisted.LLMChainRevision, "insufficient_quota"); err != nil || !transition.ChainExhausted {
 		t.Fatalf("exhaust task chain: transition=%+v err=%v", transition, err)
 	}
 	if err := task.Store.SetIntentBlockedReason(intentID, db.IntentBlockedLLMQuota); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.ApplyTaskPause(task.ID); err != nil {
+	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), task.ID); err != nil {
 		t.Fatal(err)
 	}
 
 	// Removing the final explicit entry restores the legacy/global fallback. The
 	// post-delete sync must reopen only quota-blocked work without unpausing it.
-	s := &Server{m: m, engine: NewEngine(m), ctx: t.Context()}
+	s.engine = s.buildEngine()
+	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	if err != nil {
 		t.Fatal(err)

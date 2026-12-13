@@ -17,17 +17,17 @@ import (
 )
 
 func TestCreateCompanyRejectsNormalizedDuplicateWithoutChangingScope(t *testing.T) {
-	m, h := companyHTTPFixture(t)
+	s, h := companyHTTPFixture(t)
 
 	stamp := time.Now().UnixNano()
 	name := fmt.Sprintf("HTTP Strict Company %d", stamp)
-	companyID, _, _, _, _, err := m.pg.Companies().CreateCompanyWithScope(name, "", []db.ScopeInput{
+	companyID, _, _, _, _, err := s.pg.Companies().CreateCompanyWithScope(name, "", []db.ScopeInput{
 		{Kind: "domain", Value: fmt.Sprintf("existing-%d.example", stamp)},
 	}, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = m.pg.Companies().DeleteCompany(companyID) }()
+	defer func() { _ = s.pg.Companies().DeleteCompany(companyID) }()
 
 	body, err := json.Marshal(map[string]any{
 		"name":  "  " + name + "  ",
@@ -42,7 +42,7 @@ func TestCreateCompanyRejectsNormalizedDuplicateWithoutChangingScope(t *testing.
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("duplicate create status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	scope, err := m.pg.Companies().GetScope(companyID)
+	scope, err := s.pg.Companies().GetScope(companyID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,19 +52,19 @@ func TestCreateCompanyRejectsNormalizedDuplicateWithoutChangingScope(t *testing.
 }
 
 func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
-	m, h := companyHTTPFixture(t)
+	s, h := companyHTTPFixture(t)
 
-	companyID, _, err := m.pg.Companies().UpsertCompany(
+	companyID, _, err := s.pg.Companies().UpsertCompany(
 		fmt.Sprintf("Delete Company DTO %d", time.Now().UnixNano()), "",
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	row, err := m.taskStore.CreateTaskWithOptions("company deletion dto", "goal", db.TaskCreateOptions{CompanyIDs: []int64{companyID}})
+	row, err := s.taskStore.CreateTaskWithOptions("company deletion dto", "goal", db.TaskCreateOptions{CompanyIDs: []int64{companyID}})
 	require.NoError(t, err)
 	task := &Task{ID: i64s(row.ID), CompanyIDs: []int64{companyID}}
-	registerTaskForTest(m, task)
+	registerTaskForTest(s, task)
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", bytes.NewBufferString(`{}`))
 	req.SetPathValue("id", i64s(companyID))
@@ -76,7 +76,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	if dto := task.TaskSnapshot("created"); len(dto.CompanyIDs) != 0 {
 		t.Fatalf("live task DTO retained deleted company: %+v", dto.CompanyIDs)
 	}
-	persisted, err := m.taskStore.GetTask(mustTaskID(t, task.ID))
+	persisted, err := s.taskStore.GetTask(mustTaskID(t, task.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 }
 
 func TestCompanyScopeHTTPErrorClassificationAndBounds(t *testing.T) {
-	m, h := companyHTTPFixture(t)
+	s, h := companyHTTPFixture(t)
 
 	t.Run("missing company is 404", func(t *testing.T) {
 		body := bytes.NewBufferString(`{"scope":[]}`)
@@ -134,7 +134,7 @@ func TestCompanyScopeHTTPErrorClassificationAndBounds(t *testing.T) {
 			Added int   `json:"scope_added"`
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &created)
-		defer func() { _ = m.pg.Companies().DeleteCompany(created.ID) }()
+		defer func() { _ = s.pg.Companies().DeleteCompany(created.ID) }()
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 		}
@@ -155,15 +155,15 @@ func TestCompanyScopeHTTPErrorClassificationAndBounds(t *testing.T) {
 }
 
 func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
-	m, h := companyHTTPFixture(t)
+	s, h := companyHTTPFixture(t)
 
-	companyID, _, err := m.pg.Companies().UpsertCompany(
+	companyID, _, err := s.pg.Companies().UpsertCompany(
 		fmt.Sprintf("Delete JSON Company %d", time.Now().UnixNano()), "",
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = m.pg.Companies().DeleteCompany(companyID) }()
+	defer func() { _ = s.pg.Companies().DeleteCompany(companyID) }()
 
 	for _, body := range []string{`{"delete_assets":`, `{}` + `{}`} {
 		req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", strings.NewReader(body))
@@ -173,7 +173,7 @@ func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("body=%q status=%d response=%s", body, rec.Code, rec.Body.String())
 		}
-		company, err := m.pg.Companies().GetCompany(companyID)
+		company, err := s.pg.Companies().GetCompany(companyID)
 		if err != nil || company == nil {
 			t.Fatalf("bad JSON deleted company: company=%v err=%v", company, err)
 		}
@@ -189,8 +189,8 @@ func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
 }
 
 func TestCompanyScopeSystemFailureIsHTTP500(t *testing.T) {
-	m, h := companyHTTPFixture(t)
-	if err := m.pg.Close(); err != nil {
+	s, h := companyHTTPFixture(t)
+	if err := s.pg.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -203,15 +203,15 @@ func TestCompanyScopeSystemFailureIsHTTP500(t *testing.T) {
 	}
 }
 
-func companyHTTPFixture(t *testing.T) (*Manager, *companyhandler.Handler) {
+func companyHTTPFixture(t *testing.T) (*Server, *companyhandler.Handler) {
 	t.Helper()
 	pg := tests.InitSharedTestDB(t)
-	m := &Manager{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), taskRuntime: registryForTest(make(map[string]*Task), "")}
-	s := &Server{m: m, ctx: t.Context()}
+	s := &Server{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest(make(map[string]*Task), "")}
+	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	t.Cleanup(s.shutdownForTest)
 	h, err := companyhandler.New(cfg)
 	require.NoError(t, err)
-	return m, h
+	return s, h
 }

@@ -28,10 +28,9 @@ type Execution struct {
 
 // Storage commits durable changes only. The caller publishes them to live tasks.
 type Storage interface {
+	PauseStore
 	Insert(dto.TaskCreate) (Handle, error)
 	Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
-	// ApplyPause persists the user pause and publishes the committed lifecycle.
-	ApplyPause(string) error
 }
 
 type Runner interface {

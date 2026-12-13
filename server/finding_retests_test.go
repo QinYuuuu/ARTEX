@@ -28,7 +28,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 	pg := tests.InitSharedTestDB(t)
 	td := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{ctx: ctx, m: &Manager{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, taskRuntime: registryForTest(map[string]*Task{}, "")}}
+	s := &Server{ctx: ctx, life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, registry: registryForTest(map[string]*Task{}, "")}
 	if err := s.seedFindingRetester(); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 		agent.ToolAugment, agent.ToolResolve = oldAugment, oldResolve
 		_, _ = pg.Exec(`DELETE FROM conversations WHERE id IN (SELECT conversation_id FROM finding_retests WHERE finding_id=$1)`, fid)
 		_, _ = pg.DeleteFinding(fid)
-		_ = s.m.Close()
+		s.shutdownForTest()
 	})
 	return s, fid
 }
@@ -136,22 +136,22 @@ func TestRetestActiveStatusLifecycle(t *testing.T) {
 	}
 	check("", 0)
 	for _, terminal := range []string{"completed", "failed", "stopped"} {
-		r, c, _, err := s.m.pg.CreateFindingRetest(t.Context(), fid, "private notes")
+		r, c, _, err := s.pg.CreateFindingRetest(t.Context(), fid, "private notes")
 		if err != nil {
 			t.Fatal(err)
 		}
 		check("pending", c.ID)
-		if _, err := s.m.pg.StartFindingRetest(t.Context(), r.ID); err != nil {
+		if _, err := s.pg.StartFindingRetest(t.Context(), r.ID); err != nil {
 			t.Fatal(err)
 		}
 		check("running", c.ID)
 		if terminal == "completed" {
-			if err := s.m.pg.RecordFindingRetestResult(t.Context(), c.ID, "fixed", "summary", "proof"); err != nil {
+			if err := s.pg.RecordFindingRetestResult(t.Context(), c.ID, "fixed", "summary", "proof"); err != nil {
 				t.Fatal(err)
 			}
 			check("running", c.ID) // A staged verdict is still running until the turn ends.
 		}
-		if err := s.m.pg.FinishFindingRetest(r.ID, terminal, ""); err != nil {
+		if err := s.pg.FinishFindingRetest(r.ID, terminal, ""); err != nil {
 			t.Fatal(err)
 		}
 		check("", 0)
@@ -200,14 +200,14 @@ func TestRetestHTTPThroughConversationAndTools(t *testing.T) {
 	}
 	close(release)
 	waitRetestIdle(t, s)
-	rows, err := s.m.pg.ListFindingRetests(fid)
+	rows, err := s.pg.ListFindingRetests(fid)
 	if err != nil || len(rows) != 1 || rows[0].Status != "completed" || rows[0].Verdict != "inconclusive" {
 		t.Fatalf("history=%+v err=%v", rows, err)
 	}
 	if calls.Load() != 3 {
 		t.Fatal("unexpected LLM calls", calls.Load())
 	}
-	f, _ := s.m.pg.GetFinding(fid)
+	f, _ := s.pg.GetFinding(fid)
 	if f.Status != db.FindingPending || f.Evidence != "original proof" {
 		t.Fatal("source modified")
 	}
@@ -250,7 +250,7 @@ func TestRetestStopsFailuresAndNoVerdict(t *testing.T) {
 				}
 			}
 			waitRetestIdle(t, s)
-			rows, _ := s.m.pg.ListFindingRetests(fid)
+			rows, _ := s.pg.ListFindingRetests(fid)
 			want := "failed"
 			if mode == "stop" {
 				want = "stopped"
@@ -276,7 +276,7 @@ func TestRetestFixedUpdatesFindingThroughConversation(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	waitRetestIdle(t, s)
-	f, err := s.m.pg.GetFinding(fid)
+	f, err := s.pg.GetFinding(fid)
 	if err != nil || f.Status != db.FindingFixed || f.Evidence != "original proof" {
 		t.Fatalf("fixed finding=%+v err=%v", f, err)
 	}
@@ -300,7 +300,7 @@ func TestRetestValidationSeedingAndScope(t *testing.T) {
 			t.Fatalf("code=%d want=%d %s", w.Code, tc.code, w.Body)
 		}
 	}
-	rows, _ := s.m.pg.ListFindingRetests(fid)
+	rows, _ := s.pg.ListFindingRetests(fid)
 	if len(rows) != 0 {
 		t.Fatal("invalid request created state")
 	}
@@ -310,23 +310,23 @@ func TestRetestValidationSeedingAndScope(t *testing.T) {
 			t.Fatal("unassociated conversation accepted", tool.Name(), res, err)
 		}
 	}
-	a, _ := s.m.pg.GetAgentByKey(db.FindingRetestAgentKey)
+	a, _ := s.pg.GetAgentByKey(db.FindingRetestAgentKey)
 	if a == nil || a.Builtin {
 		t.Fatal("missing editable retester")
 	}
 	var triggers int
-	if err := s.m.pg.QueryRow(`SELECT count(*) FROM agent_triggers WHERE agent_key=$1`, db.FindingRetestAgentKey).Scan(&triggers); err != nil || triggers != 0 {
+	if err := s.pg.QueryRow(`SELECT count(*) FROM agent_triggers WHERE agent_key=$1`, db.FindingRetestAgentKey).Scan(&triggers); err != nil || triggers != 0 {
 		t.Fatal("unexpected automatic trigger", triggers, err)
 	}
-	if _, err := s.m.pg.SavePrompt(a.ID, "customized retest prompt", "test", "test"); err != nil {
+	if _, err := s.pg.SavePrompt(a.ID, "customized retest prompt", "test", "test"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.seedFindingRetester(); err != nil {
 		t.Fatal(err)
 	}
 	var prompt string
-	if err := s.m.pg.QueryRow(`SELECT p.template_text FROM agent_prompts p JOIN agents a ON a.current_prompt_id=p.id WHERE a.key=$1`, a.Key).Scan(&prompt); err != nil || prompt != "customized retest prompt" {
+	if err := s.pg.QueryRow(`SELECT p.template_text FROM agent_prompts p JOIN agents a ON a.current_prompt_id=p.id WHERE a.key=$1`, a.Key).Scan(&prompt); err != nil || prompt != "customized retest prompt" {
 		t.Fatal("seed overwrote prompt", prompt, err)
 	}
-	_, _ = s.m.pg.SavePrompt(a.ID, agent.RetesterDefaultPrompt, "restore", "test")
+	_, _ = s.pg.SavePrompt(a.ID, agent.RetesterDefaultPrompt, "restore", "test")
 }

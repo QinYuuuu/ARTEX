@@ -25,18 +25,18 @@ const maxLedgerSkillName = 128
 // matter — a miss tells you which procedure the agents wished existed.
 type meteredSkill struct {
 	actool.CoreTool
-	pg       *db.DB
+	store    db.UsageStore
 	reg      *skill.Registry
 	agentKey string
 	ri       agent.RunInfo
 }
 
-// meterSkillTool returns t unchanged when there is no DB to meter into.
-func meterSkillTool(t actool.CoreTool, pg *db.DB, reg *skill.Registry, agentKey string, ri agent.RunInfo) actool.CoreTool {
-	if pg == nil {
+// meterSkillTool returns t unchanged when there is no usage store.
+func meterSkillTool(t actool.CoreTool, store db.UsageStore, reg *skill.Registry, agentKey string, ri agent.RunInfo) actool.CoreTool {
+	if store == nil {
 		return t
 	}
-	return &meteredSkill{CoreTool: t, pg: pg, reg: reg, agentKey: agentKey, ri: ri}
+	return &meteredSkill{CoreTool: t, store: store, reg: reg, agentKey: agentKey, ri: ri}
 }
 
 func (m *meteredSkill) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
@@ -72,7 +72,7 @@ func (m *meteredSkill) record(input json.RawMessage) {
 	if len(name) > maxLedgerSkillName {
 		name = name[:maxLedgerSkillName]
 	}
-	err := m.pg.InsertSkillUsage(&db.SkillUsage{
+	err := m.store.InsertSkillUsage(&db.SkillUsage{
 		Skill:         name,
 		AgentKey:      m.agentKey,
 		TaskID:        m.ri.TaskID,

@@ -7,10 +7,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
-	taskscomponent "github.com/Autumn-27/artex/component/tasks"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
@@ -19,14 +15,14 @@ func (s *Server) taskExecution(ctx context.Context) taskruntime.Execution {
 	return taskruntime.Execution{
 		Context:     ctx,
 		Runner:      s.engine,
-		Storage:     s.m.taskStorage(),
+		Storage:     s.taskStorage(),
 		Admission:   s.taskAdmission(),
 		Engine:      taskEngineControl{s: s},
 		Scheduler:   taskScheduler{s: s},
 		BeginDelete: s.beginTaskDelete,
 		AbortDelete: s.abortTaskDelete,
 		Drain:       s.taskDrain(),
-		EvictAgents: s.m.modelRuntime().EvictTask,
+		EvictAgents: s.modelRuntime().EvictTask,
 	}
 }
 
@@ -74,84 +70,13 @@ func (e *Engine) BeginOperation(id string) (func(), bool) {
 	return func() { e.decInflight(id) }, true
 }
 
-// taskStorage adapts committed rows to the current live task implementation.
-// Only the registry publishes or removes handles.
-type taskStorage struct {
-	tasks       db.TaskStore
-	pg          *db.DB
-	interceptor component.InterceptPolicy
-	cfg         *config.Config
-	dir         string
-	manager     *Manager
-}
-
-func (m *Manager) taskStorage() taskStorage {
-	return taskStorage{tasks: m.taskStore, pg: m.pg, interceptor: m.interceptor, cfg: m.resourceConfig, dir: m.dir, manager: m}
-}
-
-// ApplyPause keeps the existing commit-then-publish ordering in the manager.
-func (store taskStorage) ApplyPause(id string) error {
-	return store.manager.ApplyTaskPause(id)
-}
-
-func (store taskStorage) Insert(in dto.TaskCreate) (taskruntime.Handle, error) {
-	return store.insert(in.Description, in.Goal, db.TaskCreateOptions{
-		Name:                 in.Name,
-		CategoryID:           in.CategoryID,
-		SourceTaskIDs:        parseTaskIDStrings(in.SourceTaskIDs),
-		CompanyIDs:           in.CompanyIDs,
-		LLMProfileIDs:        in.LLMProfileIDs,
-		TimeoutSeconds:       in.TimeoutSeconds,
-		PlanHeartbeatSeconds: in.PlanHeartbeatSeconds,
-		CoverageEnabled:      in.CoverageEnabled,
-		InterceptRules:       taskInterceptRuleInputs(in.InterceptRules),
+// createTaskWithOptions commits one task and publishes its handle atomically
+// with the active selection. Company association uses the shared company lock.
+func (s *Server) createTaskWithOptions(description, goal string, opts db.TaskCreateOptions) (*Task, error) {
+	handle, err := s.taskRegistry().CommitCreation(len(opts.CompanyIDs) > 0, func() (taskruntime.Handle, error) {
+		return s.taskStorage().insert(description, goal, opts)
 	})
-}
-
-func (store taskStorage) insert(description, goal string, opts db.TaskCreateOptions) (taskruntime.Handle, error) {
-	row, err := store.tasks.CreateTaskWithOptions(description, goal, opts)
-	if err != nil {
-		return nil, err
-	}
-	return taskFromPG(row, store.pg.Exploration(row.ExplorationID), store.interceptor), nil
-}
-
-func (store taskStorage) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-	operation, err := taskscomponent.NewDeletion(store.cfg, store.dir)
-	if err != nil {
-		return dto.TaskDeleteResult{Deleted: id}, err
-	}
-	return operation.Delete(id, opts)
-}
-
-func parseTaskIDStrings(in []string) []int64 {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]int64, 0, len(in))
-	for _, raw := range in {
-		if id, err := strconv.ParseInt(raw, 10, 64); err == nil {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-func taskInterceptRuleInputs(in []dto.TaskAssetInterceptRuleInput) []db.TaskInterceptRuleInput {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]db.TaskInterceptRuleInput, 0, len(in))
-	for _, rule := range in {
-		out = append(out, db.TaskInterceptRuleInput{
-			Enabled: rule.Enabled,
-			Action:  rule.Action,
-			Kind:    rule.Kind,
-			Pattern: rule.Pattern,
-			Note:    rule.Note,
-		})
-	}
-	return out
+	return taskHandle(handle), err
 }
 
 // beginTaskDelete serializes the delete barrier with pause, resume, admission,
@@ -174,10 +99,10 @@ func (s *Server) abortTaskDelete(taskID string) {
 	s.concMu.Lock()
 	defer s.concMu.Unlock()
 	keepPaused := true
-	if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && s.m != nil && s.m.pg != nil {
-		if persisted, getErr := s.m.taskStore.GetTask(id); getErr == nil && persisted != nil {
+	if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && s.taskStore != nil {
+		if persisted, getErr := s.taskStore.GetTask(id); getErr == nil && persisted != nil {
 			keepPaused = persisted.Paused || persisted.Queued
-		} else if task, ok := s.m.Task(taskID); ok {
+		} else if task, ok := lookupTask(s.taskRegistry(), taskID); ok {
 			state := task.lifecycleSnapshot()
 			keepPaused = state.Paused || state.Queued
 			if getErr != nil {

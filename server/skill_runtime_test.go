@@ -20,9 +20,12 @@ func TestSkillSourceSharesServiceUntilLifetimeShutdown(t *testing.T) {
 	root := t.TempDir()
 	syncer, err := skillsync.New(&appconfig.Config{SkillDir: root, FilePath: configPath})
 	require.NoError(t, err)
-	m := &Manager{life: &Lifetime{}}
-	s := &Server{m: m, ctx: t.Context(), skillDir: root, skillSync: syncer, engine: NewEngine(m)}
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
+	s := &Server{life: &Lifetime{}}
+	s.ctx = t.Context()
+	s.skillDir = root
+	s.skillSync = syncer
+	s.engine = s.buildEngine()
+	t.Cleanup(s.shutdownForTest)
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	for range 2 {
@@ -36,9 +39,9 @@ func TestSkillSourceSharesServiceUntilLifetimeShutdown(t *testing.T) {
 	require.True(t, ready)
 	require.Equal(t, syncer.Status(), status)
 	require.Nil(t, status.LastAttempt, "constructing handlers must not admit a sync")
-	require.True(t, m.life.cron.StartSkillSync(s.ctx, syncer))
-	require.False(t, m.life.cron.StartSkillSync(s.ctx, syncer))
-	require.NoError(t, m.Close())
+	require.True(t, s.life.cron.StartSkillSync(s.ctx, syncer))
+	require.False(t, s.life.cron.StartSkillSync(s.ctx, syncer))
+	s.shutdownForTest()
 	_, err = skillsyncruntime.Get(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	require.ErrorIs(t, syncer.Start(t.Context()), context.Canceled, "cron must stop the same service exposed to HTTP")

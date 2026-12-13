@@ -11,21 +11,21 @@ import (
 
 func TestLLMComponentBorrowsPublishedModelOwner(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	m := &Manager{life: &Lifetime{}}
-	t.Cleanup(func() { require.NoError(t, m.Close()) })
-	s := &Server{m: m, ctx: t.Context()}
+	s := &Server{life: &Lifetime{}}
+	t.Cleanup(s.shutdownForTest)
+	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	for range 2 {
 		models, err := llmruntime.Lookup(cfg)
 		require.NoError(t, err)
-		require.Same(t, m.modelRuntime(), models)
+		require.Same(t, s.modelRuntime(), models)
 		component, err := llmcomponent.New(cfg)
 		require.NoError(t, err)
 		require.NotNil(t, component)
 	}
 	require.Nil(t, db.GetDB(), "component construction must not initialize the database")
-	require.NoError(t, m.Close())
+	s.shutdownForTest()
 	_, err = llmruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }

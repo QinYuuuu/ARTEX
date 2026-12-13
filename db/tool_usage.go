@@ -1,5 +1,7 @@
 package db
 
+import "context"
+
 // ToolUsage is one catalog tool invocation. It stores attribution dimensions only:
 // tool arguments and results are deliberately excluded from the ledger.
 type ToolUsage struct {
@@ -13,12 +15,16 @@ type ToolUsage struct {
 
 // InsertToolUsage appends one ledger row. Runtime callers treat metering as
 // best-effort so a statistics failure never interrupts the tool itself.
-func (d *DB) InsertToolUsage(u *ToolUsage) error {
-	_, err := d.Exec(`
-INSERT INTO tool_usage(tool_key, agent_key, task_id, exploration_id, intent_id, session_id)
-VALUES ($1, NULLIF($2,''), $3, $4, $5, NULLIF($6,''))`,
-		u.ToolKey, u.AgentKey, nullIfZero(u.TaskID), nullIfZero(u.ExplorationID),
-		nullIfZero(u.IntentID), u.SessionID)
+func (s *usageStore) InsertToolUsage(u *ToolUsage) error {
+	values := map[string]any{
+		"tool_key":       u.ToolKey,
+		"agent_key":      nullIfEmpty(u.AgentKey),
+		"session_id":     nullIfEmpty(u.SessionID),
+		"task_id":        nullIfZero(u.TaskID),
+		"exploration_id": nullIfZero(u.ExplorationID),
+		"intent_id":      nullIfZero(u.IntentID),
+	}
+	_, err := s.db.Core.NewInsert().Model(&values).Table("tool_usage").Exec(context.Background())
 	return err
 }
 

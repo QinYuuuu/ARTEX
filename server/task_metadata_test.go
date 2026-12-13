@@ -12,24 +12,20 @@ import (
 )
 
 func TestConversationBatchDeleteReportsMissing(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	h, token := newTestRouter(t, s)
+	first, err := s.pg.CreateConversation("mainagent", "batch-http-first", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Close()
-	h, token := newTestRouter(t, m)
-	first, err := m.pg.CreateConversation("mainagent", "batch-http-first", nil)
+	second, err := s.pg.CreateConversation("mainagent", "batch-http-second", nil)
 	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := m.pg.CreateConversation("mainagent", "batch-http-second", nil)
-	if err != nil {
-		_ = m.pg.DeleteConversation(first.ID)
+		_ = s.pg.DeleteConversation(first.ID)
 		t.Fatal(err)
 	}
 	defer func() {
-		_ = m.pg.DeleteConversation(first.ID)
-		_ = m.pg.DeleteConversation(second.ID)
+		_ = s.pg.DeleteConversation(first.ID)
+		_ = s.pg.DeleteConversation(second.ID)
 	}()
 	missing := int64(1<<62 - 1)
 	body, _ := json.Marshal(map[string]any{"ids": []int64{first.ID, missing, second.ID}})
@@ -50,7 +46,7 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 		t.Fatalf("batch delete response=%+v", response.Items)
 	}
 	for _, id := range []int64{first.ID, second.ID} {
-		if conversation, err := m.pg.GetConversation(id); err != nil || conversation != nil {
+		if conversation, err := s.pg.GetConversation(id); err != nil || conversation != nil {
 			t.Fatalf("conversation %d still exists: %+v err=%v", id, conversation, err)
 		}
 	}

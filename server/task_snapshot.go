@@ -7,11 +7,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// Runtime bindings convert internal handles and records into shared value DTOs.
-
 func i64s(v int64) string { return strconv.FormatInt(v, 10) }
-
-func rfc3339(t time.Time) string { return t.Format(time.RFC3339) }
 
 func (t *Task) TaskSnapshot(status string) dto.Task {
 	lifecycle := t.lifecycleSnapshot()
@@ -27,13 +23,13 @@ func (t *Task) TaskSnapshot(status string) dto.Task {
 		CategoryID:         lifecycle.CategoryID,
 		CategoryName:       lifecycle.CategoryName,
 		Pinned:             lifecycle.PinnedAt > 0,
-		PinnedAt:           completedRFC(lifecycle.PinnedAt),
+		PinnedAt:           optionalRFC3339(lifecycle.PinnedAt),
 		Description:        t.Description,
 		Goal:               t.Goal,
 		Status:             status,
-		CreatedAt:          rfc3339(time.Unix(t.CreatedAt, 0)),
+		CreatedAt:          time.Unix(t.CreatedAt, 0).Format(time.RFC3339),
 		CreatedUnix:        t.CreatedAt,
-		CompletedAt:        completedRFC(lifecycle.CompletedAt),
+		CompletedAt:        optionalRFC3339(lifecycle.CompletedAt),
 		CompletedUnix:      lifecycle.CompletedAt,
 		Paused:             lifecycle.Paused,
 		Queued:             lifecycle.Queued,
@@ -48,10 +44,10 @@ func (t *Task) TaskSnapshot(status string) dto.Task {
 	}
 }
 
-// completedRFC renders a unix completion time as RFC3339, or "" when unset (0).
-func completedRFC(unix int64) string {
+// Both pin and completion timestamps use zero for an unset value.
+func optionalRFC3339(unix int64) string {
 	if unix == 0 {
 		return ""
 	}
-	return rfc3339(time.Unix(unix, 0))
+	return time.Unix(unix, 0).Format(time.RFC3339)
 }

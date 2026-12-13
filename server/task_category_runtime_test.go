@@ -15,10 +15,10 @@ import (
 func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	id := int64(3)
 	task := &Task{ID: "7", CategoryID: &id, CategoryName: "before", Status: "done"}
-	s := &Server{m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}, ctx: t.Context(), engine: NewEngine(nil)}
+	s := &Server{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": task}, ""), ctx: t.Context(), engine: newEngine()}
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, s.m.Close()) })
+	t.Cleanup(s.shutdownForTest)
 	for range 2 {
 		_, err := categoryhandler.New(cfg)
 		require.NoError(t, err)
@@ -28,17 +28,17 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	require.NoError(t, runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) { return &dto.TaskCategory{ID: id, Name: "after"}, nil }))
 	require.Equal(t, "after", task.lifecycleSnapshot().CategoryName)
 	require.False(t, s.engine.Started("7"))
-	require.NoError(t, s.m.Close())
+	s.shutdownForTest()
 	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }
 
 func TestTaskCategoryAssignmentsSharePublishedRegistry(t *testing.T) {
-	m, err := newTestManager(t, t.TempDir(), "")
+	s := newTestServer(t, t.TempDir(), "")
+	task, err := s.createTaskWithOptions("category publication", "", db.TaskCreateOptions{})
 	require.NoError(t, err)
-	task, err := m.CreateTaskWithOptions("category publication", "", db.TaskCreateOptions{})
-	require.NoError(t, err)
-	s := &Server{m: m, ctx: t.Context(), engine: NewEngine(m)}
+	s.ctx = t.Context()
+	s.engine = s.buildEngine()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	categories, err := categorycomponent.New(cfg)

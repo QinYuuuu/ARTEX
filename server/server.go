@@ -22,24 +22,52 @@ import (
 	triggercomponent "github.com/Autumn-27/artex/component/trigger"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/internal/chatruntime"
+	"github.com/Autumn-27/artex/internal/interceptruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/sidequestion"
+	"github.com/Autumn-27/artex/traffic"
 )
 
 // Server owns the application runtime and its shared resource bindings.
+// Dependencies are explicit: the database, stores, registry, model runtime and
+// application lifetime each have a single owner outside the request path.
 type Server struct {
 	runtimeOnce   sync.Once
 	runtimeConfig *config.Config
 	runtimeErr    error
 
-	m      *Manager
+	life   *Lifetime
 	engine *Engine
 	agents llmruntime.TaskExecution
 	ctx    context.Context
+
+	// Data plane. The application entry point owns the database pool; the
+	// stores and registry borrow it and live for the application's lifetime.
+	pg        *db.DB
+	assets    db.AssetStore
+	taskStore db.TaskStore
+	dir       string
+
+	registry     *taskruntime.Registry
+	registryOnce sync.Once
+
+	models         *llmruntime.Runtime
+	modelsOnce     sync.Once
+	resourceConfig *config.Config
+
+	settingsState   settingsruntime.State
+	interceptor     component.InterceptPolicy
+	interceptState  *interceptruntime.State
+	interceptModels *llmruntime.ReviewModels
+	traffic         *traffic.Traffic
+	enrich          *enrich.Engine
 
 	configPath              string
 	sideRequestOutputTokens int
@@ -60,44 +88,76 @@ type Server struct {
 	evidence        component.FindingEvidence
 }
 
-func New(ctx context.Context, m *Manager, cfg *config.Config) (*Server, error) {
+func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, error) {
+	if life == nil {
+		return nil, fmt.Errorf("server lifetime is required")
+	}
+	// Check readiness before initializing any process-wide runtime with this pool.
+	pg := db.GetDB()
+	if pg == nil {
+		return nil, db.ErrDBUninitialized
+	}
+	s := &Server{
+		life:      life,
+		pg:        pg,
+		assets:    pg.Assets(),
+		taskStore: db.NewTaskStoreWithDB(pg),
+		models:    llmruntime.Get(),
+		registry:  taskruntime.Get(),
+	}
+	// Publish the application runtime resources once, before any component
+	// binding observes them. Failure leaves the shared database open.
+	if err := s.initRuntimeResources(cfg); err != nil {
+		return nil, err
+	}
+	if err := s.startRuntime(ctx, cfg); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// startRuntime publishes component bindings and starts application workers on
+// a Server whose process resources are already initialized. Tests build the
+// same runtime from an isolated data plane without duplicating startup logic.
+func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 	syncer, err := skillsync.New(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("initialize skill sync: %w", err)
+		return fmt.Errorf("initialize skill sync: %w", err)
 	}
+	s.skillSync = syncer
+	s.skillDir = cfg.SkillDir
+	s.configPath = cfg.FilePath
+	s.sideRequestOutputTokens = cfg.SideRequestOutputTokens
+	s.engine = s.buildEngine()
 	// Keep application cancellation independent of request lifetimes, while
 	// allowing Lifetime.Shutdown to stop a Server constructed with a live parent.
-	ctx, releaseContext, ok := m.life.users.Begin(ctx)
+	ctx, releaseContext, ok := s.life.users.Begin(ctx)
 	if !ok {
-		return nil, fmt.Errorf("server resource owner is stopping")
+		return fmt.Errorf("server resource owner is stopping")
 	}
 	// Keep startup registered until New returns, even if the parent is
 	// canceled during construction. Shutdown must wait for the last binding.
 	defer context.AfterFunc(ctx, releaseContext)
-	s := &Server{
-		m: m, engine: NewEngine(m), ctx: ctx,
-		skillDir: cfg.SkillDir, skillSync: syncer, configPath: cfg.FilePath,
-		sideRequestOutputTokens: cfg.SideRequestOutputTokens,
-	}
-	if m.pg != nil {
+	s.ctx = ctx
+	if s.pg != nil {
 		s.ctx = sidequestion.WithPublisher(s.ctx, func(snapshot dto.SideQuestionSnapshot) {
 			s.side.PublishSnapshot(snapshot)
 		})
 	}
-	s.side = sideruntime.New(s.ctx, &m.life.users)
+	s.side = sideruntime.New(s.ctx, &s.life.users)
 	runtimeConfig, err := s.bindRuntime()
 	if err != nil {
-		return nil, fmt.Errorf("initialize runtime bindings: %w", err)
+		return fmt.Errorf("initialize runtime bindings: %w", err)
 	}
 	s.sideMaintenance, err = siderequest.NewMaintenance(runtimeConfig)
 	if err != nil {
-		return nil, fmt.Errorf("initialize side request maintenance: %w", err)
+		return fmt.Errorf("initialize side request maintenance: %w", err)
 	}
 	if err := s.sideMaintenance.Recover(s.ctx); err != nil {
 		slog.Warn("recover side requests", "error", err)
 	}
-	if m.pg != nil {
-		m.life.cron.StartSideSnapshots(s.ctx, s.sideMaintenance.Flush)
+	if s.pg != nil {
+		s.life.cron.StartSideSnapshots(s.ctx, s.sideMaintenance.Flush)
 	}
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后由 component/llm 在每次保存策略成功后更新。
@@ -116,17 +176,17 @@ func New(ctx context.Context, m *Manager, cfg *config.Config) (*Server, error) {
 	// Global readiness (Ready()/llm_configured): a global active LLM provider is
 	// installed. Task-level runnability is separate (ReadyFor → the resolver above).
 	s.engine.SetReadiness(models.Ready)
-	if m.pg != nil {
-		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.skillRoot) // capture a skill snapshot for each run
-		m.life.cron.StartSkillSync(s.ctx, s.skillSync)
-		domainReg := buildDomainReg(m.assets)
-		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
-		startup.SeedPrompts(m.pg)  // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
-		s.seedOrchestrationTools() // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
+	if s.pg != nil {
+		wireAgentAugment(s.pg, s.skillDir, s.hostTools, s.skillRoot) // capture a skill snapshot for each run
+		s.life.cron.StartSkillSync(s.ctx, s.skillSync)
+		domainReg := buildDomainReg(s.assets)
+		wireTools(s.pg, domainReg)              // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
+		startup.SeedPrompts(db.NewAgentStore()) // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
+		s.seedOrchestrationTools()              // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		m.life.cron.StartEvidenceGC(s.ctx, s.evidence)
+		s.life.cron.StartEvidenceGC(s.ctx, s.evidence)
 		toolcomponent.NewInterpreter().Seed() // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
 		conversations, convErr := conversation.New(runtimeConfig)
 		if convErr != nil {
@@ -134,16 +194,16 @@ func New(ctx context.Context, m *Manager, cfg *config.Config) (*Server, error) {
 		} else if triggers, err := triggercomponent.New(runtimeConfig, conversations, models.ChatReady); err != nil {
 			log.Printf("[trigger] initialize: %v", err)
 		} else {
-			m.life.cron.StartScheduler(s.ctx, triggers.Init, func() {
+			s.life.cron.StartScheduler(s.ctx, triggers.Init, func() {
 				s.reconcileConcurrency()
 				triggers.Tick()
 			}) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		}
 		// 漏洞 IM 推送投递引擎。与 Scheduler 并列但独立：推送的实时性要求(3s)
 		// 与触发器的业务节奏不同，且两者失败互不牵连——推送卡住不该影响 agent 触发。
-		m.life.cron.StartNotifier(s.ctx, runtimeConfig)
-		m.life.cron.StartMCPDiscovery(s.ctx, runtimeConfig)
-		m.life.cron.StartLogPersistence(s.ctx, m.pg) // restore history and enable async persistence
+		s.life.cron.StartNotifier(s.ctx, runtimeConfig)
+		s.life.cron.StartMCPDiscovery(s.ctx, runtimeConfig)
+		s.life.cron.StartLogPersistence(s.ctx, db.NewLogStore()) // restore history and enable async persistence
 	}
 	// precedence: persisted DB config > env.
 	if cfg, name, ok := models.ActiveConfig(); ok {
@@ -162,21 +222,20 @@ func New(ctx context.Context, m *Manager, cfg *config.Config) (*Server, error) {
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
 	}
 	s.restoreTaskRuntimes()
-	m.life.cron.StartInitialReconcile(s.ctx, s.reconcileConcurrency)
-	if m.pg != nil {
+	s.life.cron.StartInitialReconcile(s.ctx, s.reconcileConcurrency)
+	if s.pg != nil {
 		s.startTaskArchiveWorker(runtimeConfig)
 	}
 	s.wireInterceptModels() // 向裁判客户端开放已有的共享 Provider
-	return s, nil
+	return nil
 }
 
 // Restored deadline and worker loops must inherit the same context as new tasks,
 // including the side-question checkpoint publisher installed during startup.
 func (s *Server) restoreTaskRuntimes() {
-	m := s.m
 	// reload tasks persisted on disk so the task list survives a restart, and
 	// restore persisted paused state (so a task paused before restart stays paused).
-	for _, t := range m.LoadExisting() {
+	for _, t := range s.taskStorage().loadExisting(s.taskRegistry()) {
 		lifecycle := t.lifecycleSnapshot()
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
@@ -196,7 +255,7 @@ func (s *Server) restoreTaskRuntimes() {
 	// only the active UI task left other non-queued tasks counted as concurrency
 	// occupants without live loops, which could permanently block the persistent
 	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
-	for _, t := range m.List() {
+	for _, t := range taskHandles(s.taskRegistry().Ordered()) {
 		lifecycle := t.lifecycleSnapshot()
 		if !lifecycle.Queued && !db.IsTerminal(lifecycle.Status) {
 			s.engine.Run(s.ctx, t)
@@ -259,7 +318,7 @@ func schemeForPort(p int) string {
 
 // llmHost returns the host of the configured LLM endpoint (to keep it out of scope).
 func (s *Server) llmHost() string {
-	cfg, _, _ := s.m.modelRuntime().Current()
+	cfg, _, _ := s.modelRuntime().Current()
 	base := cfg.BaseURL
 	if base == "" {
 		return ""
@@ -287,7 +346,7 @@ func (s *Server) seed(t *Task, text string) {
 		u += ":" + strconv.Itoa(port)
 	}
 	var rootID int64
-	if as := s.m.assets; as != nil {
+	if as := s.assets; as != nil {
 		taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 		if net.ParseIP(host) != nil {
 			rootID, _ = as.UpsertIP(db.UpsertIPReq{IP: host, TaskID: taskID})
@@ -364,7 +423,7 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 		_, _ = t.Store.AddNode(db.KindHint, map[string]any{"text": text}, 0, "active", "human", nil)
 		return "已记录提示，规划者下次会读到：" + text
 	default:
-		assetCounts, _ := s.m.assets.CountsByType()
+		assetCounts, _ := s.assets.CountsByType()
 		assets := 0
 		for _, c := range assetCounts {
 			assets += c

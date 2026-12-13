@@ -18,7 +18,7 @@ func (s *Server) startTaskArchiveWorker(cfg *config.Config) {
 		log.Printf("[task-archive] initialize notifications: %v", err)
 		return
 	}
-	worker, err := taskarchive.NewWorker(cfg, s.m.dir)
+	worker, err := taskarchive.NewWorker(cfg, s.dir)
 	if err != nil {
 		log.Printf("[task-archive] initialize worker: %v", err)
 		return
@@ -26,7 +26,7 @@ func (s *Server) startTaskArchiveWorker(cfg *config.Config) {
 	if !worker.Recover() {
 		return
 	}
-	s.m.life.cron.StartTaskArchives(s.ctx, signal.Wake(), func() error { return worker.RunOne(s.ctx) })
+	s.life.cron.StartTaskArchives(s.ctx, signal.Wake(), func() error { return worker.RunOne(s.ctx) })
 	signal.NotifyWorker()
 }
 
@@ -35,14 +35,16 @@ func (s *Server) startTaskArchiveWorker(cfg *config.Config) {
 func (e *Engine) RestoreTask(ctx context.Context, taskID int64) {
 	id := strconv.FormatInt(taskID, 10)
 	var restored *Task
-	for _, task := range e.m.LoadExisting() {
-		if task.ID == id {
-			restored = task
-			break
+	if e.tasks != nil && e.registry != nil {
+		for _, task := range e.tasks.loadExisting(e.registry) {
+			if task.ID == id {
+				restored = task
+				break
+			}
 		}
 	}
-	if restored == nil {
-		if task, ok := e.m.Task(id); ok {
+	if restored == nil && e.registry != nil {
+		if task, ok := lookupTask(e.registry, id); ok {
 			restored = task
 		}
 	}

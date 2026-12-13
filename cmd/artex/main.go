@@ -131,12 +131,6 @@ func run() int {
 	ctx, shutdown := context.WithCancelCause(context.Background())
 	defer shutdown(agent.AbortShutdown)
 
-	mgr, err := app.NewManager(&cfg)
-	if err != nil {
-		slog.Error("initialize manager", "error", err)
-		return 1
-	}
-
 	// Maintenance stops after HTTP shutdown and before shared stores close.
 	stopMaintenance := cron.StartMaintenance(context.Background(), dto.UpdateBootState{
 		Detail: upState.Detail, RolledBack: upState.RolledBack,
@@ -151,7 +145,7 @@ func run() int {
 		slog.Error("load JWT key", "error", err)
 		return 1
 	}
-	srv, err := server.New(ctx, mgr, &cfg)
+	srv, err := server.New(ctx, &app, &cfg)
 	if err != nil {
 		slog.Error("initialize server", "error", err)
 		return 1
