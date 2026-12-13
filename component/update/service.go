@@ -13,11 +13,11 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/release"
 	"github.com/Autumn-27/artex/config"
-	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/Autumn-27/artex/internal/updateruntime"
 )
 
-type settingsReader interface{ Snapshot() dto.SettingsState }
+type settingsReader interface{ RuntimeSnapshot() dto.SettingsState }
 
 type service struct {
 	version   string
@@ -28,7 +28,7 @@ type service struct {
 }
 
 func New(cfg *config.Config, version string) (component.Update, error) {
-	settings, err := settingscompat.Get(cfg)
+	settings, err := settingsruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -39,14 +39,14 @@ func New(cfg *config.Config, version string) (component.Update, error) {
 func (s *service) Check(ctx context.Context, force bool) dto.UpdateCheckResult {
 	boot, env := s.runtime.Boot(), s.installer.Environment()
 	return s.releases.Check(ctx, dto.UpdateCheckInput{
-		Current: s.version, Proxy: s.settings.Snapshot().GlobalProxy,
+		Current: s.version, Proxy: s.settings.RuntimeSnapshot().GlobalProxy,
 		OS: env.OS, Arch: env.Arch, InDocker: env.InDocker, HasBackup: env.HasBackup,
 		BootNotice: boot.Detail, RolledBack: boot.RolledBack,
 	}, force)
 }
 
 func (s *service) Apply(ctx context.Context) (dto.UpdateApplyResult, error) {
-	proxy := s.settings.Snapshot().GlobalProxy
+	proxy := s.settings.RuntimeSnapshot().GlobalProxy
 	// Use the shared cached release that the user saw during check.
 	rel, err := s.releases.Latest(ctx, proxy, false)
 	if err != nil {

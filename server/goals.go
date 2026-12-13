@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
+	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -138,7 +139,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	wasPaused := lifecycle.Paused || s.engine.IsPaused(t.ID)
 	wasQueued := lifecycle.Queued
 	engineWasPaused := s.engine.IsPaused(t.ID)
-	enabled, limit := s.m.ConcurrencyLimit()
+	enabled, limit := settingscomponent.New(s.apiConfig).ConcurrencyLimit()
 	ready := s.engine.ReadyFor(t)
 
 	// Work added to a task that is already admitted only needs a wake-up. This
@@ -256,7 +257,7 @@ func (s *Server) startAdmittedTask(t *Task, mode string) {
 func (s *Server) reconcileConcurrency() {
 	s.concMu.Lock()
 	defer s.concMu.Unlock()
-	enabled, limit := s.m.ConcurrencyLimit()
+	enabled, limit := settingscomponent.New(s.apiConfig).ConcurrencyLimit()
 
 	// A task whose provider chain becomes unavailable cannot do useful work and
 	// must not reserve a limited running slot forever. Park it persistently so a

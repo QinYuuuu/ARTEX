@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
@@ -27,6 +26,7 @@ import (
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/server/cron"
+	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -226,91 +226,22 @@ type Manager struct {
 
 	taskRuntime     *taskruntime.Registry
 	taskRuntimeOnce sync.Once
-	// mu protects traffic settings and resource bindings. Task and search state
-	// carry their own locks.
-	mu          sync.RWMutex
-	trafficOn   bool // 流量捕获开关（默认关；settings.traffic_capture）
-	searchState settingsruntime.State
-	// globalProxy is the egress proxy all target traffic routes through
-	// (http/https/socks5, optional user:pass). Empty = direct. When traffic
-	// capture is on it becomes the MITM's upstream; when capture is off it is
-	// injected into agent bash env / WebFetch directly. See ProxyAddr.
-	globalProxy string
+	// mu protects resource bindings and shutdown. Settings own their state lock.
+	mu            sync.RWMutex
+	settingsState settingsruntime.State
 }
 
-// Settings keys the UI toggles at runtime.
-const (
-	settingTrafficCapture      = "traffic_capture"
-	settingAgentTrafficBinding = "agent_traffic_binding"
-	settingWebSearchOn         = "web_search_enabled"
-	settingWebSearchBackend    = "web_search_backend"
-	settingBraveKey            = "brave_search_api_key"
-	settingTavilyKey           = "tavily_search_api_key"
-	settingWebSearchProxy      = "web_search_proxy"
-	// settingGlobalProxy is the global egress proxy for all target traffic
-	// (http/https/socks5). Empty = direct. Distinct from web_search_proxy (which
-	// only routes the search backend) and the per-profile LLM proxy.
-	settingGlobalProxy = "global_proxy"
-	settingWorkers     = "workers"
-	settingLLMRecord   = "llm_record"
-	// 任务并发上限:开关 + 上限数。默认关闭;开启后默认上限 5(见 defaultConcurrencyLimit)。
-	settingConcurrencyOn    = "task_concurrency_enabled"
-	settingConcurrencyLimit = "task_concurrency_limit"
-	// 实验功能:noa 模型驱动上下文压缩(norma v0.4.0)。默认关闭——开启后平台接入的四类
-	// agent(planner/worker/主 agent/对话)由 noa 接管上下文压缩,取代内置 compaction。
-	// 每 run 读一次,切换只影响之后启动的 run。
-	settingNoaCompaction = "noa_compaction"
-	// defaultWebSearchBackend is used when web search is on but no backend was picked.
-	defaultWebSearchBackend = "ddgs"
-	// deepSeekWebSearchBackend borrows the active LLM profile instead of its own
-	// key, so it only works on an anthropic-format profile pointed at DeepSeek.
-	deepSeekWebSearchBackend = "deepseek"
-	// defaultWorkers is the concurrent work-agent count when the setting is unset.
-	defaultWorkers = 3
-	// defaultConcurrencyLimit is the simultaneous-running-task cap when the feature
-	// is enabled but no explicit limit was saved.
-	defaultConcurrencyLimit = 5
-)
-
-// ConcurrencyLimit returns whether the simultaneous-running-task cap is enabled and
-// its limit (default 5 when enabled but unset). limit is always >=1 when enabled.
-func (m *Manager) ConcurrencyLimit() (enabled bool, limit int) {
-	on, _, _ := m.pg.GetSetting(settingConcurrencyOn)
-	if strings.TrimSpace(on) != "true" {
-		return false, 0
-	}
-	limit = defaultConcurrencyLimit
-	if v, ok, _ := m.pg.GetSetting(settingConcurrencyLimit); ok {
-		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 1 {
-			limit = n
-		}
-	}
-	return true, limit
-}
-
-// Workers returns the configured concurrent work-agent count (default 3). Read
-// per-task at engine.Run, so a change applies to tasks started afterwards.
-func (m *Manager) Workers() int {
-	v, ok, err := m.pg.GetSetting(settingWorkers)
-	if err != nil || !ok {
-		return defaultWorkers
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil || n <= 0 {
-		return defaultWorkers
-	}
-	return n
-}
+const settingAgentTrafficBinding = "agent_traffic_binding"
 
 // NewManager borrows the shared database initialized by the application.
 // If proxyAddr is non-empty, it also starts the traffic-recording proxy.
 // Closing a Manager releases its runtime resources, never the database pool.
-func NewManager(dir, proxyAddr string) (*Manager, error) {
+func NewManager(cfg *config.Config) (*Manager, error) {
 	pg := pgdb.GetDB()
 	if pg == nil {
 		return nil, pgdb.ErrDBUninitialized
 	}
-	m, err := newManager(dir, proxyAddr, pg, taskruntime.Get())
+	m, err := newManager(cfg.DataDir, cfg.ProxyAddr, pg, taskruntime.Get())
 	if err == nil {
 		m.models = llmruntime.Get()
 	}
@@ -371,26 +302,11 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 	}
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
-	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
-	// Load persisted web-search config (default: off, ddgs).
-	searchOn := pg.GetBool(settingWebSearchOn, false)
-	backend, ok, _ := pg.GetSetting(settingWebSearchBackend)
-	if !ok || backend == "" {
-		backend = defaultWebSearchBackend
-	}
-	braveKey, _, _ := pg.GetSetting(settingBraveKey)
-	tavilyKey, _, _ := pg.GetSetting(settingTavilyKey)
-	searchProxy, _, _ := pg.GetSetting(settingWebSearchProxy)
-	m.searchState.Publish(dto.WebSearchUpdate{Enabled: &searchOn, Backend: &backend, BraveKey: &braveKey, TavilyKey: &tavilyKey, Proxy: &searchProxy})
-	// Global egress proxy (default: direct). When capture is on, feed it to the
-	// MITM as its upstream so recorded traffic exits through it; when capture is
-	// off, ProxyAddr hands it to agents directly (bash env / WebFetch).
-	if v, ok, _ := pg.GetSetting(settingGlobalProxy); ok {
-		m.globalProxy = strings.TrimSpace(v)
-	}
+	startup.InitializeSettings(&m.settingsState)
+	proxy := m.settingsState.RuntimeSnapshot().GlobalProxy
 	if m.traffic != nil {
-		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
-			log.Printf("[proxy] 全局代理 %q 无效，已忽略: %v", m.globalProxy, err)
+		if err := m.traffic.SetUpstreamProxy(proxy); err != nil {
+			log.Printf("[proxy] 全局代理 %q 无效，已忽略: %v", proxy, err)
 		}
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
@@ -403,61 +319,7 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 // TrafficEnabled reports whether traffic capture is on (default off). When off,
 // no proxy/traffic tools/prompt are injected into agents (nothing is recorded).
 func (m *Manager) TrafficEnabled() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.trafficOn
-}
-
-// NoaCompactionEnabled reports whether the experimental noa context-compression
-// mechanism is on (默认关；settings.noa_compaction). Read per agent run via the
-// injected resolver, so a toggle takes effect on the next run without rebuild.
-func (m *Manager) NoaCompactionEnabled() bool {
-	return m.pg.GetBool(settingNoaCompaction, false)
-}
-
-// WebSearch returns the current web-search config: whether it is enabled, the
-// backend ("ddgs" | "brave-free" | "tavily"), the Brave API key, the Tavily API
-// key (each empty unless set), and the dedicated egress proxy (empty = direct).
-func (m *Manager) WebSearch() (on bool, backend, braveKey, tavilyKey, proxy string) {
-	state := m.searchState.Snapshot()
-	backend = state.WebSearchBackend
-	if backend == "" {
-		backend = defaultWebSearchBackend
-	}
-	return state.WebSearchEnabled, backend, state.BraveKey, state.TavilyKey, state.WebSearchProxy
-}
-
-// WebSearchOpts returns the config as the agent-package struct the server pushes
-// into each agent. Disabled when off, or when a keyed backend is selected without
-// its key (so a half-configured backend never silently drops the tool at session build).
-func (m *Manager) WebSearchOpts() agent.WebSearchOpts {
-	on, backend, braveKey, tavilyKey, proxy := m.WebSearch()
-	if on && backend == "brave-free" && strings.TrimSpace(braveKey) == "" {
-		on = false
-	}
-	if on && backend == "tavily" && strings.TrimSpace(tavilyKey) == "" {
-		on = false
-	}
-	o := agent.WebSearchOpts{Enabled: on, Backend: backend, BraveKey: braveKey, TavilyKey: tavilyKey, Proxy: proxy}
-	if backend == deepSeekWebSearchBackend {
-		o.DeepSeekBaseURL, o.DeepSeekAPIKey, o.DeepSeekModel = m.deepSeekSearchCreds()
-	}
-	return o
-}
-
-// deepSeekSearchCreds resolves the credentials the "deepseek" search backend
-// borrows from the active LLM profile (it has no key of its own). Whether that
-// profile can actually drive server-side search — DeepSeek exposes it only on
-// the Anthropic-format endpoint — is deliberately NOT validated here: the UI
-// states the requirement and the user decides. A profile that can't serve it
-// simply fails at search time (or at the settings page's 测试 button), which is
-// the same feedback every other backend gives for a bad key.
-func (m *Manager) deepSeekSearchCreds() (baseURL, apiKey, model string) {
-	p, err := m.pg.ActiveProfile()
-	if err != nil || p == nil {
-		return "", "", ""
-	}
-	return p.BaseURL, p.APIKey, p.Model
+	return m.settingsState.RuntimeSnapshot().TrafficCapture
 }
 
 // browserMCPName is the seeded Playwright MCP whose proxy args + CA env are kept
@@ -468,7 +330,7 @@ const browserMCPName = "browser"
 // the current traffic-capture state: capture on → route Playwright through the
 // recording proxy (--proxy-server) and trust its MITM CA (NODE_EXTRA_CA_CERTS);
 // capture off → strip both. Idempotent, and a no-op if the user deleted/renamed the
-// MCP. Must be called WITHOUT m.mu held (ProxyAddr/ProxyCACert take the lock).
+// MCP. Settings snapshots release their lock before this performs I/O.
 func (m *Manager) syncBrowserMCPProxy() {
 	servers, err := m.pg.ListMCP()
 	if err != nil {
@@ -581,9 +443,7 @@ func (m *Manager) ProxyAddr() string {
 	if m.traffic != nil && m.TrafficEnabled() {
 		return m.traffic.ProxyAddr()
 	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.globalProxy
+	return m.settingsState.RuntimeSnapshot().GlobalProxy
 }
 
 // ProxyCACert returns the CA cert path agents must trust to verify HTTPS through

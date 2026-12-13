@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
 	"github.com/Autumn-27/artex/builder/gitclient"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -24,7 +25,7 @@ var ErrBusy = apperrors.ErrSkillSyncBusy
 type service struct {
 	git   gitclient.Client
 	root  string
-	load  func() (config.SkillGitSource, error)
+	load  func() (dto.SkillGitSource, error)
 	state skillsyncruntime.State
 }
 
@@ -32,11 +33,11 @@ var _ component.SkillSync = (*service)(nil)
 
 // New restores the last published snapshot even when automatic sync is disabled
 // or the remote is offline. An invalid state is reported instead of replaced.
-func New(root string) (component.SkillSync, error) {
-	return newService(root, config.ReadSkillGitSource, gitclient.NewClient())
+func New(cfg *config.Config) (component.SkillSync, error) {
+	return newService(cfg.SkillDir, skillfiles.NewSourceConfig(cfg).Read, gitclient.NewClient())
 }
 
-func newService(root string, load func() (config.SkillGitSource, error), git gitclient.Client) (component.SkillSync, error) {
+func newService(root string, load func() (dto.SkillGitSource, error), git gitclient.Client) (component.SkillSync, error) {
 	if git == nil {
 		return nil, errors.New("git client is required")
 	}
@@ -128,7 +129,7 @@ func (s *service) Start(ctx context.Context) error {
 // Stop joins the shared operation before the polling lifecycle releases resources.
 func (s *service) Stop() { s.state.Stop() }
 
-func (s *service) sync(ctx context.Context, c config.SkillGitSource) error {
+func (s *service) sync(ctx context.Context, c dto.SkillGitSource) error {
 	remote, err := s.git.Run(ctx, c.URL, c.TokenEnv, "", "ls-remote", "--exit-code", "--heads", c.URL, "refs/heads/"+c.Branch)
 	if err != nil {
 		return err

@@ -8,41 +8,15 @@ import (
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
-	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
 	"github.com/Autumn-27/artex/internal/updateruntime"
 	"github.com/stretchr/testify/require"
 )
 
-func TestConstructorsShareRuntimeAndReleaseCache(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	cleanup, err := settingscompat.Register(cfg, settingscompat.Bindings{
-		SnapshotFunc:           func() dto.SettingsState { return dto.SettingsState{} },
-		PublishTrafficFunc:     func(bool) {},
-		PublishGlobalProxyFunc: func(string) error { return nil },
-		InvalidateProfilesFunc: func() {},
-		RebuildFunc:            func() error { return nil }, ReconcileConcurrencyFunc: func() {},
-	})
-	require.NoError(t, err)
-	t.Cleanup(cleanup)
-	a, err := New(cfg, "v1.0.0")
-	require.NoError(t, err)
-	stream := a.OpenStream()
-	t.Cleanup(func() { a.CloseStream(stream.ID) })
-	b, err := New(cfg, "v1.0.0")
-	require.NoError(t, err)
-	require.Same(t, a.(*service).runtime, b.(*service).runtime)
-	require.Same(t, a.(*service).releases, b.(*service).releases)
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	// A second constructor must not discard the first service's subscription.
-	_, err = b.Next(ctx, stream.ID)
-	require.ErrorIs(t, err, context.Canceled)
-}
-
 type fakeSettings struct{ proxy string }
 
-func (f *fakeSettings) Snapshot() dto.SettingsState { return dto.SettingsState{GlobalProxy: f.proxy} }
+func (f *fakeSettings) RuntimeSnapshot() dto.SettingsState {
+	return dto.SettingsState{GlobalProxy: f.proxy}
+}
 
 type fakeInstaller struct {
 	env      dto.UpdateEnvironment

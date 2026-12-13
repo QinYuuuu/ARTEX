@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
@@ -20,6 +19,7 @@ import (
 	"github.com/Autumn-27/artex/api/httpbase"
 	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
+	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/logruntime"
@@ -60,13 +60,11 @@ func main() {
 
 func run() int {
 	var (
-		addr    = flag.String("addr", ":8787", "HTTP listen address")
-		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
-		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
+		addr    = flag.String("addr", "", "HTTP listen address (default :8787)")
+		dataDir = flag.String("data", "", "data directory for SQLite stores (default: data/ next to the executable)")
+		proxy   = flag.String("proxy", "", "traffic recording proxy address (default 127.0.0.1:8788; empty to disable)")
 	)
 	flag.Parse()
-
-	printBanner(*addr)
 
 	// capture backend logs into the in-memory sink (still to stderr) so the /logs
 	// page can show a live log stream. Do this first, to catch startup logs too.
@@ -81,16 +79,27 @@ func run() int {
 		return selfupdate.ExitRestart
 	}
 
-	// surface which config file the binary reads (absolute, so `go run`'s relative
-	// "config.json" — resolved against the CWD — is unambiguous).
-	cfgPath := config.Path()
-	if abs, e := filepath.Abs(cfgPath); e == nil {
-		cfgPath = abs
+	var overrides config.Options
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "data":
+			overrides.DataDir = dataDir
+		case "addr":
+			overrides.ListenAddr = addr
+		case "proxy":
+			overrides.ProxyAddr = proxy
+		}
+	})
+	cfg, err := config.LoadConfig(overrides)
+	if err != nil {
+		slog.Error("load configuration", "error", err)
+		return 1
 	}
-	if _, e := os.Stat(cfgPath); e == nil {
-		log.Printf("[config] 配置文件: %s", cfgPath)
+	printBanner(cfg.ListenAddr)
+	if _, err := os.Stat(cfg.FilePath); err == nil {
+		log.Printf("[config] 配置文件: %s", cfg.FilePath)
 	} else {
-		log.Printf("[config] 配置文件: %s (不存在 — 将仅尝试环境变量 ARTEX_PG_DSN)", cfgPath)
+		log.Printf("[config] 配置文件: %s (不存在 — 使用环境配置)", cfg.FilePath)
 	}
 
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -98,7 +107,7 @@ func run() int {
 	ctx, shutdown := context.WithCancelCause(context.Background())
 	defer shutdown(agent.AbortShutdown)
 
-	if err := db.InitDB(); err != nil {
+	if err := db.InitDB(&cfg); err != nil {
 		slog.Error("initialize database", "error", err)
 		return 1
 	}
@@ -116,7 +125,7 @@ func run() int {
 		return 1
 	}
 
-	mgr, err := server.NewManager(*dataDir, *proxy)
+	mgr, err := server.NewManager(&cfg)
 	if err != nil {
 		slog.Error("initialize manager", "error", err)
 		return 1
@@ -134,28 +143,26 @@ func run() int {
 	})
 	defer stopMaintenance()
 
-	skillDir := config.SkillDir()
-	if abs, err := filepath.Abs(skillDir); err == nil {
-		skillDir = abs
-	}
-	log.Printf("[config] skill 目录: %s", skillDir)
-	key, err := jwtbuilder.LoadOrCreateKey(config.BaseDir(), *dataDir)
+	// Preserve best-effort directory creation at startup, outside config loading.
+	_ = os.MkdirAll(cfg.SkillDir, 0o755)
+	log.Printf("[config] skill 目录: %s", cfg.SkillDir)
+	key, err := jwtbuilder.LoadOrCreateKey(cfg.BaseDir, cfg.DataDir)
 	if err != nil {
 		slog.Error("load JWT key", "error", err)
 		return 1
 	}
-	srv, err := server.New(ctx, mgr, skillDir, key)
+	srv, err := server.New(ctx, mgr, &cfg, key)
 	if err != nil {
 		slog.Error("initialize server", "error", err)
 		return 1
 	}
 	httpSrv := httpbase.NewGracefulServer(httpbase.GraceServerOpt{
-		Addr:              *addr,
+		Addr:              cfg.ListenAddr,
 		ReadHeaderTimeout: 10 * time.Second,
 		ShutdownTimeout:   5 * time.Second,
 	}, srv.Handler(version))
 	httpSrv.RegisterOnShutdown(func() { shutdown(agent.AbortShutdown) })
-	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, *addr, *dataDir, mgr.Workers())
+	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, cfg.ListenAddr, cfg.DataDir, settingscomponent.New(&cfg).Workers())
 	return runHTTP(sigCtx, updateruntime.RestartRequested(), httpSrv)
 }
 

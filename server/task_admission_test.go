@@ -10,6 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/tests"
+	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -29,9 +30,9 @@ func newAdmissionTestServer(m *Manager, available func(*Task) bool) *Server {
 
 func restoreConcurrencySetting(t *testing.T, m *Manager) func() {
 	t.Helper()
-	enabled, limit := m.ConcurrencyLimit()
+	enabled, limit := settingscomponent.New(m.resourceConfig).ConcurrencyLimit()
 	if limit < 1 {
-		limit = defaultConcurrencyLimit
+		limit = 5
 	}
 	return func() {
 		if err := setAdmissionConcurrency(m, enabled, limit); err != nil {
@@ -47,9 +48,9 @@ func TestAdmitAlreadyRunningTaskDoesNotQueueAfterLimitDecrease(t *testing.T) {
 	}
 	defer m.Close()
 
-	oldEnabled, oldLimit := m.ConcurrencyLimit()
+	oldEnabled, oldLimit := settingscomponent.New(m.resourceConfig).ConcurrencyLimit()
 	if oldLimit < 1 {
-		oldLimit = defaultConcurrencyLimit
+		oldLimit = 5
 	}
 	defer setAdmissionConcurrency(m, oldEnabled, oldLimit)
 	if err := setAdmissionConcurrency(m, true, 1); err != nil {
@@ -89,7 +90,7 @@ func TestAdmissionDoesNotOverwriteConcurrentTerminalStatus(t *testing.T) {
 	}
 	defer m.Close()
 	defer restoreConcurrencySetting(t, m)()
-	if err := setAdmissionConcurrency(m, false, defaultConcurrencyLimit); err != nil {
+	if err := setAdmissionConcurrency(m, false, 5); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,9 +127,9 @@ func TestAdmitKeepsQueuedBootstrapMode(t *testing.T) {
 	}
 	defer m.Close()
 
-	oldEnabled, oldLimit := m.ConcurrencyLimit()
+	oldEnabled, oldLimit := settingscomponent.New(m.resourceConfig).ConcurrencyLimit()
 	if oldLimit < 1 {
-		oldLimit = defaultConcurrencyLimit
+		oldLimit = 5
 	}
 	defer setAdmissionConcurrency(m, oldEnabled, oldLimit)
 	if err := setAdmissionConcurrency(m, true, 1); err != nil {
@@ -687,8 +688,8 @@ func TestPauseTaskToolUsesOrchestratorCancellationCause(t *testing.T) {
 
 // setAdmissionConcurrency configures the fixture without invoking settings HTTP effects.
 func setAdmissionConcurrency(m *Manager, enabled bool, limit int) error {
-	if err := m.pg.SetSetting(settingConcurrencyLimit, strconv.Itoa(limit)); err != nil {
+	if err := m.pg.SetSetting("task_concurrency_limit", strconv.Itoa(limit)); err != nil {
 		return err
 	}
-	return m.pg.SetBool(settingConcurrencyOn, enabled)
+	return m.pg.SetBool("task_concurrency_enabled", enabled)
 }

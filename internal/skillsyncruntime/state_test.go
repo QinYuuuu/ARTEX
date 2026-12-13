@@ -9,7 +9,6 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,7 +49,7 @@ func TestPublicationKeepsCommittedSnapshotAndReturnsOwnedValues(t *testing.T) {
 
 func TestConcurrentAdmissionAndStopShareOneOwner(t *testing.T) {
 	var state State
-	cfg := config.SkillGitSource{IntervalSeconds: 60}
+	cfg := dto.SkillGitSource{IntervalSeconds: 60}
 	entered, cancelled, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	require.NoError(t, state.Start(t.Context(), cfg, func(ctx context.Context) error {
 		close(entered)
@@ -103,7 +102,7 @@ func TestPushAdmissionIsIndependentOfSync(t *testing.T) {
 	require.NoError(t, err)
 	_, err = state.BeginPush()
 	require.ErrorIs(t, err, apperrors.ErrSkillSyncBusy)
-	require.NoError(t, state.Start(t.Context(), config.SkillGitSource{}, func(context.Context) error { return nil }))
+	require.NoError(t, state.Start(t.Context(), dto.SkillGitSource{}, func(context.Context) error { return nil }))
 	state.Stop()
 	status := state.Snapshot()
 	require.NotNil(t, status.LastSuccess)

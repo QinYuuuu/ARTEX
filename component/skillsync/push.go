@@ -14,7 +14,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/config"
 )
 
 var ErrConflict = errors.New("Skill 仓库分支已变化，请读取最新版本并重新处理改动")
@@ -76,7 +75,7 @@ func validateChanges(change dto.SkillChangeSet) error {
 	return nil
 }
 
-func (s *service) branchHead(ctx context.Context, c config.SkillGitSource) (string, error) {
+func (s *service) branchHead(ctx context.Context, c dto.SkillGitSource) (string, error) {
 	out, err := s.git.Run(ctx, c.URL, c.TokenEnv, "", "ls-remote", "--exit-code", "--heads", c.URL, "refs/heads/"+c.Branch)
 	if err != nil {
 		return "", err
@@ -209,7 +208,7 @@ func (s *service) PushChanges(ctx context.Context, change dto.SkillChangeSet) (r
 	if strings.TrimSpace(commitParent) != change.BaseCommit {
 		return result, errors.New("提交的父版本与 base_commit 不一致")
 	}
-	var latest config.SkillGitSource
+	var latest dto.SkillGitSource
 	latest, err = s.load()
 	if err != nil {
 		return result, err

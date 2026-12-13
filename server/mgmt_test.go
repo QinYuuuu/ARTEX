@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/testutil"
 )
 
@@ -21,7 +22,7 @@ func TestMgmtAPI(t *testing.T) {
 		t.Skip("postgres unavailable — skipping management API test")
 	}
 	td := t.TempDir()
-	s, serverErr := New(context.Background(), m, td, make([]byte, 32))
+	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td}, make([]byte, 32))
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}

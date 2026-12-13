@@ -1,6 +1,5 @@
-// Package config loads runtime configuration from a JSON file, with environment
-// variables taking precedence for database and storage paths. Skill Git source
-// settings are reloaded from the file at runtime.
+// Package config resolves immutable startup configuration. Runtime settings are
+// owned by their business modules and are not loaded here.
 package config
 
 import (
@@ -13,9 +12,38 @@ import (
 	"strings"
 )
 
-// Database is the PostgreSQL connection config. Either set DSN directly, or set
-// the component fields and a DSN is assembled from them.
-type Database struct {
+// Config is a resolved startup snapshot. Constructors copy the fields they need.
+// RuntimeID remains a migration-time application identity, assigned by the owner.
+type Config struct {
+	RuntimeID               string
+	FilePath                string
+	BaseDir                 string
+	DataDir                 string
+	SkillDir                string
+	ListenAddr              string
+	ProxyAddr               string
+	Database                Database
+	DatabaseSource          string
+	SideRequestOutputTokens int
+}
+
+// Database holds the resolved connection value; connections and pools live in db.
+type Database struct{ DSN string }
+
+// Options contains explicit command-line overrides. Nil selects the existing
+// default; a pointer to an empty string preserves an explicitly empty flag.
+type Options struct {
+	DataDir    *string
+	ListenAddr *string
+	ProxyAddr  *string
+}
+
+type fileConfig struct {
+	Database databaseFields `json:"database"`
+	SkillDir string         `json:"skill_dir"`
+}
+
+type databaseFields struct {
 	DSN      string `json:"dsn"`
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
@@ -25,59 +53,89 @@ type Database struct {
 	SSLMode  string `json:"sslmode"`
 }
 
-// Config is the on-disk config file shape.
-type Config struct {
-	// RuntimeID identifies non-database runtime resources published by this application instance.
-	// It is assigned at startup and never read from or written to config.json.
-	RuntimeID string `json:"-"`
-	// SideRequestOutputTokens is the validated ARTEX_BTW_MAX_OUTPUT_TOKENS value.
-	SideRequestOutputTokens int            `json:"-"`
-	Database                Database       `json:"database"`
-	SkillDir                string         `json:"skill_dir"`
-	SkillGitSource          SkillGitSource `json:"skill_git_source"`
-}
-
-// SkillGitSource configures skill distribution and optional bot pushes. URL
-// credentials take precedence over token environment variables; skillsync strips
-// them from API responses, Git arguments and persisted remote URLs.
-type SkillGitSource struct {
-	Enabled         bool   `json:"enabled"`
-	URL             string `json:"url"`
-	Branch          string `json:"branch"`
-	IntervalSeconds int    `json:"interval_seconds"`
-	TokenEnv        string `json:"token_env,omitempty"`
-	PushEnabled     bool   `json:"push_enabled"`
-	PushTokenEnv    string `json:"push_token_env,omitempty"`
-}
-
-// ReadSkillGitSource reloads the file on each poll. Invalid JSON must not silently
-// disable synchronization or discard the last successfully installed version.
-func ReadSkillGitSource() (SkillGitSource, error) {
-	c := Config{SkillGitSource: SkillGitSource{Branch: "main", IntervalSeconds: 300}}
-	b, err := os.ReadFile(Path())
-	if os.IsNotExist(err) {
-		return c.SkillGitSource, nil
-	}
+// LoadConfig reads startup inputs once and resolves their precedence and paths.
+// It does not create directories, connect to a database, or start background work.
+// As before, an unreadable/malformed file may fall back to environment settings;
+// missing database configuration is an error, never a built-in database default.
+func LoadConfig(opts Options) (Config, error) {
+	base, err := filepath.Abs(baseDir())
 	if err != nil {
-		return c.SkillGitSource, fmt.Errorf("read skill_git_source config: %w", err)
+		return Config{}, fmt.Errorf("resolve base directory: %w", err)
 	}
-	if err := json.Unmarshal(b, &c); err != nil {
-		return c.SkillGitSource, fmt.Errorf("parse skill_git_source config: %w", err)
+	path, err := configPath(base)
+	if err != nil {
+		return Config{}, err
 	}
-	return c.SkillGitSource, nil
+	var file fileConfig
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &file)
+	}
+	cfg := Config{FilePath: path, BaseDir: base, ListenAddr: ":8787", ProxyAddr: "127.0.0.1:8788"}
+	if n, err := strconv.Atoi(os.Getenv("ARTEX_BTW_MAX_OUTPUT_TOKENS")); err == nil && n >= 256 && n <= 32768 {
+		cfg.SideRequestOutputTokens = n
+	}
+	if opts.ListenAddr != nil {
+		cfg.ListenAddr = *opts.ListenAddr
+	}
+	if opts.ProxyAddr != nil {
+		cfg.ProxyAddr = *opts.ProxyAddr
+	}
+	dataDir := filepath.Join(base, "data")
+	if opts.DataDir != nil {
+		dataDir = *opts.DataDir
+	}
+	cfg.DataDir, err = filepath.Abs(dataDir)
+	if err != nil {
+		return Config{}, fmt.Errorf("resolve data directory: %w", err)
+	}
+	skillDir := strings.TrimSpace(os.Getenv("ARTEX_SKILL_DIR"))
+	if skillDir == "" {
+		skillDir = strings.TrimSpace(file.SkillDir)
+	}
+	if skillDir == "" {
+		skillDir = filepath.Join(base, "skills")
+	}
+	cfg.SkillDir, err = filepath.Abs(skillDir)
+	if err != nil {
+		return Config{}, fmt.Errorf("resolve skill directory: %w", err)
+	}
+	envDSN := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN"))
+	switch {
+	case envDSN != "":
+		cfg.Database.DSN = envDSN
+		cfg.DatabaseSource = "环境变量 ARTEX_PG_DSN"
+	case strings.TrimSpace(file.Database.DSN) != "":
+		cfg.Database.DSN = strings.TrimSpace(file.Database.DSN)
+		cfg.DatabaseSource = "配置文件 " + path + " (database.dsn)"
+	case file.Database.Host != "" || file.Database.DBName != "" || file.Database.User != "":
+		cfg.Database.DSN = file.Database.buildDSN()
+		cfg.DatabaseSource = "配置文件 " + path + " (database 字段)"
+	default:
+		return Config{}, fmt.Errorf("未找到数据库配置：环境变量 ARTEX_PG_DSN 未设置，且配置文件 %s 未提供 database（dsn 或 host/user/dbname）。请创建该配置文件或设置环境变量后重试", path)
+	}
+	return cfg, nil
 }
 
-// BaseDir is the directory that anchors all runtime artifacts (config.json and
-// the data/ store). It is the directory the running binary lives in, so a
-// distributed executable keeps its files next to itself on any OS (Windows,
-// Linux, …) regardless of the working directory it is launched from.
-//
-// When launched via `go run`, the binary is throwaway: it sits either in a temp
-// build dir (cache miss → fresh link) OR straight inside the Go build cache
-// (cache hit → run from $GOCACHE/.../...-d). We detect both and fall back to the
-// current working directory so dev artifacts (data/, transcripts) and config
-// resolve against the project dir, not the throwaway binary's location.
-func BaseDir() string {
+// configPath retains explicit environment, working-directory, executable-directory
+// precedence, and fixes the selected path for runtime file readers.
+func configPath(base string) (string, error) {
+	if value := strings.TrimSpace(os.Getenv("ARTEX_CONFIG")); value != "" {
+		return filepath.Abs(value)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("resolve config directory: %w", err)
+	}
+	candidates := []string{filepath.Join(cwd, "config.json"), filepath.Join(base, "config.json")}
+	for _, path := range candidates {
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		}
+	}
+	return candidates[0], nil
+}
+
+func baseDir() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return "."
@@ -108,87 +166,7 @@ func isGoRunDir(dir string) bool {
 	return false
 }
 
-// Path returns the config file path. Resolution order:
-//  1. env ARTEX_CONFIG (explicit override)
-//  2. ./config.json in the current working directory (running from the project
-//     dir — robust no matter where `go run` placed the temp/cached binary)
-//  3. config.json next to the executable (a distributed binary keeps it beside)
-//
-// The first existing file wins. If none exist, the CWD path is returned so the
-// "not found" message points at the project dir the user most likely expected.
-func Path() string {
-	if v := strings.TrimSpace(os.Getenv("ARTEX_CONFIG")); v != "" {
-		return v
-	}
-	var candidates []string
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates, filepath.Join(cwd, "config.json"))
-	}
-	candidates = append(candidates, filepath.Join(BaseDir(), "config.json"))
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	return candidates[0]
-}
-
-// Load reads and parses the config file. A missing/unreadable file yields a zero
-// Config (so callers fall back to defaults) rather than an error.
-func Load() Config {
-	var c Config
-	if n, err := strconv.Atoi(os.Getenv("ARTEX_BTW_MAX_OUTPUT_TOKENS")); err == nil && n >= 256 && n <= 32768 {
-		c.SideRequestOutputTokens = n
-	}
-	b, err := os.ReadFile(Path())
-	if err != nil {
-		return c
-	}
-	_ = json.Unmarshal(b, &c)
-	return c
-}
-
-// SkillDir returns the skill root directory with precedence:
-//
-//	env ARTEX_SKILL_DIR  >  config file (skill_dir)  >  BaseDir()/skills
-//
-// The directory is created if it does not exist.
-func SkillDir() string {
-	var d string
-	if v := strings.TrimSpace(os.Getenv("ARTEX_SKILL_DIR")); v != "" {
-		d = v
-	} else if v := strings.TrimSpace(Load().SkillDir); v != "" {
-		d = v
-	} else {
-		d = filepath.Join(BaseDir(), "skills")
-	}
-	_ = os.MkdirAll(d, 0o755)
-	return d
-}
-
-// PostgresDSN resolves the connection string with precedence:
-//
-//	env ARTEX_PG_DSN  >  config file (database.dsn, or assembled from fields)
-//
-// There is NO built-in fallback: when neither source supplies a database config,
-// it returns an error naming the config path it inspected, so startup fails loudly
-// instead of silently connecting to a wrong default. source describes where the
-// DSN came from (for startup logging).
-func PostgresDSN() (dsn, source string, err error) {
-	if v := strings.TrimSpace(os.Getenv("ARTEX_PG_DSN")); v != "" {
-		return v, "环境变量 ARTEX_PG_DSN", nil
-	}
-	db := Load().Database
-	if d := strings.TrimSpace(db.DSN); d != "" {
-		return d, "配置文件 " + Path() + " (database.dsn)", nil
-	}
-	if db.Host != "" || db.DBName != "" || db.User != "" {
-		return db.buildDSN(), "配置文件 " + Path() + " (database 字段)", nil
-	}
-	return "", "", fmt.Errorf("未找到数据库配置：环境变量 ARTEX_PG_DSN 未设置，且配置文件 %s 未提供 database（dsn 或 host/user/dbname）。请创建该配置文件或设置环境变量后重试", Path())
-}
-
-func (d Database) buildDSN() string {
+func (d databaseFields) buildDSN() string {
 	host := d.Host
 	if host == "" {
 		host = "127.0.0.1"
@@ -215,18 +193,4 @@ func (d Database) buildDSN() string {
 	}
 	u.RawQuery = url.Values{"sslmode": {ssl}}.Encode()
 	return u.String()
-}
-
-// String is a redacted view of the resolved DSN (password masked) for logging.
-func Redact(dsn string) string {
-	u, err := url.Parse(dsn)
-	if err != nil {
-		return dsn
-	}
-	if u.User != nil {
-		if _, hasPw := u.User.Password(); hasPw {
-			u.User = url.UserPassword(u.User.Username(), "****")
-		}
-	}
-	return fmt.Sprintf("%s", u.String())
 }

@@ -72,22 +72,16 @@ func initTestDB(t testing.TB) (*DB, string) {
 	return d, dsn
 }
 
-// testDSN returns the configured DSN, skipping the test when neither the env var
-// nor a config file supplies one (DSN no longer has a built-in default).
+// testDSN returns an isolated container DSN. Short mode skips container tests.
 func testDSN(t *testing.T) string {
 	t.Helper()
-	dsn, _, err := DSN()
-	if err != nil {
-		t.Skipf("no database config (%v) — skipping", err)
-	}
-	lockLegacyTestDatabase(t, dsn)
-	return dsn
+	return testcontainer.StartPostgres(t)
 }
 
-// TestOpenSeed opens the live dev PG, applies schema, seeds, and verifies the
-// builtin agents + their variable catalog exist. Skips if PG is unreachable.
+// TestOpenSeed applies schema and verifies seeds in isolated PostgreSQL.
 func TestOpenSeed(t *testing.T) {
-	d, err := Open(testDSN(t))
+	dsn := testDSN(t)
+	d, err := Open(dsn)
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -122,7 +116,7 @@ WHERE a.key = 'planner'`).Scan(&plannerVars); err != nil {
 	}
 
 	// re-open must be idempotent (no duplicate agents)
-	d2, err := Open(testDSN(t))
+	d2, err := Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/component/taskarchive"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/testutil"
@@ -48,7 +49,7 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s, serverErr := New(ctx, m, t.TempDir(), make([]byte, 32))
+	s, serverErr := New(ctx, m, &config.Config{SkillDir: t.TempDir()}, make([]byte, 32))
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}

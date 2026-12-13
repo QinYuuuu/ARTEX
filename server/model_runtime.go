@@ -7,6 +7,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/llmruntime"
 	"github.com/Autumn-27/norma/llm"
@@ -72,7 +73,7 @@ func (s *Server) reapplyActiveProfile() {
 // webSearchFor gates the global web-search opts (backend/key) by an agent's own
 // web_search flag: the backend/key come from the global config, each agent decides on/off.
 func (s *Server) webSearchFor(key string) agent.WebSearchOpts {
-	o := s.m.WebSearchOpts()
+	o := s.webSearchOptions()
 	if a, err := s.m.pg.GetAgentByKey(key); err != nil || a == nil || !a.WebSearch {
 		o.Enabled = false
 	}
@@ -137,11 +138,11 @@ func (s *Server) applyLLM(cfg dto.ModelConfig) error {
 	// (backend/key) and gates Enabled per-conversation-agent at Chat time. 对话始终用激活配置。
 	s.chatAgent = agent.NewChatAgent(prov, cfg.Model, s.m.dir, tx, win) // chat page runner
 	s.chatAgent.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
-	s.chatAgent.SetWebSearch(s.m.WebSearchOpts())
+	s.chatAgent.SetWebSearch(s.webSearchOptions())
 	s.chatAgent.SetGuard(s.chatGuard())
 	s.chatAgent.SetNonStreaming(nonStreamingResolver(cfg))
 	s.chatAgent.SetMaxTokens(maxTokensResolver(cfg))
-	s.chatAgent.SetNoaEnabled(s.m.NoaCompactionEnabled) // 实验功能:noa 上下文压缩(每 run 读)
+	s.chatAgent.SetNoaEnabled(settingscomponent.New(s.apiConfig).NoaCompactionEnabled) // 实验功能:noa 上下文压缩(每 run 读)
 	s.llmProv = prov
 	s.llmCfg = cfg
 	s.llmOn = true
@@ -217,11 +218,11 @@ func (s *Server) chatAgentForProfile(id int64) *agent.ChatAgent {
 	tx := transcript.NewStore(filepath.Join(s.m.dir, "transcripts"))
 	ca := agent.NewChatAgent(s.poolForBinding(id, prov, cfg), cfg.Model, s.m.dir, tx, cfg.CompactionWindow())
 	ca.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
-	ca.SetWebSearch(s.m.WebSearchOpts())
+	ca.SetWebSearch(s.webSearchOptions())
 	ca.SetGuard(s.chatGuard())
 	ca.SetNonStreaming(nonStreamingResolver(cfg))
 	ca.SetMaxTokens(maxTokensResolver(cfg))
-	ca.SetNoaEnabled(s.m.NoaCompactionEnabled) // 实验功能:noa 上下文压缩(每 run 读)
+	ca.SetNoaEnabled(settingscomponent.New(s.apiConfig).NoaCompactionEnabled) // 实验功能:noa 上下文压缩(每 run 读)
 	s.profMu.Lock()
 	if ex := s.profChatAgents[id]; ex != nil { // lost the race → keep the winner
 		ca = ex
@@ -281,4 +282,20 @@ func (s *Server) restoreTasksAfterProfileDelete(pg *db.DB) {
 			}
 		}
 	}
+}
+
+// rebuildModels applies settings changes through the existing model lifecycle.
+func (s *Server) rebuildModels() error {
+	s.cfgMu.Lock()
+	cfg, on := s.llmCfg, s.llmOn
+	s.cfgMu.Unlock()
+	if on {
+		return s.applyLLM(cfg)
+	}
+	return nil
+}
+
+// webSearchOptions adapts the component value to the legacy agent type.
+func (s *Server) webSearchOptions() agent.WebSearchOpts {
+	return agent.WebSearchOpts(settingscomponent.New(s.apiConfig).WebSearchOptions(s.m.settingsState.Snapshot()))
 }
