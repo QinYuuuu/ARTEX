@@ -20,6 +20,11 @@ packages:
           pkgname: mock_component
           structname: MockTaskCategories
           filename: task_categories.go
+      AgentOptions:
+        config:
+          pkgname: mock_component
+          structname: MockAgentOptions
+          filename: agent_options.go
       Agents:
         config:
           pkgname: mock_component
@@ -409,8 +414,22 @@ packages:
           pkgname: mock_traffic
           structname: MockStore
           filename: store.go
+  github.com/Autumn-27/artex/internal/runtime/llm:
+    interfaces:
+      ModelTasks:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockModelTasks
+          filename: model_tasks.go
   github.com/Autumn-27/artex/internal/runtime/task:
     interfaces:
+      AgentControl:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockAgentControl
+          filename: agent_control.go
       TaskReader:
         config:
           dir: "{{.ConfigDir}}/_mocks/runtime"

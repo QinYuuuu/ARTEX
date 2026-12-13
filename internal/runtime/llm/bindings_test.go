@@ -1,4 +1,4 @@
-package llmruntime
+package llm
 
 import (
 	"sync"

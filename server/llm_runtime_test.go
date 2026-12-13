@@ -5,7 +5,7 @@ import (
 
 	llmcomponent "github.com/Autumn-27/artex/component/llm"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/llmruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +19,7 @@ func TestLLMComponentBorrowsPublishedModelOwner(t *testing.T) {
 	for range 2 {
 		models, err := llmruntime.Lookup(cfg)
 		require.NoError(t, err)
-		require.Same(t, s.modelRuntime(), models)
+		require.Same(t, m.modelRuntime(), models)
 		component, err := llmcomponent.New(cfg)
 		require.NoError(t, err)
 		require.NotNil(t, component)

@@ -4,13 +4,33 @@ import (
 	"bytes"
 	"text/template"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component"
 )
 
-// PromptOverride, if set, returns the stored system-prompt template for an agent
-// key and whether one exists. The server wires it to the PG agent_prompts table.
-// When nil or no override exists, agents use their built-in default prompt — so
-// behavior is identical until a user edits a prompt in the UI.
-var PromptOverride func(agentKey string) (string, bool)
+// Cached agents keep the reader. The values belong to a single invocation,
+// including when a chat agent is shared by multiple conversation keys.
+type promptSource struct {
+	options component.AgentOptions
+}
+
+func (s *promptSource) SetAgentOptions(options component.AgentOptions) {
+	s.options = options
+}
+
+type runPrompts struct {
+	key string
+	dto.AgentPrompts
+}
+
+func (s promptSource) promptsFor(key string) runPrompts {
+	p := runPrompts{key: key}
+	if s.options != nil {
+		p.AgentPrompts = s.options.RunPrompts(key)
+	}
+	return p
+}
 
 // Prompt-variable structs — fields mirror each agent's catalog (docs §5a) so a
 // user template referencing a catalog variable renders; referencing anything else
@@ -35,12 +55,10 @@ func nowStr() string { return time.Now().Format("2006-01-02 15:04:05 MST") }
 // default template, then to the raw default string — an agent never starts with a
 // half-rendered prompt. Callers append the code-owned tail (trafficTool / 中间产物
 // 输出规约) AFTER this, so those can't be edited away via the DB body.
-func renderSystem(agentKey, def string, vars any) string {
-	tmpl := def
-	if PromptOverride != nil {
-		if t, ok := PromptOverride(agentKey); ok && t != "" {
-			tmpl = t
-		}
+func (p runPrompts) renderSystem(def string, vars any) string {
+	tmpl := p.System
+	if tmpl == "" {
+		tmpl = def
 	}
 	if out, err := renderTmpl(tmpl, vars); err == nil {
 		return out

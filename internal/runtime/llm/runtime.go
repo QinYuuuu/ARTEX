@@ -1,5 +1,5 @@
-// Package llmruntime owns shared model providers, limiters and health state.
-package llmruntime
+// Package llm owns the current model, agents, providers, limiters and health state.
+package llm
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	llmpool "github.com/Autumn-27/artex/builder/llm/pool"
 	llmrec "github.com/Autumn-27/artex/builder/llm/record"
@@ -19,20 +20,30 @@ import (
 )
 
 type Runtime struct {
-	directMu      sync.RWMutex
-	direct        llm.Provider
-	directConfig  dto.ModelConfig
-	init          sync.Once
-	pg            *db.DB
-	store         db.ModelRuntimeStore
-	jobs          lifecycle.Group
-	recording     atomic.Bool
+	// Serializes reloads with invalidation. Readers never need this lock.
+	reloadMu  sync.Mutex
+	currentMu sync.RWMutex
+	current   currentModel
+
+	taskMu sync.Mutex
+	tasks  map[string]*TaskAgents
+
+	taskStore db.TaskStore
+	agents    db.AgentStore
+	init      sync.Once
+	pg        *db.DB
+	store     db.ModelRuntimeStore
+	jobs      lifecycle.Group
+	recording atomic.Bool
+
 	provCacheMu   sync.Mutex
 	provByProfile map[int64]*provEntry
 	provCacheGen  uint64
 	llmHealth     *llmpool.Registry
 }
+
 type provEntry struct {
+	chat *agent.ChatAgent // protected by provCacheMu
 	prov llm.Provider
 	cfg  dto.ModelConfig
 }
@@ -49,6 +60,8 @@ func (r *Runtime) Initialize() {
 func (r *Runtime) initialize(pg *db.DB, store db.ModelRuntimeStore) {
 	r.init.Do(func() {
 		r.pg, r.store = pg, store
+		r.agents = db.NewAgentStoreWithDB(pg)
+		r.taskStore = db.NewTaskStoreWithDB(pg)
 		r.provByProfile = make(map[int64]*provEntry)
 		r.llmHealth = llmpool.NewRegistry(r.persistHealth, r.forgetHealth)
 		if r.store == nil {
@@ -97,15 +110,18 @@ func (r *Runtime) submit(run func()) {
 }
 
 // Close is called after model users exit and before the shared pool closes.
-func (r *Runtime) Close()                      { r.jobs.Wait() }
+func (r *Runtime) Close() {
+	r.jobs.Wait()
+	// The process owner outlives application bindings. Drop agents holding
+	// engine, guard and settings references once their users have stopped.
+	r.currentMu.Lock()
+	r.current = currentModel{}
+	r.currentMu.Unlock()
+	r.InvalidateProfiles()
+}
+
 func (r *Runtime) RecordingEnabled() bool      { return r.recording.Load() }
 func (r *Runtime) SetRecordingEnabled(on bool) { r.recording.Store(on) }
-func (r *Runtime) Invalidate() {
-	r.provCacheMu.Lock()
-	defer r.provCacheMu.Unlock()
-	r.provCacheGen++
-	r.provByProfile = make(map[int64]*provEntry)
-}
 func (r *Runtime) HealthSnapshot() map[int64]dto.LLMHealthState {
 	out := make(map[int64]dto.LLMHealthState)
 	for id, st := range r.llmHealth.Snapshot() {
@@ -202,7 +218,7 @@ func (r *Runtime) poolMember(p *db.LLMProfile, rank int) *llmpool.Member {
 // poolChain reads the failover chain from the DB. headID/headProv/headCfg describe
 // the member that must lead the chain — the globally active profile on the normal
 // path, or an explicitly bound one when bound-profile fallback is on. The head is
-// passed in (rather than resolved through the cache) so applyLLM's already-built
+// passed in (rather than resolved through the cache) so the already-built
 // provider is reused instead of duplicated.
 //
 // Returns nil when failover is off or the chain has fewer than two usable members
@@ -299,50 +315,47 @@ func resolveRetry(o db.RetryOverride, pol db.LLMRetryPolicy) dto.ModelRetryConfi
 func IsQuotaExhaustedMessage(message string) bool { return llmclient.IsQuotaExhaustedMessage(message) }
 
 func (r *Runtime) ProviderForProfile(id int64) (llm.Provider, dto.ModelConfig, bool) {
-	r.provCacheMu.Lock()
-	if e := r.provByProfile[id]; e != nil {
-		r.provCacheMu.Unlock()
+	if e := r.profileEntry(id); e != nil {
 		return e.prov, e.cfg, true
 	}
-	generation := r.provCacheGen
-	r.provCacheMu.Unlock()
-	cfg, ok := r.LoadProfileConfig(id)
-	if !ok {
-		return nil, dto.ModelConfig{}, false
-	}
-	prov, err := llmclient.Config(cfg).NewProvider()
-	if err != nil {
-		log.Printf("[engine] build provider for LLM profile %d failed: %v", id, err)
-		return nil, dto.ModelConfig{}, false
-	}
-	// Wrap with recorder, tagged with this profile's name.
-	if p, _ := r.store.ProfileByID(id); p != nil {
-		prov = llmrec.Wrap(prov, r.pg, cfg.Model, p.Name, cfg.ThinkingType, cfg.ReasoningEffort, r.RecordingEnabled)
-		prov = sidequestion.BindConfig(prov, cfg, id, p.Name)
-	}
-	r.provCacheMu.Lock()
-	if generation != r.provCacheGen {
-		r.provCacheMu.Unlock()
-		return r.ProviderForProfile(id)
-	}
-	if e := r.provByProfile[id]; e != nil { // lost the race → keep the winner
-		prov, cfg = e.prov, e.cfg
-	} else {
-		r.provByProfile[id] = &provEntry{prov: prov, cfg: cfg}
-		log.Printf("[engine] built provider for LLM profile %d (%s / %s)", id, cfg.Provider(), cfg.Model)
-	}
-	r.provCacheMu.Unlock()
-	return prov, cfg, true
+	return nil, dto.ModelConfig{}, false
 }
 
-// SetDirectProvider publishes the concrete fallback, before any failover pool.
-func (r *Runtime) SetDirectProvider(provider llm.Provider, cfg dto.ModelConfig) {
-	r.directMu.Lock()
-	defer r.directMu.Unlock()
-	r.direct, r.directConfig = provider, cfg
-}
-func (r *Runtime) DirectProvider() (llm.Provider, dto.ModelConfig, bool) {
-	r.directMu.RLock()
-	defer r.directMu.RUnlock()
-	return r.direct, r.directConfig, r.direct != nil
+func (r *Runtime) profileEntry(id int64) *provEntry {
+	for {
+		r.provCacheMu.Lock()
+		if e := r.provByProfile[id]; e != nil {
+			r.provCacheMu.Unlock()
+			return e
+		}
+		generation := r.provCacheGen
+		r.provCacheMu.Unlock()
+		cfg, ok := r.LoadProfileConfig(id)
+		if !ok {
+			return nil
+		}
+		prov, err := llmclient.Config(cfg).NewProvider()
+		if err != nil {
+			log.Printf("[engine] build provider for LLM profile %d failed: %v", id, err)
+			return nil
+		}
+		// Wrap with recorder, tagged with this profile's name.
+		if p, _ := r.store.ProfileByID(id); p != nil {
+			prov = llmrec.Wrap(prov, r.pg, cfg.Model, p.Name, cfg.ThinkingType, cfg.ReasoningEffort, r.RecordingEnabled)
+			prov = sidequestion.BindConfig(prov, cfg, id, p.Name)
+		}
+		r.provCacheMu.Lock()
+		if generation != r.provCacheGen {
+			r.provCacheMu.Unlock()
+			continue
+		}
+		entry := r.provByProfile[id]
+		if entry == nil {
+			entry = &provEntry{prov: prov, cfg: cfg}
+			r.provByProfile[id] = entry
+			log.Printf("[engine] built provider for LLM profile %d (%s / %s)", id, cfg.Provider(), cfg.Model)
+		}
+		r.provCacheMu.Unlock()
+		return entry
+	}
 }

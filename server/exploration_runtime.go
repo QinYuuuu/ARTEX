@@ -27,7 +27,7 @@ func (s *Server) explorationRuntime() explorationcompat.Bindings {
 			return &findingFollowUp{server: s, task: t}, true
 		},
 		ChatAvailabilityFunc: func() (bool, string) {
-			if s.resolveChatAgent(&db.Conversation{AgentKey: db.FindingRetestAgentKey}) != nil {
+			if s.agents.ResolveChat(db.FindingRetestAgentKey, nil) != nil {
 				return true, ""
 			}
 			return false, s.chatUnavailableReason()

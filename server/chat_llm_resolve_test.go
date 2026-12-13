@@ -71,19 +71,12 @@ func TestResolveChatAgentHonoursConversationProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Close()
-	td := t.TempDir()
-	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td}, make([]byte, 32))
-	if serverErr != nil {
-		t.Fatal(serverErr)
+	// Use an isolated runtime without applying the host environment.
+	s := &Server{m: m, ctx: t.Context()}
+	if _, err := s.httpConfig(); err != nil {
+		t.Fatal(err)
 	}
-
-	// Force the global fallback to nil so a non-nil result can ONLY come from the
-	// conversation's own profile — this is exactly the situation the user hit
-	// (no usable global config) and isolates the fix from the test host's env.
-	s.cfgMu.Lock()
-	s.chatAgent = nil
-	s.cfgMu.Unlock()
-
+	models := s.agents
 	id, err := m.pg.SaveProfile(&db.LLMProfile{Name: "conv-pick", Format: "anthropic", Model: "claude-x", APIKey: "sk-test"})
 	if err != nil {
 		t.Fatal(err)
@@ -92,13 +85,12 @@ func TestResolveChatAgentHonoursConversationProfile(t *testing.T) {
 
 	// A conversation that pinned this profile resolves a chat agent despite the
 	// nil global fallback; without the fix the send precheck rejected it outright.
-	conv := &db.Conversation{AgentKey: "mainagent", LLMProfileID: &id}
-	if s.resolveChatAgent(conv) == nil {
+	if models.ResolveChat("mainagent", &id) == nil {
 		t.Fatalf("resolveChatAgent(conversation with valid profile) = nil; global fallback wrongly gates the pick")
 	}
 
 	// With neither a pick nor a global fallback there is genuinely nothing to run.
-	if s.resolveChatAgent(&db.Conversation{AgentKey: "mainagent"}) != nil {
+	if models.ResolveChat("mainagent", nil) != nil {
 		t.Fatalf("resolveChatAgent with neither pick nor global config should be nil")
 	}
 }

@@ -13,19 +13,24 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/agents"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 )
+
+type agentRuntime interface {
+	InvalidateProfiles()
+	RefreshAgents()
+}
 
 type service struct {
 	store   db.AgentStore
-	runtime legacy.Runtime
+	runtime agentRuntime
 }
 
 var _ component.Agents = (*service)(nil)
 var reAgentKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 func New(cfg *config.Config) (component.Agents, error) {
-	runtime, err := legacy.Get(cfg)
+	runtime, err := llmruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, err
 	}

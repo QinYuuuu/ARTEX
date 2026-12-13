@@ -1,4 +1,4 @@
-package llmruntime
+package llm
 
 import (
 	"errors"
@@ -70,7 +70,7 @@ func TestProfileAvailabilitySharesPublishedProviderCache(t *testing.T) {
 	require.Equal(t, reads, store.reads, "availability checks must reuse cached providers")
 	// Edits become visible through the existing invalidation path.
 	store.profile.APIKey = ""
-	owner.Invalidate()
+	owner.InvalidateProfiles()
 	require.False(t, first.ProfileAvailable(7))
 	require.False(t, second.ProfileAvailable(7))
 	release()

@@ -14,8 +14,7 @@ import (
 	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	llmcompat "github.com/Autumn-27/artex/internal/compat/llm"
-	"github.com/Autumn-27/artex/internal/llmruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -30,7 +29,6 @@ type service struct {
 	categories   db.TaskCategoryStore
 	agents       db.AgentStore
 	providers    profileProvider
-	llmEnv       llmEnvironment
 	mentions     component.ChatMentions
 	registry     taskruntime.TaskRegistry
 	queries      taskruntime.TaskReader
@@ -49,7 +47,7 @@ func New(cfg *config.Config) (component.Tasks, error) {
 	if err != nil {
 		return nil, err
 	}
-	llmEnv, _ := llmcompat.Get(cfg)
+
 	return &service{
 		tasks:        db.NewTaskStore(),
 		profiles:     db.NewLLMStore(),
@@ -59,7 +57,6 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		categories:   db.NewTaskCategoryStore(),
 		agents:       db.NewAgentStore(),
 		providers:    providers,
-		llmEnv:       llmEnv,
 		mentions:     mentions,
 		registry:     registry,
 		queries:      queries,

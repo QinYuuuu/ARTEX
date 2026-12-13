@@ -12,23 +12,17 @@ import (
 type Runtime interface {
 	TrafficChanged()
 	ApplyGlobalProxy(string) error
-	InvalidateProfiles()
-	Rebuild() error
 	ReconcileConcurrency()
 }
 
 type Bindings struct {
 	TrafficChangedFunc       func()
 	ApplyGlobalProxyFunc     func(string) error
-	InvalidateProfilesFunc   func()
-	RebuildFunc              func() error
 	ReconcileConcurrencyFunc func()
 }
 
 func (b Bindings) TrafficChanged()                     { b.TrafficChangedFunc() }
 func (b Bindings) ApplyGlobalProxy(proxy string) error { return b.ApplyGlobalProxyFunc(proxy) }
-func (b Bindings) InvalidateProfiles()                 { b.InvalidateProfilesFunc() }
-func (b Bindings) Rebuild() error                      { return b.RebuildFunc() }
 func (b Bindings) ReconcileConcurrency()               { b.ReconcileConcurrencyFunc() }
 
 var runtimes sync.Map
@@ -37,7 +31,7 @@ func Register(cfg *config.Config, b Bindings) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("settings runtime ID is required")
 	}
-	if b.TrafficChangedFunc == nil || b.ApplyGlobalProxyFunc == nil || b.InvalidateProfilesFunc == nil || b.RebuildFunc == nil || b.ReconcileConcurrencyFunc == nil {
+	if b.TrafficChangedFunc == nil || b.ApplyGlobalProxyFunc == nil || b.ReconcileConcurrencyFunc == nil {
 		return nil, errors.New("settings bindings are incomplete")
 	}
 	id, value := cfg.RuntimeID, &b

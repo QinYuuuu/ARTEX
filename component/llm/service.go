@@ -11,14 +11,14 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/llm"
-	"github.com/Autumn-27/artex/internal/llmruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type service struct {
 	store    db.LLMStore
 	settings db.SettingsStore
-	runtime  legacy.Runtime
+	tasks    profileTasks
 	models   modelState
 	client   llmclient.Client
 }
@@ -28,18 +28,28 @@ type modelState interface {
 	HealthSnapshot() map[int64]dto.LLMHealthState
 	ResetHealth(int64)
 	ApplyRetryPolicy()
+	Current() (dto.ModelConfig, string, bool)
+	InvalidateProfiles()
+	ActiveConfig() (dto.ModelConfig, string, bool)
+	Apply(dto.ModelConfig, string) error
+	ReapplyActive()
+	TaskAvailable(taskruntime.LLMState, ...string) bool
 }
 
 func New(cfg *config.Config) (component.LLM, error) {
-	runtime, err := legacy.Get(cfg)
+	registry, err := taskruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create LLM component: %w", err)
 	}
-	models, err := llmruntime.Lookup(cfg)
+	models, err := llmruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create LLM component: %w", err)
 	}
-	return &service{store: db.NewLLMStore(), settings: db.NewSettingsStore(), runtime: runtime, models: models, client: llmclient.New()}, nil
+	return &service{
+		store: db.NewLLMStore(), settings: db.NewSettingsStore(),
+		tasks:  profileTasks{registry: registry, store: db.NewTaskStore(), explorations: db.NewExplorationStore},
+		models: models, client: llmclient.New(),
+	}, nil
 }
 
 func (s *service) Ready(context.Context) error {

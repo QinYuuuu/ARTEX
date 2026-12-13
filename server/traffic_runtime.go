@@ -3,8 +3,13 @@ package server
 import (
 	"github.com/Autumn-27/artex/common/dto"
 	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/Autumn-27/artex/traffic"
 )
+
+func (m *Manager) agentProxy() trafficruntime.AgentProxy {
+	return trafficruntime.AgentProxy{Settings: &m.settingsState, Recorder: m.traffic}
+}
 
 func (m *Manager) trafficBindings() trafficcompat.Bindings {
 	return trafficcompat.Bindings{

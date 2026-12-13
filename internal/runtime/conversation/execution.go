@@ -36,8 +36,8 @@ type Admission interface {
 }
 
 // Execution exposes the live effects a conversation turn needs. The runtime
-// module owns admission and turn state; the implementation owns model
-// resolution, the agent cache and the actual model call.
+// module owns admission and turn state. The adapter resolves a cached agent
+// through the model runtime and runs the actual model call.
 type Execution interface {
 	Admission
 	// Runner resolves the live runner for a conversation, reusing the owner's

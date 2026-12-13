@@ -9,6 +9,16 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
+// AgentOptions provides global settings, role limits and per-run prompts.
+type AgentOptions interface {
+	CurrentWebSearch() dto.WebSearchOptions
+	NoaCompactionEnabled() bool
+	InjectPlannerConstraints() bool
+	InjectWorkerConstraints() bool
+	RunPrompts(key string) dto.AgentPrompts
+	RoleOptions(key string) dto.AgentRunOptions
+}
+
 // Agents owns Agent management. Prepare preserves lookup and permission checks
 // before HTTP body decoding; the returned target contains only value state.
 type Agents interface {

@@ -2,25 +2,20 @@ package tasks
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component/internal/llmprofile"
 	"github.com/Autumn-27/artex/db"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type profileProvider interface {
 	ProfileAvailable(int64) bool
-}
-
-type llmEnvironment interface {
-	Current() (dto.LLMConfig, bool)
-	CurrentProfileName() string
+	Current() (dto.ModelConfig, string, bool)
 }
 
 // Validate in chain order so the first invalid entry determines the error.
@@ -73,14 +68,7 @@ func (s *service) replaceLLM(id string, ids []int64, active int64) (dto.TaskLLMU
 	}
 	reopened := int64(0)
 	if row != nil {
-		s.registry.CommitTaskLLMState(id, taskruntime.LLMState{
-			ProfileID:      row.LLMProfileID,
-			ProfileIDs:     row.LLMProfileIDs,
-			ActiveID:       row.ActiveLLMProfileID,
-			ChainRevision:  row.LLMChainRevision,
-			FailoverState:  row.LLMFailoverState,
-			FailoverReason: row.LLMFailoverReason,
-		})
+		s.registry.CommitTaskLLMState(id, llmruntime.TaskState(row))
 		// Terminal tasks keep their chain editable but do not reopen blocked
 		// intents: no worker is running, so reopening would create dead state.
 		if !db.IsTerminal(row.Status) {
@@ -103,7 +91,7 @@ func (s *service) replaceLLM(id string, ids []int64, active int64) (dto.TaskLLMU
 		ReopenedIntents:    reopened,
 	}
 	if !sameOptionalID(before.ActiveID, after.ActiveID) {
-		event, emitErr := s.emitLLMSwitch(id, before.ActiveID, after.ActiveID)
+		event, emitErr := s.registry.EmitActivity(id, llmruntime.ManualSwitchActivity(s.profiles, before.ActiveID, after.ActiveID))
 		if emitErr == nil {
 			out.SwitchEvent = &event
 		}
@@ -121,68 +109,6 @@ func (s *service) reopenQuotaBlockedIntents(id string) (int64, error) {
 		return 0, err
 	}
 	return store.ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota)
-}
-
-type llmAuditProfile struct {
-	ID     int64  `json:"id"`
-	Name   string `json:"name"`
-	Format string `json:"format"`
-	Model  string `json:"model"`
-}
-
-type llmTransitionAudit struct {
-	Mode     string           `json:"mode"`
-	Reason   string           `json:"reason"`
-	Previous *llmAuditProfile `json:"previous,omitempty"`
-	Next     *llmAuditProfile `json:"next,omitempty"`
-}
-
-type llmActivityMetadata struct {
-	LLMTransition llmTransitionAudit `json:"llm_transition"`
-}
-
-func (s *service) emitLLMSwitch(id string, previousID, nextID *int64) (dto.Activity, error) {
-	previous := s.auditProfile(previousID)
-	next := s.auditProfile(nextID)
-	summary := fmt.Sprintf("用户手动将任务 LLM 从 %s 切换到 %s", llmAuditProfileLabel(previous), llmAuditProfileLabel(next))
-	metadata, _ := json.Marshal(llmActivityMetadata{LLMTransition: llmTransitionAudit{
-		Mode: "manual", Reason: "用户手动切换任务 LLM", Previous: previous, Next: next,
-	}})
-	return s.registry.EmitActivity(id, taskruntime.Activity{
-		Worker: "system", Kind: "llm_switch", Summary: summary, Detail: summary, Metadata: metadata,
-	})
-}
-
-func (s *service) auditProfile(id *int64) *llmAuditProfile {
-	if id == nil || *id <= 0 {
-		return nil
-	}
-	p, err := s.profiles.ProfileByID(*id)
-	if err != nil || p == nil {
-		return &llmAuditProfile{ID: *id, Name: fmt.Sprintf("配置 #%d", *id)}
-	}
-	return &llmAuditProfile{ID: p.ID, Name: p.Name, Format: p.Format, Model: p.Model}
-}
-
-func llmAuditProfileLabel(profile *llmAuditProfile) string {
-	if profile == nil {
-		return "默认配置"
-	}
-	name := profile.Name
-	if name == "" {
-		name = fmt.Sprintf("配置 #%d", profile.ID)
-	}
-	detail := make([]string, 0, 2)
-	if profile.Format != "" {
-		detail = append(detail, profile.Format)
-	}
-	if profile.Model != "" {
-		detail = append(detail, profile.Model)
-	}
-	if len(detail) == 0 {
-		return name
-	}
-	return fmt.Sprintf("%s（%s）", name, strings.Join(detail, " / "))
 }
 
 func sameOptionalID(a, b *int64) bool {
@@ -257,17 +183,16 @@ func (s *service) resolveTaskRoleLLM(state taskruntime.LLMState, agentKey string
 			return resolved, nil
 		}
 	}
-	if s.llmEnv == nil {
+	if s.providers == nil {
 		return dto.TaskLLMResolution{Source: "global", Reason: "没有可用的 LLM 配置"}, nil
 	}
-	cfg, on := s.llmEnv.Current()
+	cfg, name, on := s.providers.Current()
 	if on {
-		name := s.llmEnv.CurrentProfileName()
 		if name == "" {
 			name = "全局配置"
 		}
 		return dto.TaskLLMResolution{
-			Name: name, Format: cfg.Provider, Model: cfg.Model,
+			Name: name, Format: cfg.Provider(), Model: cfg.Model,
 			Source: "environment", Available: true,
 		}, nil
 	}

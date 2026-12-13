@@ -42,14 +42,19 @@ func (c taskEngineControl) CancelWorkerSide(taskID string, expID, iid int64) {
 }
 
 func (c taskEngineControl) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.Activity {
+	return c.s.engine.EmitActivity(h, a)
+}
+
+func (e *Engine) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.Activity {
 	record := db.Activity{
+		IsError:  a.IsError,
 		Worker:   a.Worker,
 		Kind:     a.Kind,
 		Summary:  a.Summary,
 		Detail:   a.Detail,
 		Metadata: a.Metadata,
 	}
-	return activityDTO(c.s.engine.emitActivity(taskHandle(h), record))
+	return activityDTO(e.emitActivity(taskHandle(h), record))
 }
 
 // taskScheduler serializes control against the shared admission lock and

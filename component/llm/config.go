@@ -10,11 +10,12 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 )
 
 func (s *service) Status(context.Context) (dto.LLMStatus, error) {
-	c, on := s.runtime.Current()
-	return dto.LLMStatus{Configured: on, Provider: c.Provider, Model: c.Model, BaseURL: c.BaseURL, Proxy: c.Proxy,
+	c, _, on := s.models.Current()
+	return dto.LLMStatus{Configured: on, Provider: c.Provider(), Model: c.Model, BaseURL: c.BaseURL, Proxy: c.Proxy,
 		KeySet: c.APIKey != "", RatePerSecond: c.RatePerSecond, RatePerMinute: c.RatePerMinute,
 		ContextWindowK: c.ContextWindowK, ThinkingType: c.ThinkingType, ReasoningEffort: c.ReasoningEffort}, nil
 }
@@ -27,7 +28,7 @@ func (s *service) Configure(ctx context.Context, in dto.LLMConfigInput) (dto.LLM
 		c.ContextWindowK = min(in.ContextWindowK, 1000)
 	}
 	if c.APIKey == "" {
-		current, _ := s.runtime.Current()
+		current, _, _ := s.models.Current()
 		c.APIKey = current.APIKey
 	}
 	if c.APIKey == "" {
@@ -39,11 +40,12 @@ func (s *service) Configure(ctx context.Context, in dto.LLMConfigInput) (dto.LLM
 	if err := s.saveConfig(ctx, c); err != nil {
 		return dto.LLMStatus{}, fmt.Errorf("persist provider failed: %w", err)
 	}
-	s.runtime.InvalidateProfiles()
-	if !s.runtime.LoadActive() {
+	s.models.InvalidateProfiles()
+	_, name, ok := s.models.ActiveConfig()
+	if !ok {
 		return dto.LLMStatus{}, fmt.Errorf("saved provider is unavailable")
 	}
-	if err := s.runtime.ApplyConfig(c); err != nil {
+	if err := s.models.Apply(llmruntime.ConfigFrom(c), name); err != nil {
 		return dto.LLMStatus{}, apperrors.New(apperrors.Invalid, "provider init failed: "+err.Error())
 	}
 	log.Printf("[engine] LLM configured via UI: %s / %s", c.Provider, c.Model)
@@ -88,7 +90,7 @@ func (s *service) Test(ctx context.Context, in dto.LLMTestInput) (dto.LLMTestRes
 		}
 	}
 	if c.APIKey == "" {
-		current, _ := s.runtime.Current()
+		current, _, _ := s.models.Current()
 		c.APIKey = current.APIKey
 	}
 	if c.APIKey == "" {

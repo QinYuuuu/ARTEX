@@ -179,3 +179,25 @@ func TestAuditSnapshotKeepsSelectionAndReleasesRegistryLock(t *testing.T) {
 	_, ok = registry.AuditSnapshot("")
 	require.False(t, ok, "the newly selected task has no audit data source")
 }
+
+func TestNotifyActiveReleasesLockAndFollowsSelection(t *testing.T) {
+	var registry Registry
+	var notified []string
+	registry.NotifyActive()
+	registry.Write(func(tasks Writer) {
+		for _, id := range []string{"7", "8"} {
+			tasks.Put(workspaceHandle{fixtureHandle: fixtureHandle(id), notify: func() {
+				require.True(t, registry.state().mu.TryLock())
+				registry.state().mu.Unlock()
+				notified = append(notified, id)
+			}})
+		}
+		tasks.SetActive("7")
+	})
+	registry.NotifyActive()
+	require.True(t, registry.SelectActive("8"))
+	registry.NotifyActive()
+	registry.Write(func(tasks Writer) { tasks.Delete("8") })
+	registry.NotifyActive()
+	require.Equal(t, []string{"7", "8"}, notified)
+}

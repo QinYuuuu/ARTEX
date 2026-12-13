@@ -14,7 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type readyProvider struct{ available bool }
+type readyProvider struct {
+	available bool
+	current   dto.ModelConfig
+	name      string
+}
+
+func (p readyProvider) Current() (dto.ModelConfig, string, bool) {
+	return p.current, p.name, p.current.Model != ""
+}
 
 func (p readyProvider) ProfileAvailable(int64) bool { return p.available }
 
@@ -104,9 +112,18 @@ func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	profiles.EXPECT().ProfileByID(int64(4)).Return(&db.LLMProfile{ID: 4, Name: "old", Format: "openai", Model: "m1"}, nil).Once()
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, Name: "new", Format: "openai", Model: "m2"}, nil).Once()
 	emitted := dto.Activity{Seq: 9, Kind: "llm_switch"}
-	registry.EXPECT().EmitActivity("7", mock.MatchedBy(func(a taskruntime.Activity) bool {
-		return a.Kind == "llm_switch" && a.Worker == "system"
-	})).Return(emitted, nil).Once()
+	registry.EXPECT().EmitActivity("7", mock.Anything).Run(func(_ string, a taskruntime.Activity) {
+		require.Equal(t, "llm_switch", a.Kind)
+		require.Equal(t, "system", a.Worker)
+		require.False(t, a.IsError)
+		require.Equal(t, "用户手动将任务 LLM 从 old（openai / m1） 切换到 new（openai / m2）", a.Summary)
+		require.Equal(t, a.Summary, a.Detail)
+		require.JSONEq(t, `{"llm_transition":{
+			"mode":"manual","reason":"用户手动切换任务 LLM",
+			"previous":{"id":4,"name":"old","format":"openai","model":"m1"},
+			"next":{"id":2,"name":"new","format":"openai","model":"m2"}
+		}}`, string(a.Metadata))
+	}).Return(emitted, nil).Once()
 
 	out, err := s.UpdateLLM(t.Context(), "7", dto.TaskLLMPatch{LLMProfileIDs: []int64{2}, ActiveLLMProfileID: &next})
 	require.NoError(t, err)
@@ -212,4 +229,20 @@ func TestLLMResolutionReportsExhaustedTaskChain(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "task_chain", out.Worker.Source)
 	require.Equal(t, "任务 LLM 配置链额度已耗尽", out.Worker.Reason)
+}
+
+func TestTaskRoleReadsCurrentModelAndNameTogether(t *testing.T) {
+	for _, name := range []string{"", "active"} {
+		agents := mockdb.NewMockAgentStore(t)
+		profiles := mockdb.NewMockLLMStore(t)
+		agents.EXPECT().GetAgentByKey("planner").Return(nil, nil).Once()
+		profiles.EXPECT().ActiveProfile().Return(nil, nil).Once()
+		s := &service{agents: agents, profiles: profiles, providers: readyProvider{current: dto.ModelConfig{Model: "environment-model"}, name: name}}
+		got, err := s.resolveTaskRoleLLM(taskruntime.LLMState{}, "planner")
+		require.NoError(t, err)
+		if name == "" {
+			name = "全局配置"
+		}
+		require.Equal(t, dto.TaskLLMResolution{Name: name, Model: "environment-model", Format: "anthropic", Source: "environment", Available: true}, got)
+	}
 }

@@ -26,6 +26,7 @@ type Activity struct {
 	Summary  string
 	Detail   string
 	Metadata []byte
+	IsError  bool
 }
 
 // LLMState is the live provider-chain state attached to one task handle.
@@ -45,6 +46,13 @@ type LifecycleState struct {
 	Paused   bool
 	Queued   bool
 	Terminal bool
+}
+
+// AgentControl is the subset of live work control exposed to task agents.
+type AgentControl interface {
+	EmitActivity(Handle, Activity) dto.Activity
+	KillWork(intentID int64) error
+	SteerWork(intentID int64, message string) error
 }
 
 // EngineControl is the live-engine surface used by task execution control.
@@ -230,6 +238,27 @@ func (r *Registry) Reconcile() {
 	r.execution.Scheduler.Reconcile()
 }
 
+// OrderedIDs snapshots task membership without resolving agents or exposing
+// live handles to a component.
+func (r *Registry) OrderedIDs() []string {
+	tasks := r.Ordered()
+	ids := make([]string, len(tasks))
+	for i, task := range tasks {
+		ids[i] = task.TaskID()
+	}
+	return ids
+}
+
+// LLMRecoveryTarget observes the revision accepted by the live task. A
+// concurrent manual switch may already have superseded the row just loaded.
+func (r *Registry) LLMRecoveryTarget(id string) (int64, LLMState, bool) {
+	task := r.exact(id)
+	if task == nil || task.LifecycleState().Terminal {
+		return 0, LLMState{}, false
+	}
+	return task.TaskExplorationID(), task.TaskLLMState(), true
+}
+
 // TaskLLMState reads the live provider chain for one exact task.
 func (r *Registry) TaskLLMState(id string) (LLMState, bool) {
 	task := r.exact(id)
@@ -242,12 +271,14 @@ func (r *Registry) TaskLLMState(id string) (LLMState, bool) {
 // CommitTaskLLMState publishes a committed provider chain to the live handle.
 // It returns false when the task was removed while the commit was running.
 func (r *Registry) CommitTaskLLMState(id string, state LLMState) bool {
-	task := r.exact(id)
-	if task == nil {
-		return false
-	}
-	task.SetTaskLLMState(state)
-	return true
+	published := false
+	r.Write(func(tasks Writer) {
+		if task := tasks.Get(id); task != nil {
+			task.SetTaskLLMState(state)
+			published = true
+		}
+	})
+	return published
 }
 
 // EmitActivity persists and broadcasts one runtime activity record.
