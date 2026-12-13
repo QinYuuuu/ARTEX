@@ -98,7 +98,7 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 		reader = s.engine
 		activities = s.engine.Broadcaster()
 	}
-	if err := releases.add(explorationruntime.Bind(&cfg, ctx, activities, explorationChat{s: s})); err != nil {
+	if err := releases.add(explorationruntime.Bind(&cfg, ctx, activities, explorationChat{s: s.Runtime})); err != nil {
 		return nil, err
 	}
 
@@ -155,7 +155,7 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 }
 
 // Both runtime identities refer to the same policy and state.
-func (s *Server) bindIntercept(cfg *config.Config, releases *runtimeReleases) error {
+func (s *Runtime) bindIntercept(cfg *config.Config, releases *runtimeReleases) error {
 	if s.interceptState == nil {
 		s.interceptState = &interceptruntime.State{}
 	}

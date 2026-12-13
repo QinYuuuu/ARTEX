@@ -50,7 +50,7 @@ func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
 			defer wg.Done()
 			for i := 0; i < 500; i++ {
 				id := int64(offset*1000 + i + 1)
-				task.setLLMState(&id, &id, []int64{id, id + 1}, int64(i), "ready", "")
+				task.SetTaskLLMState(taskruntime.LLMState{ProfileID: &id, ActiveID: &id, ProfileIDs: []int64{id, id + 1}, ChainRevision: int64(i), FailoverState: "ready"})
 			}
 		}(writer)
 	}
@@ -79,12 +79,12 @@ func TestTaskLLMStateRejectsOlderRevision(t *testing.T) {
 	task := &Task{ID: "7"}
 	current := int64(22)
 	stale := int64(11)
-	if !task.setLLMState(&current, &current, []int64{current}, 2, "ready", "") {
-		t.Fatal("initial LLM state was rejected")
-	}
-	if task.setLLMState(&stale, &stale, []int64{stale}, 1, "ready", "stale") {
-		t.Fatal("older LLM snapshot was accepted")
-	}
+	task.SetTaskLLMState(taskruntime.LLMState{
+		ProfileID: &current, ActiveID: &current, ProfileIDs: []int64{current}, ChainRevision: 2, FailoverState: "ready",
+	})
+	task.SetTaskLLMState(taskruntime.LLMState{
+		ProfileID: &stale, ActiveID: &stale, ProfileIDs: []int64{stale}, ChainRevision: 1, FailoverState: "ready", FailoverReason: "stale",
+	})
 	state := task.TaskLLMState()
 	if state.ChainRevision != 2 || state.ActiveID == nil || *state.ActiveID != current ||
 		len(state.ProfileIDs) != 1 || state.ProfileIDs[0] != current || state.FailoverReason != "" {
@@ -110,13 +110,16 @@ func TestResolvedTaskStatusKeepsExhaustedStartedTaskRunning(t *testing.T) {
 	t.Parallel()
 	engine := newEngine()
 	engine.started.Store("7", true)
-	task := &Task{ID: "7", Status: "running"}
+	task := taskWithLifecycleForTest(&Task{ID: "7"}, taskruntime.LifecycleSnapshot{Status: "running"})
 	profileID := int64(11)
-	task.setLLMState(&profileID, nil, []int64{profileID}, 1, "chain_exhausted", "quota exhausted")
+	task.SetTaskLLMState(taskruntime.LLMState{
+		ProfileID: &profileID, ProfileIDs: []int64{profileID}, ChainRevision: 1,
+		FailoverState: "chain_exhausted", FailoverReason: "quota exhausted",
+	})
 	if got := taskruntime.Snapshot(task, engine).Status; got != "running" {
 		t.Fatalf("exhausted started status=%q, want running", got)
 	}
-	task.Paused = true
+	task.state.UpdateLifecycle(func(state *taskruntime.LifecycleSnapshot) { state.Paused = true })
 	if got := taskruntime.Snapshot(task, engine).Status; got != "paused" {
 		t.Fatalf("paused exhausted status=%q, want paused", got)
 	}
@@ -230,7 +233,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if node == nil || node.State != "open" || node.BlockedReason != "" {
 		t.Fatalf("quota-blocked intent was not reopened: %+v", node)
 	}
-	if !task.Paused {
+	if !task.state.SnapshotLifecycle().Paused {
 		t.Fatal("profile deletion must not resume a paused task")
 	}
 	state := task.TaskLLMState()

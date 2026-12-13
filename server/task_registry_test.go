@@ -24,10 +24,10 @@ func TestTaskRegistryWorkContextAndNotify(t *testing.T) {
 
 func TestServersShareRegistryWithoutResettingSelection(t *testing.T) {
 	first := &Task{ID: "1"}
-	second := &Task{ID: "2", SourceTaskIDs: []int64{1}}
+	second := taskWithLifecycleForTest(&Task{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}})
 	registry := registryForTest(map[string]*Task{"1": first, "2": second}, "1")
-	a := &Server{life: &Lifetime{}, registry: registry}
-	b := &Server{life: &Lifetime{}, registry: registry}
+	a := testServer(&Runtime{life: &Lifetime{}, registry: registry})
+	b := testServer(&Runtime{life: &Lifetime{}, registry: registry})
 	require.Same(t, first, b.taskRegistry().Resolve("active"))
 	require.True(t, b.taskRegistry().SelectActive("2"))
 	require.Same(t, second, a.taskRegistry().Resolve("active"))
@@ -36,7 +36,7 @@ func TestServersShareRegistryWithoutResettingSelection(t *testing.T) {
 	require.Same(t, second, b.taskRegistry().Resolve("active"))
 	a.taskRegistry().Forget("1", 1)
 	require.Equal(t, []*Task{second}, taskHandles(b.taskRegistry().Ordered()))
-	require.Empty(t, second.lifecycleSnapshot().SourceTaskIDs)
+	require.Empty(t, second.state.SnapshotLifecycle().SourceTaskIDs)
 	a.shutdownForTest()
 	require.Same(t, second, b.taskRegistry().Resolve("active"), "a borrower must not reset shared task state on close")
 	b.taskRegistry().Forget("2", 2)
@@ -45,7 +45,7 @@ func TestServersShareRegistryWithoutResettingSelection(t *testing.T) {
 }
 
 func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
-	first := &Task{ID: "1", Name: "live"}
+	first := taskWithLifecycleForTest(&Task{ID: "1"}, taskruntime.LifecycleSnapshot{Name: "live"})
 	registry := registryForTest(map[string]*Task{"1": first}, "1")
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ListTasks().Return([]*db.Task{
@@ -57,13 +57,13 @@ func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 	require.Len(t, loaded, 1)
 	require.Equal(t, "2", loaded[0].ID)
 	require.Same(t, first, registry.Resolve("active"))
-	require.Equal(t, "live", taskHandle(registry.Resolve("1")).lifecycleSnapshot().Name)
+	require.Equal(t, "live", taskHandle(registry.Resolve("1")).state.SnapshotLifecycle().Name)
 	require.Empty(t, storage.loadExisting(registry))
 	require.Same(t, loaded[0], registry.Resolve("2"))
 }
 
 func TestServerConcurrentRegistryInitialization(t *testing.T) {
-	var c, other Server
+	var c, other = testServer(&Runtime{}), testServer(&Runtime{})
 	const readers = 16
 	start := make(chan struct{})
 	registries := make(chan *taskruntime.Registry, readers)

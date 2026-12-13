@@ -10,8 +10,8 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-// Only metadata survives startup. The host tools themselves capture Server.
-func (s *Server) toolCatalog() []dto.ToolDefaults {
+// Only metadata survives startup. The host tools themselves capture the Orchestrator.
+func (s *Orchestrator) toolCatalog() []dto.ToolDefaults {
 	var defaults []dto.ToolDefaults
 	for _, seed := range agent.BuiltinToolSeeds() {
 		schema, _ := json.Marshal(seed.Schema)
@@ -29,7 +29,7 @@ type customToolRunner struct {
 	proxy trafficruntime.AgentProxy
 }
 
-func (s *Server) customToolRunner() customToolRunner {
+func (s *Orchestrator) customToolRunner() customToolRunner {
 	return customToolRunner{dir: s.dir, proxy: s.agentProxy()}
 }
 

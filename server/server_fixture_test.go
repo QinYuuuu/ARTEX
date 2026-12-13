@@ -12,6 +12,15 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
+// testServer wires the composition owners around rt exactly as New does, so
+// fixtures exercise the same ownership structure as production.
+func testServer(rt *Runtime) *Server {
+	s := &Server{Runtime: rt}
+	s.TaskCoordinator = &TaskCoordinator{Runtime: rt}
+	s.Orchestrator = &Orchestrator{Runtime: rt, tasks: s.TaskCoordinator}
+	return s
+}
+
 // createTestTask keeps the fixture shorthand out of the production API.
 func createTestTask(s *Server, description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (*Task, error) {
 	var ids []int64
@@ -36,14 +45,14 @@ func newTestServer(t *testing.T, dir, proxyAddr string) *Server {
 		t.Fatal(err)
 	}
 	var app Lifetime
-	s := &Server{
+	s := testServer(&Runtime{
 		life:      &app,
 		models:    &llmruntime.Runtime{},
 		registry:  &taskruntime.Registry{},
 		pg:        pg,
 		assets:    pg.Assets(),
 		taskStore: db.NewTaskStoreWithDB(pg),
-	}
+	})
 	if err := s.initRuntimeResources(&config.Config{DataDir: dir, ProxyAddr: proxyAddr}); err != nil {
 		t.Fatal(err)
 	}

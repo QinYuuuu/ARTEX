@@ -66,7 +66,7 @@ func timeoutOr(ms, def int) time.Duration {
 // customTools builds CoreTools for every user-defined (system=false) tool row.
 // shell-kind tools are environment hints only — they surface in the Bash tool
 // description via ToolResolve and do NOT create callable tool entries here.
-func (s *Server) customTools() ([]actool.CoreTool, error) {
+func (s *Orchestrator) customTools() ([]actool.CoreTool, error) {
 	rows, err := s.pg.ListCustomTools()
 	if err != nil {
 		return nil, err

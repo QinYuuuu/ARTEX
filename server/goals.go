@@ -21,11 +21,11 @@ type goalSpec struct {
 
 // resumeAdmissionMode preserves the original first-run mode across repeated
 // admissions. Legacy queued rows have no queue_mode, so their graph decides.
-func (s *Server) resumeAdmissionMode(t *Task) string {
+func (s *TaskCoordinator) resumeAdmissionMode(t *Task) string {
 	if t == nil {
 		return "resume"
 	}
-	lifecycle := t.lifecycleSnapshot()
+	lifecycle := t.state.SnapshotLifecycle()
 	if lifecycle.QueueMode == "bootstrap" {
 		return "bootstrap"
 	}
@@ -38,7 +38,7 @@ func (s *Server) resumeAdmissionMode(t *Task) string {
 	return "resume"
 }
 
-func (s *Server) startTaskEngine(t *Task) {
+func (s *TaskCoordinator) startTaskEngine(t *Task) {
 	ctx := s.engine.execContextFor(s.ctx, t.ID)
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
 		return
@@ -64,11 +64,11 @@ func (s *Server) startTaskEngine(t *Task) {
 	s.engine.Run(s.ctx, t)
 }
 
-func (s *Server) occupiesConcurrencySlot(t *Task) bool {
+func (s *TaskCoordinator) occupiesConcurrencySlot(t *Task) bool {
 	if t == nil {
 		return false
 	}
-	lifecycle := t.lifecycleSnapshot()
+	lifecycle := t.state.SnapshotLifecycle()
 	if lifecycle.Queued || lifecycle.Paused || db.IsTerminal(lifecycle.Status) {
 		return false
 	}
@@ -82,7 +82,7 @@ func (s *Server) occupiesConcurrencySlot(t *Task) bool {
 	return !s.engine.IsPaused(t.ID) && (s.engine.ReadyFor(t) || s.engine.ActiveLLMCalls(t.ID) > 0)
 }
 
-func (s *Server) runningTaskCount(excludeID string) int {
+func (s *TaskCoordinator) runningTaskCount(excludeID string) int {
 	count := 0
 	for _, task := range taskHandles(s.taskRegistry().Ordered()) {
 		if task.ID != excludeID && s.occupiesConcurrencySlot(task) {
@@ -95,18 +95,18 @@ func (s *Server) runningTaskCount(excludeID string) int {
 // admitTask is the single admission path for new, resumed, rerun and follow-up
 // work. It atomically either starts the task or appends it to the persistent FIFO
 // queue. mode is bootstrap for a freshly-created task and resume otherwise.
-func (s *Server) admitTask(t *Task, mode string) (queued bool, err error) {
+func (s *TaskCoordinator) admitTask(t *Task, mode string) (queued bool, err error) {
 	return s.admitTaskWhen(t, mode, false)
 }
 
 // admitPausedTask is the task-control resume path. The paused precondition is
 // checked under the same scheduler lock as admission so a concurrent pause,
 // dequeue or FIFO promotion cannot leave database and Engine state divergent.
-func (s *Server) admitPausedTask(t *Task) (queued bool, err error) {
+func (s *TaskCoordinator) admitPausedTask(t *Task) (queued bool, err error) {
 	return s.admitTaskWhen(t, "resume", true)
 }
 
-func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued bool, err error) {
+func (s *TaskCoordinator) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued bool, err error) {
 	if t == nil {
 		return false, fmt.Errorf("task not found")
 	}
@@ -126,7 +126,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 		return false, fmt.Errorf("task is being deleted")
 	}
 	defer s.engine.decInflight(t.ID)
-	lifecycle := t.lifecycleSnapshot()
+	lifecycle := t.state.SnapshotLifecycle()
 	if requirePaused {
 		if db.IsTerminal(lifecycle.Status) {
 			return false, fmt.Errorf("终态任务不能执行继续")
@@ -213,9 +213,9 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	return false, nil
 }
 
-func (s *Server) hasReadyQueuedTask(excludeID string) bool {
+func (s *TaskCoordinator) hasReadyQueuedTask(excludeID string) bool {
 	for _, task := range taskHandles(s.taskRegistry().Ordered()) {
-		lifecycle := task.lifecycleSnapshot()
+		lifecycle := task.state.SnapshotLifecycle()
 		if task.ID != excludeID && lifecycle.Queued && !lifecycle.Paused && !db.IsTerminal(lifecycle.Status) && s.engine.ReadyFor(task) {
 			return true
 		}
@@ -223,7 +223,7 @@ func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 	return false
 }
 
-func (s *Server) startAdmittedTask(t *Task, mode string) {
+func (s *TaskCoordinator) startAdmittedTask(t *Task, mode string) {
 	if mode == "bootstrap" {
 		_, finish, ok := s.life.users.Begin(s.ctx)
 		if !ok {
@@ -255,7 +255,7 @@ func (s *Server) startAdmittedTask(t *Task, mode string) {
 	s.engine.startDeadlineCoordinator(s.ctx, t)
 }
 
-func (s *Server) reconcileConcurrency() {
+func (s *TaskCoordinator) reconcileConcurrency() {
 	s.concMu.Lock()
 	defer s.concMu.Unlock()
 	enabled, limit := settingscomponent.New(s.runtimeConfig).ConcurrencyLimit()
@@ -265,7 +265,7 @@ func (s *Server) reconcileConcurrency() {
 	// later profile edit/recovery can re-enter through the same FIFO path.
 	if enabled {
 		for _, task := range taskHandles(s.taskRegistry().Ordered()) {
-			lifecycle := task.lifecycleSnapshot()
+			lifecycle := task.state.SnapshotLifecycle()
 			if lifecycle.Queued || lifecycle.Paused || s.engine.IsPaused(task.ID) || s.engine.IsDeleting(task.ID) ||
 				db.IsTerminal(lifecycle.Status) || s.engine.ReadyFor(task) || s.engine.ActiveLLMCalls(task.ID) > 0 {
 				continue
@@ -285,11 +285,11 @@ func (s *Server) reconcileConcurrency() {
 
 	type queuedTask struct {
 		task      *Task
-		lifecycle taskLifecycleState
+		lifecycle taskruntime.LifecycleSnapshot
 	}
 	queued := []queuedTask{}
 	for _, task := range taskHandles(s.taskRegistry().Ordered()) {
-		lifecycle := task.lifecycleSnapshot()
+		lifecycle := task.state.SnapshotLifecycle()
 		if lifecycle.Queued && !db.IsTerminal(lifecycle.Status) {
 			queued = append(queued, queuedTask{task: task, lifecycle: lifecycle})
 		}
@@ -324,7 +324,7 @@ func (s *Server) reconcileConcurrency() {
 			break
 		}
 		task := entry.task
-		lifecycle := task.lifecycleSnapshot()
+		lifecycle := task.state.SnapshotLifecycle()
 		// Keep FIFO order, but do not consume a concurrency slot for a task
 		// whose explicit chain/global provider is unavailable. It will be retried
 		// after the user configures or resets its LLM chain.
@@ -357,7 +357,7 @@ func (s *Server) reconcileConcurrency() {
 //
 // 为什么必须显式复活:planner/worker 循环的终态门(engine.go)会吞掉普通 notify——光改
 // 图 + Notify 唤不醒已判完成的任务;重启后终态任务的 goroutine 也可能已不在,故还要 Run。
-func (s *Server) reviveTask(t *Task) {
+func (s *TaskCoordinator) reviveTask(t *Task) {
 	if t == nil {
 		return
 	}
@@ -371,7 +371,7 @@ func (s *Server) reviveTask(t *Task) {
 // is used verbatim as a single goal so the task still has something to judge against.
 // Returns the seeded specs so callers can emit activity records for them.
 // emit, when non-nil, is forwarded to DecomposeGoals so LLM steps are visible in the UI.
-func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity)) []goalSpec {
+func (s *TaskCoordinator) createGoals(ctx context.Context, t *Task, emit func(db.Activity)) []goalSpec {
 	if t == nil {
 		return nil
 	}

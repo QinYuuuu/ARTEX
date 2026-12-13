@@ -14,11 +14,11 @@ import (
 
 // conversationExecution supplies the live chat runner to the conversation
 // component while the runtime owner keeps the agent cache and model resolution.
-func (s *Server) conversationExecution() convruntime.Execution {
+func (s *Runtime) conversationExecution() convruntime.Execution {
 	return conversationExecution{s: s}
 }
 
-type conversationExecution struct{ s *Server }
+type conversationExecution struct{ s *Runtime }
 
 // Begin shares the application lifecycle admission with background turns.
 func (e conversationExecution) Begin(parent context.Context) (context.Context, func(), bool) {

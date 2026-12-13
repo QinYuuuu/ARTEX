@@ -190,7 +190,8 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if intent.Priority != 10 || intent.Origin != "human" || intent.State != "open" {
 		t.Fatalf("intent metadata: %+v", intent)
 	}
-	if task.Status != "running" || task.Paused || task.Queued {
+	state := task.state.SnapshotLifecycle()
+	if state.Status != "running" || state.Paused || state.Queued {
 		t.Fatalf("task was not revived through admission: %+v", task)
 	}
 	activity, _, err := store.ActivityList(&intentID, 0, 50)

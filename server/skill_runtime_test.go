@@ -20,7 +20,7 @@ func TestSkillSourceSharesServiceUntilLifetimeShutdown(t *testing.T) {
 	root := t.TempDir()
 	syncer, err := skillsync.New(&appconfig.Config{SkillDir: root, FilePath: configPath})
 	require.NoError(t, err)
-	s := &Server{life: &Lifetime{}}
+	s := testServer(&Runtime{life: &Lifetime{}})
 	s.ctx = t.Context()
 	s.skillDir = root
 	s.skillSync = syncer

@@ -28,7 +28,7 @@ func jsonResult(v any) (actool.Result, error) {
 // 本文件实现 P2「跨任务编排工具集」(docs/跑分编排 §2 P2)。这些是 host 工具——需要
 // 访问任意任务的 Store、Engine(暂停)、以及建任务流程,所以住在 server 层。
 // 读类工具把「现有 per-task 工具」重定向到目标任务的 store 上跑(建一个临时 ToolSet
-// 并 Call 其对应工具),从而复用完全相同的逻辑;控制类(spawn/pause)直接调 Server/Engine。
+// 并 Call 其对应工具),从而复用完全相同的逻辑;控制类(spawn/pause)直接调 TaskCoordinator/Engine。
 // 它们像流量工具一样 seed 进 tools 表、按 agent 绑定(只绑给编排 agent 才可见)。
 
 // hostTools is the runtime host-tool provider fed to ToolAugment: traffic tools
@@ -38,7 +38,7 @@ func jsonResult(v any) (actool.Result, error) {
 // decides who actually sees any of them.
 //
 //nolint:unused // used as the hostTools provider in wireAgentAugment
-func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
+func (s *Orchestrator) hostTools() ([]actool.CoreTool, map[string][]string) {
 	tools := append(s.HostTools(), s.orchestrationTools()...)
 	tools = append(tools, s.findingRetestTools()...)
 	tools = append(tools, s.platformTools()...) // 平台操作工具(建改 skill/工具/MCP，给 Auto 用)
@@ -63,7 +63,7 @@ func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 
 // orchestrationTools returns the cross-task tool set. Bound per-agent via the
 // tools table (default: no binding — opt-in for orchestration agents).
-func (s *Server) orchestrationTools() []actool.CoreTool {
+func (s *Orchestrator) orchestrationTools() []actool.CoreTool {
 	return []actool.CoreTool{
 		s.toolListTasks(),
 		s.toolListLLMProfiles(),
@@ -147,7 +147,7 @@ func wrTool(name, desc string, schema map[string]any, run func(context.Context, 
 // delegateToTask resolves the `task_id` in the input, builds a ToolSet bound to
 // that task's store, strips task_id, and calls the chosen per-task tool — so the
 // cross-task read reuses the exact in-task logic against another task.
-func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick func(*agent.ToolSet) actool.CoreTool) (actool.Result, error) {
+func (s *Orchestrator) delegateToTask(ctx context.Context, in json.RawMessage, pick func(*agent.ToolSet) actool.CoreTool) (actool.Result, error) {
 	var head struct {
 		TaskID string `json:"task_id"`
 	}
@@ -174,7 +174,7 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 
 // --- tools ---
 
-func (s *Server) toolListTasks() actool.CoreTool {
+func (s *Orchestrator) toolListTasks() actool.CoreTool {
 	return roTool("list_tasks",
 		"列出所有任务(id/描述/目标/状态/运行时长/父任务/LLM 配置)，编排 agent 用它掌握全局、看哪些任务卡太久、各自用哪个 LLM。运行时长：运行中=创建→现在，终态=创建→最后活动(秒)。llm_profile：任务 planner/worker 用的配置名，(激活配置)=跟随全局激活。",
 		objSchema(map[string]any{}),
@@ -220,7 +220,7 @@ func (s *Server) toolListTasks() actool.CoreTool {
 
 // toolListLLMProfiles lists the available LLM profiles (name/model/active) so an
 // orchestration agent can pick one for spawn_task's llm_profile. Never leaks keys.
-func (s *Server) toolListLLMProfiles() actool.CoreTool {
+func (s *Orchestrator) toolListLLMProfiles() actool.CoreTool {
 	return roTool("list_llm_profiles",
 		"列出可用的 LLM 配置(profile)：id、名称、模型、格式、是否为当前激活配置。用 id 给 spawn_task 的 llm_profile_id 参数指定子任务专属 LLM（如侦察用便宜模型、利用用强模型）。不含 API Key。",
 		objSchema(map[string]any{}),
@@ -239,7 +239,7 @@ func (s *Server) toolListLLMProfiles() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolSpawnTask() actool.CoreTool {
+func (s *Orchestrator) toolSpawnTask() actool.CoreTool {
 	return wrTool("spawn_task",
 		"新建一个子任务并启动探索引擎，返回 task_id。用于把一件事(如一道题/一个目标)派成独立任务。parent_ref 可选：填当前编排关联的父任务 id 做父子关联。",
 		objSchema(map[string]any{
@@ -299,14 +299,14 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 				pin = &id
 			} else if a.ParentRef != "" {
 				if pt, ok := lookupTask(s.taskRegistry(), a.ParentRef); ok {
-					pin = pt.LLMProfileID
+					pin = pt.TaskLLMState().ProfileID
 				}
 			}
 			var llmIDs []int64
 			if pin != nil {
 				llmIDs = []int64{*pin}
 			}
-			t, err := s.createTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
+			t, err := s.tasks.createTaskWithOptions(a.Description, a.Goal, db.TaskCreateOptions{
 				SourceTaskIDs:        sourceIDs,
 				LLMProfileIDs:        llmIDs,
 				TimeoutSeconds:       a.TimeoutSeconds,
@@ -321,12 +321,12 @@ func (s *Server) toolSpawnTask() actool.CoreTool {
 					_ = s.taskStore.SetParentRef(id, a.ParentRef)
 				}
 			}
-			s.taskAdmission().Launch(s.engine, t, a.Description+" "+a.Goal, a.SeedFirstIntent)
+			s.tasks.taskAdmission().Launch(s.engine, t, a.Description+" "+a.Goal, a.SeedFirstIntent)
 			return actool.Text(fmt.Sprintf("task created: %s", t.ID)), nil
 		})
 }
 
-func (s *Server) toolPauseTask() actool.CoreTool {
+func (s *Orchestrator) toolPauseTask() actool.CoreTool {
 	return wrTool("pause_task", "暂停指定任务(停止其 planner/worker 循环)。",
 		objSchema(map[string]any{"task_id": strParam("要暂停的任务 id")}, "task_id"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -338,7 +338,7 @@ func (s *Server) toolPauseTask() actool.CoreTool {
 			if !ok {
 				return actool.Errorf("task 不存在: " + a.TaskID), nil
 			}
-			exec := s.taskExecution(s.ctx)
+			exec := s.tasks.taskExecution(s.ctx)
 			if _, err := taskruntime.PauseTask(s.taskRegistry(), &exec, t.ID, taskruntime.PauseByOrchestrator); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -346,7 +346,7 @@ func (s *Server) toolPauseTask() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolGetTaskGraph() actool.CoreTool {
+func (s *Orchestrator) toolGetTaskGraph() actool.CoreTool {
 	return roTool("get_task_graph", "读指定任务的探索图总览(同 graph_overview：资产计数/frontier/发现/覆盖等)，用 task_id 指定任务。",
 		objSchema(map[string]any{"task_id": strParam("任务 id")}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
@@ -354,7 +354,7 @@ func (s *Server) toolGetTaskGraph() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolListTaskFindings() actool.CoreTool {
+func (s *Orchestrator) toolListTaskFindings() actool.CoreTool {
 	return roTool("list_task_findings", "读指定任务的确认漏洞(含 flag/PoC；每条带 id/task_id/intent_id/vulnclass/severity/摘要/状态)，用 task_id 指定任务。",
 		objSchema(map[string]any{"task_id": strParam("任务 id")}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
@@ -362,7 +362,7 @@ func (s *Server) toolListTaskFindings() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolAddHint() actool.CoreTool {
+func (s *Orchestrator) toolAddHint() actool.CoreTool {
 	return wrTool("add_task_hint", "给指定任务注入战略提示(该任务的 planner 下轮生成意图时会读到)。\n"+
 		"★优先批量：多条提示放进 hints 数组一次提交（返回 ids 数组，与 hints 等长同序，失败项 id=0）；单条则省略 hints 直接给顶层 text。",
 		objSchema(map[string]any{
@@ -377,7 +377,7 @@ func (s *Server) toolAddHint() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolGetWorkerTrace() actool.CoreTool {
+func (s *Orchestrator) toolGetWorkerTrace() actool.CoreTool {
 	return roTool("get_task_worker_trace",
 		"看指定任务里某个 work(意图)的执行过程：get_task_worker_trace(task_id, intent_id) 看步骤摘要；再带 step_ids=[...] 取那几步完整内容(一次最多 5 个,多传只返回前 5 个)。",
 		objSchema(map[string]any{
@@ -390,7 +390,7 @@ func (s *Server) toolGetWorkerTrace() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolListWorkerTraces() actool.CoreTool {
+func (s *Orchestrator) toolListWorkerTraces() actool.CoreTool {
 	return roTool("list_task_worker_traces", "列出指定任务里跑过哪些 work(意图) + 各自步数，用于发现哪些 work 值得翻看(再用 get_task_worker_trace)。",
 		objSchema(map[string]any{"task_id": strParam("任务 id")}, "task_id"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
@@ -398,7 +398,7 @@ func (s *Server) toolListWorkerTraces() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolSearchWorkerTraces() actool.CoreTool {
+func (s *Orchestrator) toolSearchWorkerTraces() actool.CoreTool {
 	return roTool("search_task_worker_traces", "在指定任务里按关键字搜索所有 work 的执行过程(返回命中步骤摘要 + intent_id)。",
 		objSchema(map[string]any{"task_id": strParam("任务 id"), "q": strParam("搜索关键字")}, "task_id", "q"),
 		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
@@ -406,7 +406,7 @@ func (s *Server) toolSearchWorkerTraces() actool.CoreTool {
 		})
 }
 
-func (s *Server) toolGetTaskNodeDetail() actool.CoreTool {
+func (s *Orchestrator) toolGetTaskNodeDetail() actool.CoreTool {
 	return roTool("get_task_node_detail",
 		"读指定任务里某个探索图节点的完整内容(发现/事实/意图/目标：摘要 + 详情/证据/PoC)。id 为探索节点 id(如 report_finding 返回、或 list_task_findings 里的 id)。写漏洞报告前用它取该漏洞的完整证据。",
 		objSchema(map[string]any{
@@ -422,7 +422,7 @@ func (s *Server) toolGetTaskNodeDetail() actool.CoreTool {
 // finding_id is the id report_finding returned ("finding recorded: <id>", the
 // finding node id). The write (SetFindingReportByNodeID) is keyed by node_id and
 // task-agnostic, so this host tool needs no task_id / exploration store.
-func (s *Server) toolUpdateFindingReport() actool.CoreTool {
+func (s *Orchestrator) toolUpdateFindingReport() actool.CoreTool {
 	return wrTool("update_finding_report",
 		"为已登记的漏洞写入/更新【详细报告】(Markdown 全文,整段覆盖旧内容)。finding_id 传 report_finding 返回的那个 id(\"finding recorded: <id>\" 里的数字)。报告建议包含:漏洞概述、影响与危害、复现步骤、证据/PoC、修复建议。",
 		objSchema(map[string]any{
@@ -453,8 +453,8 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 }
 
 // deriveTaskStatus mirrors listTasks' status derivation for the list_tasks tool.
-func (s *Server) deriveTaskStatus(t *Task) string {
-	lifecycle := t.lifecycleSnapshot()
+func (s *Orchestrator) deriveTaskStatus(t *Task) string {
+	lifecycle := t.state.SnapshotLifecycle()
 	switch {
 	case db.IsTerminal(lifecycle.Status):
 		return lifecycle.Status
@@ -469,7 +469,7 @@ func (s *Server) deriveTaskStatus(t *Task) string {
 // orchestrationToolSeeds seeds the cross-task tools into the tools table so they
 // are bindable per-agent (default: bound to nobody — opt-in for orchestration
 // agents). First-insert only, like the traffic seeds.
-func (s *Server) seedOrchestrationTools() {
+func (s *Orchestrator) seedOrchestrationTools() {
 	// task-op + platform tools default-bind to the built-in Auto agent (它天生用来
 	// 操作平台)。SeedTool 首插入生效;老库已 seed 的行由 seedAutoDefaultBindings 补绑。
 	autoAgents, _ := json.Marshal([]string{"auto"})
@@ -512,7 +512,7 @@ func (s *Server) seedOrchestrationTools() {
 // SeedTool is first-insert-only, so a new param (e.g. spawn_task 的 llm_profile) never
 // reaches an old DB otherwise. Preserves each tool's agent binding + enabled flag.
 // Bump the flag whenever these tools' schemas/descriptions change in code.
-func (s *Server) refreshBuiltinToolSchemas() {
+func (s *Orchestrator) refreshBuiltinToolSchemas() {
 	const flag = "tool_schema_refresh_v7_list_facts_paging"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -550,7 +550,7 @@ func (s *Server) refreshBuiltinToolSchemas() {
 // per-goal prove_goal to declare the whole task done — powerful/risky and redundant with
 // the prove_goal→auto-complete path — so it ships unbound; users can re-bind it per agent
 // in the UI. A user's own binding to another agent is untouched (we only strip planner).
-func (s *Server) unbindGoalMetDefault() {
+func (s *Orchestrator) unbindGoalMetDefault() {
 	const flag = "goal_met_unbind_default_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -567,7 +567,7 @@ func (s *Server) unbindGoalMetDefault() {
 // 已有的 version 1 收不到这步。这里用版本管理【追加一个新版本】并切过去(ResetPromptToDefault),
 // 旧的版本仍保留在历史里,用户若自定义过可从版本记录找回。settings flag 守卫 → 只做一次;
 // 以后默认再变就 bump 这个 flag。全新库无需处理(SeedPromptIfEmpty 已 seed 最新默认)。
-func (s *Server) reseedGoalsPrompt() {
+func (s *Orchestrator) reseedGoalsPrompt() {
 	const flag = "goals_prompt_constraint_step_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -597,7 +597,7 @@ func (s *Server) reseedGoalsPrompt() {
 // only,旧库已有版本收不到。用版本管理【追加一个新版本】并切过去(ResetPromptToDefault),旧版本仍
 // 保留在历史里,用户若自定义过可从版本记录找回。settings flag 守卫 → 只做一次。全新库无需处理
 // (SeedPromptIfEmpty 已 seed 最新默认)。与 reseedGoalsPrompt 完全同构。
-func (s *Server) reseedMainAgentPrompt() {
+func (s *Orchestrator) reseedMainAgentPrompt() {
 	const flag = "mainagent_prompt_goalless_intent_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -628,7 +628,7 @@ func (s *Server) reseedMainAgentPrompt() {
 // 【追加一个新版本】并切过去(ResetPromptToDefault),旧版本仍保留在历史里,用户若自定义过可从版本记录
 // 找回。settings flag 守卫 → 只做一次。全新库无需处理(SeedPromptIfEmpty 已 seed 最新默认)。与
 // reseedGoalsPrompt 完全同构。
-func (s *Server) reseedPlannerPrompt() {
+func (s *Orchestrator) reseedPlannerPrompt() {
 	const flag = "planner_prompt_compact_realistic_v2"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -658,7 +658,7 @@ func (s *Server) reseedPlannerPrompt() {
 // 同时把 facts 数组分条收紧为「彼此完全独立、无法归并」的极少数例外。bump flag 至 v3 让存量旧库再刷一次。
 // SeedPromptIfEmpty 首插入only,旧库已有版本收不到,故用版本管理【追加一个新版本】并切过去,旧版本仍保留在历史里可找回。
 // settings flag 守卫 → 只做一次。全新库无需处理。与 reseedGoalsPrompt 完全同构。
-func (s *Server) reseedWorkerPrompt() {
+func (s *Orchestrator) reseedWorkerPrompt() {
 	const flag = "worker_prompt_compact_v4"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -703,7 +703,7 @@ const reporterToolCallMessageV1 = "上面刚有一个漏洞被 report_finding �
 // seedReporterAgent 受 reporter_agent_seed_v1 守卫且只在新建 agent 时写触发器，所以
 // 升级上来的库拿不到新文案 —— 工具 schema 由 seedFindingTrafficTools 补齐了
 // evidence_version，但没有任何东西告诉 reporter 去用它。一次性，且只覆盖未被改动的文案。
-func (s *Server) upgradeReporterTriggerMessage() {
+func (s *Orchestrator) upgradeReporterTriggerMessage() {
 	const flag = "reporter_trigger_evidence_version_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -731,7 +731,7 @@ func (s *Server) upgradeReporterTriggerMessage() {
 // 绑定 update_finding_report + 任务查询工具，并挂一个「report_finding 被调用即触发」的
 // 触发器 —— 每登记一个漏洞就唤起它写详细报告。一次性(settings flag 守卫)：用户删掉后不再重建。
 // 依赖：orchestration 工具已在本函数上方 SeedTool 入库，故绑定得上。
-func (s *Server) seedReporterAgent() {
+func (s *Orchestrator) seedReporterAgent() {
 	const flag = "reporter_agent_seed_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -780,7 +780,7 @@ func (s *Server) seedReporterAgent() {
 
 // seedAutoReportFindingBinding adds "auto" to report_finding's binding ONCE so
 // conversation-context agents can call it without requiring an intent_id.
-func (s *Server) seedAutoReportFindingBinding() {
+func (s *Orchestrator) seedAutoReportFindingBinding() {
 	const flag = "auto_report_finding_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -796,7 +796,7 @@ func (s *Server) seedAutoReportFindingBinding() {
 // (guarded by a settings flag), so existing DBs — whose report_finding row was
 // seeded as worker-only — also let the planner record findings. Fresh DBs already
 // get it via PlannerTools(); this only backfills without overriding a user unbind.
-func (s *Server) seedPlannerDefaultBindings() {
+func (s *Orchestrator) seedPlannerDefaultBindings() {
 	const flag = "planner_report_finding_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -813,7 +813,7 @@ func (s *Server) seedPlannerDefaultBindings() {
 // as auto/pentest-only — also let the planner query the asset store by DSL. Fresh
 // DBs already get it via PlannerTools(); this only backfills without overriding a
 // user unbind.
-func (s *Server) seedPlannerListAssetsBinding() {
+func (s *Orchestrator) seedPlannerListAssetsBinding() {
 	const flag = "planner_list_assets_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -831,7 +831,7 @@ func (s *Server) seedPlannerListAssetsBinding() {
 // something a worker does mid-exploration. Fresh DBs already get planner via
 // PlannerTools() and lack worker via WorkerTools(); this only backfills old rows.
 // One-shot + flag-guarded so a user who later re-binds worker isn't overridden.
-func (s *Server) seedCompanyScopeRebind() {
+func (s *Orchestrator) seedCompanyScopeRebind() {
 	const flag = "company_scope_rebind_v1" // worker→planner 默认绑定切换
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -859,7 +859,7 @@ func (s *Server) seedCompanyScopeRebind() {
 // unbound — worker owns them for cross-work look-back + node drill-down (see WorkerTools).
 // They used to be in this list back when worker lacked them; seedWorkerReadbackRebind
 // repairs DBs whose old run stripped them.
-func (s *Server) seedWorkerReadToolsUnbind() {
+func (s *Orchestrator) seedWorkerReadToolsUnbind() {
 	const flag = "worker_readtools_unbind_v1"
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -881,7 +881,7 @@ func (s *Server) seedWorkerReadToolsUnbind() {
 // they had been added to WorkerTools(), so any DB that ran that migration lost them.
 // Fresh DBs already have them via WorkerTools() and this is a harmless no-op there.
 // One-shot + flag-guarded so a user who later deliberately unbinds them isn't overridden.
-func (s *Server) seedWorkerReadbackRebind() {
+func (s *Orchestrator) seedWorkerReadbackRebind() {
 	const flag = "worker_readback_rebind_v2" // v2: 追加 node_detail
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return
@@ -899,7 +899,7 @@ func (s *Server) seedWorkerReadbackRebind() {
 // ONCE (guarded by a settings flag), so existing DBs whose tool rows were seeded
 // before Auto existed still give Auto its default toolset — without re-adding it
 // after a user deliberately unbinds.
-func (s *Server) seedAutoDefaultBindings() {
+func (s *Orchestrator) seedAutoDefaultBindings() {
 	const flag = "auto_default_bindings_v3" // v3: 替换旧资产工具名，加入 insert_assets/add_company_scope
 	if v, _, _ := s.pg.GetSetting(flag); v == "true" {
 		return

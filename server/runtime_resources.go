@@ -22,7 +22,7 @@ import (
 
 // initRuntimeResources publishes process-wide resources before any component
 // binding observes them. The application lifetime owns their release.
-func (s *Server) initRuntimeResources(cfg *config.Config) error {
+func (s *Runtime) initRuntimeResources(cfg *config.Config) error {
 	life := s.life
 	// Claim the lifetime and register both cleanup callbacks atomically with
 	// respect to Shutdown and other constructors. Failed attempts can retry.
@@ -123,9 +123,10 @@ func (s *Server) initRuntimeResources(cfg *config.Config) error {
 	return nil
 }
 
-// buildEngine binds the existing application resources without retaining a
-// Server as the task loader. Keep the query interface nil for pool-free tests.
-func (s *Server) buildEngine() *Engine {
+// buildEngine binds the existing application resources without retaining the
+// composition root as the task loader. Keep the query interface nil for
+// pool-free tests.
+func (s *Runtime) buildEngine() *Engine {
 	e := newEngine()
 	e.assets = s.assets
 	e.enrich = s.enrich
@@ -139,19 +140,19 @@ func (s *Server) buildEngine() *Engine {
 	return e
 }
 
-func (s *Server) agentProxy() trafficruntime.AgentProxy {
+func (s *Runtime) agentProxy() trafficruntime.AgentProxy {
 	return trafficruntime.AgentProxy{Settings: &s.settingsState, Recorder: s.traffic}
 }
 
 // ProxyAddr reports the recording proxy address honoring the capture toggle.
-func (s *Server) ProxyAddr() string {
+func (s *Runtime) ProxyAddr() string {
 	addr, _ := s.agentProxy().Snapshot()
 	return addr
 }
 
 // TrafficEnabled reports whether traffic capture is on (default off). When off,
 // no proxy/traffic tools/prompt are injected into agents (nothing is recorded).
-func (s *Server) TrafficEnabled() bool {
+func (s *Runtime) TrafficEnabled() bool {
 	return s.settingsState.RuntimeSnapshot().TrafficCapture
 }
 
@@ -159,7 +160,7 @@ func (s *Server) TrafficEnabled() bool {
 // ToolAugment); the tools table then filters them per-agent binding. Currently the
 // traffic tools, gated by the global capture switch: empty when capture is off, so
 // no agent gets traffic_search/traffic_get regardless of binding.
-func (s *Server) HostTools() []actool.CoreTool {
+func (s *Runtime) HostTools() []actool.CoreTool {
 	if s.traffic == nil || !s.TrafficEnabled() {
 		return nil
 	}
@@ -167,8 +168,8 @@ func (s *Server) HostTools() []actool.CoreTool {
 }
 
 // modelRuntime returns the process-level model runtime. Construction is lazy so
-// a Server assembled directly by a test never replaces shared model state.
-func (s *Server) modelRuntime() *llmruntime.Runtime {
+// a Runtime assembled directly by a test never replaces shared model state.
+func (s *Runtime) modelRuntime() *llmruntime.Runtime {
 	s.modelsOnce.Do(func() {
 		if s.models == nil {
 			s.models = &llmruntime.Runtime{}
@@ -178,10 +179,10 @@ func (s *Server) modelRuntime() *llmruntime.Runtime {
 	return s.models
 }
 
-// taskRegistry borrows the process registry. A Server assembled directly by a
+// taskRegistry borrows the process registry. A Runtime assembled directly by a
 // test keeps its own registry so independent instances never replace shared
 // task state.
-func (s *Server) taskRegistry() *taskruntime.Registry {
+func (s *Runtime) taskRegistry() *taskruntime.Registry {
 	s.registryOnce.Do(func() {
 		if s.registry == nil {
 			s.registry = &taskruntime.Registry{}

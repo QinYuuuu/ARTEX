@@ -6,7 +6,7 @@ import (
 
 // wireInterceptModels exposes the existing shared providers; it makes no model
 // selection, sends no request and interprets no review decision.
-func (s *Server) wireInterceptModels() {
+func (s *Runtime) wireInterceptModels() {
 	models := s.modelRuntime()
 	s.interceptModels.SetResolver(func(id int64) (llm.Provider, bool) {
 		provider, _, ok := models.ProviderForProfile(id)

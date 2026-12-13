@@ -10,7 +10,7 @@ import (
 func i64s(v int64) string { return strconv.FormatInt(v, 10) }
 
 func (t *Task) TaskSnapshot(status string) dto.Task {
-	lifecycle := t.lifecycleSnapshot()
+	lifecycle := t.state.SnapshotLifecycle()
 	llmState := t.TaskLLMState()
 	sourceIDs := make([]string, 0, len(lifecycle.SourceTaskIDs))
 	for _, id := range lifecycle.SourceTaskIDs {

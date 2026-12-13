@@ -12,7 +12,7 @@ import (
 
 // taskEngineControl exposes engine primitives to the task runtime. Ordering,
 // compensation and result assembly live in the runtime and component layers.
-type taskEngineControl struct{ s *Server }
+type taskEngineControl struct{ s *TaskCoordinator }
 
 func (c taskEngineControl) IsDeleting(id string) bool { return c.s.engine.IsDeleting(id) }
 
@@ -66,7 +66,7 @@ func (e *Engine) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.
 
 // taskScheduler serializes control against the shared admission lock and
 // requests a concurrency re-evaluation.
-type taskScheduler struct{ s *Server }
+type taskScheduler struct{ s *TaskCoordinator }
 
 func (x taskScheduler) WithLock(run func() error) error {
 	x.s.concMu.Lock()
