@@ -76,12 +76,14 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		return nil, fmt.Errorf("initialize skill sync: %w", err)
 	}
 	// Keep application cancellation independent of request lifetimes, while
-	// allowing Manager.Close to stop a Server constructed with a live parent.
-	ctx, releaseContext, ok := m.users.Begin(ctx)
+	// allowing Lifetime.Shutdown to stop a Server constructed with a live parent.
+	ctx, releaseContext, ok := m.life.users.Begin(ctx)
 	if !ok {
 		return nil, fmt.Errorf("server resource owner is stopping")
 	}
-	context.AfterFunc(ctx, releaseContext)
+	// Keep startup registered until New returns, even if the parent is
+	// canceled during construction. Shutdown must wait for the last binding.
+	defer context.AfterFunc(ctx, releaseContext)
 	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: cfg.SkillDir, configPath: cfg.FilePath, sideRequestOutputTokens: cfg.SideRequestOutputTokens, jwtKey: append([]byte(nil), key...)}
 	s.skillSync = syncer
 	if m.pg != nil {
@@ -89,16 +91,7 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 			s.side.PublishSnapshot(snapshot)
 		})
 	}
-	s.side = sideruntime.New(s.ctx, &m.users)
-	// The periodic snapshot worker may stop before the final business write.
-	// Flush once more after all users have exited and before releasing bindings.
-	m.mu.Lock()
-	m.resourceReleases = append(m.resourceReleases, func() {
-		if s.sideMaintenance != nil {
-			s.sideMaintenance.Flush()
-		}
-	})
-	m.mu.Unlock()
+	s.side = sideruntime.New(s.ctx, &m.life.users)
 	runtimeConfig, err := s.httpConfig()
 	if err != nil {
 		return nil, fmt.Errorf("initialize runtime bindings: %w", err)
@@ -111,7 +104,7 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		slog.Warn("recover side requests", "error", err)
 	}
 	if m.pg != nil {
-		m.cron.StartSideSnapshots(s.ctx, s.sideMaintenance.Flush)
+		m.life.cron.StartSideSnapshots(s.ctx, s.sideMaintenance.Flush)
 	}
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后由 component/llm 在每次保存策略成功后更新。
@@ -132,7 +125,7 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 	s.engine.SetReadiness(models.Ready)
 	if m.pg != nil {
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.skillRoot) // capture a skill snapshot for each run
-		s.m.cron.StartSkillSync(s.ctx, s.skillSync)
+		m.life.cron.StartSkillSync(s.ctx, s.skillSync)
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		startup.SeedPrompts(m.pg)  // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
@@ -140,7 +133,7 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		s.m.cron.StartEvidenceGC(s.ctx, s.evidenceStore())
+		m.life.cron.StartEvidenceGC(s.ctx, s.evidenceStore())
 		toolcomponent.NewInterpreter().Seed() // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
 		conversations, convErr := s.conversationService()
 		if convErr != nil {
@@ -148,7 +141,7 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		} else if triggers, err := triggercomponent.New(runtimeConfig, conversations, models.ChatReady); err != nil {
 			log.Printf("[trigger] initialize: %v", err)
 		} else {
-			s.m.cron.StartScheduler(s.ctx, triggers.Init, func() {
+			m.life.cron.StartScheduler(s.ctx, triggers.Init, func() {
 				s.reconcileConcurrency()
 				triggers.Tick()
 			}) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
@@ -158,11 +151,11 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		if cfg, err := s.httpConfig(); err != nil {
 			slog.Warn("initialize background component configuration", "error", err)
 		} else {
-			s.m.cron.StartNotifier(s.ctx, cfg)
+			m.life.cron.StartNotifier(s.ctx, cfg)
 			// Fill empty MCP tool caches asynchronously using the same resource identity.
-			s.m.cron.StartMCPDiscovery(s.ctx, cfg)
+			m.life.cron.StartMCPDiscovery(s.ctx, cfg)
 		}
-		s.m.cron.StartLogPersistence(s.ctx, m.pg) // restore history and enable async persistence
+		m.life.cron.StartLogPersistence(s.ctx, m.pg) // restore history and enable async persistence
 	}
 	// precedence: persisted DB config > env.
 	if cfg, name, ok := models.ActiveConfig(); ok {
@@ -181,7 +174,7 @@ func New(ctx context.Context, m *Manager, cfg *config.Config, key []byte) (*Serv
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
 	}
 	s.restoreTaskRuntimes()
-	s.m.cron.StartInitialReconcile(s.ctx, s.reconcileConcurrency)
+	m.life.cron.StartInitialReconcile(s.ctx, s.reconcileConcurrency)
 	s.startTaskArchiveWorker()
 	s.wireInterceptModels() // 向裁判客户端开放已有的共享 Provider
 	return s, nil

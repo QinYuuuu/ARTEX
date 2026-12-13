@@ -18,7 +18,8 @@ type Manager struct {
 	wg      sync.WaitGroup
 }
 
-type submission struct{ marker byte }
+// A nonzero size gives each pending submission a distinct pointer key.
+type submission byte
 
 // Submit tracks one invocation of recurring on-demand background work. Unlike
 // named startup workers, every accepted invocation runs and releases its entry
@@ -30,7 +31,7 @@ func (g *Manager) Submit(parent context.Context, run func(context.Context)) bool
 		return false
 	}
 	ctx, cancel := context.WithCancel(parent)
-	job := &submission{}
+	job := new(submission)
 	if g.pending == nil {
 		g.pending = make(map[*submission]context.CancelFunc)
 	}

@@ -21,11 +21,9 @@ import (
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
-	"github.com/Autumn-27/artex/internal/lifecycle"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/server/cron"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
@@ -199,56 +197,49 @@ func (t *Task) setLLMState(profileID, activeID *int64, profileIDs []int64, revis
 	return true
 }
 
-// Manager borrows the application database and task registry, and temporarily
-// owns legacy resources. Application workers are managed by cron.Manager.
+// Manager borrows the application lifetime, database and task registry.
 type Manager struct {
 	resourceConfig *config.Config
 	models         *llmruntime.Runtime
 	modelsOnce     sync.Once
-	cron           cron.Manager
-	users          lifecycle.Group
-	closeOnce      sync.Once
-	// Protected by mu; released before the shared database is closed.
-	resourceReleases []func()
-	closed           bool
+	life           *Lifetime
 
-	dir                    string
-	pg                     *pgdb.DB // borrowed; the application owns the pool's lifetime
-	assets                 pgdb.AssetStore
-	taskStore              pgdb.TaskStore
-	taskArchives           pgdb.TaskArchiveStore
-	traffic                *traffic.Traffic // process-wide recording proxy (may be nil)
-	enrich                 *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
-	interceptModels        *llmruntime.ReviewModels
-	interceptState         *interceptruntime.State
-	releaseRuntimeBindings func()
-	interceptor            component.InterceptPolicy // user-configured tool-call interception rules
+	dir             string
+	pg              *pgdb.DB // borrowed; the application owns the pool's lifetime
+	assets          pgdb.AssetStore
+	taskStore       pgdb.TaskStore
+	taskArchives    pgdb.TaskArchiveStore
+	traffic         *traffic.Traffic // process-wide recording proxy (may be nil)
+	enrich          *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
+	interceptModels *llmruntime.ReviewModels
+	interceptState  *interceptruntime.State
+	interceptor     component.InterceptPolicy // user-configured tool-call interception rules
 
 	taskRuntime     *taskruntime.Registry
 	taskRuntimeOnce sync.Once
-	// mu protects resource bindings and shutdown. Settings own their state lock.
-	mu            sync.RWMutex
-	settingsState settingsruntime.State
+	settingsState   settingsruntime.State
 }
 
 const settingAgentTrafficBinding = "agent_traffic_binding"
 
 // NewManager borrows the shared database initialized by the application.
 // If proxyAddr is non-empty, it also starts the traffic-recording proxy.
-// Closing a Manager releases its runtime resources, never the database pool.
-func NewManager(cfg *config.Config) (*Manager, error) {
+// The caller must shut down the lifetime before closing the database pool.
+func (l *Lifetime) NewManager(cfg *config.Config) (*Manager, error) {
 	pg := pgdb.GetDB()
 	if pg == nil {
 		return nil, pgdb.ErrDBUninitialized
 	}
-	m, err := newManager(cfg.DataDir, cfg.ProxyAddr, pg, taskruntime.Get())
-	if err == nil {
-		m.models = llmruntime.Get()
-	}
-	return m, err
+	return l.newManager(cfg.DataDir, cfg.ProxyAddr, pg, taskruntime.Get(), llmruntime.Get())
 }
 
-func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Registry) (*Manager, error) {
+func (l *Lifetime) newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Registry, models *llmruntime.Runtime) (*Manager, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed || l.releaseResources != nil {
+		return nil, errors.New("application lifetime is closed or already in use")
+	}
+
 	// Resolve the data dir to an ABSOLUTE path up front. Every data path derives
 	// from it — notably the MITM CA cert, whose path is injected into worker shells
 	// (SSL_CERT_FILE/CURL_CA_BUNDLE) and read by WebFetch. A relative path (the
@@ -262,6 +253,8 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 		return nil, err
 	}
 	m := &Manager{
+		life:         l,
+		models:       models,
 		dir:          dir,
 		pg:           pg,
 		assets:       pg.Assets(),
@@ -269,7 +262,8 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 		taskArchives: pgdb.NewTaskArchiveStoreWithDB(pg),
 		taskRuntime:  registry,
 	}
-	if err := m.initRuntimeBindings(); err != nil {
+	releaseBindings, err := m.initRuntimeBindings()
+	if err != nil {
 		return nil, err
 	}
 	if proxyAddr != "" {
@@ -291,13 +285,13 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 			})
 			if err != nil {
 				_ = tr.Close()
-				m.releaseRuntimeBindings()
+				releaseBindings()
 				return nil, fmt.Errorf("recover traffic delete staging: %w", err)
 			}
 		}
 		if tr != nil {
 			m.traffic = tr
-			m.cron.StartTrafficProxy(context.Background(), proxyAddr, tr)
+			l.cron.StartTrafficProxy(context.Background(), proxyAddr, tr)
 		}
 	}
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
@@ -313,6 +307,17 @@ func newManager(dir, proxyAddr string, pg *pgdb.DB, registry *taskruntime.Regist
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
 	// restart with capture already on keeps Playwright routed through the proxy.
 	m.syncBrowserMCPProxy()
+	l.releaseResources = func() {
+		if m.traffic != nil {
+			m.traffic.Close()
+		}
+		releaseBindings()
+	}
+	l.closeModels = func() {
+		if m.models != nil {
+			m.models.Close()
+		}
+	}
 	return m, nil
 }
 
@@ -438,34 +443,6 @@ func (m *Manager) ProxyAddr() string {
 func (m *Manager) ProxyCACert() string {
 	_, cert := m.agentProxy().Snapshot()
 	return cert
-}
-
-func (m *Manager) Close() error {
-	m.closeOnce.Do(func() {
-		m.mu.Lock()
-		m.closed = true
-		releases := m.resourceReleases
-		m.resourceReleases = nil
-		m.mu.Unlock()
-
-		// Workers may need Manager locks to finish. Never wait while holding mu.
-		m.users.Cancel(agent.AbortShutdown)
-		m.cron.Stop()
-		m.users.Wait()
-		if m.models != nil {
-			m.models.Close()
-		}
-		for _, release := range releases {
-			release()
-		}
-		if m.traffic != nil {
-			m.traffic.Close()
-		}
-		if m.releaseRuntimeBindings != nil {
-			m.releaseRuntimeBindings()
-		}
-	})
-	return nil
 }
 
 // isTerminalStatus reports whether a task status is terminal (done/failed/timeout).
@@ -776,13 +753,6 @@ func (m *Manager) Task(id string) (*Task, bool) {
 	var task *Task
 	m.taskRegistry().Read(func(tasks taskruntime.View) { task = taskHandle(tasks.Get(id)) })
 	return task, task != nil
-}
-
-// ActiveTask returns the currently active task (or nil).
-func (m *Manager) ActiveTask() *Task {
-	var task *Task
-	m.taskRegistry().Read(func(tasks taskruntime.View) { task = taskHandle(tasks.Active()) })
-	return task
 }
 
 func (m *Manager) ResolveTask(id string) *Task {

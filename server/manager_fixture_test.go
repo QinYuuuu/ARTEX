@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
@@ -33,15 +34,12 @@ func newTestManager(t *testing.T, dir, proxyAddr string) (*Manager, error) {
 	if err := pg.EnsureLLMUsageTable(); err != nil {
 		t.Fatal(err)
 	}
-	m, err := newManager(dir, proxyAddr, pg, &taskruntime.Registry{})
+	var app Lifetime
+	m, err := app.newManager(dir, proxyAddr, pg, &taskruntime.Registry{}, nil)
 	if err != nil {
 		return nil, err
 	}
-	t.Cleanup(func() {
-		if err := m.Close(); err != nil {
-			t.Errorf("close test manager: %v", err)
-		}
-	})
+	t.Cleanup(func() { app.Shutdown(agent.AbortShutdown) })
 	return m, nil
 }
 
@@ -74,4 +72,10 @@ func (m *Manager) DeleteTask(id string, opts dto.TaskDeleteOptions) (dto.TaskDel
 		m.taskRegistry().Forget(id, n)
 	}
 	return out, err
+}
+
+// Close keeps legacy fixtures using the same shutdown path as cmd/artex.
+func (m *Manager) Close() error {
+	m.life.Shutdown(agent.AbortShutdown)
+	return nil
 }

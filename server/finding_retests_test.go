@@ -28,7 +28,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 	pg := tests.InitSharedTestDB(t)
 	td := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{ctx: ctx, m: &Manager{pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, taskRuntime: registryForTest(map[string]*Task{}, "")}}
+	s := &Server{ctx: ctx, m: &Manager{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, taskRuntime: registryForTest(map[string]*Task{}, "")}}
 	if err := s.seedFindingRetester(); err != nil {
 		t.Fatal(err)
 	}

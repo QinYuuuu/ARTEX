@@ -15,7 +15,7 @@ import (
 func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	id := int64(3)
 	task := &Task{ID: "7", CategoryID: &id, CategoryName: "before", Status: "done"}
-	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}, ctx: t.Context(), engine: NewEngine(nil)}
+	s := &Server{m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": task}, "")}, ctx: t.Context(), engine: NewEngine(nil)}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.m.Close()) })

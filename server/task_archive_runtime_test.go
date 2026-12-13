@@ -10,7 +10,7 @@ import (
 )
 
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
-	m := &Manager{taskRuntime: registryForTest(map[string]*Task{
+	m := &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{
 		"1": {ID: "1"},
 		"2": {ID: "2", SourceTaskIDs: []int64{1}},
 	}, "2")}

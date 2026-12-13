@@ -1,4 +1,4 @@
-package agents
+package agentconfigs
 
 import (
 	"errors"

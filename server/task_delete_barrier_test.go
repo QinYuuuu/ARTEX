@@ -104,7 +104,7 @@ func TestDeletingRunningTaskKeepsConcurrencySlotUntilCommit(t *testing.T) {
 
 func TestTaskLifecycleRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 	task := &Task{ID: "42", notify: make(chan struct{}, 1)}
-	m := &Manager{taskRuntime: registryForTest(map[string]*Task{task.ID: task}, "")}
+	m := &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{task.ID: task}, "")}
 	s := &Server{m: m, engine: NewEngine(m)}
 	tasks := taskComponentForTest(t, s)
 
@@ -287,7 +287,7 @@ func TestWaitTaskQuiescentHonorsContext(t *testing.T) {
 }
 
 func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
-	m := &Manager{taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
+	m := &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{
 		m: m,
 	}
@@ -313,7 +313,7 @@ func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
 
 func TestTaskChatUploadRejectsDeleteBarrierBeforeCreatingDirectory(t *testing.T) {
 	dataDir := t.TempDir()
-	m := &Manager{dir: dataDir, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
+	m := &Manager{life: &Lifetime{}, dir: dataDir, taskRuntime: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")}
 	s := &Server{m: m, engine: NewEngine(m)}
 	if !s.engine.BeginDelete("7") {
 		t.Fatal("delete barrier should be installed")

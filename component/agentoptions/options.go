@@ -1,4 +1,5 @@
-package agents
+// Package agentoptions reads settings and prompts for Agent execution.
+package agentoptions
 
 import (
 	"github.com/Autumn-27/artex/common/dto"
@@ -13,8 +14,8 @@ type runOptions struct {
 	store db.AgentStore
 }
 
-// NewRunOptions does not depend on the management component's refresh path.
-func NewRunOptions(cfg *config.Config) (component.AgentOptions, error) {
+// New can be called before model execution is registered.
+func New(cfg *config.Config) (component.AgentOptions, error) {
 	reader, err := settings.NewReader(cfg)
 	if err != nil {
 		return nil, err

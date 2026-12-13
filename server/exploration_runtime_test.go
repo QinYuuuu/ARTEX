@@ -15,7 +15,7 @@ import (
 
 func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	pg := &db.DB{}
-	s := &Server{m: &Manager{taskRuntime: registryForTest(map[string]*Task{
+	s := &Server{m: &Manager{life: &Lifetime{}, taskRuntime: registryForTest(map[string]*Task{
 		"1": {ID: "1", Store: pg.Exploration(10), Description: "first", SourceTaskIDs: []int64{3}},
 		"2": {ID: "2", Store: pg.Exploration(20)},
 	}, "1")}, ctx: t.Context(), engine: NewEngine(nil)}
@@ -44,7 +44,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.False(t, queries.IsDeleting("2"))
 	s.engine.deleting.Store("2", true)
 	require.True(t, queries.IsDeleting("2"))
-	require.Len(t, s.m.resourceReleases, 1)
+	require.Len(t, s.m.life.releases, 1)
 	w := httptest.NewRecorder()
 	h.NewMainSession(w, httptest.NewRequest(http.MethodPost, "/api/exploration/main-session/new?task=active", nil))
 	require.Equal(t, 409, w.Code)

@@ -13,7 +13,7 @@ import (
 
 func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	m := &Manager{}
+	m := &Manager{life: &Lifetime{}}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	s := &Server{m: m, ctx: t.Context()}
 	cfg, err := s.httpConfig()
@@ -37,7 +37,7 @@ func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing
 		require.Equal(t, s.chatExecution(), execution)
 	}
 	require.Nil(t, db.GetDB(), "constructing handlers must not initialize a database")
-	require.Len(t, m.resourceReleases, 1)
+	require.Len(t, m.life.releases, 1)
 	require.NoError(t, m.Close())
 	_, err = chatruntime.LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
@@ -50,7 +50,7 @@ func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing
 func TestHTTPBindingsUseCapturedStartupValues(t *testing.T) {
 	t.Setenv("ARTEX_BTW_MAX_OUTPUT_TOKENS", "8192")
 	t.Setenv("ARTEX_SKILL_DIR", "changed-environment")
-	m := &Manager{}
+	m := &Manager{life: &Lifetime{}}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	s := &Server{m: m, ctx: t.Context(), skillDir: t.TempDir(),
 		configPath: filepath.Join(t.TempDir(), "startup.json"), sideRequestOutputTokens: 2048}

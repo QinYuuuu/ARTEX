@@ -231,7 +231,7 @@ func (e *Engine) registerTaskRoutines(parent context.Context, taskID string, cou
 		finish := func() {}
 		if e.m != nil {
 			var ok bool
-			parent, finish, ok = e.m.users.Begin(parent)
+			parent, finish, ok = e.m.life.users.Begin(parent)
 			if !ok {
 				return nil
 			}
@@ -1185,7 +1185,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64, requestID, message, agentMessage string) error {
 	// Keep the existing task context as the execution parent: a short-lived
 	// operation must not cancel the shared execution context when it finishes.
-	_, finish, ok := e.m.users.Begin(ctx)
+	_, finish, ok := e.m.life.users.Begin(ctx)
 	if !ok {
 		return fmt.Errorf("server is stopping")
 	}

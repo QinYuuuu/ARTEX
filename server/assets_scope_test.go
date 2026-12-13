@@ -206,15 +206,11 @@ func TestCompanyScopeSystemFailureIsHTTP500(t *testing.T) {
 func companyHTTPFixture(t *testing.T) (*Manager, *companyhandler.Handler) {
 	t.Helper()
 	pg := tests.InitSharedTestDB(t)
-	m := &Manager{pg: pg, taskStore: db.NewTaskStoreWithDB(pg), taskRuntime: registryForTest(make(map[string]*Task), "")}
+	m := &Manager{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), taskRuntime: registryForTest(make(map[string]*Task), "")}
 	s := &Server{m: m, ctx: t.Context()}
 	cfg, err := s.httpConfig()
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		for _, release := range m.resourceReleases {
-			release()
-		}
-	})
+	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	h, err := companyhandler.New(cfg)
 	require.NoError(t, err)
 	return m, h

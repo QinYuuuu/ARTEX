@@ -11,7 +11,7 @@ import (
 
 func TestLLMComponentBorrowsPublishedModelOwner(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	m := &Manager{}
+	m := &Manager{life: &Lifetime{}}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	s := &Server{m: m, ctx: t.Context()}
 	cfg, err := s.httpConfig()

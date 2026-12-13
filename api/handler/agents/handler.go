@@ -1,4 +1,4 @@
-// Package llm implements the Agent management HTTP protocol.
+// Package agents implements the Agent management HTTP protocol.
 package agents
 
 import (
@@ -10,14 +10,14 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	agentscomponent "github.com/Autumn-27/artex/component/agents"
+	"github.com/Autumn-27/artex/component/agentconfigs"
 	"github.com/Autumn-27/artex/config"
 )
 
-type Handler struct{ agents component.Agents }
+type Handler struct{ agents component.AgentConfigs }
 
 func New(cfg *config.Config) (*Handler, error) {
-	service, err := agentscomponent.New(cfg)
+	service, err := agentconfigs.New(cfg)
 	if err != nil {
 		return nil, err
 	}

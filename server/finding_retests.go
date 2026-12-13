@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"strconv"
 
 	"github.com/Autumn-27/artex/agent"
@@ -73,11 +72,4 @@ func (s *Server) seedFindingRetester() error {
 		}
 	}
 	return db.NewAgentStoreWithDB(s.m.pg).SeedFindingRetester(context.Background(), agent.RetesterDefaultPrompt)
-}
-
-func (s *Server) finishRetest(id int64, status, reason string) {
-	if err := s.m.pg.FinishFindingRetest(id, status, reason); err != nil {
-		// Surface failure to the conversation runner rather than inventing a result.
-		log.Printf("[retest %d] finish: %v", id, err)
-	}
 }

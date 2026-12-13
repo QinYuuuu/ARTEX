@@ -1,4 +1,4 @@
-package agents
+package agentoptions
 
 import (
 	"errors"
@@ -15,16 +15,16 @@ import (
 
 func TestRunOptionsBorrowLiveSettingsBeforeModelRegistration(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	_, err := NewRunOptions(cfg)
+	_, err := New(cfg)
 	require.Error(t, err)
 	state := &settingsruntime.State{}
 	release, err := settingsruntime.Bind(cfg, state)
 	require.NoError(t, err)
 	t.Cleanup(release)
-	first, err := NewRunOptions(cfg)
+	first, err := New(cfg)
 	require.NoError(t, err)
 	state.Publish(dto.WebSearchUpdate{Enabled: new(true), Backend: new("tavily"), TavilyKey: new("test")})
-	second, err := NewRunOptions(cfg)
+	second, err := New(cfg)
 	require.NoError(t, err)
 	search := dto.WebSearchOptions{Enabled: true, Backend: "tavily", TavilyKey: "test"}
 	require.Equal(t, search, first.CurrentWebSearch())

@@ -19,9 +19,10 @@ type AgentOptions interface {
 	RoleOptions(key string) dto.AgentRunOptions
 }
 
-// Agents owns Agent management. Prepare preserves lookup and permission checks
+// AgentConfigs manages Agent configuration, prompts and triggers.
+// Prepare preserves lookup and permission checks
 // before HTTP body decoding; the returned target contains only value state.
-type Agents interface {
+type AgentConfigs interface {
 	Ready(context.Context) error
 	Prepare(context.Context, string, string) (dto.AgentTarget, error)
 	List(context.Context) ([]dto.Agent, error)

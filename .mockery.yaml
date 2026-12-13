@@ -25,11 +25,11 @@ packages:
           pkgname: mock_component
           structname: MockAgentOptions
           filename: agent_options.go
-      Agents:
+      AgentConfigs:
         config:
           pkgname: mock_component
-          structname: MockAgents
-          filename: agents.go
+          structname: MockAgentConfigs
+          filename: agent_configs.go
       Exploration:
         config:
           pkgname: mock_component
