@@ -1,16 +1,13 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
@@ -54,20 +51,13 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: t.TempDir()}, make([]byte, 32))
-	if serverErr != nil {
-		t.Fatal(serverErr)
-	}
-	token, err := testutil.SignToken(s.jwtKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h, token := newTestRouter(t, m)
 	fetchDetail := func(stepID int64) string {
 		req := httptest.NewRequest(http.MethodGet,
 			fmt.Sprintf("/api/exploration/activity/%d?task=%s", stepID, current.ID), nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
-		s.Handler("dev").ServeHTTP(rec, req)
+		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("activity detail %d: status=%d body=%s", stepID, rec.Code, rec.Body.String())
 		}
@@ -89,7 +79,7 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 	req := httptest.NewRequest(http.MethodDelete, "/api/tasks/"+source.ID, nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
-	s.Handler("dev").ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete source: status=%d body=%s", rec.Code, rec.Body.String())
 	}

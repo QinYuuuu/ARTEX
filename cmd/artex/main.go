@@ -17,6 +17,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/api/httpbase"
+	"github.com/Autumn-27/artex/api/router"
 	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
@@ -145,24 +146,41 @@ func run() int {
 	// Preserve best-effort directory creation at startup, outside config loading.
 	_ = os.MkdirAll(cfg.SkillDir, 0o755)
 	log.Printf("[config] skill 目录: %s", cfg.SkillDir)
-	key, err := jwtbuilder.LoadOrCreateKey(cfg.BaseDir, cfg.DataDir)
+	key, err := loadJWTKey(&cfg)
 	if err != nil {
 		slog.Error("load JWT key", "error", err)
 		return 1
 	}
-	srv, err := server.New(ctx, mgr, &cfg, key)
+	srv, err := server.New(ctx, mgr, &cfg)
 	if err != nil {
 		slog.Error("initialize server", "error", err)
+		return 1
+	}
+	runtimeConfig := srv.RuntimeConfig()
+	handler, err := router.New(&runtimeConfig, cfg.DataDir, version, key)
+	if err != nil {
+		slog.Error("initialize router", "error", err)
 		return 1
 	}
 	httpSrv := httpbase.NewGracefulServer(httpbase.GraceServerOpt{
 		Addr:              cfg.ListenAddr,
 		ReadHeaderTimeout: 10 * time.Second,
 		ShutdownTimeout:   5 * time.Second,
-	}, srv.Handler(version))
+	}, handler)
 	httpSrv.RegisterOnShutdown(func() { shutdown(agent.AbortShutdown) })
 	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, cfg.ListenAddr, cfg.DataDir, settingscomponent.New(&cfg).Workers())
 	return runHTTP(sigCtx, updateruntime.RestartRequested(), httpSrv)
+}
+
+func loadJWTKey(cfg *config.Config) ([]byte, error) {
+	key, err := jwtbuilder.LoadOrCreateKey(cfg.BaseDir, cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("JWT signing key must contain 32 bytes")
+	}
+	return key, nil
 }
 
 // runHTTP maps application stop requests onto the HTTP lifetime while preserving

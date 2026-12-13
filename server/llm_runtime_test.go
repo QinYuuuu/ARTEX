@@ -14,7 +14,7 @@ func TestLLMComponentBorrowsPublishedModelOwner(t *testing.T) {
 	m := &Manager{life: &Lifetime{}}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	s := &Server{m: m, ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	for range 2 {
 		models, err := llmruntime.Lookup(cfg)

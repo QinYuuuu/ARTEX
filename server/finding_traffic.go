@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Server) evidenceStore() *evidence.Store {
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	if err != nil {
 		return evidence.Unavailable(err)
 	}

@@ -19,7 +19,7 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	}
 	defer m.Close()
 	td := t.TempDir()
-	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td}, make([]byte, 32))
+	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td})
 	if serverErr != nil {
 		t.Fatal(serverErr)
 	}
@@ -73,7 +73,7 @@ func TestResolveChatAgentHonoursConversationProfile(t *testing.T) {
 	defer m.Close()
 	// Use an isolated runtime without applying the host environment.
 	s := &Server{m: m, ctx: t.Context()}
-	if _, err := s.httpConfig(); err != nil {
+	if _, err := s.bindRuntime(); err != nil {
 		t.Fatal(err)
 	}
 	models := s.agents

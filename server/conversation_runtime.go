@@ -67,11 +67,11 @@ func (r conversationRunner) Chat(ctx context.Context, agentKey, sessionID, messa
 // conversationService constructs the background turn entry point once. The
 // Router creates its own stateless component from the same runtime bindings.
 func (s *Server) conversationService() (component.Conversation, error) {
-	if s.apiConfig == nil {
+	if s.runtimeConfig == nil {
 		return nil, apperrors.New(apperrors.Unavailable, "conversation runtime is not initialized")
 	}
 	s.conversationOnce.Do(func() {
-		s.conversation, s.conversationErr = conversationcomponent.New(s.apiConfig)
+		s.conversation, s.conversationErr = conversationcomponent.New(s.runtimeConfig)
 	})
 	return s.conversation, s.conversationErr
 }

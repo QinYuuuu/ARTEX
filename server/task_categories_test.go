@@ -1,15 +1,11 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	appconfig "github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/testutil"
 )
 
 // TestTaskCategoryBatchRoute pins the contract of the batch move endpoint: it is
@@ -23,16 +19,7 @@ func TestTaskCategoryBatchRoute(t *testing.T) {
 	}
 	defer m.Close()
 
-	td := t.TempDir()
-	s, serverErr := New(context.Background(), m, &appconfig.Config{SkillDir: td}, make([]byte, 32))
-	if serverErr != nil {
-		t.Fatal(serverErr)
-	}
-	h := s.Handler("dev")
-	token, err := testutil.SignToken(s.jwtKey)
-	if err != nil {
-		t.Fatalf("sign jwt: %v", err)
-	}
+	h, token := newTestRouter(t, m)
 
 	post := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/tasks/category/batch", strings.NewReader(body))

@@ -10,7 +10,7 @@ import (
 
 func taskComponentForTest(t *testing.T, s *Server) component.Tasks {
 	t.Helper()
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	tasks, err := taskcomponent.New(cfg)
 	require.NoError(t, err)

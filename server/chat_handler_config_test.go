@@ -16,18 +16,26 @@ func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing
 	m := &Manager{life: &Lifetime{}}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	s := &Server{m: m, ctx: t.Context()}
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	startChatForTest(t, s, "7", nil)
 	for _, version := range []string{"dev", "v1.2.3"} {
 		h, err := chathandler.New(cfg, s.m.dir)
 		require.NoError(t, err)
 		require.NotNil(t, h)
-		api := s.Handler(version)
+		api, token := routerForTest(t, s, version)
 		w := httptest.NewRecorder()
 		api.ServeHTTP(w, httptest.NewRequest("GET", "/api/health", nil))
 		require.Equal(t, 200, w.Code)
 		require.JSONEq(t, `{"ok":true,"service":"artex","version":"`+version+`"}`, w.Body.String())
+		req := httptest.NewRequest("POST", "/api/gc", nil)
+		w = httptest.NewRecorder()
+		api.ServeHTTP(w, req)
+		require.Equal(t, 401, w.Code)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w = httptest.NewRecorder()
+		api.ServeHTTP(w, req)
+		require.Equal(t, 200, w.Code)
 		state, err := chatruntime.Lookup(cfg)
 		require.NoError(t, err)
 		require.Same(t, &s.chatTurns, state)
@@ -47,18 +55,25 @@ func TestChatHandlerConfigDoesNotInitializeDatabaseAndReleasesBinding(t *testing
 	require.ErrorContains(t, err, "not initialized")
 }
 
-func TestHTTPBindingsUseCapturedStartupValues(t *testing.T) {
+func TestRuntimeConfigReturnsIndependentStartupSnapshot(t *testing.T) {
 	t.Setenv("ARTEX_BTW_MAX_OUTPUT_TOKENS", "8192")
 	t.Setenv("ARTEX_SKILL_DIR", "changed-environment")
 	m := &Manager{life: &Lifetime{}}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
 	s := &Server{m: m, ctx: t.Context(), skillDir: t.TempDir(),
 		configPath: filepath.Join(t.TempDir(), "startup.json"), sideRequestOutputTokens: 2048}
-	cfg, err := s.httpConfig()
+	bound, err := s.bindRuntime()
 	require.NoError(t, err)
+	cfg := s.RuntimeConfig()
+	require.Equal(t, *bound, cfg)
 	require.Equal(t, s.skillDir, cfg.SkillDir)
 	require.Equal(t, s.configPath, cfg.FilePath)
 	require.Equal(t, 2048, cfg.SideRequestOutputTokens)
-	require.Empty(t, cfg.Database.DSN, "HTTP bindings must not retain database credentials")
+	require.Empty(t, cfg.Database.DSN, "runtime bindings must not retain database credentials")
 	require.NotEmpty(t, cfg.RuntimeID)
+	cfg.RuntimeID = ""
+	cfg.SkillDir = ""
+	require.NotEmpty(t, s.RuntimeConfig().RuntimeID)
+	require.Equal(t, s.skillDir, s.RuntimeConfig().SkillDir)
+	require.Len(t, m.life.releases, 1)
 }

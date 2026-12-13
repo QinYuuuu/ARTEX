@@ -23,7 +23,7 @@ func TestSkillSourceSharesServiceUntilLifetimeShutdown(t *testing.T) {
 	m := &Manager{life: &Lifetime{}}
 	s := &Server{m: m, ctx: t.Context(), skillDir: root, skillSync: syncer, engine: NewEngine(m)}
 	t.Cleanup(func() { require.NoError(t, m.Close()) })
-	cfg, err := s.httpConfig()
+	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	for range 2 {
 		_, err = skillhandler.New(cfg)
