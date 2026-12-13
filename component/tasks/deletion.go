@@ -11,7 +11,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
-	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/Autumn-27/artex/traffic"
 )
 
@@ -23,11 +23,11 @@ type deletion struct {
 
 // NewDeletion prepares the cross-storage operation without starting workers.
 func NewDeletion(cfg *config.Config, dir string) (component.TaskDeletion, error) {
-	runtime, err := legacytraffic.Get(cfg)
+	runtime, err := trafficruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &deletion{dir: dir, tasks: pgdb.NewTaskStore(), traffic: runtime.Source()}, nil
+	return &deletion{dir: dir, tasks: pgdb.NewTaskStore(), traffic: runtime.Recorder}, nil
 }
 
 func (d *deletion) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {

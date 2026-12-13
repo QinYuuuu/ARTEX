@@ -6,6 +6,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component/activity"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -25,7 +26,7 @@ func (s *service) Activity(ctx context.Context, in dto.ExplorationActivityQuery)
 	if err != nil {
 		return out, err
 	}
-	out.Items = activityDTOs(rows)
+	out.Items = activity.FromRecords(rows)
 	return out, nil
 }
 
@@ -78,7 +79,7 @@ func (s *service) History(ctx context.Context, in dto.ExplorationHistoryQuery) (
 	if len(rows) > 0 {
 		earliest = rows[0].ID
 	}
-	out.Items, out.SnapshotCursor, out.EarliestCursor, out.HasMore = activityDTOs(rows), snapshot, earliest, more
+	out.Items, out.SnapshotCursor, out.EarliestCursor, out.HasMore = activity.FromRecords(rows), snapshot, earliest, more
 	return out, nil
 }
 
@@ -100,7 +101,10 @@ func (s *service) PrepareStream(ctx context.Context, id string) (dto.Exploration
 
 func (s *service) Stream(ctx context.Context, task dto.ExplorationTask, in dto.ExplorationActivityQuery, emit func(*dto.Activity) error) error {
 	// Subscribe before replay, and retain the exact resolved task for the stream.
-	ch, unsub := s.runtime.Subscribe(task.ID)
+	if s.activities == nil {
+		return apperrors.New(apperrors.Unavailable, "activity stream is not initialized")
+	}
+	ch, unsub := s.activities.Subscribe(task.ID)
 	defer unsub()
 	store := s.store(task.ExplorationID)
 	since := in.Since
@@ -114,7 +118,7 @@ func (s *service) Stream(ctx context.Context, task dto.ExplorationTask, in dto.E
 			return err
 		}
 		for _, row := range rows {
-			a := activityDTO(row)
+			a := activity.FromRecord(row)
 			if err := emit(&a); err != nil {
 				return err
 			}
@@ -146,7 +150,7 @@ func (s *service) Stream(ctx context.Context, task dto.ExplorationTask, in dto.E
 				continue
 			}
 			since = row.ID
-			a := activityDTO(row)
+			a := activity.FromRecord(row)
 			if err := emit(&a); err != nil {
 				return err
 			}

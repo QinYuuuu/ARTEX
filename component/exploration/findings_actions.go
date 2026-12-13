@@ -47,44 +47,50 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Conflict, "finding origin task or node is no longer available")
 	}
 	taskID := i64s(*finding.TaskID)
-	work, ok := s.runtime.TaskWork(taskID)
+	explorationID, ok := s.registry.ExplorationID(taskID)
 	if !ok {
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Conflict, "finding origin task is no longer available")
 	}
-	end, ok := work.BeginOperation()
+	store := s.store(explorationID)
+	if store == nil {
+		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
+	}
+	end, ok := s.registry.BeginOperation(taskID)
 	if !ok {
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Conflict, "task is being deleted")
 	}
 	defer end()
 
-	audit := dto.Activity{Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary, Detail: description}
-	intentID, err := work.AddFindingFollowUpIntent(in.FindingID, *finding.NodeID, description, audit)
+	audit := db.Activity{Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary, Detail: description}
+	intentID, committed, err := store.AddFindingFollowUpIntent(in.FindingID, *finding.NodeID, description, audit)
 	if errors.Is(err, db.ErrFindingOriginUnavailable) {
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Conflict, "finding origin task or node is no longer available")
 	}
 	if err != nil {
 		return dto.FindingDeepenResult{}, err
 	}
-	queued, err := work.AdmitFollowUp()
+	queued, err := s.registry.Admit(taskID, "resume")
 	if err != nil {
 		// The intent was committed before admission; discard it so a failed
 		// admission cannot leave work the task will never own.
-		if rollbackErr := work.DiscardOpenIntent(intentID); rollbackErr != nil {
+		if rollbackErr := store.DiscardOpenIntent(intentID); rollbackErr != nil {
 			err = errors.Join(err, fmt.Errorf("discard follow-up intent %d: %w", intentID, rollbackErr))
 		}
 		return dto.FindingDeepenResult{}, err
 	}
 	// The audit row committed atomically with the intent. Publish that exact row;
 	// emitting another copy would break DB/SSE correspondence.
-	work.PublishFollowUp()
-	work.Touch()
+	if s.activities != nil {
+		s.activities.Publish(taskID, committed)
+	}
+	s.registry.Touch(taskID)
 	// Admission can wake a Worker immediately. Report the persisted intent state
 	// observed at response time instead of always claiming it is still open. The
 	// task-level queued flag remains separate because a queued task intentionally
 	// keeps its Worker intent open until it receives a concurrency slot.
 	state := "open"
-	if current, ok := work.IntentState(intentID); ok {
-		state = current
+	if current, err := store.GetNode(intentID); err == nil && current != nil {
+		state = current.State
 	}
 	return dto.FindingDeepenResult{TaskID: taskID, IntentID: i64s(intentID), State: state, Queued: queued}, nil
 }
@@ -128,10 +134,14 @@ func (s *service) StartFindingRetest(ctx context.Context, in dto.FindingRetestSt
 			return invalid(apperrors.Conflict, "请为复测 Agent 启用并绑定工具："+key)
 		}
 	}
-	if ready, reason := s.runtime.ChatAvailability(); !ready {
+	if s.chat == nil || !s.chat.Available(db.FindingRetestAgentKey) {
+		reason := "LLM 未就绪，无法复测"
+		if s.chat != nil {
+			reason = s.chat.UnavailableReason()
+		}
 		return invalid(apperrors.Unavailable, reason)
 	}
-	if s.runtime.Stopping() {
+	if s.ctx != nil && s.ctx.Err() != nil {
 		return invalid(apperrors.Unavailable, "服务正在停止")
 	}
 	retest, conversation, created, err := s.retests.CreateFindingRetest(ctx, in.FindingID, notes)
@@ -141,8 +151,8 @@ func (s *service) StartFindingRetest(ctx context.Context, in dto.FindingRetestSt
 	if err != nil {
 		return dto.FindingRetestStartResult{}, err
 	}
-	if created {
-		s.runtime.StartConversation(conversationDTO(conversation), retest.InitialMessage())
+	if created && s.conversations != nil {
+		s.conversations.StartTurn(conversationDTO(conversation), dto.ConversationTurn{Message: retest.InitialMessage()})
 	}
 	return dto.FindingRetestStartResult{Retest: dto.FindingRetest(*retest), Created: created}, nil
 }

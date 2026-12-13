@@ -11,7 +11,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/tool"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -95,11 +94,22 @@ func TestPrepareUpdateAndUnavailable(t *testing.T) {
 	kind(t, err, apperrors.Invalid)
 }
 
+type testCatalog map[string]dto.ToolDefaults
+
+func (c testCatalog) Defaults(key string) (dto.ToolDefaults, bool) {
+	d, ok := c[key]
+	return d, ok
+}
+
+type testExecutor func(context.Context, dto.ToolTestInput) dto.ToolTestResult
+
+func (f testExecutor) Test(ctx context.Context, in dto.ToolTestInput) dto.ToolTestResult {
+	return f(ctx, in)
+}
+
 func TestUpdateResetAndDetection(t *testing.T) {
 	store := mockdb.NewMockToolStore(t)
-	s := &service{store: store, runtime: legacy.Bindings{DefaultsFunc: func(key string) (dto.ToolDefaults, bool) {
-		return dto.ToolDefaults{Key: key, Description: "default", Agents: []string{"auto"}}, key == "builtin"
-	}}}
+	s := &service{store: store, catalog: testCatalog{"builtin": {Key: "builtin", Description: "default", Agents: []string{"auto"}}}}
 	store.EXPECT().UpdateTool(mock.Anything, "demo", "edited", json.RawMessage(nil), json.RawMessage("null"), false).Return(nil).Once()
 	require.NoError(t, s.Update(t.Context(), dto.Tool{Key: "demo"}, dto.ToolUpdate{Description: "edited"}))
 	store.EXPECT().UpsertToolForce(mock.Anything, "builtin", "default", json.RawMessage(nil), json.RawMessage(`["auto"]`)).Return(nil).Once()
@@ -125,7 +135,7 @@ func TestCustomTestUsesRequestContextAndDeadline(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	// Mock the existing runtime; this test never executes a command or makes an external request.
-	s.runtime = legacy.Bindings{TestFunc: func(got context.Context, in dto.ToolTestInput) dto.ToolTestResult {
+	s.tester = testExecutor(func(got context.Context, in dto.ToolTestInput) dto.ToolTestResult {
 		require.ErrorIs(t, got.Err(), context.Canceled)
 		deadline, ok := got.Deadline()
 		require.True(t, ok)
@@ -133,7 +143,7 @@ func TestCustomTestUsesRequestContextAndDeadline(t *testing.T) {
 		require.NotNil(t, in.Params)
 		require.Equal(t, "http", in.Kind)
 		return dto.ToolTestResult{Output: "runtime result", IsError: true}
-	}}
+	})
 	out, err := s.TestCustom(ctx, dto.ToolTestInput{Kind: "http"})
 	require.NoError(t, err)
 	require.Equal(t, dto.ToolTestResult{Output: "runtime result", IsError: true}, out)

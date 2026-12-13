@@ -79,7 +79,7 @@ func (r chatMainAgent) Run(ctx context.Context, seg int, message string, attachm
 	agentMsg := composeAgentMessage(message, attachments, taskDir)
 	r.s.engine.BeginLLMCall(t.ID)
 	defer r.s.engine.EndLLMCall(t.ID)
-	_, err := r.main.Chat(ctx, maTaskID, seg, r.s.m.Assets(), t.Store, t.Goal, agentMsg,
+	_, err := r.main.Chat(ctx, maTaskID, seg, r.s.m.assets, t.Store, t.Goal, agentMsg,
 		func(rec db.Activity) {
 			rec.MainSeg = &seg
 			r.s.engine.emitActivity(t, rec)

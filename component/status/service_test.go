@@ -10,7 +10,6 @@ import (
 	mocktraffic "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/store/traffic"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
-	trafficstore "github.com/Autumn-27/artex/builder/store/traffic"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -44,7 +43,7 @@ func TestStatsWithoutTask(t *testing.T) {
 			reader := mockruntime.NewMockTaskReader(t)
 			reader.EXPECT().Ready().Return(true).Once()
 			reader.EXPECT().ResolveTask(id).Return(nil, false).Once()
-			s := &service{assets: assets, traffic: func() trafficstore.Store { return traffic }, runtime: reader}
+			s := &service{assets: assets, traffic: traffic, runtime: reader}
 			out, err := s.Stats(context.Background(), id)
 			if id == "missing" {
 				var app *apperrors.Error
@@ -89,7 +88,6 @@ func TestTaskEngineModes(t *testing.T) {
 				info: taskruntime.TaskInfo{ID: "42", Description: "task", Goal: "goal", ExplorationID: 17}, state: tc.state,
 			}, true).Once()
 			s := &service{
-				traffic: func() trafficstore.Store { return nil },
 				store:   func(id int64) db.ExplorationStore { require.EqualValues(t, 17, id); return store },
 				runtime: reader,
 			}
@@ -128,7 +126,7 @@ func TestStatsQueryFailuresPreserveNullAndOmission(t *testing.T) {
 	reader := mockruntime.NewMockTaskReader(t)
 	reader.EXPECT().Ready().Return(false).Once()
 	reader.EXPECT().ResolveTask("42").Return(testTask{info: taskruntime.TaskInfo{ID: "42"}}, true).Once()
-	s := &service{assets: assets, traffic: func() trafficstore.Store { return nil }, store: func(int64) db.ExplorationStore { return store }, runtime: reader}
+	s := &service{assets: assets, store: func(int64) db.ExplorationStore { return store }, runtime: reader}
 	out, err := s.Stats(context.Background(), "42")
 	require.NoError(t, err)
 	body, err := json.Marshal(out)

@@ -2,6 +2,7 @@ package exploration
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
@@ -61,7 +62,7 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) dto.Finding {
 		ID:           i64s(f.ID),
 		FindingID:    i64s(f.ID),
 		TrafficCount: f.TrafficCount, EvidenceVersion: f.EvidenceVersion, ReportEvidenceVersion: f.ReportEvidenceVersion,
-		ReportStale: f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion, TrafficBindings: trafficBindings(f.TrafficBindings),
+		ReportStale: f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion, TrafficBindings: slices.Clone(f.TrafficBindings),
 		VulnClass: f.VulnClass,
 		Name:      f.Name,
 		Severity:  f.Severity,
@@ -80,19 +81,4 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) dto.Finding {
 		d.IntentID = "" // node_id is the finding node, not the intent; keep IntentID empty
 	}
 	return d
-}
-
-func trafficBinding(b db.FindingTrafficBinding) dto.FindingTrafficBinding {
-	return dto.FindingTrafficBinding{ID: b.ID, FindingID: b.FindingID, SnapshotID: b.SnapshotID, Role: b.Role, Note: b.Note, Position: b.Position, CreatedAt: b.CreatedAt, Snapshot: dto.TrafficEvidenceSnapshot(b.Snapshot)}
-}
-
-func trafficBindings(in []db.FindingTrafficBinding) []dto.FindingTrafficBinding {
-	if in == nil {
-		return nil
-	}
-	out := make([]dto.FindingTrafficBinding, 0, len(in))
-	for _, b := range in {
-		out = append(out, trafficBinding(b))
-	}
-	return out
 }

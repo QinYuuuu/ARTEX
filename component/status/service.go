@@ -11,14 +11,14 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 )
 
 type service struct {
 	version string
 	runtime taskruntime.TaskReader
-	traffic func() trafficstore.Store
+	traffic trafficstore.Store
 	assets  db.AssetStore
 	store   func(int64) db.ExplorationStore
 }
@@ -28,12 +28,12 @@ func New(cfg *config.Config, version string) (component.Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	traffic, err := legacytraffic.Get(cfg)
+	traffic, err := trafficruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
 	s := &service{version: version, runtime: runtime,
-		traffic: func() trafficstore.Store { return trafficstore.New(traffic.Source()) },
+		traffic: trafficstore.New(traffic.Recorder),
 		store:   db.NewExplorationStore,
 	}
 	s.assets = db.NewAssetStore()
@@ -46,7 +46,7 @@ func (s *service) Health(context.Context) dto.Health {
 
 func (s *service) Stats(_ context.Context, taskID string) (dto.StatusStats, error) {
 	out := dto.StatusStats{EngineMode: "idle", LLMConfigured: s.runtime.Ready()}
-	if traffic := s.traffic(); traffic != nil {
+	if traffic := s.traffic; traffic != nil {
 		count, _ := traffic.Count()
 		out.Traffic, out.TrafficEnabled = &count, true
 	}

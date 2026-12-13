@@ -12,10 +12,19 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+type archiveLifecycle struct {
+	barrier, drained bool
+}
+
+func (l *archiveLifecycle) BeginArchive(string) bool                   { l.barrier = true; return true }
+func (l *archiveLifecycle) AbortArchive(string)                        { l.barrier = false }
+func (l *archiveLifecycle) DrainArchive(context.Context, string) error { l.drained = true; return nil }
+func (*archiveLifecycle) ForgetArchived(string, int64)                 { panic("unexpected commit") }
+func (*archiveLifecycle) LoadRestoredTask(int64)                       { panic("unexpected restore") }
 
 func TestArchiveDrainsBeforeSnapshotAndRollsBackFilesOnFailure(t *testing.T) {
 	tasks := mockdb.NewMockTaskStore(t)
@@ -25,21 +34,17 @@ func TestArchiveDrainsBeforeSnapshotAndRollsBackFilesOnFailure(t *testing.T) {
 	file := filepath.Join(dir, "tasks", "42", "fixture")
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0755))
 	require.NoError(t, os.WriteFile(file, []byte("original"), 0600))
-	barrier, drained := false, false
-	w := &worker{dir: dir, tasks: tasks, store: archives, snapshots: snapshots, runtime: legacy.Bindings{
-		BeginArchiveFunc: func(id string) bool { barrier = true; return true },
-		AbortArchiveFunc: func(id string) { barrier = false },
-		DrainArchiveFunc: func(context.Context, string) error { drained = true; return nil },
-	}}
+	life := &archiveLifecycle{}
+	w := &worker{dir: dir, tasks: tasks, store: archives, snapshots: snapshots, runtime: life}
 	tasks.EXPECT().GetTask(int64(42)).Return(&db.Task{ID: 42, ExplorationID: 7}, nil).Once()
 	archives.EXPECT().UpdateTaskArchiveProgress(int64(11), "stage_files", 10).Return(nil).Once()
 	archives.EXPECT().UpdateTaskArchiveProgress(int64(11), "snapshot_database", 20).Return(nil).Once()
 	failure := errors.New("snapshot failed")
 	snapshots.EXPECT().SnapshotTaskArchiveWithLLMRecords(int64(42), mock.Anything).RunAndReturn(func(_ int64, _ io.Writer) (*dto.TaskArchiveSnapshot, error) {
-		if !drained {
+		if !life.drained {
 			t.Error("snapshot started before drain completed")
 		}
-		if !barrier {
+		if !life.barrier {
 			t.Error("snapshot started without admission barrier")
 		}
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
@@ -49,7 +54,7 @@ func TestArchiveDrainsBeforeSnapshotAndRollsBackFilesOnFailure(t *testing.T) {
 	}).Once()
 	err := w.archiveTask(t.Context(), &db.TaskArchive{ID: 11, TaskID: 42})
 	require.ErrorIs(t, err, failure)
-	require.False(t, barrier)
+	require.False(t, life.barrier)
 	contents, err := os.ReadFile(file)
 	require.NoError(t, err)
 	require.Equal(t, "original", string(contents))

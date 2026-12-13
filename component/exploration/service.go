@@ -4,18 +4,25 @@ package exploration
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"sort"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/Autumn-27/artex/internal/explorationruntime"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
+
+// conversationStarter owns background turn state. The exploration component
+// only asks it to run the already-created retest conversation.
+type conversationStarter interface {
+	StartTurn(dto.Conversation, dto.ConversationTurn)
+}
 
 type service struct {
 	findings        db.FindingStore
@@ -30,7 +37,10 @@ type service struct {
 	downloads       explorationruntime.Downloads
 	registry        taskruntime.TaskRegistry
 	queries         taskruntime.TaskReader
-	runtime         legacy.Runtime
+	activities      explorationruntime.Stream
+	ctx             context.Context
+	chat            explorationruntime.ChatAvailability
+	conversations   conversationStarter
 	store           func(int64) db.ExplorationStore
 	assets          interface {
 		GetByIDs([]int64) ([]*db.Asset, error)
@@ -38,13 +48,17 @@ type service struct {
 }
 
 func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
-	runtime, err := legacy.Get(cfg)
-	if err != nil {
-		return nil, err
-	}
 	queries, err := taskruntime.LookupQueries(cfg)
 	if err != nil {
 		return nil, err
+	}
+	runtime, err := explorationruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
+	conversations, err := conversation.New(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create exploration component: %w", err)
 	}
 	evidence, err := newFindingEvidence(cfg, dataDir)
 	if err != nil {
@@ -60,7 +74,10 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		evidence:        evidence,
 		registry:        queries.Registry(),
 		queries:         queries,
-		runtime:         runtime,
+		activities:      runtime.Activities,
+		ctx:             runtime.Context,
+		chat:            runtime.Chat,
+		conversations:   conversations,
 		store:           db.NewExplorationStore,
 	}
 	s.bindingEvidence = func() (evidenceBinder, error) { return evidence, nil }

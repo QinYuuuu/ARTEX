@@ -12,7 +12,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/Autumn-27/artex/traffic"
 )
 
@@ -33,11 +33,11 @@ func newFindingEvidence(cfg *config.Config, dataDir string) (*findingEvidence, e
 		metadata: db.NewEvidenceStore(),
 		bodies:   finding.New(filepath.Join(dataDir, "evidence")),
 		source: func() (evidenceSource, error) {
-			runtime, err := legacytraffic.Get(cfg)
+			runtime, err := trafficruntime.Lookup(cfg)
 			if err != nil {
 				return nil, err
 			}
-			return runtime.Source(), nil
+			return runtime.Recorder, nil
 		},
 	}, nil
 }
@@ -48,7 +48,7 @@ func NewFindingEvidence(cfg *config.Config, dataDir string) (component.FindingEv
 	if err != nil {
 		return nil, err
 	}
-	return &findingEvidenceAPI{store: s}, nil
+	return s, nil
 }
 
 // StageFindingsExport freezes bindings/report versions and makes private body
@@ -59,7 +59,7 @@ func (s *findingEvidence) StageFindingsExport(ctx context.Context, findings []*d
 		ids[i] = finding.ID
 	}
 	return s.metadata.WithExport(ctx, ids, func(exports []db.FindingEvidenceExport) error {
-		var snapshots []db.TrafficEvidenceSnapshot
+		var snapshots []dto.TrafficEvidenceSnapshot
 		for i, item := range exports {
 			finding := findings[i]
 			finding.Report = item.Report
@@ -78,7 +78,7 @@ func (s *findingEvidence) StageFindingsExport(ctx context.Context, findings []*d
 	})
 }
 
-func (s *findingEvidence) prepare(ctx context.Context, refs []db.TrafficRef) ([]db.PreparedTrafficEvidence, error) {
+func (s *findingEvidence) prepare(ctx context.Context, refs []dto.TrafficRef) ([]db.PreparedTrafficEvidence, error) {
 	refs, err := db.NormalizeTrafficRefs(refs)
 	if err != nil {
 		return nil, err
@@ -88,7 +88,7 @@ func (s *findingEvidence) prepare(ctx context.Context, refs []db.TrafficRef) ([]
 		return out, nil
 	}
 	ids := make([]string, len(refs))
-	byID := map[string]db.TrafficRef{}
+	byID := map[string]dto.TrafficRef{}
 	for i, ref := range refs {
 		ids[i] = ref.TrafficID
 		byID[ref.TrafficID] = ref
@@ -106,11 +106,11 @@ func (s *findingEvidence) prepare(ctx context.Context, refs []db.TrafficRef) ([]
 		if err != nil {
 			return err
 		}
-		v := db.TrafficEvidenceSnapshot{SourceTrafficID: e.ID, CapturedAt: e.TS, URL: e.URL, Method: e.Method, Status: e.Status, ContentType: e.ContentType,
+		v := dto.TrafficEvidenceSnapshot{SourceTrafficID: e.ID, CapturedAt: e.TS, URL: e.URL, Method: e.Method, Status: e.Status, ContentType: e.ContentType,
 			ReqHead: e.ReqHead, RespHead: e.RespHead, ReqHash: rh, RespHash: ph, ReqLen: e.ReqLen, RespLen: e.RespLen}
 		// Raw wire bytes: normalize once here so the ID, the stored row and every
 		// downstream consumer (archive, API responses) all see the same text.
-		v = v.Normalize()
+		v = db.NormalizeTrafficSnapshot(v)
 		v.ID = db.TrafficSnapshotID(v)
 		out = append(out, db.PreparedTrafficEvidence{Ref: byID[e.ID], Snapshot: v})
 		return nil
@@ -118,15 +118,15 @@ func (s *findingEvidence) prepare(ctx context.Context, refs []db.TrafficRef) ([]
 	return out, err
 }
 
-func (s *findingEvidence) Record(ctx context.Context, in db.RecordFindingInput, refs []db.TrafficRef) (*db.RecordedFinding, error) {
+func (s *findingEvidence) Record(ctx context.Context, in dto.RecordFindingInput, refs []dto.TrafficRef) (*dto.RecordedFinding, error) {
 	return s.metadata.Record(ctx, in, func() ([]db.PreparedTrafficEvidence, error) { return s.prepare(ctx, refs) })
 }
 
-func (s *findingEvidence) Bind(ctx context.Context, findingID int64, refs []db.TrafficRef) (*db.FindingTraffic, error) {
+func (s *findingEvidence) Bind(ctx context.Context, findingID int64, refs []dto.TrafficRef) (*dto.FindingTraffic, error) {
 	return s.metadata.Bind(ctx, findingID, func() ([]db.PreparedTrafficEvidence, error) { return s.prepare(ctx, refs) })
 }
 
-func (s *findingEvidence) WithBinding(ctx context.Context, findingID, bindingID int64, fn func(db.FindingTrafficBinding) error) error {
+func (s *findingEvidence) WithBinding(ctx context.Context, findingID, bindingID int64, fn func(dto.FindingTrafficBinding) error) error {
 	return s.metadata.WithBinding(ctx, findingID, bindingID, fn)
 }
 
@@ -137,9 +137,9 @@ func (s *findingEvidence) WithBinding(ctx context.Context, findingID, bindingID 
 // evidence write process-wide. Reading the blob afterwards is safe — blobs are
 // content-addressed and GC only reaps unreferenced files after a 24h grace
 // period, and an already-open fd survives an unlink regardless.
-func (s *findingEvidence) Binding(ctx context.Context, findingID, bindingID int64) (db.FindingTrafficBinding, error) {
-	var out db.FindingTrafficBinding
-	err := s.WithBinding(ctx, findingID, bindingID, func(b db.FindingTrafficBinding) error {
+func (s *findingEvidence) Binding(ctx context.Context, findingID, bindingID int64) (dto.FindingTrafficBinding, error) {
+	var out dto.FindingTrafficBinding
+	err := s.WithBinding(ctx, findingID, bindingID, func(b dto.FindingTrafficBinding) error {
 		out = b
 		return nil
 	})
@@ -148,23 +148,23 @@ func (s *findingEvidence) Binding(ctx context.Context, findingID, bindingID int6
 
 // CopySnapshots is used by both report downloads and portable task archives.
 // The destination owns real copies, never links into either disposable store.
-func (s *findingEvidence) CopySnapshots(ctx context.Context, snapshots []db.TrafficEvidenceSnapshot, dest string) error {
+func (s *findingEvidence) CopySnapshots(ctx context.Context, snapshots []dto.TrafficEvidenceSnapshot, dest string) error {
 	return s.metadata.WithLock(ctx, func() error { return s.bodies.CopySnapshots(snapshots, dest) })
 }
 
-func (s *findingEvidence) OpenBody(snapshot db.TrafficEvidenceSnapshot, side string) (*os.File, int64, error) {
+func (s *findingEvidence) OpenBody(snapshot dto.TrafficEvidenceSnapshot, side string) (*os.File, int64, error) {
 	return s.bodies.OpenBody(snapshot, side)
 }
 
 // WithInstalledSnapshots pins bodies until metadata restoration ends.
 // restore must not acquire another evidence advisory lock.
-func (s *findingEvidence) WithInstalledSnapshots(ctx context.Context, snapshots []db.TrafficEvidenceSnapshot, source string, restore func() error) error {
+func (s *findingEvidence) WithInstalledSnapshots(ctx context.Context, snapshots []dto.TrafficEvidenceSnapshot, source string, restore func() error) error {
 	return s.metadata.WithLock(ctx, func() error {
 		for _, v := range snapshots {
 			if v.ID != db.TrafficSnapshotID(v) {
 				return errors.New("归档证据快照元数据哈希不匹配")
 			}
-			if err := s.bodies.InstallSnapshots([]db.TrafficEvidenceSnapshot{v}, source); err != nil {
+			if err := s.bodies.InstallSnapshots([]dto.TrafficEvidenceSnapshot{v}, source); err != nil {
 				return err
 			}
 		}
@@ -175,54 +175,6 @@ func (s *findingEvidence) Collect(ctx context.Context, now time.Time) error {
 	return s.metadata.Collect(ctx, now, func(refs map[string]bool) error { return s.bodies.Collect(now, refs) })
 }
 
-// findingEvidenceAPI exposes values to Agent/archive callers. HTTP operations
-// use the same implementation internally, without exposing persistent records.
-type findingEvidenceAPI struct{ store *findingEvidence }
-
-func evidenceTrafficDTO(in *db.FindingTraffic) *dto.FindingTraffic {
-	if in == nil {
-		return nil
-	}
-	return &dto.FindingTraffic{FindingID: in.FindingID, Version: in.Version, ReportVersion: in.ReportVersion, Bindings: trafficBindings(in.Bindings)}
-}
-func evidenceRefs(in []dto.TrafficRef) []db.TrafficRef {
-	out := make([]db.TrafficRef, len(in))
-	for i, v := range in {
-		out[i] = db.TrafficRef(v)
-	}
-	return out
-}
-func evidenceSnapshots(in []dto.TrafficEvidenceSnapshot) []db.TrafficEvidenceSnapshot {
-	out := make([]db.TrafficEvidenceSnapshot, len(in))
-	for i, v := range in {
-		out[i] = db.TrafficEvidenceSnapshot(v)
-	}
-	return out
-}
-func (s *findingEvidenceAPI) Record(ctx context.Context, in dto.RecordFindingInput, refs []dto.TrafficRef) (*dto.RecordedFinding, error) {
-	out, err := s.store.Record(ctx, db.RecordFindingInput(in), evidenceRefs(refs))
-	if err != nil {
-		return nil, err
-	}
-	return &dto.RecordedFinding{FindingID: out.FindingID, NodeID: out.NodeID, Traffic: evidenceTrafficDTO(out.Traffic)}, nil
-}
-func (s *findingEvidenceAPI) Bind(ctx context.Context, id int64, refs []dto.TrafficRef) (*dto.FindingTraffic, error) {
-	out, err := s.store.Bind(ctx, id, evidenceRefs(refs))
-	return evidenceTrafficDTO(out), err
-}
-func (s *findingEvidenceAPI) WithBinding(ctx context.Context, id, bid int64, fn func(dto.FindingTrafficBinding) error) error {
-	return s.store.WithBinding(ctx, id, bid, func(b db.FindingTrafficBinding) error { return fn(trafficBinding(b)) })
-}
-func (s *findingEvidenceAPI) CopySnapshots(ctx context.Context, snapshots []dto.TrafficEvidenceSnapshot, dest string) error {
-	return s.store.CopySnapshots(ctx, evidenceSnapshots(snapshots), dest)
-}
-func (s *findingEvidenceAPI) WithInstalledSnapshots(ctx context.Context, snapshots []dto.TrafficEvidenceSnapshot, source string, restore func() error) error {
-	return s.store.WithInstalledSnapshots(ctx, evidenceSnapshots(snapshots), source, restore)
-}
-func (s *findingEvidenceAPI) Collect(ctx context.Context, now time.Time) error {
-	return s.store.Collect(ctx, now)
-}
-
-func (s *findingEvidence) Preview(snapshot db.TrafficEvidenceSnapshot, side string, offset, length int64) (dto.FindingEvidencePreview, error) {
+func (s *findingEvidence) Preview(snapshot dto.TrafficEvidenceSnapshot, side string, offset, length int64) (dto.FindingEvidencePreview, error) {
 	return s.bodies.Preview(snapshot, side, offset, length)
 }

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/component"
+	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/enrich"
@@ -24,6 +24,7 @@ import (
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
@@ -152,15 +153,6 @@ func (t *Task) updateLifecycle(update func(*taskLifecycleState)) {
 	t.lifecycleMu.Unlock()
 }
 
-type taskLLMState struct {
-	ProfileID      *int64
-	ProfileIDs     []int64
-	ActiveID       *int64
-	ChainRevision  int64
-	FailoverState  string
-	FailoverReason string
-}
-
 func cloneInt64Ptr(value *int64) *int64 {
 	if value == nil {
 		return nil
@@ -169,10 +161,10 @@ func cloneInt64Ptr(value *int64) *int64 {
 	return &copy
 }
 
-func (t *Task) llmStateSnapshot() taskLLMState {
+func (t *Task) TaskLLMState() taskruntime.LLMState {
 	t.llmMu.RLock()
 	defer t.llmMu.RUnlock()
-	return taskLLMState{
+	return taskruntime.LLMState{
 		ProfileID:      cloneInt64Ptr(t.LLMProfileID),
 		ProfileIDs:     append(make([]int64, 0, len(t.LLMProfileIDs)), t.LLMProfileIDs...),
 		ActiveID:       cloneInt64Ptr(t.ActiveLLMProfileID),
@@ -208,7 +200,6 @@ type Manager struct {
 	pg              *pgdb.DB // borrowed; the application owns the pool's lifetime
 	assets          pgdb.AssetStore
 	taskStore       pgdb.TaskStore
-	taskArchives    pgdb.TaskArchiveStore
 	traffic         *traffic.Traffic // process-wide recording proxy (may be nil)
 	enrich          *enrich.Engine   // engine-side asset auto-completion (DNS/HTTP)
 	interceptModels *llmruntime.ReviewModels
@@ -253,14 +244,13 @@ func (l *Lifetime) newManager(dir, proxyAddr string, pg *pgdb.DB, registry *task
 		return nil, err
 	}
 	m := &Manager{
-		life:         l,
-		models:       models,
-		dir:          dir,
-		pg:           pg,
-		assets:       pg.Assets(),
-		taskStore:    pgdb.NewTaskStoreWithDB(pg),
-		taskArchives: pgdb.NewTaskArchiveStoreWithDB(pg),
-		taskRuntime:  registry,
+		life:        l,
+		models:      models,
+		dir:         dir,
+		pg:          pg,
+		assets:      pg.Assets(),
+		taskStore:   pgdb.NewTaskStoreWithDB(pg),
+		taskRuntime: registry,
 	}
 	releaseBindings, err := m.initRuntimeBindings()
 	if err != nil {
@@ -291,8 +281,19 @@ func (l *Lifetime) newManager(dir, proxyAddr string, pg *pgdb.DB, registry *task
 		}
 		if tr != nil {
 			m.traffic = tr
-			l.cron.StartTrafficProxy(context.Background(), proxyAddr, tr)
 		}
+	}
+	// Publish the startup identity only after recovery has selected the recorder.
+	releaseTraffic, err := trafficruntime.Bind(m.resourceConfig, m.agentProxy())
+	if err != nil {
+		if m.traffic != nil {
+			_ = m.traffic.Close()
+		}
+		releaseBindings()
+		return nil, err
+	}
+	if m.traffic != nil {
+		l.cron.StartTrafficProxy(context.Background(), proxyAddr, m.traffic)
 	}
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
@@ -306,11 +307,12 @@ func (l *Lifetime) newManager(dir, proxyAddr string, pg *pgdb.DB, registry *task
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
 	// restart with capture already on keeps Playwright routed through the proxy.
-	m.syncBrowserMCPProxy()
+	settingscomponent.SyncBrowserProxy(m.resourceConfig)
 	l.releaseResources = func() {
 		if m.traffic != nil {
 			m.traffic.Close()
 		}
+		releaseTraffic()
 		releaseBindings()
 	}
 	l.closeModels = func() {
@@ -327,99 +329,6 @@ func (m *Manager) TrafficEnabled() bool {
 	return m.settingsState.RuntimeSnapshot().TrafficCapture
 }
 
-// browserMCPName is the seeded Playwright MCP whose proxy args + CA env are kept
-// in sync with the traffic-capture toggle.
-const browserMCPName = "browser"
-
-// syncBrowserMCPProxy reconciles the seeded browser MCP's proxy args + CA env with
-// the current traffic-capture state: capture on → route Playwright through the
-// recording proxy (--proxy-server) and trust its MITM CA (NODE_EXTRA_CA_CERTS);
-// capture off → strip both. Idempotent, and a no-op if the user deleted/renamed the
-// MCP. Settings snapshots release their lock before this performs I/O.
-func (m *Manager) syncBrowserMCPProxy() {
-	servers, err := m.pg.ListMCP()
-	if err != nil {
-		log.Printf("[mcp] browser 代理同步: 读取 MCP 列表失败: %v", err)
-		return
-	}
-	var srv *pgdb.MCPServer
-	for _, s := range servers {
-		if s.Name == browserMCPName {
-			srv = s
-			break
-		}
-	}
-	if srv == nil {
-		return // user removed/renamed it — leave it alone
-	}
-
-	proxy, cert := m.agentProxy().Snapshot()
-
-	args := stripProxyArgs(decodeStrSlice(srv.Args))
-	env := decodeStrMap(srv.Env)
-	delete(env, "NODE_EXTRA_CA_CERTS")
-	if proxy != "" {
-		args = append(args, "--proxy-server", proxy)
-		if cert != "" {
-			env["NODE_EXTRA_CA_CERTS"] = cert
-		}
-	}
-	srv.Args = encodeJSON(args)
-	srv.Env = encodeJSON(env)
-	if _, err := m.pg.SaveMCP(srv); err != nil {
-		log.Printf("[mcp] browser 代理同步失败: %v", err)
-		return
-	}
-	if proxy != "" {
-		log.Printf("[mcp] browser MCP 已挂捕获代理 %s (CA %s)", proxy, cert)
-	} else {
-		log.Printf("[mcp] browser MCP 已移除捕获代理配置")
-	}
-}
-
-// stripProxyArgs removes any --proxy-server/--proxy-bypass flags (both "--flag val"
-// and "--flag=val" forms) so they can be re-added cleanly from current state,
-// without mutating the input slice.
-func stripProxyArgs(args []string) []string {
-	out := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--proxy-server" || a == "--proxy-bypass" {
-			i++ // skip the following value too
-			continue
-		}
-		if strings.HasPrefix(a, "--proxy-server=") || strings.HasPrefix(a, "--proxy-bypass=") {
-			continue
-		}
-		out = append(out, a)
-	}
-	return out
-}
-
-func decodeStrSlice(raw json.RawMessage) []string {
-	var out []string
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &out)
-	}
-	return out
-}
-
-func decodeStrMap(raw json.RawMessage) map[string]string {
-	out := map[string]string{}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &out)
-	}
-	return out
-}
-
-func encodeJSON(v any) json.RawMessage {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil
-	}
-	return b
-}
-
 // HostTools are runtime host-provided tools added to EVERY agent's base list (via
 // ToolAugment); the tools table then filters them per-agent binding. Currently the
 // traffic tools, gated by the global capture switch: empty when capture is off, so
@@ -431,23 +340,14 @@ func (m *Manager) HostTools() []actool.CoreTool {
 	return m.traffic.Tools()
 }
 
-func (m *Manager) Assets() pgdb.AssetStore   { return m.assets }
-func (m *Manager) PG() *pgdb.DB              { return m.pg }
-func (m *Manager) Traffic() *traffic.Traffic { return m.traffic }
+func (m *Manager) agentProxy() trafficruntime.AgentProxy {
+	return trafficruntime.AgentProxy{Settings: &m.settingsState, Recorder: m.traffic}
+}
 
 func (m *Manager) ProxyAddr() string {
 	addr, _ := m.agentProxy().Snapshot()
 	return addr
 }
-
-func (m *Manager) ProxyCACert() string {
-	_, cert := m.agentProxy().Snapshot()
-	return cert
-}
-
-// isTerminalStatus reports whether a task status is terminal (done/failed/timeout).
-// Package-local shim over db.IsTerminal so all server files share one definition.
-func isTerminalStatus(status string) bool { return pgdb.IsTerminal(status) }
 
 // unixOrZero returns t's unix seconds, or 0 when the time is nil.
 func unixOrZero(t *time.Time) int64 {

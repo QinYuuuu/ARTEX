@@ -7,12 +7,9 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	chathandler "github.com/Autumn-27/artex/api/handler/chat"
 	"github.com/Autumn-27/artex/api/handler/conversation"
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	"github.com/stretchr/testify/require"
 )
-
-type conversationDeleteItem = dto.ConversationDeleteItem
 
 func chatHandlerForTest(t *testing.T, s *Server) *chathandler.Handler {
 	t.Helper()

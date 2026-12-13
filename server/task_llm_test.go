@@ -59,7 +59,7 @@ func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 500; i++ {
-				state := task.llmStateSnapshot()
+				state := task.TaskLLMState()
 				if len(state.ProfileIDs) > 0 {
 					state.ProfileIDs[0] = -1
 				}
@@ -68,7 +68,7 @@ func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	state := task.llmStateSnapshot()
+	state := task.TaskLLMState()
 	if len(state.ProfileIDs) != 2 || state.ProfileIDs[0] <= 0 {
 		t.Fatalf("snapshot mutation leaked into task state: %+v", state)
 	}
@@ -85,7 +85,7 @@ func TestTaskLLMStateRejectsOlderRevision(t *testing.T) {
 	if task.setLLMState(&stale, &stale, []int64{stale}, 1, "ready", "stale") {
 		t.Fatal("older LLM snapshot was accepted")
 	}
-	state := task.llmStateSnapshot()
+	state := task.TaskLLMState()
 	if state.ChainRevision != 2 || state.ActiveID == nil || *state.ActiveID != current ||
 		len(state.ProfileIDs) != 1 || state.ProfileIDs[0] != current || state.FailoverReason != "" {
 		t.Fatalf("older LLM snapshot overwrote current state: %+v", state)
@@ -169,7 +169,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
 		_ = m.pg.DeleteProfile(profileID)
 	})
 
@@ -235,7 +235,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if !task.Paused {
 		t.Fatal("profile deletion must not resume a paused task")
 	}
-	state := task.llmStateSnapshot()
+	state := task.TaskLLMState()
 	if len(state.ProfileIDs) != 0 || state.FailoverState != "default" {
 		t.Fatalf("task did not return to fallback state: %+v", state)
 	}

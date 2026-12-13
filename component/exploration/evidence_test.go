@@ -79,8 +79,7 @@ func TestEvidenceRecordPreparesBodiesInsideAtomicOperation(t *testing.T) {
 				require.Equal(t, db.TrafficSnapshotID(prepared[0].Snapshot), prepared[0].Snapshot.ID)
 				return &db.RecordedFinding{FindingID: 56, NodeID: 78, Traffic: &db.FindingTraffic{Bindings: []db.FindingTrafficBinding{}}}, nil
 			}).Once()
-			api := &findingEvidenceAPI{store: s}
-			got, err := api.Record(t.Context(), dto.RecordFindingInput(input), []dto.TrafficRef{{TrafficID: " capture "}, {TrafficID: "capture"}})
+			got, err := s.Record(t.Context(), input, []dto.TrafficRef{{TrafficID: " capture "}, {TrafficID: "capture"}})
 			if failWrite {
 				require.ErrorIs(t, err, fileErr)
 				require.Nil(t, got)

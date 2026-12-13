@@ -11,20 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/notify"
 )
 
-type RecordFindingInput struct {
-	TaskID, ExplorationID, IntentID                      int64
-	VulnClass, Name, Severity, Summary, Evidence, Worker string
-	AssetIDs                                             []int64
-}
+type RecordFindingInput = dto.RecordFindingInput
 
-type RecordedFinding struct {
-	FindingID int64           `json:"finding_id,string"`
-	NodeID    int64           `json:"finding_node_id,string"`
-	Traffic   *FindingTraffic `json:"traffic"`
-}
+type RecordedFinding = dto.RecordedFinding
 
 // FindingStore borrows the shared pool and preserves the existing atomic writes.
 // Status notification registration and node mirroring remain in their original

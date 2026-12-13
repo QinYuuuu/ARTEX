@@ -159,7 +159,7 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 			return
 		default:
 		}
-		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
+		if db.IsTerminal(e.m.TaskStatus(t.ID)) {
 			return // already finished (goals met / failed) — nothing to time out
 		}
 		dl := e.taskDeadline(t)
@@ -242,7 +242,7 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
 		if sleepCtx(ctx, deadlinePollInterval) {
 			return false
 		}
-		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
+		if db.IsTerminal(e.m.TaskStatus(t.ID)) {
 			return false
 		}
 		if e.IsDeleting(t.ID) {

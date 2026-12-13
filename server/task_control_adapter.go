@@ -5,6 +5,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component/activity"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
@@ -45,6 +46,12 @@ func (c taskEngineControl) EmitActivity(h taskruntime.Handle, a taskruntime.Acti
 	return c.s.engine.EmitActivity(h, a)
 }
 
+func (c taskEngineControl) Touch(h taskruntime.Handle) {
+	if c.s.engine != nil {
+		c.s.engine.touch(h.TaskID())
+	}
+}
+
 func (e *Engine) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.Activity {
 	record := db.Activity{
 		IsError:  a.IsError,
@@ -54,7 +61,7 @@ func (e *Engine) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.
 		Detail:   a.Detail,
 		Metadata: a.Metadata,
 	}
-	return activityDTO(e.emitActivity(taskHandle(h), record))
+	return activity.FromRecord(e.emitActivity(taskHandle(h), record))
 }
 
 // taskScheduler serializes control against the shared admission lock and

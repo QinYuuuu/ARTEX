@@ -23,14 +23,17 @@ func (s lifecycleStore) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskD
 func (s lifecycleStore) ApplyPause(string) error { return nil }
 
 type lifecycleRunner struct {
-	begin func(string) (func(), bool)
-	run   func(context.Context, Handle)
-	stop  func(string)
+	begin   func(string) (func(), bool)
+	run     func(context.Context, Handle)
+	stop    func(string)
+	restore func(context.Context, int64)
 }
 
 func (r lifecycleRunner) BeginOperation(id string) (func(), bool) { return r.begin(id) }
 func (r lifecycleRunner) RunHandle(ctx context.Context, h Handle) { r.run(ctx, h) }
 func (r lifecycleRunner) StopTask(id string)                      { r.stop(id) }
+
+func (r lifecycleRunner) RestoreTask(ctx context.Context, id int64) { r.restore(ctx, id) }
 
 func TestCreationPublishesBeforeBootstrap(t *testing.T) {
 	r := &Registry{}

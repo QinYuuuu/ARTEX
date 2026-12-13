@@ -38,6 +38,7 @@ type Runner interface {
 	BeginOperation(string) (release func(), ok bool)
 	RunHandle(context.Context, Handle)
 	StopTask(string)
+	RestoreTask(context.Context, int64)
 }
 
 var errExecutionUnavailable = apperrors.New(apperrors.Unavailable, "task execution is not initialized")

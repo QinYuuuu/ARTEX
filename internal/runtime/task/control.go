@@ -68,6 +68,7 @@ type EngineControl interface {
 	RunDetachedIntent(context.Context, Handle, int64, string, string, string) error
 	CancelWorkerSide(string, int64, int64)
 	EmitActivity(Handle, Activity) dto.Activity
+	Touch(Handle)
 }
 
 // Scheduler serializes pause against admission and reacts to lifecycle changes.
@@ -279,6 +280,18 @@ func (r *Registry) CommitTaskLLMState(id string, state LLMState) bool {
 		}
 	})
 	return published
+}
+
+// Touch records activity for one exact live task. The caller publishes any
+// committed audit row itself, so this only updates the runtime's activity clock.
+func (r *Registry) Touch(id string) {
+	exec := r.execution
+	if exec == nil || exec.Engine == nil {
+		return
+	}
+	if task := r.exact(id); task != nil {
+		exec.Engine.Touch(task)
+	}
 }
 
 // EmitActivity persists and broadcasts one runtime activity record.

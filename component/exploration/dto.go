@@ -92,44 +92,6 @@ func assetDTOs(ids []int64, assets map[int64]*db.Asset) []dto.ExplorationAsset {
 	return out
 }
 
-func activityDTO(a db.Activity) dto.Activity {
-	intent := ""
-	if a.NodeID != nil {
-		intent = i64s(*a.NodeID)
-	}
-	d := dto.Activity{
-		Seq:              a.ID,
-		IntentID:         intent,
-		Worker:           a.Worker,
-		TS:               rfc3339(a.CreatedAt),
-		Kind:             a.Kind,
-		Tool:             a.Tool,
-		ToolUseID:        a.ToolUseID,
-		IsError:          a.IsError,
-		Summary:          a.Summary,
-		Detail:           a.Detail, // list endpoint leaves this empty (lazy)
-		Metadata:         a.Metadata,
-		InputTokens:      a.InputTokens,
-		OutputTokens:     a.OutputTokens,
-		CacheReadTokens:  a.CacheReadTokens,
-		CacheWriteTokens: a.CacheWriteTokens,
-		MainSeg:          a.MainSeg,
-	}
-	if a.SourceTaskID > 0 {
-		d.SourceTaskID = i64s(a.SourceTaskID)
-	}
-	d.Inherited = a.Inherited
-	return d
-}
-
-func activityDTOs(in []db.Activity) []dto.Activity {
-	out := make([]dto.Activity, 0, len(in))
-	for _, a := range in {
-		out = append(out, activityDTO(a))
-	}
-	return out
-}
-
 func tokenTotalDTO(u db.TokenUsage) dto.ExplorationTokenTotal {
 	return dto.ExplorationTokenTotal{
 		InputTokens:      u.InputTokens,

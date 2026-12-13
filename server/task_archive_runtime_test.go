@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	archivehandler "github.com/Autumn-27/artex/api/handler/taskarchive"
-	legacy "github.com/Autumn-27/artex/internal/compat/taskarchive"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
@@ -35,10 +34,10 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 	s.m.taskRegistry().Forget("1", 1)
 	require.Empty(t, registry.TaskSources("2"))
 
-	_, err = legacy.GetWorker(cfg)
+	_, _, err = taskruntime.LookupArchiveWorker(cfg)
 	require.NoError(t, err)
 	require.NoError(t, s.m.Close())
-	_, err = legacy.GetWorker(cfg)
+	_, _, err = taskruntime.LookupArchiveWorker(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	_, _, err = taskruntime.LookupArchives(cfg)
 	require.ErrorContains(t, err, "not initialized")

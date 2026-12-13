@@ -18,9 +18,8 @@ import (
 	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/taskarchive"
-	legacytraffic "github.com/Autumn-27/artex/internal/compat/traffic"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/Autumn-27/artex/traffic"
 )
 
@@ -30,7 +29,7 @@ type worker struct {
 	tasks        pgdb.TaskStore
 	snapshots    component.TaskArchive
 	evidence     component.FindingEvidence
-	runtime      legacy.WorkerRuntime
+	runtime      taskruntime.ArchiveLifecycle
 	notifyWorker func()
 	traffic      *traffic.Traffic
 	explorations func(int64) pgdb.ExplorationStore
@@ -39,15 +38,11 @@ type worker struct {
 // NewWorker constructs a stateless archive processor; the lifecycle owner
 // explicitly recovers and schedules it, using the application context.
 func NewWorker(cfg *config.Config, dir string) (component.TaskArchiveWorker, error) {
-	runtime, err := legacy.GetWorker(cfg)
+	runtime, signal, err := taskruntime.LookupArchiveWorker(cfg)
 	if err != nil {
 		return nil, err
 	}
-	_, signal, err := taskruntime.LookupArchives(cfg)
-	if err != nil {
-		return nil, err
-	}
-	source, err := legacytraffic.Get(cfg)
+	source, err := trafficruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -58,9 +53,10 @@ func NewWorker(cfg *config.Config, dir string) (component.TaskArchiveWorker, err
 	return &worker{
 		dir: dir, store: pgdb.NewTaskArchiveStore(), tasks: pgdb.NewTaskStore(),
 		snapshots: New(), evidence: evidence, runtime: runtime, notifyWorker: signal.NotifyWorker,
-		traffic: source.Source(), explorations: pgdb.NewExplorationStore,
+		traffic: source.Recorder, explorations: pgdb.NewExplorationStore,
 	}, nil
 }
+
 func (w *worker) Recover() bool {
 	return recoverTaskArchives(w.store.RecoverTaskArchiveJobs,
 		func() error { return archivefiles.RecoverStages(w.dir, w.store) },
@@ -68,13 +64,7 @@ func (w *worker) Recover() bool {
 		func() error { return archivefiles.RecoverDeletePackages(w.dir, w.store) },
 	)
 }
-func archiveEvidenceValues(in []pgdb.TrafficEvidenceSnapshot) []dto.TrafficEvidenceSnapshot {
-	out := make([]dto.TrafficEvidenceSnapshot, len(in))
-	for i, value := range in {
-		out[i] = dto.TrafficEvidenceSnapshot(value)
-	}
-	return out
-}
+
 func (w *worker) RunOne(ctx context.Context) error {
 	job, err := w.store.ClaimTaskArchiveJob(ctx)
 	if err != nil || job == nil {
@@ -167,7 +157,7 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 	if err != nil {
 		return err
 	}
-	if err = w.evidence.CopySnapshots(ctx, archiveEvidenceValues(evidenceSnapshots), filepath.Join(fileStage.PayloadDir(), "evidence")); err != nil {
+	if err = w.evidence.CopySnapshots(ctx, evidenceSnapshots, filepath.Join(fileStage.PayloadDir(), "evidence")); err != nil {
 		return err
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "compress", 50)
@@ -212,7 +202,7 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 		log.Printf("[task-archive] task %s: %s", taskID, warning)
 		_ = w.store.AppendTaskArchiveWarning(job.ID, warning)
 	}
-	w.runtime.ForgetTask(taskID, job.TaskID)
+	w.runtime.ForgetArchived(taskID, job.TaskID)
 	return nil
 }
 
@@ -265,7 +255,7 @@ func (w *worker) restoreTaskArchive(ctx context.Context, job *pgdb.TaskArchive) 
 	if err != nil {
 		return err
 	}
-	return w.evidence.WithInstalledSnapshots(ctx, archiveEvidenceValues(evidenceSnapshots), filepath.Join(extracted, "evidence"), func() error {
+	return w.evidence.WithInstalledSnapshots(ctx, evidenceSnapshots, filepath.Join(extracted, "evidence"), func() error {
 		return w.restoreTaskArchivePayload(ctx, job, &snapshot, extracted)
 	})
 }

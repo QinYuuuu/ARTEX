@@ -1,27 +1,6 @@
 package server
 
-import (
-	"testing"
-	"time"
-
-	"github.com/Autumn-27/artex/db"
-)
-
-func TestInheritedDTOProvenance(t *testing.T) {
-	createdAt := time.Date(2026, time.August, 19, 12, 0, 0, 0, time.UTC)
-
-	intentID := int64(44)
-	activity := activityDTO(db.Activity{
-		ID:           45,
-		NodeID:       &intentID,
-		CreatedAt:    createdAt,
-		SourceTaskID: 7,
-		Inherited:    true,
-	})
-	if !activity.Inherited || activity.SourceTaskID != "7" || activity.IntentID != "44" {
-		t.Fatalf("activity provenance lost: %+v", activity)
-	}
-}
+import "testing"
 
 func TestFindingProvenanceInTask(t *testing.T) {
 	task := &Task{ID: "10", SourceTaskIDs: []int64{7, 8}}

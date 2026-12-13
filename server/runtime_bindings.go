@@ -4,14 +4,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/chatruntime"
-	explorationcompat "github.com/Autumn-27/artex/internal/compat/exploration"
-	settingscompat "github.com/Autumn-27/artex/internal/compat/settings"
-	archivecompat "github.com/Autumn-27/artex/internal/compat/taskarchive"
-	toolcompat "github.com/Autumn-27/artex/internal/compat/tool"
-	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
+	"github.com/Autumn-27/artex/internal/explorationruntime"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
@@ -19,8 +16,10 @@ import (
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	toolruntime "github.com/Autumn-27/artex/internal/runtime/tool"
 	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/google/uuid"
 )
 
@@ -75,13 +74,11 @@ func (s *Server) bindRuntime() (*config.Config, error) {
 		}
 		releases = append(releases, releaseNotify)
 
-		releaseArchives, err := archivecompat.Register(&cfg, s.taskArchiveRuntime())
-		if err != nil {
-			s.runtimeErr = err
-			return
+		var activities explorationruntime.Stream
+		if s.engine != nil {
+			activities = s.engine.Broadcaster()
 		}
-		releases = append(releases, releaseArchives)
-		releaseExploration, err := explorationcompat.Register(&cfg, s.explorationRuntime())
+		releaseExploration, err := explorationruntime.Bind(&cfg, ctx, activities, explorationChat{s: s})
 		if err != nil {
 			s.runtimeErr = err
 			return
@@ -154,7 +151,7 @@ func (s *Server) bindRuntime() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseSkills)
-		releaseTools, err := toolcompat.Register(&cfg, s.toolRuntime())
+		releaseTools, err := toolruntime.Bind(&cfg, s.toolCatalog(), s.m.customToolRunner())
 		if err != nil {
 			s.runtimeErr = err
 			return
@@ -167,23 +164,18 @@ func (s *Server) bindRuntime() (*config.Config, error) {
 			return
 		}
 		releases = append(releases, releaseSettingsState)
-		releaseSettings, err := settingscompat.Register(&cfg, settingscompat.Bindings{
-			TrafficChangedFunc:       s.m.syncBrowserMCPProxy,
-			ApplyGlobalProxyFunc:     s.m.applyGlobalProxy,
-			ReconcileConcurrencyFunc: func() { life.cron.Reconcile(s.ctx, s.reconcileConcurrency) },
-		})
-		if err != nil {
-			s.runtimeErr = err
-			return
-		}
-		releases = append(releases, releaseSettings)
-		releaseTraffic, err := trafficcompat.Register(&cfg, s.m.trafficBindings())
+		releaseTraffic, err := trafficruntime.Bind(&cfg, s.m.agentProxy())
 		if err != nil {
 			s.runtimeErr = err
 			return
 		}
 		releases = append(releases, releaseTraffic)
 
+		s.evidence, err = exploration.NewFindingEvidence(&cfg, s.m.dir)
+		if err != nil {
+			s.runtimeErr = err
+			return
+		}
 		releaseModelRuntime, err := s.bindModelExecution(&cfg)
 		if err != nil {
 			s.runtimeErr = err

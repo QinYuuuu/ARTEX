@@ -32,7 +32,7 @@ func Lookup(cfg *config.Config) (*State, error) {
 	}
 	value, ok := bindings.Load(cfg.RuntimeID)
 	if !ok {
-		return nil, errors.New("settings state is not initialized")
+		return nil, errors.New("settings runtime is not initialized")
 	}
 	return value.(*binding).state, nil
 }

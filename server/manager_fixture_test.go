@@ -63,8 +63,6 @@ func registerTaskForTest(m *Manager, task *Task) {
 
 // Existing fixtures create tasks without starting the engine. Cleanup uses
 // the same storage and registry without installing a live execution barrier.
-type DeleteTaskOptions = dto.TaskDeleteOptions
-
 func (m *Manager) DeleteTask(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	out, err := m.taskStorage().Delete(id, opts)
 	if err == nil {

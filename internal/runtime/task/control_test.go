@@ -54,6 +54,7 @@ func (e *controlEngine) CancelWorkerSide(string, int64, int64) { e.cancelledSide
 func (e *controlEngine) EmitActivity(Handle, Activity) dto.Activity {
 	return e.activity
 }
+func (e *controlEngine) Touch(Handle) {}
 
 type controlScheduler struct {
 	reconciled int

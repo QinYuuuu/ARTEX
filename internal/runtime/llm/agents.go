@@ -33,6 +33,30 @@ func (r *Runtime) binding(key string) *int64 {
 	return nil
 }
 
+// ChatAvailable reports whether a live chat agent can be resolved for key.
+// Callers use it as a preflight; ResolveChat performs the same lookup again when
+// the turn starts.
+func (e Execution) ChatAvailable(key string) bool {
+	if e.Runtime == nil {
+		return false
+	}
+	return e.ResolveChat(key, nil) != nil
+}
+
+// ChatUnavailableReason explains why no ChatAgent could be resolved, so the user
+// knows whether to add a config, activate one, or pick one for this conversation.
+func (e Execution) ChatUnavailableReason() string {
+	if e.Runtime != nil && e.Runtime.pg != nil {
+		if profiles, err := e.Runtime.pg.ListProfiles(); err == nil && len(profiles) == 0 {
+			return "尚未配置 LLM：请到 系统 → LLM 配置 添加一个配置"
+		}
+		if active, err := e.Runtime.pg.ActiveProfile(); err == nil && active == nil {
+			return "没有已激活的 LLM 配置：请到 系统 → LLM 配置 激活一个，或在本对话为该会话指定一个配置"
+		}
+	}
+	return "LLM 未就绪，无法对话：请检查 系统 → LLM 配置是否有可用且已激活的配置"
+}
+
 // ResolveChat is shared by preflight and execution. A binding overrides the
 // conversation pin. An unusable selection falls back to the global agent.
 func (e Execution) ResolveChat(key string, pin *int64) *agent.ChatAgent {

@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/component/skillsync"
 	toolcomponent "github.com/Autumn-27/artex/component/tool"
@@ -29,7 +30,7 @@ import (
 	"github.com/Autumn-27/artex/sidequestion"
 )
 
-// Server owns the application runtime and compatibility bindings.
+// Server owns the application runtime and its shared resource bindings.
 type Server struct {
 	runtimeOnce   sync.Once
 	runtimeConfig *config.Config
@@ -54,15 +55,9 @@ type Server struct {
 	chatTurns         chatruntime.State
 	conversationTurns convruntime.State
 
-	// conversationService lazily constructs the background turn entry point from
-	// the runtime bindings published by bindRuntime. Trigger queue state lives in
-	// internal/runtime/trigger.
-	conversationOnce sync.Once
-	conversation     component.Conversation
-	conversationErr  error
-
 	side            *sideruntime.State
 	sideMaintenance component.SideRequestMaintenance
+	evidence        component.FindingEvidence
 }
 
 func New(ctx context.Context, m *Manager, cfg *config.Config) (*Server, error) {
@@ -124,16 +119,16 @@ func New(ctx context.Context, m *Manager, cfg *config.Config) (*Server, error) {
 	if m.pg != nil {
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.skillRoot) // capture a skill snapshot for each run
 		m.life.cron.StartSkillSync(s.ctx, s.skillSync)
-		domainReg := buildDomainReg(m.Assets())
+		domainReg := buildDomainReg(m.assets)
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		startup.SeedPrompts(m.pg)  // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
 		s.seedOrchestrationTools() // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		m.life.cron.StartEvidenceGC(s.ctx, s.evidenceStore())
+		m.life.cron.StartEvidenceGC(s.ctx, s.evidence)
 		toolcomponent.NewInterpreter().Seed() // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
-		conversations, convErr := s.conversationService()
+		conversations, convErr := conversation.New(runtimeConfig)
 		if convErr != nil {
 			log.Printf("[trigger] conversation service: %v", convErr)
 		} else if triggers, err := triggercomponent.New(runtimeConfig, conversations, models.ChatReady); err != nil {
@@ -168,7 +163,9 @@ func New(ctx context.Context, m *Manager, cfg *config.Config) (*Server, error) {
 	}
 	s.restoreTaskRuntimes()
 	m.life.cron.StartInitialReconcile(s.ctx, s.reconcileConcurrency)
-	s.startTaskArchiveWorker()
+	if m.pg != nil {
+		s.startTaskArchiveWorker(runtimeConfig)
+	}
 	s.wireInterceptModels() // 向裁判客户端开放已有的共享 Provider
 	return s, nil
 }
@@ -191,7 +188,7 @@ func (s *Server) restoreTaskRuntimes() {
 		}
 		// 任务级超时:为每个未终态、带 timeout 的任务起 deadline 协调器,独立于 planner/worker
 		// loop——非活跃任务重启后也能在到点后被收尾(deadline 已过则立即走收尾时序)。
-		if !isTerminalStatus(lifecycle.Status) {
+		if !db.IsTerminal(lifecycle.Status) {
 			s.engine.startDeadlineCoordinator(s.ctx, t)
 		}
 	}
@@ -201,7 +198,7 @@ func (s *Server) restoreTaskRuntimes() {
 	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
 	for _, t := range m.List() {
 		lifecycle := t.lifecycleSnapshot()
-		if !lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
+		if !lifecycle.Queued && !db.IsTerminal(lifecycle.Status) {
 			s.engine.Run(s.ctx, t)
 		}
 	}
@@ -290,7 +287,7 @@ func (s *Server) seed(t *Task, text string) {
 		u += ":" + strconv.Itoa(port)
 	}
 	var rootID int64
-	if as := s.m.Assets(); as != nil {
+	if as := s.m.assets; as != nil {
 		taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 		if net.ParseIP(host) != nil {
 			rootID, _ = as.UpsertIP(db.UpsertIPReq{IP: host, TaskID: taskID})
@@ -353,10 +350,6 @@ func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTas
 	return "", false, false
 }
 
-func (s *Server) cancelTaskChat(taskID string, cause error) bool {
-	return s.chatTurns.Cancel(taskID, cause)
-}
-
 // fallbackChat is the no-LLM human-steering handler: simple命令 + 态势摘要.
 func (s *Server) fallbackChat(t *Task, msg string) string {
 	m := strings.TrimSpace(msg)
@@ -371,7 +364,7 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 		_, _ = t.Store.AddNode(db.KindHint, map[string]any{"text": text}, 0, "active", "human", nil)
 		return "已记录提示，规划者下次会读到：" + text
 	default:
-		assetCounts, _ := s.m.Assets().CountsByType()
+		assetCounts, _ := s.m.assets.CountsByType()
 		assets := 0
 		for _, c := range assetCounts {
 			assets += c

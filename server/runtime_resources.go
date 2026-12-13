@@ -3,7 +3,6 @@ package server
 import (
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/config"
-	trafficcompat "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	"github.com/google/uuid"
@@ -32,12 +31,6 @@ func (m *Manager) initRuntimeBindings() (func(), error) {
 	m.interceptModels = models
 	m.interceptState = state
 	m.interceptor = service
-	releaseTraffic, err := trafficcompat.Register(cfg, m.trafficBindings())
-	if err != nil {
-		releaseModels()
-		releaseState()
-		return nil, err
-	}
 	m.resourceConfig = cfg
-	return func() { releaseTraffic(); releaseModels(); releaseState() }, nil
+	return func() { releaseModels(); releaseState() }, nil
 }

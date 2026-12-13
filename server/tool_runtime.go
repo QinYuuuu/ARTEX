@@ -6,34 +6,35 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	legacy "github.com/Autumn-27/artex/internal/compat/tool"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-func (s *Server) toolRuntime() legacy.Bindings {
-	return legacy.Bindings{DefaultsFunc: s.toolDefaults, TestFunc: s.testTool}
-}
-
-func (s *Server) toolDefaults(key string) (dto.ToolDefaults, bool) {
+// Only metadata survives startup. The host tools themselves capture Server.
+func (s *Server) toolCatalog() []dto.ToolDefaults {
+	var defaults []dto.ToolDefaults
 	for _, seed := range agent.BuiltinToolSeeds() {
-		if seed.Key != key {
-			continue
-		}
 		schema, _ := json.Marshal(seed.Schema)
-		return dto.ToolDefaults{Key: seed.Key, Description: seed.Desc, Schema: schema, Agents: seed.Agents}, true
+		defaults = append(defaults, dto.ToolDefaults{Key: seed.Key, Description: seed.Desc, Schema: schema, Agents: seed.Agents})
 	}
 	for _, tool := range append(s.orchestrationTools(), s.platformTools()...) {
-		if tool.Name() != key {
-			continue
-		}
 		schema, _ := json.Marshal(tool.InputSchema())
-		return dto.ToolDefaults{Key: tool.Name(), Description: tool.Description(), Schema: schema, Agents: []string{"auto"}}, true
+		defaults = append(defaults, dto.ToolDefaults{Key: tool.Name(), Description: tool.Description(), Schema: schema, Agents: []string{"auto"}})
 	}
-	return dto.ToolDefaults{}, false
+	return defaults
 }
 
-func (s *Server) testTool(ctx context.Context, in dto.ToolTestInput) dto.ToolTestResult {
-	tc := &actool.ToolContext{WorkingDir: s.m.dir}
+type customToolRunner struct {
+	dir   string
+	proxy trafficruntime.AgentProxy
+}
+
+func (m *Manager) customToolRunner() customToolRunner {
+	return customToolRunner{dir: m.dir, proxy: m.agentProxy()}
+}
+
+func (s customToolRunner) Test(ctx context.Context, in dto.ToolTestInput) dto.ToolTestResult {
+	tc := &actool.ToolContext{WorkingDir: s.dir}
 	var result actool.Result
 	switch in.Kind {
 	case "command":
