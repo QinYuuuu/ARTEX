@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -98,7 +99,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	}
 	ts := agent.NewToolSet(task.Store, "planner")
 	ts.SetTaskID(*f.TaskID)
-	ts.SetFindingRecorder(s.evidenceStore())
+	ts.SetFindingRecorder(s.evidence)
 	notices := 0
 	ts.SetNotifyFinding(func(int64, string) { notices++ })
 	tools, def, cleanup := agent.AugmentTools(ctx, "planner", ts.PlannerTools())
@@ -259,7 +260,7 @@ func TestFindingWorkflowMigrationPreservesUserConfiguration(t *testing.T) {
 	if !strings.Contains(search.Description, "支持裸主机、主机:端口或完整 URL") {
 		t.Fatal("traffic_search description migration missing host/port guidance")
 	}
-	if search.Enabled || !contains(search.Agents, "reporter") || get.Enabled || len(get.Agents) != 1 || get.Agents[0] != "custom-agent" {
+	if search.Enabled || !slices.Contains(search.Agents, "reporter") || get.Enabled || len(get.Agents) != 1 || get.Agents[0] != "custom-agent" {
 		t.Fatal("default/custom reader binding migration incorrect")
 	}
 	if err := pg.RemoveAgentFromTool("reporter", "traffic_search"); err != nil {
@@ -267,7 +268,7 @@ func TestFindingWorkflowMigrationPreservesUserConfiguration(t *testing.T) {
 	}
 	s.seedFindingWorkflowTools()
 	search, _ = pg.GetTool("traffic_search")
-	if contains(search.Agents, "reporter") {
+	if slices.Contains(search.Agents, "reporter") {
 		t.Fatal("one-time migration undid later unbinding")
 	}
 }

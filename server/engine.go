@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/explorationruntime"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	"github.com/Autumn-27/norma/harness"
@@ -97,7 +98,7 @@ type Engine struct {
 	m        *Manager
 	debounce time.Duration
 
-	bc *Broadcaster // live activity pub/sub (SSE)
+	bc *explorationruntime.Broadcaster // live activity pub/sub (SSE)
 
 	started  sync.Map // taskID -> bool, so Run is idempotent per task
 	lastAct  sync.Map // taskID -> int64 unix, last planner/worker activity (heartbeat)
@@ -408,7 +409,7 @@ func (e *Engine) ActiveLLMCalls(taskID string) int64 {
 func (e *Engine) touch(taskID string) { e.lastAct.Store(taskID, time.Now().Unix()) }
 
 func NewEngine(m *Manager) *Engine {
-	return &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
+	return &Engine{m: m, debounce: 800 * time.Millisecond, bc: explorationruntime.NewBroadcaster(),
 		execCancel: map[string]context.CancelCauseFunc{}, execCtx: map[string]context.Context{},
 		work: map[int64]*workExecution{}, steerBox: map[int64][]string{},
 		runtimes: map[string]*taskRuntime{}}
@@ -654,7 +655,7 @@ func (e *Engine) KillWork(intentID int64) error {
 }
 
 // Broadcaster exposes the engine's live activity pub/sub (used by the SSE handler).
-func (e *Engine) Broadcaster() *Broadcaster { return e.bc }
+func (e *Engine) Broadcaster() *explorationruntime.Broadcaster { return e.bc }
 
 // emitActivity persists one captured step AND fans it out to live subscribers,
 // from a single point so storage and the SSE stream never diverge.
@@ -844,7 +845,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		// terminal task (goals all met → done, or failed): the run is over. A
 		// resume/nudge — e.g. auto-resume of the active task on restart — must NOT
 		// re-plan (it would burn an LLM round and re-confirm a settled result).
-		if isTerminalStatus(t.lifecycleSnapshot().Status) {
+		if db.IsTerminal(t.lifecycleSnapshot().Status) {
 			return
 		}
 		// 任务级超时收尾中:丢弃普通唤醒——worker 收尾写回、Resume 的 Notify 都不再
@@ -956,7 +957,7 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 			}
 			continue // 任务超时收尾中:不再领新意图(在跑的自行收尾,协调器等其 drain)
 		}
-		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
+		if db.IsTerminal(e.m.TaskStatus(t.ID)) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
 				return
 			}
@@ -1123,7 +1124,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	}
 	// 任务已判完成(done via 常规路径)→ 上面 cancelExec 取消了本 run。意图结果已无意义,
 	// 标 stopped(不是 blocked),别污染已完成任务的意图状态。
-	if ectx.Err() != nil && isTerminalStatus(e.m.TaskStatus(t.ID)) {
+	if ectx.Err() != nil && db.IsTerminal(e.m.TaskStatus(t.ID)) {
 		if err := transitionIntentState(t.Store, intent.ID, "running", "stopped"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 终态停止落库失败: %v", name, t.ID, intent.ID, err)
 		}

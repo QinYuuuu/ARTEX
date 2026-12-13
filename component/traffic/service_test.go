@@ -12,7 +12,8 @@ import (
 	trafficstore "github.com/Autumn-27/artex/builder/store/traffic"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	legacy "github.com/Autumn-27/artex/internal/compat/traffic"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,7 +25,9 @@ func requireKind(t *testing.T, err error, kind apperrors.Kind) {
 }
 func TestListPreservesQueryAndPartialFailures(t *testing.T) {
 	store := mocks.NewMockStore(t)
-	s := &service{store: store, runtime: legacy.Bindings{StateFunc: func() dto.TrafficState { return dto.TrafficState{Proxy: "upstream", Enabled: false} }}}
+	state := &settingsruntime.State{}
+	state.PublishGlobalProxy("upstream")
+	s := &service{store: store, runtime: trafficruntime.AgentProxy{Settings: state}}
 	q := dto.TrafficQuery{Host: "example", Method: "post", Query: "text", Body: "body", Path: "path", Status: "4xx", RespMin: -1, RespMax: 100, Sort: "resp_len", Order: "asc", Page: -2, Size: 999}
 	filter := trafficstore.PageQuery{Host: q.Host, Method: q.Method, Query: q.Query, Body: q.Body, Path: q.Path, Status: q.Status, RespMin: q.RespMin, RespMax: q.RespMax, Sort: q.Sort, Order: q.Order}
 	store.EXPECT().Page(filter, -2, 999).Return([]trafficstore.Exchange{{ID: "flow", TS: 1, Host: "example", Method: "POST", URL: "https://example/path", Status: 404, ContentType: "text/plain", RespLen: 50}}, 7, nil).Once()

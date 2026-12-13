@@ -8,7 +8,7 @@ import (
 	explorationhandler "github.com/Autumn-27/artex/api/handler/exploration"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
+	"github.com/Autumn-27/artex/internal/explorationruntime"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
@@ -56,7 +56,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.NoError(t, s.m.Close())
 	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	_, err = legacy.Get(cfg)
+	_, err = explorationruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }
 

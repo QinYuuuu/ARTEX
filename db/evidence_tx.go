@@ -80,7 +80,7 @@ func InsertEvidenceSnapshotTx(tx *sql.Tx, s TrafficEvidenceSnapshot) error {
 	}
 	// The ID was computed over the normalized form; store those same bytes.
 	id := s.ID
-	s = s.Normalize()
+	s = NormalizeTrafficSnapshot(s)
 	s.ID = id
 	if s.CreatedAt.IsZero() {
 		s.CreatedAt = time.Now().UTC()

@@ -1,4 +1,5 @@
-// Package explorationruntime owns open finding downloads and their cleanup.
+// Package explorationruntime owns live activity fan-out, the per-application
+// exploration environment and open downloads.
 package explorationruntime
 
 import (

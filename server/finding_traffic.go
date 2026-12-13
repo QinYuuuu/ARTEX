@@ -8,17 +8,8 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
-	evidence "github.com/Autumn-27/artex/internal/compat/findingevidence"
 	actool "github.com/Autumn-27/norma/tool"
 )
-
-func (s *Server) evidenceStore() *evidence.Store {
-	cfg, err := s.bindRuntime()
-	if err != nil {
-		return evidence.Unavailable(err)
-	}
-	return evidence.New(cfg, s.m.dir)
-}
 
 // Add only new optional properties; preserve edited descriptions, existing
 // properties, agent bindings and disabled flags. The one-time flag also keeps
@@ -112,7 +103,7 @@ func (s *Server) toolGetFindingTraffic() actool.CoreTool {
 			if a.Side == "" {
 				a.Side = "response"
 			}
-			store := s.evidenceStore()
+			store := s.evidence
 			var result any
 			err := store.WithBinding(ctx, id, bid, func(b db.FindingTrafficBinding) error {
 				preview, err := store.Preview(b.Snapshot, a.Side, a.Offset, a.Length)

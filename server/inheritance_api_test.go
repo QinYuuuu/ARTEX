@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -27,8 +28,8 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = m.DeleteTask(current.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(source.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(current.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(source.ID, dto.TaskDeleteOptions{})
 	})
 
 	plannerStep, err := source.Store.AppendActivity(db.Activity{

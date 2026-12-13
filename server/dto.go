@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 )
 
 // Runtime bindings convert internal handles and records into shared value DTOs.
@@ -16,7 +15,7 @@ func rfc3339(t time.Time) string { return t.Format(time.RFC3339) }
 
 func (t *Task) TaskSnapshot(status string) dto.Task {
 	lifecycle := t.lifecycleSnapshot()
-	llmState := t.llmStateSnapshot()
+	llmState := t.TaskLLMState()
 	sourceIDs := make([]string, 0, len(lifecycle.SourceTaskIDs))
 	for _, id := range lifecycle.SourceTaskIDs {
 		sourceIDs = append(sourceIDs, i64s(id))
@@ -55,34 +54,4 @@ func completedRFC(unix int64) string {
 		return ""
 	}
 	return rfc3339(time.Unix(unix, 0))
-}
-
-func activityDTO(a db.Activity) dto.Activity {
-	intent := ""
-	if a.NodeID != nil {
-		intent = i64s(*a.NodeID)
-	}
-	d := dto.Activity{
-		Seq:              a.ID,
-		IntentID:         intent,
-		Worker:           a.Worker,
-		TS:               rfc3339(a.CreatedAt),
-		Kind:             a.Kind,
-		Tool:             a.Tool,
-		ToolUseID:        a.ToolUseID,
-		IsError:          a.IsError,
-		Summary:          a.Summary,
-		Detail:           a.Detail, // list endpoint leaves this empty (lazy)
-		Metadata:         a.Metadata,
-		InputTokens:      a.InputTokens,
-		OutputTokens:     a.OutputTokens,
-		CacheReadTokens:  a.CacheReadTokens,
-		CacheWriteTokens: a.CacheWriteTokens,
-		MainSeg:          a.MainSeg,
-	}
-	if a.SourceTaskID > 0 {
-		d.SourceTaskID = i64s(a.SourceTaskID)
-	}
-	d.Inherited = a.Inherited
-	return d
 }

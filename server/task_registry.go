@@ -2,6 +2,7 @@ package server
 
 import (
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -15,19 +16,7 @@ func (t *Task) LifecycleState() taskruntime.LifecycleState {
 		Status:   state.Status,
 		Paused:   state.Paused,
 		Queued:   state.Queued,
-		Terminal: isTerminalStatus(state.Status),
-	}
-}
-
-func (t *Task) TaskLLMState() taskruntime.LLMState {
-	state := t.llmStateSnapshot()
-	return taskruntime.LLMState{
-		ProfileID:      state.ProfileID,
-		ProfileIDs:     state.ProfileIDs,
-		ActiveID:       state.ActiveID,
-		ChainRevision:  state.ChainRevision,
-		FailoverState:  state.FailoverState,
-		FailoverReason: state.FailoverReason,
+		Terminal: db.IsTerminal(state.Status),
 	}
 }
 
@@ -80,7 +69,7 @@ func (t *Task) PinnedUnix() int64 {
 func (t *Task) DisplayState() taskruntime.DisplayState {
 	t.lifecycleMu.RLock()
 	state := taskruntime.DisplayState{Queued: t.Queued, Paused: t.Paused}
-	if isTerminalStatus(t.Status) {
+	if db.IsTerminal(t.Status) {
 		state.TerminalStatus = t.Status
 	}
 	t.lifecycleMu.RUnlock()

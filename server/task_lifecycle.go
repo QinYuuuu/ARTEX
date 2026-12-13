@@ -36,8 +36,8 @@ func (e *Engine) RunHandle(ctx context.Context, h taskruntime.Handle) {
 
 func (s *Server) taskDrain() taskruntime.Drain {
 	return taskruntime.Drain{
-		CancelChat: func(id string) { s.cancelTaskChat(id, agent.AbortTaskDeleted) },
-		PauseChat:  func(id string) { s.cancelTaskChat(id, agent.AbortChatPausedWithTask) },
+		CancelChat: func(id string) { s.chatTurns.Cancel(id, agent.AbortTaskDeleted) },
+		PauseChat:  func(id string) { s.chatTurns.Cancel(id, agent.AbortChatPausedWithTask) },
 		WaitIdle:   s.waitTaskQuiescent,
 		SideQuestions: func(ctx context.Context, id string) error {
 			if s.sideMaintenance == nil {

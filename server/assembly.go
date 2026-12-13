@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
@@ -145,7 +146,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			ht, deferredBinds := hostTools()
 			extra = append(extra, ht...)
 			for name, boundAgents := range deferredBinds {
-				if !contains(boundAgents, a.Key) {
+				if !slices.Contains(boundAgents, a.Key) {
 					continue // only defer names this agent is actually bound to
 				}
 				allNames = append(allNames, name)       // schema withheld from the prompt
@@ -232,7 +233,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 				out = append(out, t)
 				continue
 			}
-			if !row.Enabled || !contains(row.Agents, agentKey) {
+			if !row.Enabled || !slices.Contains(row.Agents, agentKey) {
 				continue // disabled globally or not bound to this agent → drop
 			}
 			out = append(out, resolve(t, row))
@@ -248,7 +249,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 				inList[t.Name()] = true
 			}
 			for _, row := range rows {
-				if row.Kind == "shell" || !row.Enabled || !contains(row.Agents, agentKey) || inList[row.Key] {
+				if row.Kind == "shell" || !row.Enabled || !slices.Contains(row.Agents, agentKey) || inList[row.Key] {
 					continue
 				}
 				inst, ok := domainReg[row.Key]
@@ -263,7 +264,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		// installed. Collect the ones bound to this agent and append to Bash's description.
 		var shellHints []string
 		for _, row := range rows {
-			if row.Kind == "shell" && row.Enabled && contains(row.Agents, agentKey) {
+			if row.Kind == "shell" && row.Enabled && slices.Contains(row.Agents, agentKey) {
 				shellHints = append(shellHints, "- "+row.Key+": "+row.Description)
 			}
 		}
@@ -293,15 +294,6 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		}
 		return out
 	}
-}
-
-func contains(ss []string, v string) bool {
-	for _, s := range ss {
-		if s == v {
-			return true
-		}
-	}
-	return false
 }
 
 // buildDomainReg builds a name→CoreTool registry from a server-level ToolSet

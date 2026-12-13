@@ -532,9 +532,9 @@ type ExplorationFindings interface {
 	FindingTrafficDownload(context.Context, dto.FindingTrafficBinding, string) (dto.FindingDownload, error)
 }
 
-// ExplorationFindingActions starts follow-up work from a stored finding. The
-// runtime-owned task graph, admission and chat launch remain behind the
-// exploration runtime binding; this contract owns validation and orchestration.
+// ExplorationFindingActions starts follow-up work from a stored finding. This
+// contract owns validation and orchestration; graph writes, admission, live
+// activity and conversation launch use the shared runtime primitives directly.
 type ExplorationFindingActions interface {
 	DeepenFinding(context.Context, dto.FindingDeepen) (dto.FindingDeepenResult, error)
 	StartFindingRetest(context.Context, dto.FindingRetestStart) (dto.FindingRetestStartResult, error)
@@ -547,6 +547,7 @@ type FindingEvidence interface {
 	Record(context.Context, dto.RecordFindingInput, []dto.TrafficRef) (*dto.RecordedFinding, error)
 	Bind(context.Context, int64, []dto.TrafficRef) (*dto.FindingTraffic, error)
 	WithBinding(context.Context, int64, int64, func(dto.FindingTrafficBinding) error) error
+	Preview(dto.TrafficEvidenceSnapshot, string, int64, int64) (dto.FindingEvidencePreview, error)
 	CopySnapshots(context.Context, []dto.TrafficEvidenceSnapshot, string) error
 	WithInstalledSnapshots(context.Context, []dto.TrafficEvidenceSnapshot, string, func() error) error
 	Collect(context.Context, time.Time) error

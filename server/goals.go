@@ -68,7 +68,7 @@ func (s *Server) occupiesConcurrencySlot(t *Task) bool {
 		return false
 	}
 	lifecycle := t.lifecycleSnapshot()
-	if lifecycle.Queued || lifecycle.Paused || isTerminalStatus(lifecycle.Status) {
+	if lifecycle.Queued || lifecycle.Paused || db.IsTerminal(lifecycle.Status) {
 		return false
 	}
 	// Deletion temporarily pauses the Engine but has not committed yet. Preserve
@@ -127,7 +127,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	defer s.engine.decInflight(t.ID)
 	lifecycle := t.lifecycleSnapshot()
 	if requirePaused {
-		if isTerminalStatus(lifecycle.Status) {
+		if db.IsTerminal(lifecycle.Status) {
 			return false, fmt.Errorf("终态任务不能执行继续")
 		}
 		if !lifecycle.Paused {
@@ -135,7 +135,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 		}
 		mode = s.resumeAdmissionMode(t)
 	}
-	wasTerminal := isTerminalStatus(lifecycle.Status)
+	wasTerminal := db.IsTerminal(lifecycle.Status)
 	wasPaused := lifecycle.Paused || s.engine.IsPaused(t.ID)
 	wasQueued := lifecycle.Queued
 	engineWasPaused := s.engine.IsPaused(t.ID)
@@ -215,7 +215,7 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 	for _, task := range s.m.List() {
 		lifecycle := task.lifecycleSnapshot()
-		if task.ID != excludeID && lifecycle.Queued && !lifecycle.Paused && !isTerminalStatus(lifecycle.Status) && s.engine.ReadyFor(task) {
+		if task.ID != excludeID && lifecycle.Queued && !lifecycle.Paused && !db.IsTerminal(lifecycle.Status) && s.engine.ReadyFor(task) {
 			return true
 		}
 	}
@@ -266,7 +266,7 @@ func (s *Server) reconcileConcurrency() {
 		for _, task := range s.m.List() {
 			lifecycle := task.lifecycleSnapshot()
 			if lifecycle.Queued || lifecycle.Paused || s.engine.IsPaused(task.ID) || s.engine.IsDeleting(task.ID) ||
-				isTerminalStatus(lifecycle.Status) || s.engine.ReadyFor(task) || s.engine.ActiveLLMCalls(task.ID) > 0 {
+				db.IsTerminal(lifecycle.Status) || s.engine.ReadyFor(task) || s.engine.ActiveLLMCalls(task.ID) > 0 {
 				continue
 			}
 			mode := s.resumeAdmissionMode(task)
@@ -289,7 +289,7 @@ func (s *Server) reconcileConcurrency() {
 	queued := []queuedTask{}
 	for _, task := range s.m.List() {
 		lifecycle := task.lifecycleSnapshot()
-		if lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
+		if lifecycle.Queued && !db.IsTerminal(lifecycle.Status) {
 			queued = append(queued, queuedTask{task: task, lifecycle: lifecycle})
 		}
 	}
@@ -381,7 +381,7 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	var specs []goalSpec
 	var as db.AssetStore
 	if s.m != nil {
-		as = s.m.Assets()
+		as = s.m.assets
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	s.engine.BeginLLMCall(t.ID)

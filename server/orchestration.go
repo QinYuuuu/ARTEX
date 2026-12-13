@@ -164,8 +164,8 @@ func (s *Server) delegateToTask(ctx context.Context, in json.RawMessage, pick fu
 	delete(m, "task_id")
 	inner, _ := json.Marshal(m)
 	tsx := agent.NewToolSet(t.Store, "orchestrator")
-	if s.m.Assets() != nil {
-		tsx.SetAssetStore(s.m.Assets(), s.m.Assets().Companies())
+	if s.m.assets != nil {
+		tsx.SetAssetStore(s.m.assets, s.m.assets.Companies())
 	}
 	tsx.SetNotify(t.Notify)         // 通用唤醒（无专用回调的写操作走它；读工具为 no-op）
 	tsx.SetNotifyHint(t.NotifyHint) // add_hint → 记一条「人新增了 N 条战略提示：…」触发并唤醒 planner
@@ -179,7 +179,7 @@ func (s *Server) toolListTasks() actool.CoreTool {
 		"列出所有任务(id/描述/目标/状态/运行时长/父任务/LLM 配置)，编排 agent 用它掌握全局、看哪些任务卡太久、各自用哪个 LLM。运行时长：运行中=创建→现在，终态=创建→最后活动(秒)。llm_profile：任务 planner/worker 用的配置名，(激活配置)=跟随全局激活。",
 		objSchema(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
-			lastAct, _ := s.m.PG().LastActivityAll()
+			lastAct, _ := s.m.pg.LastActivityAll()
 			// id -> name to resolve each task's pinned LLM profile.
 			profName := map[int64]string{}
 			if profs, err := s.m.pg.ListProfiles(); err == nil {
@@ -204,7 +204,7 @@ func (s *Server) toolListTasks() actool.CoreTool {
 				if t.ParentRef != "" {
 					row["parent_ref"] = t.ParentRef
 				}
-				llmState := t.llmStateSnapshot()
+				llmState := t.TaskLLMState()
 				if llmState.ProfileID == nil {
 					row["llm_profile"] = "(激活配置)"
 				} else if n, ok := profName[*llmState.ProfileID]; ok {
@@ -456,7 +456,7 @@ func (s *Server) toolUpdateFindingReport() actool.CoreTool {
 func (s *Server) deriveTaskStatus(t *Task) string {
 	lifecycle := t.lifecycleSnapshot()
 	switch {
-	case isTerminalStatus(lifecycle.Status):
+	case db.IsTerminal(lifecycle.Status):
 		return lifecycle.Status
 	case lifecycle.Paused || s.engine.IsPaused(t.ID):
 		return "paused"
@@ -479,11 +479,11 @@ func (s *Server) seedOrchestrationTools() {
 		if t.Name() == "bind_finding_traffic" {
 			bindings = json.RawMessage(`["reporter"]`)
 		}
-		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, bindings)
+		_ = s.m.pg.SeedTool(t.Name(), t.Description(), schema, bindings)
 	}
 	for _, t := range s.platformTools() {
 		schema, _ := json.Marshal(t.InputSchema())
-		_ = s.m.PG().SeedTool(t.Name(), t.Description(), schema, autoAgents)
+		_ = s.m.pg.SeedTool(t.Name(), t.Description(), schema, autoAgents)
 	}
 	s.refreshBuiltinToolSchemas()
 	s.seedAutoDefaultBindings()

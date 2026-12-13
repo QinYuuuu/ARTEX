@@ -5,12 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
-	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/activity"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
@@ -227,12 +226,15 @@ func (s *service) Execution(ctx context.Context, id, conversation int64) (*dto.I
 		}
 		return nil, apperrors.New(apperrors.NotFound, "审批记录已被删除或不存在")
 	}
-	out := &dto.InterceptExecution{ConversationID: row.ConversationID, TaskID: row.TaskID, Session: row.Session, Seq: row.Seq, Items: make([]dto.Activity, 0, len(row.Items))}
-	for _, a := range row.Items {
-		out.Items = append(out.Items, activityDTO(a))
-	}
-	return out, nil
+	return &dto.InterceptExecution{
+		ConversationID: row.ConversationID,
+		TaskID:         row.TaskID,
+		Session:        row.Session,
+		Seq:            row.Seq,
+		Items:          activity.FromRecords(row.Items),
+	}, nil
 }
+
 func (s *service) Decide(ctx context.Context, id int64, decision string) error {
 	if decision != "allowed" && decision != "denied" {
 		return invalid("decision 必须是 allowed 或 denied")
@@ -328,36 +330,6 @@ func validateRule(req dto.InterceptRuleInput) error {
 		}
 	}
 	return nil
-}
-
-func activityDTO(a db.Activity) dto.Activity {
-	intent := ""
-	if a.NodeID != nil {
-		intent = strconv.FormatInt(*a.NodeID, 10)
-	}
-	d := dto.Activity{
-		Seq:              a.ID,
-		IntentID:         intent,
-		Worker:           a.Worker,
-		TS:               a.CreatedAt.Format(time.RFC3339),
-		Kind:             a.Kind,
-		Tool:             a.Tool,
-		ToolUseID:        a.ToolUseID,
-		IsError:          a.IsError,
-		Summary:          a.Summary,
-		Detail:           a.Detail, // list endpoint leaves this empty (lazy)
-		Metadata:         a.Metadata,
-		InputTokens:      a.InputTokens,
-		OutputTokens:     a.OutputTokens,
-		CacheReadTokens:  a.CacheReadTokens,
-		CacheWriteTokens: a.CacheWriteTokens,
-		MainSeg:          a.MainSeg,
-	}
-	if a.SourceTaskID > 0 {
-		d.SourceTaskID = strconv.FormatInt(a.SourceTaskID, 10)
-	}
-	d.Inherited = a.Inherited
-	return d
 }
 
 var errAlreadyDecided = errors.New("审批已处理或不存在，请刷新记录")

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 func TestConversationBatchDeleteReportsMissing(t *testing.T) {
@@ -39,7 +41,7 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 		t.Fatalf("batch delete status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	var response struct {
-		Items []conversationDeleteItem `json:"items"`
+		Items []dto.ConversationDeleteItem `json:"items"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)

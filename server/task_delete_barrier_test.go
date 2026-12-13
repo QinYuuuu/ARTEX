@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 func TestEngineDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
@@ -155,7 +156,7 @@ func TestAbortTaskDeleteUsesPersistedPauseAndQueueState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
+	defer func() { _, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{}) }()
 	s := &Server{m: m, engine: NewEngine(m)}
 
 	// An engine-only pause is not authoritative. The committed task is running,
@@ -247,7 +248,7 @@ func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
 		<-releaseChat
 		s.finishTaskChat("7", chatCancel)
 	}()
-	if !s.cancelTaskChat("7", agent.AbortTaskDeleted) {
+	if !s.chatTurns.Cancel("7", agent.AbortTaskDeleted) {
 		t.Fatal("expected active chat to be cancelled")
 	}
 	<-cancelObserved

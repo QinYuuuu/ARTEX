@@ -10,33 +10,28 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	findingfiles "github.com/Autumn-27/artex/builder/file/finding"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/component/taskarchive"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/traffic"
 	"github.com/stretchr/testify/require"
 )
 
 func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(string, string, string) *httptest.ResponseRecorder) {
 	t.Helper()
-	m, err := newTestManager(t, t.TempDir(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { m.Close() })
-	m.traffic, err = traffic.Open(filepath.Join(m.dir, "traffic"), ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	m, err := newTestManager(t, t.TempDir(), "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NotNil(t, m.traffic)
 	task, err := createTestTask(m, "traffic evidence API", "local evidence", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +61,7 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 		return w
 	}
 	input := db.RecordFindingInput{TaskID: tid, ExplorationID: task.ExpID, Worker: "test", VulnClass: "TEST", Summary: "bound evidence", Name: "Evidence API", Severity: "low"}
-	f, err := s.evidenceStore().Record(context.Background(), input, nil)
+	f, err := s.evidence.Record(context.Background(), input, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +127,7 @@ func TestFindingTrafficToolUpgradePreservesCustomization(t *testing.T) {
 		}
 	}
 	reader, _ := pg.GetTool("get_finding_traffic")
-	if reader.Enabled || !contains(reader.Agents, "reporter") {
+	if reader.Enabled || !slices.Contains(reader.Agents, "reporter") {
 		t.Fatal("reader should be bound without enabling it")
 	}
 	if err := pg.RemoveAgentFromTool("reporter", "get_finding_traffic"); err != nil {
@@ -140,7 +135,7 @@ func TestFindingTrafficToolUpgradePreservesCustomization(t *testing.T) {
 	}
 	s.seedFindingTrafficTools()
 	reader, _ = pg.GetTool("get_finding_traffic")
-	if contains(reader.Agents, "reporter") {
+	if slices.Contains(reader.Agents, "reporter") {
 		t.Fatal("restart overwrote user's unbinding")
 	}
 	if got, _ := pg.CurrentPrompt(worker.ID); got != "USER CUSTOM PROMPT" {
@@ -197,7 +192,7 @@ func TestFindingTrafficAPIAndExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := s.evidenceStore().Record(t.Context(), db.RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, Summary: "other", Severity: "low"}, nil)
+	other, err := s.evidence.Record(t.Context(), db.RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, Summary: "other", Severity: "low"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +256,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	s.ctx = ctx
 	body := []byte("evidence without original traffic\x00\xff")
 	seedServerEvidenceFlow(t, s, "original", body)
-	list, err := s.evidenceStore().Bind(ctx, f.FindingID, []db.TrafficRef{{TrafficID: "original", Role: "proof", Note: "keep note"}})
+	list, err := s.evidence.Bind(ctx, f.FindingID, []db.TrafficRef{{TrafficID: "original", Role: "proof", Note: "keep note"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +271,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	}
 	sid, _ := strconv.ParseInt(sharedTask.ID, 10, 64)
 	defer s.m.taskStore.DeleteTaskCascadePrepared(sid, false, false, false, nil)
-	shared, err := s.evidenceStore().Record(ctx, db.RecordFindingInput{TaskID: sid, ExplorationID: sharedTask.ExpID, Summary: "shared", Severity: "low"}, []db.TrafficRef{{TrafficID: "original"}})
+	shared, err := s.evidence.Record(ctx, db.RecordFindingInput{TaskID: sid, ExplorationID: sharedTask.ExpID, Summary: "shared", Severity: "low"}, []db.TrafficRef{{TrafficID: "original"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,11 +310,11 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if got, _ := s.m.pg.GetFinding(f.FindingID); got != nil {
 		t.Fatal("archive retained hot finding")
 	}
-	if err = s.evidenceStore().Collect(ctx, time.Now().Add(48*time.Hour)); err != nil {
+	if err = s.evidence.Collect(ctx, time.Now().Add(48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.evidenceStore().WithBinding(ctx, shared.FindingID, shared.Traffic.Bindings[0].ID, func(b db.FindingTrafficBinding) error {
-		r, _, err := s.evidenceStore().OpenBody(b.Snapshot, "response")
+	if err = s.evidence.WithBinding(ctx, shared.FindingID, shared.Traffic.Bindings[0].ID, func(b db.FindingTrafficBinding) error {
+		r, _, err := findingfiles.New(filepath.Join(s.m.dir, "evidence")).OpenBody(b.Snapshot, "response")
 		if r != nil {
 			r.Close()
 		}
@@ -361,8 +356,8 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if restored.Version != list.Version || b.ID != list.Bindings[0].ID || b.Note != "keep note" || b.Role != "proof" || b.Position != 0 {
 		t.Fatalf("restored: %+v", restored)
 	}
-	if err = s.evidenceStore().WithBinding(ctx, f.FindingID, b.ID, func(b db.FindingTrafficBinding) error {
-		r, _, err := s.evidenceStore().OpenBody(b.Snapshot, "response")
+	if err = s.evidence.WithBinding(ctx, f.FindingID, b.ID, func(b db.FindingTrafficBinding) error {
+		r, _, err := findingfiles.New(filepath.Join(s.m.dir, "evidence")).OpenBody(b.Snapshot, "response")
 		if err != nil {
 			return err
 		}
@@ -387,7 +382,7 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 	ctx := context.Background()
 	text := strings.Repeat("中文证据🙂", 2000)
 	seedServerEvidenceFlow(t, s, "unicode", []byte(text))
-	list, err := s.evidenceStore().Bind(ctx, f.FindingID, []db.TrafficRef{{TrafficID: "unicode"}})
+	list, err := s.evidence.Bind(ctx, f.FindingID, []db.TrafficRef{{TrafficID: "unicode"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,9 +390,9 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 	offset := int64(0)
 	for {
 		var preview dto.FindingEvidencePreview
-		err = s.evidenceStore().WithBinding(ctx, f.FindingID, list.Bindings[0].ID, func(b db.FindingTrafficBinding) error {
+		err = s.evidence.WithBinding(ctx, f.FindingID, list.Bindings[0].ID, func(b db.FindingTrafficBinding) error {
 			var e error
-			preview, e = s.evidenceStore().Preview(b.Snapshot, "response", offset, 8192)
+			preview, e = s.evidence.Preview(b.Snapshot, "response", offset, 8192)
 			return e
 		})
 		if err != nil {

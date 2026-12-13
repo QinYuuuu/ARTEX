@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 var (
@@ -16,11 +18,7 @@ var (
 	ErrEvidenceNotFound = errors.New("流量证据不存在")
 )
 
-type TrafficRef struct {
-	TrafficID string `json:"traffic_id"`
-	Role      string `json:"role"`
-	Note      string `json:"note"`
-}
+type TrafficRef = dto.TrafficRef
 
 func NormalizeTrafficRefs(refs []TrafficRef) ([]TrafficRef, error) {
 	out := make([]TrafficRef, 0, len(refs))
@@ -48,35 +46,20 @@ func ValidTrafficRole(role string) bool {
 	return role == "baseline" || role == "proof" || role == "verification" || role == "supporting"
 }
 
-type TrafficEvidenceSnapshot struct {
-	ID              string    `json:"id"`
-	SourceTrafficID string    `json:"source_traffic_id"`
-	CapturedAt      int64     `json:"captured_at"`
-	URL             string    `json:"url"`
-	Method          string    `json:"method"`
-	Status          int       `json:"status"`
-	ContentType     string    `json:"content_type"`
-	ReqHead         string    `json:"req_head,omitempty"`
-	RespHead        string    `json:"resp_head,omitempty"`
-	ReqHash         string    `json:"req_hash"`
-	RespHash        string    `json:"resp_hash"`
-	ReqLen          int64     `json:"req_len"`
-	RespLen         int64     `json:"resp_len"`
-	CreatedAt       time.Time `json:"created_at"`
-}
+type TrafficEvidenceSnapshot = dto.TrafficEvidenceSnapshot
 
 type PreparedTrafficEvidence struct {
 	Ref      TrafficRef
 	Snapshot TrafficEvidenceSnapshot
 }
 
-// Normalize makes the snapshot's text columns safe for PostgreSQL. URL and the
+// NormalizeTrafficSnapshot makes the snapshot's text columns safe for PostgreSQL. URL and the
 // head blocks come straight off the wire, so a target answering with a non-UTF-8
 // header (a GBK `Content-Disposition: filename=…`, a NUL byte) would otherwise
 // abort the INSERT and roll back the whole finding — losing a confirmed finding
 // over a malformed response header. Applied before hashing so the ID always
 // matches the bytes that actually land in the table.
-func (s TrafficEvidenceSnapshot) Normalize() TrafficEvidenceSnapshot {
+func NormalizeTrafficSnapshot(s TrafficEvidenceSnapshot) TrafficEvidenceSnapshot {
 	s.SourceTrafficID = cleanEvidenceText(s.SourceTrafficID)
 	s.URL = cleanEvidenceText(s.URL)
 	s.Method = cleanEvidenceText(s.Method)
@@ -87,7 +70,7 @@ func (s TrafficEvidenceSnapshot) Normalize() TrafficEvidenceSnapshot {
 }
 
 func TrafficSnapshotID(snapshot TrafficEvidenceSnapshot) string {
-	snapshot = snapshot.Normalize()
+	snapshot = NormalizeTrafficSnapshot(snapshot)
 	snapshot.ID = ""
 	snapshot.CreatedAt = time.Time{}
 	raw, _ := json.Marshal(snapshot)

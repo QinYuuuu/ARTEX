@@ -1,10 +1,17 @@
-package server
+package explorationruntime
 
 import (
 	"sync"
 
 	"github.com/Autumn-27/artex/db"
 )
+
+// Stream is the live activity fan-out. Subscribers receive rows appended by the
+// engine, and Publish re-fans an already-committed row without persisting it.
+type Stream interface {
+	Subscribe(string) (<-chan db.Activity, func())
+	Publish(string, db.Activity)
+}
 
 // Broadcaster is a per-task in-process pub/sub for live activity events. The
 // engine publishes each appended activity at its single emit point; SSE handlers

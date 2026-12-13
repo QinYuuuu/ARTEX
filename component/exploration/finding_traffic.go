@@ -51,8 +51,7 @@ func (s *service) FindingTrafficAccess(ctx context.Context, id int64, contextTas
 
 func trafficSummary(in *db.FindingTraffic) dto.FindingTraffic {
 	out := dto.FindingTraffic{FindingID: in.FindingID, Version: in.Version, ReportVersion: in.ReportVersion, Bindings: []dto.FindingTrafficBinding{}}
-	for _, b := range in.Bindings {
-		row := trafficBinding(b)
+	for _, row := range in.Bindings {
 		row.Snapshot.ReqHead = ""
 		row.Snapshot.RespHead = ""
 		out.Bindings = append(out.Bindings, row)
@@ -72,15 +71,11 @@ func (s *service) BindFindingTraffic(ctx context.Context, id int64, refs []dto.T
 	if len(refs) == 0 {
 		return dto.FindingTraffic{}, apperrors.New(apperrors.Invalid, "请选择流量")
 	}
-	rows := make([]db.TrafficRef, 0, len(refs))
-	for _, ref := range refs {
-		rows = append(rows, db.TrafficRef(ref))
-	}
 	store, err := s.bindingEvidence()
 	if err != nil {
 		return dto.FindingTraffic{}, evidenceError(err)
 	}
-	out, err := store.Bind(ctx, id, rows)
+	out, err := store.Bind(ctx, id, refs)
 	if err != nil {
 		return dto.FindingTraffic{}, evidenceError(err)
 	}
@@ -102,7 +97,7 @@ func (s *service) FindingTrafficDetail(ctx context.Context, id, bid int64) (dto.
 		if err != nil {
 			return err
 		}
-		out = dto.FindingTrafficDetail{Binding: trafficBinding(b), Request: req, Response: resp}
+		out = dto.FindingTrafficDetail{Binding: b, Request: req, Response: resp}
 		return nil
 	})
 	return out, evidenceError(err)
@@ -113,11 +108,11 @@ func (s *service) FindingTrafficBinding(ctx context.Context, id, bid int64) (dto
 	if err != nil {
 		return dto.FindingTrafficBinding{}, evidenceError(err)
 	}
-	return trafficBinding(b), nil
+	return b, nil
 }
 
 func (s *service) FindingTrafficPreview(ctx context.Context, snapshot dto.TrafficEvidenceSnapshot, side string, offset, length int64) (dto.FindingEvidencePreview, error) {
-	out, err := s.evidence.Preview(db.TrafficEvidenceSnapshot(snapshot), side, offset, length)
+	out, err := s.evidence.Preview(snapshot, side, offset, length)
 	return out, evidenceError(err)
 }
 

@@ -5,37 +5,79 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 )
 
 func TestCancelWaitsForCleanupAndRejectsNewWork(t *testing.T) {
-	var group Group
-	ctx, finish, ok := group.Begin(context.Background())
-	if !ok {
-		t.Fatal("work rejected before shutdown")
-	}
-	cause := errors.New("application stopping")
-	group.Cancel(cause)
-	if !errors.Is(context.Cause(ctx), cause) {
-		t.Fatalf("cause = %v", context.Cause(ctx))
-	}
-	if _, _, ok := group.Begin(context.Background()); ok {
-		t.Fatal("accepted work after cancellation")
-	}
-	waited := make(chan struct{})
-	go func() { group.Wait(); close(waited) }()
-	select {
-	case <-waited:
-		t.Fatal("cancellation was mistaken for cleanup completion")
-	default:
-	}
-	finish()
-	finish()
-	select {
-	case <-waited:
-	case <-time.After(time.Second):
-		t.Fatal("cleanup did not unblock Wait")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var group Group
+		ctx, finish, ok := group.Begin(context.Background())
+		if !ok {
+			t.Fatal("work rejected before shutdown")
+		}
+		cause := errors.New("application stopping")
+		group.Cancel(cause)
+		group.Cancel(errors.New("second shutdown"))
+		if !errors.Is(context.Cause(ctx), cause) {
+			t.Fatalf("first cancellation cause lost: %v", context.Cause(ctx))
+		}
+		if _, _, ok := group.Begin(context.Background()); ok {
+			t.Fatal("accepted work after cancellation")
+		}
+		var waited bool
+		go func() {
+			group.Wait()
+			waited = true
+		}()
+		synctest.Wait()
+		if waited {
+			t.Fatal("cancellation was mistaken for cleanup completion")
+		}
+		finish()
+		finish()
+		synctest.Wait()
+		if !waited {
+			t.Fatal("cleanup did not unblock Wait")
+		}
+	})
+}
+
+func TestWaitSealsAdmissionAndJoinsEveryUser(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var group Group
+		first, finishFirst, ok := group.Begin(t.Context())
+		if !ok {
+			t.Fatal("first user rejected")
+		}
+		second, finishSecond, ok := group.Begin(t.Context())
+		if !ok {
+			t.Fatal("second user rejected")
+		}
+		var waited bool
+		go func() {
+			group.Wait()
+			waited = true
+		}()
+		synctest.Wait()
+		if _, _, ok := group.Begin(t.Context()); ok {
+			t.Fatal("Wait accepted a late user")
+		}
+		if first.Err() != nil || second.Err() != nil {
+			t.Fatal("Wait canceled an accepted user")
+		}
+
+		finishFirst()
+		finishFirst()
+		synctest.Wait()
+		if waited {
+			t.Fatal("Wait returned while the second user was still cleaning up")
+		}
+		finishSecond()
+		synctest.Wait()
+		if !waited {
+			t.Fatal("Wait did not return after the last user finished")
+		}
+	})
 }
 
 func TestSealPreservesAcceptedContextAndParentCause(t *testing.T) {
@@ -62,25 +104,35 @@ func TestSealPreservesAcceptedContextAndParentCause(t *testing.T) {
 }
 
 func TestConcurrentAdmissionAndShutdown(t *testing.T) {
-	for round := 0; round < 30; round++ {
-		var group Group
-		var callers sync.WaitGroup
-		start := make(chan struct{})
-		for i := 0; i < 30; i++ {
-			callers.Add(1)
-			go func() {
-				defer callers.Done()
-				<-start
-				ctx, finish, ok := group.Begin(context.Background())
-				if ok {
+	synctest.Test(t, func(t *testing.T) {
+		cause := errors.New("application stopping")
+		for round := range 30 {
+			var group Group
+			var callers sync.WaitGroup
+			start := make(chan struct{})
+			const workers = 30
+			admitted := make(chan struct{}, workers)
+			for range workers {
+				callers.Go(func() {
+					<-start
+					ctx, finish, ok := group.Begin(t.Context())
+					if !ok {
+						return
+					}
+					defer finish()
+					admitted <- struct{}{}
 					<-ctx.Done()
-					finish()
-				}
-			}()
+					if !errors.Is(context.Cause(ctx), cause) {
+						t.Errorf("round %d: unexpected cause: %v", round, context.Cause(ctx))
+					}
+				})
+			}
+			close(start)
+			// Race shutdown with the remaining callers only after one has entered.
+			<-admitted
+			group.Cancel(cause)
+			group.Wait()
+			callers.Wait()
 		}
-		close(start)
-		group.Cancel(context.Canceled)
-		group.Wait()
-		callers.Wait()
-	}
+	})
 }

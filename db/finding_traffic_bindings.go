@@ -6,28 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-type FindingTrafficBinding struct {
-	ID         int64                   `json:"id,string"`
-	FindingID  int64                   `json:"finding_id,string"`
-	SnapshotID string                  `json:"snapshot_id"`
-	Role       string                  `json:"role"`
-	Note       string                  `json:"note"`
-	Position   int                     `json:"position"`
-	CreatedAt  time.Time               `json:"created_at"`
-	Snapshot   TrafficEvidenceSnapshot `json:"snapshot"`
-}
+type FindingTrafficBinding = dto.FindingTrafficBinding
 
-type FindingTraffic struct {
-	FindingID     int64                   `json:"finding_id,string"`
-	Version       int64                   `json:"version"`
-	ReportVersion int64                   `json:"report_version"`
-	Bindings      []FindingTrafficBinding `json:"bindings"`
-}
+type FindingTraffic = dto.FindingTraffic
 
 // FindingTrafficBindingStore owns finding_traffic_bindings metadata. All reads
 // and writes share the evidence lock used by file storage and archive restore.

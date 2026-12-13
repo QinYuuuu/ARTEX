@@ -31,6 +31,19 @@ func TestControlProtocol(t *testing.T) {
 	require.JSONEq(t, `{"items":[{"id":"7","ok":true}]}`, w.Body.String())
 }
 
+func TestControlIntentMissingTask(t *testing.T) {
+	c := mockcomponent.NewMockTasks(t)
+	h := &Handler{tasks: c}
+	c.EXPECT().PrepareControlIntent(mock.Anything, "missing").Return(nil, apperrors.New(apperrors.NotFound, "task not found")).Once()
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/tasks/missing/intents/1/control", strings.NewReader(`{"action":"pause"}`))
+	r.SetPathValue("id", "missing")
+	r.SetPathValue("iid", "1")
+	h.ControlIntent(w, r)
+	require.Equal(t, http.StatusNotFound, w.Code)
+	require.JSONEq(t, `{"error":"task not found"}`, w.Body.String())
+}
+
 func TestControlIntentProtocolPrecedence(t *testing.T) {
 	c := mockcomponent.NewMockTasks(t)
 	h := &Handler{tasks: c}

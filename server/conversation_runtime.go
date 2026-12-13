@@ -8,8 +8,6 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component"
-	conversationcomponent "github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/db"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 )
@@ -32,19 +30,19 @@ func (e conversationExecution) Begin(parent context.Context) (context.Context, f
 func (e conversationExecution) Runner(c dto.Conversation) (convruntime.ChatRunner, error) {
 	chat := e.s.agents.ResolveChat(c.AgentKey, c.LLMProfileID)
 	if chat == nil {
-		return nil, apperrors.New(apperrors.Unavailable, e.s.chatUnavailableReason())
+		return nil, apperrors.New(apperrors.Unavailable, e.s.agents.ChatUnavailableReason())
 	}
-	return conversationRunner{server: e.s, chat: chat}, nil
+	return conversationRunner{dir: e.s.m.dir, chat: chat}, nil
 }
 
 type conversationRunner struct {
-	server *Server
-	chat   *agent.ChatAgent
+	dir  string
+	chat *agent.ChatAgent
 }
 
 func (r conversationRunner) Chat(ctx context.Context, agentKey, sessionID, message string, attachments []dto.ChatAttachment,
 	maxTurns int, maxDuration time.Duration, webSearch bool, emit func(convruntime.Activity)) error {
-	baseDir := filepath.Join(r.server.m.dir, "sessions", sessionID)
+	baseDir := filepath.Join(r.dir, "sessions", sessionID)
 	_, err := r.chat.Chat(ctx, agentKey, sessionID, composeAgentMessage(message, attachments, baseDir),
 		maxTurns, maxDuration, webSearch, func(rec db.Activity) {
 			emit(convruntime.Activity{
@@ -62,16 +60,4 @@ func (r conversationRunner) Chat(ctx context.Context, agentKey, sessionID, messa
 			})
 		})
 	return err
-}
-
-// conversationService constructs the background turn entry point once. The
-// Router creates its own stateless component from the same runtime bindings.
-func (s *Server) conversationService() (component.Conversation, error) {
-	if s.runtimeConfig == nil {
-		return nil, apperrors.New(apperrors.Unavailable, "conversation runtime is not initialized")
-	}
-	s.conversationOnce.Do(func() {
-		s.conversation, s.conversationErr = conversationcomponent.New(s.runtimeConfig)
-	})
-	return s.conversation, s.conversationErr
 }

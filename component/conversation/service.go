@@ -4,14 +4,13 @@ package conversation
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/activity"
 	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/component/internal/llmprofile"
 	"github.com/Autumn-27/artex/config"
@@ -264,39 +263,8 @@ func (s *service) Messages(ctx context.Context, c dto.Conversation, q dto.Conver
 	if err != nil {
 		return dto.ConversationMessages{}, err
 	}
-	out.Items = make([]dto.Activity, 0, len(items))
-	for _, a := range items {
-		out.Items = append(out.Items, activity(a))
-	}
+	out.Items = activity.FromRecords(items)
 	return out, nil
-}
-
-func activity(a db.Activity) dto.Activity {
-	d := dto.Activity{
-		Seq:              a.ID,
-		Worker:           a.Worker,
-		TS:               a.CreatedAt.Format(time.RFC3339),
-		Kind:             a.Kind,
-		Tool:             a.Tool,
-		ToolUseID:        a.ToolUseID,
-		IsError:          a.IsError,
-		Summary:          a.Summary,
-		Detail:           a.Detail,
-		Metadata:         a.Metadata,
-		InputTokens:      a.InputTokens,
-		OutputTokens:     a.OutputTokens,
-		CacheReadTokens:  a.CacheReadTokens,
-		CacheWriteTokens: a.CacheWriteTokens,
-		MainSeg:          a.MainSeg,
-		Inherited:        a.Inherited,
-	}
-	if a.NodeID != nil {
-		d.IntentID = strconv.FormatInt(*a.NodeID, 10)
-	}
-	if a.SourceTaskID > 0 {
-		d.SourceTaskID = strconv.FormatInt(a.SourceTaskID, 10)
-	}
-	return d
 }
 
 func (s *service) Detail(ctx context.Context, c dto.Conversation, seq int64) (string, error) {

@@ -11,20 +11,13 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/exploration"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
 func TestNewRequiresBoundTaskRegistry(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacy.Register(cfg, legacy.Bindings{
-		SubscribeFunc: func(string) (<-chan db.Activity, func()) { return nil, func() {} },
-	})
-	require.NoError(t, err)
-	t.Cleanup(release)
-
-	_, err = New(cfg, t.TempDir())
+	_, err := New(cfg, t.TempDir())
 	require.ErrorContains(t, err, "task runtime is not initialized")
 }
 
@@ -132,6 +125,11 @@ func TestTokensUseWholeTaskTotal(t *testing.T) {
 	require.Equal(t, 4, out.Total.CacheReadTokens)
 }
 
+type subscribeFunc func(string) (<-chan db.Activity, func())
+
+func (f subscribeFunc) Subscribe(id string) (<-chan db.Activity, func()) { return f(id) }
+func (f subscribeFunc) Publish(string, db.Activity)                      {}
+
 func TestStreamSubscribesBeforeReplayDeduplicatesAndReleases(t *testing.T) {
 	store := mockdb.NewMockExplorationStore(t)
 	s := testService(t, store)
@@ -143,11 +141,11 @@ func TestStreamSubscribesBeforeReplayDeduplicatesAndReleases(t *testing.T) {
 	ch <- db.Activity{ID: 503, NodeID: &id}
 	close(ch)
 	subscribed, released := false, false
-	s.runtime = legacy.Bindings{SubscribeFunc: func(task string) (<-chan db.Activity, func()) {
+	s.activities = subscribeFunc(func(task string) (<-chan db.Activity, func()) {
 		require.Equal(t, "1", task)
 		subscribed = true
 		return ch, func() { released = true }
-	}}
+	})
 	rows := make([]db.Activity, 500)
 	for i := range rows {
 		rows[i] = db.Activity{ID: int64(i + 1), NodeID: &id}
@@ -179,7 +177,7 @@ func TestStreamReleasesOnFailureAndCancellation(t *testing.T) {
 			store := mockdb.NewMockExplorationStore(t)
 			s := testService(t, store)
 			released := false
-			s.runtime = legacy.Bindings{SubscribeFunc: func(string) (<-chan db.Activity, func()) { return make(chan db.Activity), func() { released = true } }}
+			s.activities = subscribeFunc(func(string) (<-chan db.Activity, func()) { return make(chan db.Activity), func() { released = true } })
 			failure := errors.New("failed")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()

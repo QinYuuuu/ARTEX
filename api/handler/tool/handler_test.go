@@ -12,7 +12,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
-	legacy "github.com/Autumn-27/artex/internal/compat/tool"
+	toolruntime "github.com/Autumn-27/artex/internal/runtime/tool"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -130,18 +130,16 @@ func TestToolErrorsAndReadiness(t *testing.T) {
 	require.JSONEq(t, `{"error":"无效的请求体"}`, w.Body.String())
 }
 
+type unusedTester struct{ t *testing.T }
+
+func (u unusedTester) Test(context.Context, dto.ToolTestInput) dto.ToolTestResult {
+	u.t.Fatal("constructor started execution")
+	return dto.ToolTestResult{}
+}
+
 func TestToolConstructorUsesPublishedResources(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := legacy.Register(cfg, legacy.Bindings{
-		DefaultsFunc: func(string) (dto.ToolDefaults, bool) {
-			t.Fatal("constructor queried defaults")
-			return dto.ToolDefaults{}, false
-		},
-		TestFunc: func(_ context.Context, _ dto.ToolTestInput) dto.ToolTestResult {
-			t.Fatal("constructor started execution")
-			return dto.ToolTestResult{}
-		},
-	})
+	release, err := toolruntime.Bind(cfg, nil, unusedTester{t})
 	require.NoError(t, err)
 	t.Cleanup(release)
 	for range 2 {

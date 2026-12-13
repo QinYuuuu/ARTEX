@@ -27,6 +27,10 @@ type TaskRegistry interface {
 	TaskLLMState(string) (LLMState, bool)
 	CommitTaskLLMState(string, LLMState) bool
 	EmitActivity(string, Activity) (dto.Activity, error)
+	// Touch records activity on the live handle without persisting or
+	// broadcasting. Follow-up work that commits its own audit row uses it after
+	// publishing that exact row.
+	Touch(string)
 	Reconcile()
 
 	// Exact task IDs only.

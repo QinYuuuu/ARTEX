@@ -16,27 +16,35 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/tool"
+	toolruntime "github.com/Autumn-27/artex/internal/runtime/tool"
 )
 
 const pythonSetting = "python_interpreter"
 
 var toolKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
+type defaultCatalog interface {
+	Defaults(string) (dto.ToolDefaults, bool)
+}
+
 type service struct {
 	store        db.ToolStore
 	statistics   db.StatisticsStore
 	archives     db.TaskArchiveStore
-	runtime      legacy.Runtime
+	catalog      defaultCatalog
+	tester       toolruntime.Tester
 	detectPython func() string
 }
 
 func New(cfg *config.Config) (component.Tool, error) {
-	runtime, err := legacy.Get(cfg)
+	catalog, tester, err := toolruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create tool component: %w", err)
 	}
-	return &service{store: db.NewToolStore(), statistics: db.NewStatisticsStore(), archives: db.NewTaskArchiveStore(), runtime: runtime, detectPython: python.Detect}, nil
+	return &service{
+		store: db.NewToolStore(), statistics: db.NewStatisticsStore(), archives: db.NewTaskArchiveStore(),
+		catalog: catalog, tester: tester, detectPython: python.Detect,
+	}, nil
 }
 
 func (s *service) Ready(context.Context) error {
@@ -170,7 +178,7 @@ func (s *service) Reset(ctx context.Context, key string) error {
 	if err := s.Ready(ctx); err != nil {
 		return err
 	}
-	defaults, ok := s.runtime.Defaults(key)
+	defaults, ok := s.catalog.Defaults(key)
 	if !ok {
 		return apperrors.New(apperrors.NotFound, "非内置工具或不存在: "+key)
 	}
@@ -208,7 +216,7 @@ func (s *service) TestCustom(ctx context.Context, in dto.ToolTestInput) (dto.Too
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	return s.runtime.Test(ctx, in), nil
+	return s.tester.Test(ctx, in), nil
 }
 
 func (s *service) toolUsageCounts() (map[string]int, error) {

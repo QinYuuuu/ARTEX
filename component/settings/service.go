@@ -14,9 +14,10 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/Autumn-27/artex/traffic"
 )
 
@@ -24,7 +25,9 @@ type service struct {
 	Reader
 	cfg        *config.Config
 	bindingsMu sync.Mutex // protects borrowed runtime references, not settings values
-	runtime    legacy.Runtime
+	proxy      proxySource
+	mcp        db.MCPStore
+	tasks      interface{ Reconcile() }
 	models     modelState
 	search     websearch.Client
 }
@@ -48,7 +51,7 @@ type modelState interface {
 // Runtime bindings are resolved on first use so startup reads can use the same
 // component before the application has published all of its runtime resources.
 func New(cfg *config.Config) component.Settings {
-	return &service{cfg: cfg, Reader: Reader{store: db.NewSettingsStore()}, search: websearch.New()}
+	return &service{cfg: cfg, Reader: Reader{store: db.NewSettingsStore()}, mcp: db.NewMCPStore(), search: websearch.New()}
 }
 
 // withRuntime retains successfully borrowed resources across binding release.
@@ -58,10 +61,10 @@ func (s *service) withRuntime() (*service, error) {
 	s.bindingsMu.Lock()
 	defer s.bindingsMu.Unlock()
 	bound := &service{cfg: s.cfg, Reader: s.Reader, search: s.search,
-		runtime: s.runtime, models: s.models}
+		proxy: s.proxy, mcp: s.mcp, tasks: s.tasks, models: s.models}
 	var err error
-	if bound.runtime == nil {
-		bound.runtime, err = legacy.Get(s.cfg)
+	if bound.state == nil {
+		bound.state, err = settingsruntime.Lookup(s.cfg)
 		if err != nil {
 			return nil, apperrors.New(apperrors.Unavailable, err.Error())
 		}
@@ -72,13 +75,19 @@ func (s *service) withRuntime() (*service, error) {
 			return nil, apperrors.New(apperrors.Unavailable, err.Error())
 		}
 	}
-	if bound.state == nil {
-		bound.state, err = settingsruntime.Lookup(s.cfg)
+	if bound.proxy == nil {
+		bound.proxy, err = trafficruntime.Lookup(s.cfg)
 		if err != nil {
 			return nil, apperrors.New(apperrors.Unavailable, err.Error())
 		}
 	}
-	s.runtime, s.models, s.state = bound.runtime, bound.models, bound.state
+	if bound.tasks == nil {
+		bound.tasks, _, err = taskruntime.LookupExecution(s.cfg)
+		if err != nil {
+			return nil, apperrors.New(apperrors.Unavailable, err.Error())
+		}
+	}
+	s.proxy, s.tasks, s.models, s.state = bound.proxy, bound.tasks, bound.models, bound.state
 	return bound, nil
 }
 
@@ -157,7 +166,7 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 			return dto.Settings{}, apperrors.New(apperrors.Invalid, err.Error())
 		}
 		// 立即协调一次:关闭时放行全部排队,调高上限时补位启动,不必等下一个 tick。
-		s.runtime.ReconcileConcurrency()
+		s.tasks.Reconcile()
 	}
 	if req.PythonInterp != nil {
 		if err := s.store.SetSetting(settingPythonInterp, strings.TrimSpace(*req.PythonInterp)); err != nil {
@@ -258,7 +267,7 @@ func (s *service) setTrafficEnabled(on bool) error {
 		return err
 	}
 	s.state.PublishTraffic(on)
-	s.runtime.TrafficChanged()
+	syncBrowserMCPProxy(s.mcp, s.proxy)
 	return nil
 }
 
@@ -273,7 +282,11 @@ func (s *service) setGlobalProxy(raw string) error {
 		return err
 	}
 	s.state.PublishGlobalProxy(raw)
-	return s.runtime.ApplyGlobalProxy(raw)
+	if err := s.proxy.SetUpstreamProxy(raw); err != nil {
+		return err
+	}
+	syncBrowserMCPProxy(s.mcp, s.proxy)
+	return nil
 }
 
 func (s *service) setWebSearch(on bool, backend string, braveKey, tavilyKey, proxy *string) error {

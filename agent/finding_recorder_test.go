@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	evidence "github.com/Autumn-27/artex/internal/compat/findingevidence"
 )
 
 type failingFindingRecorder struct{}
@@ -30,7 +30,11 @@ func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
 	ts := NewToolSet(nil, "")
 	ts.ts, ts.taskID = d.Exploration(task.ExplorationID), task.ID
 	cfg := &config.Config{}
-	ts.SetFindingRecorder(evidence.New(cfg, t.TempDir()))
+	recorder, err := exploration.NewFindingEvidence(cfg, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.SetFindingRecorder(recorder)
 	notices := 0
 	ts.notifyFinding = func(int64, string) { notices++ }
 	for _, refs := range []string{"", `,"traffic_refs":[]`, `,"traffic_refs":null`} {

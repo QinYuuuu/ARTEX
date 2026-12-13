@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/db"
@@ -66,8 +67,8 @@ func TestAdmitAlreadyRunningTaskDoesNotQueueAfterLimitDecrease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(running.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(holder.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(running.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
 	}()
 
 	s := newAdmissionTestServer(m, nil)
@@ -98,7 +99,7 @@ func TestAdmissionDoesNotOverwriteConcurrentTerminalStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
+	defer func() { _, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{}) }()
 
 	// Model an Engine terminal commit after admission captured its in-memory
 	// snapshot but before the scheduler UPDATE. Direct DB use intentionally leaves
@@ -145,8 +146,8 @@ func TestAdmitKeepsQueuedBootstrapMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(queuedTask.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(queuedTask.ID, dto.TaskDeleteOptions{})
 	}()
 	if err := m.EnqueueTask(queuedTask.ID, "bootstrap"); err != nil {
 		t.Fatal(err)
@@ -183,8 +184,8 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
 	}()
 	intentID, err := task.Store.AddIntent(map[string]any{"summary": "follow-up"}, 10, nil, "human")
 	if err != nil {
@@ -231,8 +232,8 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
 	}()
 	if _, err := m.StampTaskFirstRun(task.ID); err != nil {
 		t.Fatal(err)
@@ -322,8 +323,8 @@ func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
 	}()
 	s := newAdmissionTestServer(m, nil)
 	if err := m.ApplyTaskPause(task.ID); err != nil {
@@ -377,9 +378,9 @@ func TestReadyFIFOIsAdmittedBeforeNewTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(holder.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(older.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(incoming.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(holder.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(older.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(incoming.ID, dto.TaskDeleteOptions{})
 	}()
 	s := newAdmissionTestServer(m, nil)
 	if err := m.EnqueueTask(older.ID, "resume"); err != nil {
@@ -420,8 +421,8 @@ func TestUnavailableTaskReleasesSlotForReadyQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(unavailable.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(ready.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(unavailable.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(ready.ID, dto.TaskDeleteOptions{})
 	}()
 	s := newAdmissionTestServer(m, func(task *Task) bool { return task.ID != unavailable.ID })
 	s.engine.started.Store(unavailable.ID, true)
@@ -459,8 +460,8 @@ func TestUnavailableTaskWaitsForActiveLLMCallBeforeParking(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(active.ID, DeleteTaskOptions{})
-		_, _ = m.DeleteTask(waiting.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(active.ID, dto.TaskDeleteOptions{})
+		_, _ = m.DeleteTask(waiting.ID, dto.TaskDeleteOptions{})
 	}()
 
 	available := map[string]bool{active.ID: true, waiting.ID: true}
@@ -518,7 +519,7 @@ func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
 		_ = m.pg.DeleteProfile(profileID)
 	}()
 
@@ -567,7 +568,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = m.DeleteTask(task.ID, DeleteTaskOptions{})
+		_, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{})
 		_ = m.pg.SetAgentLLMProfile("worker", nil)
 		_ = m.pg.DeleteProfile(boundID)
 		_ = m.pg.DeleteProfile(chainID)
@@ -634,7 +635,7 @@ func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
+	defer func() { _, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{}) }()
 	if err := m.EnqueueTask(task.ID, "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +671,7 @@ func TestPauseTaskToolUsesOrchestratorCancellationCause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) }()
+	defer func() { _, _ = m.DeleteTask(task.ID, dto.TaskDeleteOptions{}) }()
 
 	s := newAdmissionTestServer(m, nil)
 	execCtx := s.engine.execContextFor(context.Background(), task.ID)

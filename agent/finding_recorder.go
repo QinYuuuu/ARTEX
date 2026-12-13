@@ -3,13 +3,13 @@ package agent
 import (
 	"context"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // FindingRecorder is injected by the host; agents never synthesize or copy
 // evidence bodies themselves. Its implementation owns the atomic write.
 type FindingRecorder interface {
-	Record(context.Context, db.RecordFindingInput, []db.TrafficRef) (*db.RecordedFinding, error)
+	Record(context.Context, dto.RecordFindingInput, []dto.TrafficRef) (*dto.RecordedFinding, error)
 }
 
 // Tool-use guidance is appended without replacing the user's editable prompt.

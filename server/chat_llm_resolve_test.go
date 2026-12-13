@@ -34,7 +34,7 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 		_ = m.pg.DeleteProfile(p.ID)
 	}
 
-	if reason := s.chatUnavailableReason(); !strings.Contains(reason, "尚未配置") {
+	if reason := s.agents.ChatUnavailableReason(); !strings.Contains(reason, "尚未配置") {
 		t.Fatalf("no-profile reason=%q, want 尚未配置", reason)
 	}
 
@@ -48,7 +48,7 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	})
 
 	// Profile exists but is not activated.
-	if reason := s.chatUnavailableReason(); !strings.Contains(reason, "没有已激活") {
+	if reason := s.agents.ChatUnavailableReason(); !strings.Contains(reason, "没有已激活") {
 		t.Fatalf("inactive reason=%q, want 没有已激活", reason)
 	}
 
@@ -56,7 +56,7 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	if err := m.pg.SetActiveProfile(id); err != nil {
 		t.Fatal(err)
 	}
-	if reason := s.chatUnavailableReason(); strings.Contains(reason, "尚未配置") || strings.Contains(reason, "没有已激活") {
+	if reason := s.agents.ChatUnavailableReason(); strings.Contains(reason, "尚未配置") || strings.Contains(reason, "没有已激活") {
 		t.Fatalf("active reason=%q should not report missing/inactive", reason)
 	}
 }

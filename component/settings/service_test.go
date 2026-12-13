@@ -1,18 +1,20 @@
 package settings
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strconv"
 	"testing"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	legacy "github.com/Autumn-27/artex/internal/compat/settings"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -87,12 +89,17 @@ func newFixture() *fixture {
 	f := &fixture{}
 	f.settingsState.events = &f.events
 	f.store = &fakeStore{values: map[string]string{}, events: &f.events}
-	f.s = &service{Reader: Reader{store: f.store, state: &f.settingsState}, models: f, runtime: legacy.Bindings{
-		TrafficChangedFunc:       func() {},
-		ApplyGlobalProxyFunc:     func(string) error { return f.proxyErr },
-		ReconcileConcurrencyFunc: func() { f.events = append(f.events, "reconcile") },
-	}}
+	f.s = &service{Reader: Reader{store: f.store, state: &f.settingsState}, models: f, tasks: f, proxy: f}
 	return f
+}
+
+func (f *fixture) Reconcile() { f.events = append(f.events, "reconcile") }
+func (f *fixture) Snapshot() (string, string) {
+	return f.settingsState.RuntimeSnapshot().GlobalProxy, ""
+}
+func (f *fixture) SetUpstreamProxy(address string) error {
+	f.events = append(f.events, "apply:"+address)
+	return f.proxyErr
 }
 
 func (f *fixture) InvalidateProfiles() { f.events = append(f.events, "invalidate") }
@@ -185,7 +192,7 @@ func TestUpdateEffectsFollowPersistence(t *testing.T) {
 		"write:" + settingNoaCompaction, "write:" + settingNotifyEnabled,
 		"write:" + settingLLMRecord, "publish:recording", "write:" + settingLLMPoolOn,
 		"write:" + settingLLMPoolBindFallback, "invalidate", "write:" + settingAgentTrafficBinding,
-		"write:" + settingTrafficCapture, "publish:traffic", "write:" + settingGlobalProxy, "publish:proxy", "rebuild",
+		"write:" + settingTrafficCapture, "publish:traffic", "write:" + settingGlobalProxy, "publish:proxy", "apply:http://localhost:8080", "rebuild",
 	}, f.events)
 }
 
@@ -290,7 +297,7 @@ func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
 	f := newFixture()
 	models := &llmruntime.Execution{Runtime: &llmruntime.Runtime{}}
 	f.s.models = models
-	reader := &service{Reader: f.s.Reader, runtime: f.s.runtime, models: models}
+	reader := &service{Reader: f.s.Reader, tasks: f, proxy: f, models: models}
 	// The live recorder state, rather than a persisted or Server snapshot, is authoritative.
 	models.SetRecordingEnabled(true)
 	out, err := reader.Get(t.Context())
@@ -337,30 +344,22 @@ func TestRuntimeOperationsRequirePublishedResourcesBeforeWriting(t *testing.T) {
 
 func TestPublicationPrecedesRuntimeEffects(t *testing.T) {
 	f := newFixture()
-	bindings := f.s.runtime.(legacy.Bindings)
-	trafficCalls, proxyCalls := 0, 0
-	bindings.TrafficChangedFunc = func() {
-		trafficCalls++
+	store := mockdb.NewMockMCPStore(t)
+	f.s.mcp = store
+	store.EXPECT().List(mock.Anything).RunAndReturn(func(context.Context) ([]*db.MCPServer, error) {
 		require.Equal(t, "true", f.store.values[settingTrafficCapture])
 		require.True(t, f.settingsState.RuntimeSnapshot().TrafficCapture)
-	}
-	bindings.ApplyGlobalProxyFunc = func(proxy string) error {
-		proxyCalls++
-		require.Equal(t, "http://proxy:80", proxy)
-		require.Equal(t, proxy, f.store.values[settingGlobalProxy])
-		require.Equal(t, proxy, f.settingsState.RuntimeSnapshot().GlobalProxy)
-		return errors.New("transport failed")
-	}
-	f.s.runtime = bindings
+		f.events = append(f.events, "sync")
+		return nil, nil
+	}).Once()
+	f.proxyErr = errors.New("transport failed")
 	_, err := f.s.Update(t.Context(), dto.SettingsPatch{TrafficCapture: ptr(true), GlobalProxy: ptr(" http://proxy:80 ")})
 	require.EqualError(t, err, "transport failed")
-	require.Equal(t, 1, trafficCalls)
-	require.Equal(t, 1, proxyCalls)
+	require.Equal(t, []string{"write:" + settingTrafficCapture, "publish:traffic", "sync", "write:" + settingGlobalProxy, "publish:proxy", "apply:http://proxy:80"}, f.events)
+	require.Equal(t, "http://proxy:80", f.store.values[settingGlobalProxy])
 	require.Equal(t, "http://proxy:80", f.settingsState.RuntimeSnapshot().GlobalProxy)
-	require.NotContains(t, f.events, "rebuild")
 	f.store.failKey = settingTrafficCapture
 	_, err = f.s.Update(t.Context(), dto.SettingsPatch{TrafficCapture: ptr(false)})
 	require.EqualError(t, err, "write failed")
-	require.Equal(t, 1, trafficCalls)
 	require.True(t, f.settingsState.RuntimeSnapshot().TrafficCapture)
 }

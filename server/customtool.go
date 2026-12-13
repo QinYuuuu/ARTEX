@@ -30,7 +30,7 @@ import (
 
 var reToolKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-func (s *Server) pythonInterpreter() string {
+func (s customToolRunner) pythonInterpreter() string {
 	return toolcomponent.NewInterpreter().Resolve()
 }
 
@@ -71,19 +71,20 @@ func (s *Server) customTools() ([]actool.CoreTool, error) {
 	if err != nil {
 		return nil, err
 	}
+	runner := s.m.customToolRunner()
 	out := make([]actool.CoreTool, 0, len(rows))
 	for _, t := range rows {
 		if t.Kind == "shell" {
 			continue // shell hints are handled by ToolResolve → Bash description
 		}
-		out = append(out, s.buildCustomTool(t))
+		out = append(out, runner.buildCustomTool(t))
 	}
 	return out, nil
 }
 
 // buildCustomTool turns one custom-tool row into a CoreTool. Empty schema → a thin
 // {args:string} (薄壳工具), so command/http templates can use {args}.
-func (s *Server) buildCustomTool(t *db.Tool) actool.CoreTool {
+func (s customToolRunner) buildCustomTool(t *db.Tool) actool.CoreTool {
 	schema := ensureSchema(t.Schema)
 	key, kind, execRaw := t.Key, t.Kind, t.Exec
 	run := func(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
@@ -149,7 +150,7 @@ func ensureSchema(raw json.RawMessage) map[string]any {
 
 // ---------- command:渲染命令 → 复用 Bash 底层 run ----------
 
-func (s *Server) runCommandTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s customToolRunner) runCommandTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec commandExec
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Command) == "" {
@@ -169,7 +170,7 @@ func (s *Server) runCommandTool(ctx context.Context, execRaw json.RawMessage, pa
 
 // ---------- script(仅 Python):临时文件 + stdin JSON + env ----------
 
-func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s customToolRunner) runScriptTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec scriptExec
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Code) == "" {
@@ -179,7 +180,7 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 	if interp == "" {
 		return actool.Errorf("未配置且未检测到 python 解释器(在系统配置里设置)"), nil
 	}
-	workDir := s.m.dir
+	workDir := s.dir
 	var sessionEnv []string
 	if tc != nil {
 		if tc.WorkingDir != "" {
@@ -238,7 +239,7 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 
 // ---------- http:原生请求 + 代理 ----------
 
-func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s customToolRunner) runHTTPTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec httpExec
 	_ = json.Unmarshal(execRaw, &spec)
 	method := strings.ToUpper(strings.TrimSpace(spec.Method))
@@ -279,13 +280,13 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 
 // httpProxyTransport builds a Transport for the http tool's proxy config, or nil
 // (direct). use_recording_proxy routes through the recording proxy + trusts its CA.
-func (s *Server) httpProxyTransport(spec httpExec) *http.Transport {
+func (s customToolRunner) httpProxyTransport(spec httpExec) *http.Transport {
 	proxyStr := strings.TrimSpace(spec.Proxy)
 	var caFile string
 	if spec.UseRecordingProxy {
-		if addr := s.m.ProxyAddr(); addr != "" {
+		if addr, cert := s.proxy.Snapshot(); addr != "" {
 			proxyStr = "http://" + addr
-			caFile = s.m.ProxyCACert()
+			caFile = cert
 		}
 	}
 	if proxyStr == "" {

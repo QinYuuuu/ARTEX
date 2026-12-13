@@ -95,7 +95,7 @@ func newNotifyFixture(t *testing.T) *notifyFixture {
 // 这条路会在**同一事务**里登记推送事件——正是本功能的挂点。
 func (f *notifyFixture) record(t *testing.T, vulnclass, severity string) int64 {
 	t.Helper()
-	out, err := f.s.evidenceStore().Record(context.Background(), db.RecordFindingInput{
+	out, err := f.s.evidence.Record(context.Background(), db.RecordFindingInput{
 		TaskID:        f.taskID,
 		ExplorationID: f.expID,
 		Worker:        "test",

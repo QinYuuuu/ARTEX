@@ -146,7 +146,7 @@ func TestManagerBorrowsSharedDatabase(t *testing.T) {
 	require.Same(t, &app, m.life)
 	_, err = app.NewManager(&appconfig.Config{DataDir: t.TempDir()})
 	require.ErrorContains(t, err, "already in use")
-	require.Same(t, pg, m.PG())
+	require.Same(t, pg, m.pg)
 	require.Same(t, taskruntime.Get(), m.taskRegistry())
 	s := &Server{m: m, ctx: t.Context()}
 	_, err = s.bindRuntime()

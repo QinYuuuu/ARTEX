@@ -11,24 +11,23 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
-	legacy "github.com/Autumn-27/artex/internal/compat/traffic"
 	"github.com/Autumn-27/artex/internal/trafficruntime"
 )
 
 type service struct {
 	store     trafficstore.Store
-	runtime   legacy.Runtime
+	runtime   trafficruntime.AgentProxy
 	downloads trafficruntime.Downloads
 }
 
 var _ component.Traffic = (*service)(nil)
 
 func New(cfg *config.Config) (component.Traffic, error) {
-	runtime, err := legacy.Get(cfg)
+	runtime, err := trafficruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: trafficstore.New(runtime.Source()), runtime: runtime, downloads: trafficruntime.Get()}, nil
+	return &service{store: trafficstore.New(runtime.Recorder), runtime: runtime, downloads: trafficruntime.Get()}, nil
 }
 
 func (s *service) Ready(context.Context) error {
