@@ -418,7 +418,7 @@ func insertTaskCompanies(ctx context.Context, tx bun.IDB, taskID int64, companyI
 	// Serialize the creation-time snapshot with company scope edits, which
 	// rebuild assets.company_id. Hold this transaction lock through scope
 	// insertion and asset provenance updates.
-	if _, err := tx.NewSelect().ColumnExpr("pg_advisory_xact_lock(?)", companyScopeMutationLock).Exec(ctx); err != nil {
+	if err := lockCompanyScopeMutation(ctx, tx); err != nil {
 		return err
 	}
 	scopes := &taskScopeStoreImpl{core: tx}

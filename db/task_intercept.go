@@ -1,5 +1,7 @@
 package db
 
+import "context"
+
 // TaskInterceptRuleInput is one task-level rule supplied at task creation.
 // Action: 'block'=拦截 'allow'=允许(白名单)；空视为 'block'。
 type TaskInterceptRuleInput struct {
@@ -12,12 +14,6 @@ type TaskInterceptRuleInput struct {
 
 const taskInterceptRuleCols = `id, enabled, action, kind, pattern, note, created_at, updated_at`
 
-func scanTaskInterceptRule(row interface{ Scan(...any) error }) (AssetInterceptRule, error) {
-	var r AssetInterceptRule
-	err := row.Scan(&r.ID, &r.Enabled, &r.Action, &r.Kind, &r.Pattern, &r.Note, &r.CreatedAt, &r.UpdatedAt)
-	return r, err
-}
-
 // ListTaskInterceptRules returns a task's rules (both block and allow) as
 // AssetInterceptRule (Builtin always false; Action carries block/allow). taskID
 // <= 0 returns nothing.
@@ -25,20 +21,13 @@ func (s *assetStoreImpl) ListTaskInterceptRules(taskID int64) ([]AssetInterceptR
 	if taskID <= 0 {
 		return nil, nil
 	}
-	rows, err := s.db.Query(`SELECT `+taskInterceptRuleCols+` FROM task_intercept_rules WHERE task_id=$1 ORDER BY action, id`, taskID)
+	var out []AssetInterceptRule
+	err := s.core.NewSelect().Table("task_intercept_rules").ColumnExpr(taskInterceptRuleCols).
+		Where("task_id = ?", taskID).Order("action", "id").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []AssetInterceptRule
-	for rows.Next() {
-		r, err := scanTaskInterceptRule(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // TaskInterceptRulesSplit loads a task's rules and splits them into block and
@@ -65,31 +54,44 @@ func normalizeRuleAction(action string) string {
 	return "block"
 }
 
+func taskInterceptValues(action, kind, pattern, note string, enabled bool) (map[string]any, error) {
+	if err := postgresTextError(kind, pattern, note); err != nil {
+		return nil, err
+	}
+	return map[string]any{"enabled": enabled, "action": normalizeRuleAction(action), "kind": kind, "pattern": pattern, "note": note}, nil
+}
+
 // CreateTaskInterceptRule inserts a rule under a task.
 func (s *assetStoreImpl) CreateTaskInterceptRule(taskID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error) {
-	row := s.db.QueryRow(`
-INSERT INTO task_intercept_rules(task_id, enabled, action, kind, pattern, note)
-VALUES ($1,$2,$3,$4,$5,$6)
-RETURNING `+taskInterceptRuleCols,
-		taskID, enabled, normalizeRuleAction(action), kind, pattern, note)
-	return scanTaskInterceptRule(row)
+	var rule AssetInterceptRule
+	values, err := taskInterceptValues(action, kind, pattern, note, enabled)
+	if err != nil {
+		return rule, err
+	}
+	values["task_id"] = taskID
+	err = s.core.NewInsert().Table("task_intercept_rules").Model(&values).
+		Returning(taskInterceptRuleCols).Scan(context.Background(), &rule)
+	return rule, err
 }
 
 // UpdateTaskInterceptRule replaces the editable fields of a task's rule (scoped
 // by task_id so a rule can only be edited through its owning task).
 func (s *assetStoreImpl) UpdateTaskInterceptRule(taskID, ruleID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error) {
-	row := s.db.QueryRow(`
-UPDATE task_intercept_rules
-   SET enabled=$3, action=$4, kind=$5, pattern=$6, note=$7
-WHERE id=$1 AND task_id=$2
-RETURNING `+taskInterceptRuleCols,
-		ruleID, taskID, enabled, normalizeRuleAction(action), kind, pattern, note)
-	return scanTaskInterceptRule(row)
+	var rule AssetInterceptRule
+	values, err := taskInterceptValues(action, kind, pattern, note, enabled)
+	if err != nil {
+		return rule, err
+	}
+	err = s.core.NewUpdate().Table("task_intercept_rules").Model(&values).
+		Where("id = ? AND task_id = ?", ruleID, taskID).
+		Returning(taskInterceptRuleCols).Scan(context.Background(), &rule)
+	return rule, err
 }
 
 // DeleteTaskInterceptRule removes a task's rule. Returns false if not found.
 func (s *assetStoreImpl) DeleteTaskInterceptRule(taskID, ruleID int64) (bool, error) {
-	res, err := s.db.Exec(`DELETE FROM task_intercept_rules WHERE id=$1 AND task_id=$2`, ruleID, taskID)
+	res, err := s.core.NewDelete().Table("task_intercept_rules").
+		Where("id = ? AND task_id = ?", ruleID, taskID).Exec(context.Background())
 	if err != nil {
 		return false, err
 	}
@@ -99,6 +101,7 @@ func (s *assetStoreImpl) DeleteTaskInterceptRule(taskID, ruleID int64) (bool, er
 
 // ToggleTaskInterceptRule flips the enabled state of a task's rule.
 func (s *assetStoreImpl) ToggleTaskInterceptRule(taskID, ruleID int64, enabled bool) error {
-	_, err := s.db.Exec(`UPDATE task_intercept_rules SET enabled=$3 WHERE id=$1 AND task_id=$2`, ruleID, taskID, enabled)
+	_, err := s.core.NewUpdate().Table("task_intercept_rules").
+		Set("enabled = ?", enabled).Where("id = ? AND task_id = ?", ruleID, taskID).Exec(context.Background())
 	return err
 }

@@ -122,11 +122,11 @@ func TestTaskScopeStoreUsesCallerTransaction(t *testing.T) {
 		})
 		require.ErrorIs(t, err, rollback)
 	})
-	t.Run("database/sql asset transaction", func(t *testing.T) {
-		tx, err := d.BeginTx(ctx, nil)
+	t.Run("Bun asset transaction", func(t *testing.T) {
+		tx, err := d.Core.BeginTx(ctx, nil)
 		require.NoError(t, err)
 		defer tx.Rollback()
-		check(t, (&assetStoreImpl{db: d, tx: tx}).TaskScopes())
+		check(t, (&assetStoreImpl{core: tx}).TaskScopes())
 		require.NoError(t, tx.Rollback())
 	})
 	rows, err := store.List(ctx, task.ID)

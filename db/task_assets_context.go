@@ -1,230 +1,152 @@
 package db
 
 import (
+	"context"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
+
+	"github.com/uptrace/bun"
 )
 
-// directTaskContextCTE is the current task plus exactly its explicitly related
-// source tasks. It is deliberately non-recursive.
-const directTaskContextCTE = `
-context_tasks AS (
-  SELECT t.id AS task_id, t.exploration_id
-  FROM tasks t
-  WHERE t.id=$1 AND t.deleted_at IS NULL
-  UNION ALL
-  SELECT source.id, source.exploration_id
-  FROM task_relations relation
-  JOIN tasks source ON source.id=relation.source_task_id AND source.deleted_at IS NULL
-  WHERE relation.task_id=$1
-)`
-
-const contextCoverageCTE = directTaskContextCTE + `,
-target AS (
-  SELECT DISTINCT a.id, a.type,
-         COALESCE(a.url, a.domain, a.ip, a.app_name, a.root_domain, '') AS label
-  FROM assets a
-  JOIN task_scope ts ON (
-       (ts.kind='company'     AND a.company_id = ts.company_id)
-    OR (ts.kind='root_domain' AND a.root_domain = ts.domain)
-    OR (ts.kind='subdomain'   AND a.domain = ts.domain)
-    OR (ts.kind IN ('ip','cidr') AND ts.net >>= try_inet(a.ip))
-    OR (ts.kind='icp' AND (
-         lower(regexp_replace(COALESCE(a.icp,''), '[[:space:]]+', '', 'g')) = ts.value
-         OR lower(regexp_replace(COALESCE(a.app_icp,''), '[[:space:]]+', '', 'g')) = ts.value
-       ))
-  )
-  JOIN context_tasks ctx ON ctx.task_id=ts.task_id
-	UNION
-	SELECT a.id, a.type,
-	       COALESCE(a.url, a.domain, a.ip, a.app_name, a.root_domain, '') AS label
-	FROM assets a
-	JOIN exploration_anchors ea ON ea.asset_id=a.id
-	JOIN exploration_nodes en ON en.id=ea.node_id
-	JOIN context_tasks ctx ON ctx.exploration_id=en.exploration_id
-),
-tested AS (
-  SELECT DISTINCT ea.asset_id
-  FROM exploration_anchors ea
-  JOIN exploration_nodes en ON en.id=ea.node_id AND en.kind='fact'
-  JOIN context_tasks ctx ON ctx.exploration_id=en.exploration_id
-)`
-
-// scopeTargetCTE selects every asset that BELONGS to the current task's (and its
-// direct source tasks') declared scope — membership, not literal value: a
-// root_domain scope pulls in every subdomain / service / endpoint whose own
-// root_domain column equals it; an ip/cidr scope pulls in assets whose ip OR
-// IP-literal host falls inside the net. $1 is the task id. Unlike contextCoverageCTE
-// it carries neither the fact-anchor union nor the tested set — it is pure "in
-// declared scope", independent of what has already been touched. Used by the
-// agent's list_assets so a query returns the task's relevant assets, not the
-// whole shared库.
-const scopeTargetCTE = `
-context_tasks AS (
-  SELECT t.id AS task_id
-  FROM tasks t
-  WHERE t.id=$1 AND t.deleted_at IS NULL
-  UNION ALL
-  SELECT source.id
-  FROM task_relations relation
-  JOIN tasks source ON source.id=relation.source_task_id AND source.deleted_at IS NULL
-  WHERE relation.task_id=$1
-),
-target AS (
-  SELECT DISTINCT a.id
-  FROM assets a
-  JOIN task_scope ts ON (
-       (ts.kind='company'     AND a.company_id = ts.company_id)
-    OR (ts.kind='root_domain' AND a.root_domain = ts.domain)
-    OR (ts.kind='subdomain'   AND a.domain = ts.domain)
-    OR (ts.kind IN ('ip','cidr') AND (ts.net >>= try_inet(a.ip) OR ts.net >>= try_inet(a.domain)))
-    OR (ts.kind='icp' AND (
-         lower(regexp_replace(COALESCE(a.icp,''), '[[:space:]]+', '', 'g')) = ts.value
-         OR lower(regexp_replace(COALESCE(a.app_icp,''), '[[:space:]]+', '', 'g')) = ts.value
-       ))
-  )
-  JOIN context_tasks ctx ON ctx.task_id=ts.task_id
-)`
-
-// TaskCoverageWithSources computes one coverage view over the union of the
-// current task and its direct sources: source scopes and anchored assets extend
-// the denominator, while fact anchors count as tested. No row is copied.
-func (s *assetStoreImpl) TaskCoverageWithSources(taskID int64) (*Coverage, error) {
-	cov := &Coverage{ByType: []CoverageByType{}}
-	_ = s.db.QueryRow(`WITH `+directTaskContextCTE+`
-SELECT count(*) FROM task_scope ts JOIN context_tasks ctx ON ctx.task_id=ts.task_id`, taskID).Scan(&cov.ScopeRows)
-	rows, err := s.db.Query(`WITH `+contextCoverageCTE+`
-SELECT target.type, count(*) AS total,
-       count(*) FILTER (WHERE target.id IN (SELECT asset_id FROM tested)) AS tested
-FROM target GROUP BY target.type ORDER BY target.type`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var byType CoverageByType
-		if err := rows.Scan(&byType.Type, &byType.Total, &byType.Tested); err != nil {
-			return nil, err
-		}
-		cov.ByType = append(cov.ByType, byType)
-		cov.Denominator += byType.Total
-		cov.Tested += byType.Tested
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if cov.Denominator > 0 {
-		pct := float64(cov.Tested) / float64(cov.Denominator)
-		cov.Pct = &pct
-	}
-	return cov, nil
+// Only direct, live sources participate. Never follow source chains recursively.
+func (s *assetStoreImpl) directTaskContext(taskID int64) *bun.SelectQuery {
+	current := s.core.NewSelect().Table("tasks").
+		ColumnExpr("id AS task_id, exploration_id, false AS inherited").
+		Where("id = ? AND deleted_at IS NULL", taskID)
+	sources := s.core.NewSelect().TableExpr("task_relations AS relation").
+		ColumnExpr("source.id, source.exploration_id, true").
+		Join("JOIN tasks AS source ON source.id=relation.source_task_id AND source.deleted_at IS NULL").
+		Where("relation.task_id = ?", taskID)
+	return current.UnionAll(sources)
 }
 
-// ListUntestedAssetsWithSources is the direct-source-aware backlog query used
-// by inherited tasks. Source fact anchors remove assets from the backlog.
-func (s *assetStoreImpl) ListUntestedAssetsWithSources(taskID int64, typ string, limit, offset int) ([]CoverageAsset, int, error) {
-	if limit <= 0 {
-		limit = 10
+// Scope membership and coverage differ for IP literals in the domain column.
+// Keep that extra match exclusive to the declared-scope queries.
+func (s *assetStoreImpl) scopedAssets(declared bool) *bun.SelectQuery {
+	network := "ts.net >>= try_inet(a.ip)"
+	if declared {
+		network = "(ts.net >>= try_inet(a.ip) OR ts.net >>= try_inet(a.domain))"
 	}
-	if offset < 0 {
-		offset = 0
-	}
-	typeFilter := ""
-	args := []any{taskID}
-	if typ != "" {
-		typeFilter = " AND target.type = $2"
-		args = append(args, typ)
-	}
-	var total int
-	if err := s.db.QueryRow(`WITH `+contextCoverageCTE+`
-SELECT count(*) FROM target WHERE target.id NOT IN (SELECT asset_id FROM tested)`+typeFilter, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	pageArgs := append(append([]any{}, args...), limit, offset)
-	limitPosition := strconv.Itoa(len(args) + 1)
-	offsetPosition := strconv.Itoa(len(args) + 2)
-	rows, err := s.db.Query(`WITH `+contextCoverageCTE+`
-SELECT target.id, target.type, target.label FROM target
-WHERE target.id NOT IN (SELECT asset_id FROM tested)`+typeFilter+`
-ORDER BY target.id LIMIT $`+limitPosition+` OFFSET $`+offsetPosition, pageArgs...)
-	if err != nil {
-		return nil, total, err
-	}
-	defer rows.Close()
-	out := []CoverageAsset{}
-	for rows.Next() {
-		var asset CoverageAsset
-		if err := rows.Scan(&asset.ID, &asset.Type, &asset.Label); err != nil {
-			return nil, total, err
-		}
-		out = append(out, asset)
-	}
-	return out, total, rows.Err()
+	return s.core.NewSelect().TableExpr("assets AS a").Distinct().Column("a.id").
+		Join(`JOIN task_scope AS ts ON (
+		       (ts.kind='company' AND a.company_id=ts.company_id)
+		    OR (ts.kind='root_domain' AND a.root_domain=ts.domain)
+		    OR (ts.kind='subdomain' AND a.domain=ts.domain)
+		    OR (ts.kind IN ('ip','cidr') AND ` + network + `)
+		    OR (ts.kind='icp' AND (
+		         lower(regexp_replace(COALESCE(a.icp,''), '[[:space:]]+', '', 'g')) = ts.value
+		         OR lower(regexp_replace(COALESCE(a.app_icp,''), '[[:space:]]+', '', 'g')) = ts.value
+		       ))
+		)`)
 }
 
-// HostsByTaskWithSources resolves exact HTTP host candidates from assets that
-// are attached to, anchored by, or in scope for the current task or a direct
-// source. Traffic remains global and is not copied. This read helper must not be
-// used for destructive task cleanup; HostsByTask intentionally retains that
-// narrower, task-owned behavior.
+func (s *assetStoreImpl) inDeclaredScope(q *bun.SelectQuery, taskID int64) {
+	target := s.scopedAssets(true).Join("JOIN context_tasks AS ctx ON ctx.task_id=ts.task_id")
+	q.With("context_tasks", s.directTaskContext(taskID)).Where("id IN (?)", target)
+}
+
+func (s *assetStoreImpl) anchoredAssets() *bun.SelectQuery {
+	return s.core.NewSelect().TableExpr("exploration_anchors AS ea").
+		Join("JOIN exploration_nodes AS en ON en.id=ea.node_id").
+		Join("JOIN context_tasks AS ctx ON ctx.exploration_id=en.exploration_id")
+}
+
+// HostsByTask reads only task-owned rows. The broader read view must not
+// be used for destructive cleanup.
+func (s *assetStoreImpl) HostsByTask(taskID int64) ([]string, error) {
+	return taskHosts(s.core.NewSelect().TableExpr("assets AS a").Where("? = ANY(a.task_ids)", taskID))
+}
+
 func (s *assetStoreImpl) HostsByTaskWithSources(taskID int64) ([]string, error) {
-	rows, err := s.db.Query(`WITH `+directTaskContextCTE+`,
-context_assets AS (
-  SELECT DISTINCT a.id
-  FROM assets a
-  WHERE EXISTS (SELECT 1 FROM context_tasks ctx WHERE ctx.task_id=ANY(a.task_ids))
-  UNION
-  SELECT ea.asset_id
-  FROM exploration_anchors ea
-  JOIN exploration_nodes en ON en.id=ea.node_id
-  JOIN context_tasks ctx ON ctx.exploration_id=en.exploration_id
-  UNION
-  SELECT DISTINCT a.id
-  FROM assets a
-  JOIN task_scope ts ON (
-       (ts.kind='company'     AND a.company_id=ts.company_id)
-    OR (ts.kind='root_domain' AND a.root_domain=ts.domain)
-    OR (ts.kind='subdomain'   AND a.domain=ts.domain)
-    OR (ts.kind IN ('ip','cidr') AND ts.net >>= try_inet(a.ip))
-    OR (ts.kind='icp' AND (
-         lower(regexp_replace(COALESCE(a.icp,''), '[[:space:]]+', '', 'g')) = ts.value
-         OR lower(regexp_replace(COALESCE(a.app_icp,''), '[[:space:]]+', '', 'g')) = ts.value
-       ))
-  )
-  JOIN context_tasks ctx ON ctx.task_id=ts.task_id
-)
-SELECT COALESCE(a.domain,''), COALESCE(a.ip,''), COALESCE(a.url,'')
-FROM assets a JOIN context_assets ctx ON ctx.id=a.id`, taskID)
-	if err != nil {
+	owned := s.core.NewSelect().TableExpr("assets AS a").Column("a.id").
+		Where("EXISTS (SELECT 1 FROM context_tasks ctx WHERE ctx.task_id=ANY(a.task_ids))")
+	anchored := s.anchoredAssets().Column("ea.asset_id")
+	scoped := s.scopedAssets(false).Join("JOIN context_tasks AS ctx ON ctx.task_id=ts.task_id")
+	q := s.core.NewSelect().With("context_tasks", s.directTaskContext(taskID)).
+		With("context_assets", owned.Union(anchored).Union(scoped)).
+		TableExpr("assets AS a").Join("JOIN context_assets AS ctx ON ctx.id=a.id")
+	return taskHosts(q)
+}
+
+func taskHosts(q *bun.SelectQuery) ([]string, error) {
+	var rows []struct{ Domain, IP, URL string }
+	if err := q.Column("a.domain", "a.ip", "a.url").Scan(context.Background(), &rows); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	hosts := map[string]struct{}{}
+	hosts := make(map[string]struct{})
+	for _, row := range rows {
+		addAssetHosts(hosts, row.Domain, row.IP, row.URL)
+	}
+	out := make([]string, 0, len(hosts))
+	for host := range hosts {
+		out = append(out, host)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func addAssetHosts(hosts map[string]struct{}, domain, ip, rawURL string) {
 	add := func(host string) {
 		host = strings.TrimSpace(strings.ToLower(host))
 		if host != "" {
 			hosts[host] = struct{}{}
 		}
 	}
-	for rows.Next() {
-		var domain, ip, rawURL string
-		if err := rows.Scan(&domain, &ip, &rawURL); err != nil {
-			return nil, err
-		}
-		add(domain)
-		add(ip)
-		if parsed, err := url.Parse(rawURL); err == nil {
-			add(parsed.Hostname())
-		}
+	add(domain)
+	add(ip)
+	if u, err := url.Parse(rawURL); err == nil {
+		add(u.Hostname())
 	}
-	if err := rows.Err(); err != nil {
+}
+
+// HostsForTaskDeletion returns hosts that belong to the task being deleted and
+// are not referenced by any other live task. Current-task candidates include
+// both task_ids ownership and exploration anchors so legacy seeded assets (which
+// were anchor-only) are covered. Protection is host-wide: if another live task
+// references any asset for a candidate host, that host's global traffic remains.
+func (s *assetStoreImpl) HostsForTaskDeletion(taskID, explorationID int64) ([]string, error) {
+	anchors := s.core.NewSelect().TableExpr("exploration_anchors AS ea").Column("ea.asset_id").
+		Join("JOIN exploration_nodes AS n ON n.id=ea.node_id").Where("n.exploration_id = ?", explorationID)
+	current := s.core.NewSelect().Table("assets").Column("id").Where("? = ANY(task_ids)", taskID).Union(anchors)
+	otherTasks := s.core.NewSelect().TableExpr("tasks AS t").ColumnExpr("1").
+		Where("t.id <> ? AND t.deleted_at IS NULL AND t.id=ANY(a.task_ids)", taskID)
+	otherAnchors := s.core.NewSelect().TableExpr("exploration_anchors AS ea").ColumnExpr("1").
+		Join("JOIN exploration_nodes AS n ON n.id=ea.node_id").
+		Join("JOIN tasks AS t ON t.exploration_id=n.exploration_id").
+		Where("ea.asset_id=a.id AND t.id <> ? AND t.deleted_at IS NULL", taskID)
+	hosts := func(candidate bool) *bun.SelectQuery {
+		return s.core.NewSelect().TableExpr("assets AS a").Column("a.domain", "a.ip", "a.url").
+			ColumnExpr("? AS candidate", candidate)
+	}
+	candidateRows := hosts(true).Where("a.id IN (?)", current)
+	protectedRows := hosts(false).Where("EXISTS (?) OR EXISTS (?)", otherTasks, otherAnchors)
+	query := candidateRows.UnionAll(protectedRows)
+	var rows []struct {
+		Domain    string
+		IP        string
+		URL       string
+		Candidate bool
+	}
+	err := query.Scan(context.Background(), &rows)
+	if err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(hosts))
-	for host := range hosts {
-		out = append(out, host)
+
+	candidates := make(map[string]struct{})
+	protected := make(map[string]struct{})
+	for _, row := range rows {
+		dst := protected
+		if row.Candidate {
+			dst = candidates
+		}
+		addAssetHosts(dst, row.Domain, row.IP, row.URL)
+	}
+	out := make([]string, 0, len(candidates))
+	for host := range candidates {
+		if _, shared := protected[host]; !shared {
+			out = append(out, host)
+		}
 	}
 	sort.Strings(out)
 	return out, nil

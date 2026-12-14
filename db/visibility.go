@@ -4,9 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // VisibilityStore owns the two visibility relations. Each bulk replacement is
@@ -39,7 +36,7 @@ func (d *DB) Visibility() VisibilityStore {
 }
 
 func (s *visibilityStore) FindAgentID(ctx context.Context, key string) (int64, bool, error) {
-	if err := visibilityTextError(key); err != nil {
+	if err := postgresTextError(key); err != nil {
 		return 0, false, err
 	}
 	var id int64
@@ -51,7 +48,7 @@ func (s *visibilityStore) FindAgentID(ctx context.Context, key string) (int64, b
 }
 
 func (s *visibilityStore) AgentVisible(ctx context.Context, agentID int64, kind string) ([]int64, error) {
-	if err := visibilityTextError(kind); err != nil {
+	if err := postgresTextError(kind); err != nil {
 		return nil, err
 	}
 	var out []int64
@@ -61,7 +58,7 @@ func (s *visibilityStore) AgentVisible(ctx context.Context, agentID int64, kind 
 }
 
 func (s *visibilityStore) ResourceAgents(ctx context.Context, kind string, id int64) ([]int64, error) {
-	if err := visibilityTextError(kind); err != nil {
+	if err := postgresTextError(kind); err != nil {
 		return nil, err
 	}
 	var out []int64
@@ -71,7 +68,7 @@ func (s *visibilityStore) ResourceAgents(ctx context.Context, kind string, id in
 }
 
 func (s *visibilityStore) SetAgentVisibilityKind(ctx context.Context, agentID int64, kind string, ids []int64) error {
-	if err := visibilityTextError(kind); err != nil {
+	if err := postgresTextError(kind); err != nil {
 		return err
 	}
 	return s.db.RunInTx(ctx, func(ctx context.Context, op Operator) error {
@@ -95,7 +92,7 @@ func insertVisibility(ctx context.Context, op Operator, agentID int64, kind stri
 }
 
 func (s *visibilityStore) ToggleVisibility(ctx context.Context, agentID int64, kind string, id int64, on bool) error {
-	if err := visibilityTextError(kind); err != nil {
+	if err := postgresTextError(kind); err != nil {
 		return err
 	}
 	if on {
@@ -114,7 +111,7 @@ func (s *visibilityStore) AgentSkillNames(ctx context.Context, agentID int64) ([
 }
 
 func (s *visibilityStore) SkillAgents(ctx context.Context, name string) ([]int64, error) {
-	if err := visibilityTextError(name); err != nil {
+	if err := postgresTextError(name); err != nil {
 		return nil, err
 	}
 	var out []int64
@@ -129,7 +126,7 @@ func (s *visibilityStore) SetAgentSkillVisibility(ctx context.Context, agentID i
 			return err
 		}
 		for _, name := range names {
-			if err := visibilityTextError(name); err != nil {
+			if err := postgresTextError(name); err != nil {
 				return err
 			}
 			if err := insertSkillVisibility(ctx, op, agentID, name); err != nil {
@@ -148,7 +145,7 @@ func insertSkillVisibility(ctx context.Context, op Operator, agentID int64, name
 }
 
 func (s *visibilityStore) ToggleSkillVisibility(ctx context.Context, agentID int64, name string, on bool) error {
-	if err := visibilityTextError(name); err != nil {
+	if err := postgresTextError(name); err != nil {
 		return err
 	}
 	if on {
@@ -156,15 +153,6 @@ func (s *visibilityStore) ToggleSkillVisibility(ctx context.Context, agentID int
 	}
 	_, err := s.db.Core.NewDelete().Table("agent_skill_visibility").Where("agent_id = ? AND skill_name = ?", agentID, name).Exec(ctx)
 	return err
-}
-
-// Bun's literal formatter removes NUL bytes; retain PostgreSQL's previous text
-// rejection instead of accidentally addressing a different key or Skill.
-func visibilityTextError(value string) error {
-	if strings.IndexByte(value, 0) >= 0 {
-		return &pgconn.PgError{Severity: "ERROR", Code: "22021", Message: "invalid byte sequence for encoding \"UTF8\": 0x00"}
-	}
-	return nil
 }
 
 // Legacy runtime callers share this implementation until their slices migrate.
