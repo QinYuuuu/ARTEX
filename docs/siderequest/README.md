@@ -6,26 +6,30 @@
 
 ## 实现边界
 
-沿用 Go、norma v0.3.7、Next.js、现有 Markdown / ResizablePanel / Drawer / AlertDialog 组件；没有修改 norma 源码或为旁路添加依赖。Planner、继承自其他任务的 Worker、工具型子任务升级不在本次范围内。
+[HTTP 接口](../../api/handler/siderequest/)负责请求解析和 SSE。[旁路组件](../../component/siderequest/)负责准入、模型身份校验、历史回放和回答。[运行时](../../internal/runtime/siderequest/)管理快照、运行中的请求及取消信号。[SideRequestStore](../../db/side_questions.go) 持久化[共享数据类型](../../common/dto/side_request.go)中的快照、历史和摘要。
+
+Planner、继承自其他任务的 Worker 和工具型子任务不支持旁路提问。
 
 ```mermaid
 flowchart LR
     A[主 Agent QueryDeps] --> B[实际 Provider 绑定]
     B --> C[不可变结构化快照]
     B --> D[主 Agent 正常工具循环]
-    C --> E[(PostgreSQL 最新快照)]
-    E --> F[快照 + 最近成功旁路问答 + 问题]
-    F --> G[SideQuestionService 单次 Provider 请求]
+    C --> E[运行时快照缓存]
+    E --> P[(PostgreSQL)]
+    E --> F[旁路组件准备上下文]
+    P --> F
+    F --> G[指定模型生成回答]
     G --> H[(独立旁路历史和用量)]
     H --> I[累计回答 SSE / 旁路面板]
 ```
 
-- `capture.go` 只在 `Options.Deps.CallModel / CallModelSync` 标记主循环请求。Provider 装饰器位于具体模型内部、路由池外层选择之后，因此记录实际选中的模型；压缩和摘要请求不覆盖快照。
+- [快照捕获](../../internal/runtime/siderequest/capture.go)只在 `Options.Deps.CallModel / CallModelSync` 标记主循环请求。Provider 装饰器位于具体模型内部、路由池外层选择之后，因此记录实际选中的模型；压缩和摘要请求不覆盖快照。
 - 请求开始、完整模型回复、运行终态发布快照。正在生成的半段回复不发布；工具调用通过 norma 的 `MessagesForAPI` 保持配对，工具结果在下一次主模型请求或运行终态进入快照。流式中止保留上一个有效边界。
 - 快照通过 JSON 深拷贝保留结构化消息、系统提示、工具定义及生成参数。模型推理不持有快照锁或数据库事务。
-- `SideQuestionService` 调用具体 Provider；必要时先生成旁路摘要，最终回答仅在首次上下文超限且尚未输出文本/工具调用时允许缩减后重试一次。不创建 agent session，不接入工具执行器、主 transcript、活动流或任务图，也不经过任务模型切换链。回答保留工具定义是为兼容既有结构化工具上下文；摘要请求不提供工具。新返回的工具调用没有执行路径。
+- [上下文准备](../../component/siderequest/context.go)按需生成摘要，再由[回答逻辑](../../component/siderequest/answer.go)调用快照对应的模型。首次请求超出上下文窗口且尚未输出文本或工具调用时，组件可缩减上下文后重试一次。不创建 agent session，不接入工具执行器、主 transcript、活动流或任务图，也不经过任务模型切换链。回答保留工具定义是为兼容既有结构化工具上下文；摘要请求不提供工具。新返回的工具调用没有执行路径。
 - 每个父会话一个运行请求，单个服务进程最多四个，单次超时 120 秒。旁路使用服务生命周期下的独立取消上下文。
-- 旁路请求保留模型配置引用和非敏感身份摘要；请求时从现有配置取得凭据。配置被删除，或模型、协议、地址等身份字段变化，要求先运行主 Agent 更新快照。测试不会改变产品默认模型。
+- 旁路请求保留模型配置引用和非敏感身份摘要；请求时从现有配置取得凭据。配置被删除，或模型、协议、地址等身份字段变化，要求先运行主 Agent 更新快照。
 
 ## 持久化和恢复
 
@@ -39,7 +43,11 @@ flowchart LR
 
 清空操作递增清理版本并删除请求；条件更新阻止迟到的回调重新写回。物理父资源删除依靠外键级联，Worker 逻辑删除在同一事务中删除旁路数据，并拒绝后续迟到快照。任务归档先阻止新请求、等待主流程停止、取消并等待旁路落库；归档格式为 v3，同时兼容不含旁路表的 v1/v2。
 
-历史完整保存，按序号游标每页最多返回 20 条。模型请求最多回放最近 20 组成功问答原文，同时按 token 预算限制回放量；较旧问答维护独立滚动摘要。主上下文超预算时仅摘要旁路副本的旧部分，保留近期结构化工具调用与结果。摘要、准备进度与用量一起纳入旁路的并发、取消和 120 秒超时限制。详见 [上下文预算与开源参考](CONTEXT_BUDGET.md)。
+## 上下文预算
+
+历史按游标分页，每页最多 20 条。模型最多回放最近 20 组成功问答原文，占用的 token 数不超过输入预算的四分之一，且最多为 16,000。较早的问答会合并到滚动摘要中。主上下文超出预算时，只压缩旁路副本，并保持工具调用与结果配对。
+
+旁路输出默认上限为 8,192 tokens，可通过 `ARTEX_BTW_MAX_OUTPUT_TOKENS` 设置为 256 至 32,768，仍受主请求输出上限约束。每次旁路请求最多调用模型生成 12 次摘要，所有准备工作和回答共用 120 秒超时。
 
 ## HTTP 契约
 
@@ -59,8 +67,11 @@ flowchart LR
 
 问题上限 4000 字符。无快照、模型配置变化、同一父会话忙或幂等 ID 冲突返回 409；全局并发上限返回 429。每次 SSE 连接都先发送累计状态，不依赖客户端之前收到的文本片段。前端按请求 ID + 序号合并，并在切换父会话、清空时废弃旧回调。
 
-## 验证与参考
+## 验证
 
-自动化检查、实际模型使用及已知限制见 [VALIDATION.md](VALIDATION.md)。
+从仓库根目录运行以下检查。PostgreSQL 集成测试使用独立容器。
 
-独立请求参考 [Grok CLI side-question.ts（固定提交）](https://github.com/superagent-ai/grok-cli/blob/fb97af83f06dca873281d60168430f06c8de6324/src/utils/side-question.ts)，运行隔离参考 [OpenCode（固定提交）](https://github.com/anomalyco/opencode/tree/b3f1a96c6dd7adeb28b36dd11add1998fc84d67b)。ARTEX 的上下文使用 norma 的结构化消息，未采用从前端日志拼接文本的方式。
+```sh
+go test -race ./component/siderequest ./internal/runtime/siderequest ./api/handler/siderequest ./internal/runtime/llm
+go test -race ./db ./component/taskarchive ./agent ./server -run '^Test(Side|TaskArchive|RuntimeBorrowsSharedDatabase|CaptureRun)'
+```

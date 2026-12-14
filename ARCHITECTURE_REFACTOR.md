@@ -22,11 +22,12 @@
 - **任务状态**　[Registry](internal/runtime/task/registry.go) 管索引、选中项和锁，单次请求固定首次选择。[State](internal/runtime/task/state.go) 管生命周期、模型链、通知和触发队列。[任务组件](component/tasks/snapshot.go) 从独立快照组装响应。保留模型链版本检查、非阻塞唤醒和批量取出顺序。排队时间用纳秒，生命周期时间用秒。
 - **写入与恢复**　沿用锁顺序，事务内复用当前执行器，跨 Store 事务由 `db` 协调。[生命周期写入](internal/runtime/task/writes.go) 提交后才发布内存状态。文件独立暂存，失败时逆序恢复，提交后清理。父任务引用在句柄发布前填好，发布后、执行前尽力持久化。
 - **删除与归档**　共用[准入屏障](internal/runtime/task/lifecycle.go)，等待可取消，上限 10 秒。提交前失败恢复屏障。删除提交后先移除句柄、来源引用和选中项，再停止执行并清缓存，清理失败返回 `cleanup_warning`。[归档](internal/runtime/task/archive.go) 提交后先停止执行并清缓存，再移除句柄。
+- **[旁路提问](docs/siderequest/README.md)**　[运行时](internal/runtime/siderequest/)捕获主 Agent 的结构化快照并绑定实际模型。[组件](component/siderequest/)负责上下文预算、历史摘要和独立回答。[Store](db/side_questions.go) 通过共享 DTO 读写快照与请求。
 - **工具目录**　[重置目录](internal/runtime/hosttool/catalog.go) 只保存元数据。保留首次绑定与手动重置的差异、各升级标志的重试语义和复测工具的独立初始化。每轮从同一份自定义工具记录生成可调用项和延迟绑定。
 
 ## 剩余工作与验收
 
-1. 解除 `db` 对 `notify`、`sidequestion` 类型的依赖。逐步将资产范围规则迁入组件，原生查询优先迁至 Bun。
+1. 解除 `db` 对 `notify` 类型的依赖。逐步将资产范围规则迁入组件，原生查询优先迁至 Bun。
 2. CI 分开检查短测试、容器集成、竞态、依赖方向和 Mock 一致性，补齐前端、Docker 与发布构建验证。
 
 迁移须保持 HTTP 路径、方法、权限、状态码、错误、JSON 字段、空数组与 `null`、时间单位、SSE、配置和归档格式兼容。目录迁移不改变 schema、存储格式或调度策略。更新功能待评估是否移除，暂不扩展。
@@ -38,9 +39,11 @@
 ```bash
 # 分层单测与运行时并发
 go test -short ./api/handler/taskcategory ./component/taskcategory
+go test -race ./component/siderequest ./internal/runtime/siderequest ./api/handler/siderequest ./internal/runtime/llm
 go test -race -short ./internal/lifecycle ./internal/runtime/task ./internal/runtime/hosttool ./server/... ./cmd/artex
 
 # PostgreSQL 集成
+go test -race ./db ./component/taskarchive -run '^Test(Side|TaskArchive)'
 go test ./db -run 'TaskCategory|TasksCategory|MissingCategory|ToolStore|ReadStores'
 go test -race ./server -run '^Test(HostTool|WireTools|FindingWorkflow|FindingTraffic|Retest|PauseTaskTool)'
 go test -race ./server -run 'RuntimeBorrowsSharedDatabase|TaskCategoryBatchRoute|InitializationFailureLeavesBorrowedDatabaseOpen'

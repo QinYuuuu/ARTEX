@@ -13,6 +13,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
+	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -96,7 +97,7 @@ func TestDrainWaitsForAnswerPersistenceAndHonorsCallerCancellation(t *testing.T)
 				}
 				return true, nil
 			})
-			provider := &testProvider{complete: func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+			provider := &testutil.LLMProvider{CompleteFunc: func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 				close(providerStarted)
 				<-ctx.Done()
 				return llm.Message{}, "", llm.Usage{}, ctx.Err()

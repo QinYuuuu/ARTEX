@@ -15,7 +15,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
-	"github.com/Autumn-27/artex/sidequestion"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -169,7 +169,7 @@ func (r *Runtime) NewProvider(cfg dto.ModelConfig, name string) (llm.Provider, e
 		return nil, err
 	}
 	prov = llmrec.Wrap(prov, r.pg, cfg.Model, name, cfg.ThinkingType, cfg.ReasoningEffort, r.RecordingEnabled)
-	return sidequestion.BindConfig(prov, cfg, 0, name), nil
+	return sideruntime.BindProvider(prov, cfg, 0, name), nil
 }
 
 func (r *Runtime) LoadProfileConfig(id int64) (dto.ModelConfig, bool) {
@@ -342,7 +342,7 @@ func (r *Runtime) profileEntry(id int64) *provEntry {
 		// Wrap with recorder, tagged with this profile's name.
 		if p, _ := r.store.ProfileByID(id); p != nil {
 			prov = llmrec.Wrap(prov, r.pg, cfg.Model, p.Name, cfg.ThinkingType, cfg.ReasoningEffort, r.RecordingEnabled)
-			prov = sidequestion.BindConfig(prov, cfg, id, p.Name)
+			prov = sideruntime.BindProvider(prov, cfg, id, p.Name)
 		}
 		r.provCacheMu.Lock()
 		if generation != r.provCacheGen {

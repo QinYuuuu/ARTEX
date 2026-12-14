@@ -1,4 +1,4 @@
-package sidequestion
+package siderequest
 
 import (
 	"context"
@@ -11,44 +11,39 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/common/dto"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 )
-
-type Memory = dto.SideQuestionMemory
-
-type ContextInfo = dto.SideQuestionContextInfo
 
 // Load returns ascending completed exchanges after the cursor, in bounded
 // pages, restricted to ordinals before this request. Save must reject writes
 // after a clear/delete/cancel using the admitted request's generation.
-type Replay struct {
-	Memory Memory
-	Load   func(context.Context, int64) ([]Exchange, error)
-	Save   func(context.Context, Memory) error
+type historyReplay struct {
+	Memory dto.SideQuestionMemory
+	Load   func(context.Context, int64) ([]dto.SideRequest, error)
+	Save   func(context.Context, dto.SideQuestionMemory) error
 }
 
-type ContextOptions struct{ OutputTokens int }
-
 type contextBuilder struct {
-	service  SideQuestionService
-	replay   Replay
-	memory   Memory
-	recent   []Exchange
-	info     ContextInfo
-	usage    llm.Usage
-	calls    int
-	window   int
-	onUpdate func(Answer, ContextInfo)
+	responder responder
+	replay    historyReplay
+	memory    dto.SideQuestionMemory
+	recent    []dto.SideRequest
+	info      dto.SideQuestionContextInfo
+	usage     llm.Usage
+	calls     int
+	window    int
+	onUpdate  func(modelAnswer, dto.SideQuestionContextInfo)
 }
 
 func (b *contextBuilder) progress(phase string) {
 	b.info.Phase = phase
 	if b.onUpdate != nil {
-		b.onUpdate(Answer{Usage: b.usage}, b.info)
+		b.onUpdate(modelAnswer{Usage: b.usage}, b.info)
 	}
 }
 
-func (b *contextBuilder) save(ctx context.Context, memory Memory) error {
+func (b *contextBuilder) save(ctx context.Context, memory dto.SideQuestionMemory) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -74,10 +69,10 @@ func (b *contextBuilder) summarize(ctx context.Context, prior, text string) (str
 		if b.calls >= 12 {
 			return "", errors.New("旁路上下文整理已达到本次处理上限，请缩小问题范围后重试")
 		}
-		overhead := EstimateInputTokens(llm.CompletionRequest{System: []string{summaryInstruction}, Messages: []llm.Message{llm.UserText("[此前摘要]\n" + prior + "\n[新材料片段]\n")}})
+		overhead := estimateInputTokens(llm.CompletionRequest{System: []string{summaryInstruction}, Messages: []llm.Message{llm.UserText("[此前摘要]\n" + prior + "\n[新材料片段]\n")}})
 		chunkBytes := min(32000, b.window-2048-overhead-512) * 3
 		if chunkBytes < 1024 {
-			return "", ErrContextBudget
+			return "", errContextBudget
 		}
 		n := min(len(text), chunkBytes)
 		for n < len(text) && !utf8.RuneStart(text[n]) {
@@ -88,11 +83,11 @@ func (b *contextBuilder) summarize(ctx context.Context, prior, text string) (str
 			System: []string{summaryInstruction}, Thinking: "disabled", MaxTokens: 2048,
 			Messages: []llm.Message{llm.UserText("[此前摘要]\n" + prior + "\n[新材料片段]\n" + part)},
 		}
-		if EstimateInputTokens(req)+req.MaxTokens+512 > b.window {
-			return "", ErrContextBudget
+		if estimateInputTokens(req)+req.MaxTokens+512 > b.window {
+			return "", errContextBudget
 		}
 		b.calls++
-		msg, stop, usage, err := b.service.Provider.Complete(ctx, req)
+		msg, stop, usage, err := b.responder.provider.Complete(ctx, req)
 		b.usage.Add(usage)
 		b.progress(b.info.Phase)
 		if ctx.Err() != nil {
@@ -105,7 +100,7 @@ func (b *contextBuilder) summarize(ctx context.Context, prior, text string) (str
 		if result == "" || stop == "max_tokens" || stop == "length" || len(msg.ToolUses()) > 0 {
 			return "", errors.New("旁路摘要未完整生成，请重试")
 		}
-		if EstimateInputTokens(llm.CompletionRequest{Messages: []llm.Message{llm.UserText(result)}}) > 2200 {
+		if estimateInputTokens(llm.CompletionRequest{Messages: []llm.Message{llm.UserText(result)}}) > 2200 {
 			return "", errors.New("旁路摘要未缩减到预算内，请重试")
 		}
 		prior, text = result, text[n:]
@@ -158,7 +153,7 @@ func (b *contextBuilder) loadHistory(ctx context.Context) error {
 			after = e.Ordinal
 			b.recent = append(b.recent, e)
 		}
-		if err := b.foldHistory(ctx, len(b.recent)-MaxRecentExchanges); err != nil {
+		if err := b.foldHistory(ctx, len(b.recent)-maxRecentExchanges); err != nil {
 			return err
 		}
 	}
@@ -199,7 +194,7 @@ func (b *contextBuilder) compactSnapshot(ctx context.Context, base []llm.Message
 	groups := messageGroups(base)
 	start, used := len(base), 0
 	for i := len(groups) - 1; i >= 0; i-- {
-		cost := EstimateInputTokens(llm.CompletionRequest{Messages: groups[i]})
+		cost := estimateInputTokens(llm.CompletionRequest{Messages: groups[i]})
 		if used+cost > keepTokens {
 			break
 		}
@@ -212,7 +207,7 @@ func (b *contextBuilder) compactSnapshot(ctx context.Context, base []llm.Message
 		start = len(groups[0])
 	}
 	if start == 0 {
-		return nil, ErrContextBudget
+		return nil, errContextBudget
 	}
 	if b.memory.SnapshotKey == key && b.memory.TailStart == start && b.memory.SnapshotSummary != "" {
 		return snapshotSummaryMessages(b.memory.SnapshotSummary, base[start:]), nil
@@ -235,14 +230,14 @@ func (b *contextBuilder) compactSnapshot(ctx context.Context, base []llm.Message
 	return snapshotSummaryMessages(summary, base[start:]), nil
 }
 
-func (b *contextBuilder) prepare(ctx context.Context, snapshot Snapshot, question string, options ContextOptions, force bool) (llm.CompletionRequest, error) {
-	req, err := CloneRequest(snapshot.Request)
+func (b *contextBuilder) prepare(ctx context.Context, snapshot dto.SideQuestionSnapshot, question string, force bool) (llm.CompletionRequest, error) {
+	req, err := sideruntime.CloneRequest(snapshot.Request)
 	if err != nil {
 		return req, err
 	}
-	req.MaxTokens = outputBudget(req, options.OutputTokens)
+	req.MaxTokens = outputBudget(req, b.responder.outputTokens)
 	base := llm.MessagesForAPI(req.Messages)
-	limit := inputBudget(snapshot, req.MaxTokens)
+	limit := inputBudget(b.window, req.MaxTokens)
 	if force {
 		limit /= 2
 	}
@@ -252,7 +247,7 @@ func (b *contextBuilder) prepare(ctx context.Context, snapshot Snapshot, questio
 	historyLimit := min(16000, max(0, limit/4))
 	count, cost := 0, 0
 	for i := len(b.recent) - 1; i >= 0; i-- {
-		cost += EstimateInputTokens(llm.CompletionRequest{Messages: exchangeMessages(b.recent[i])})
+		cost += estimateInputTokens(llm.CompletionRequest{Messages: exchangeMessages(b.recent[i])})
 		if cost > historyLimit {
 			count = i + 1
 			break
@@ -263,10 +258,10 @@ func (b *contextBuilder) prepare(ctx context.Context, snapshot Snapshot, questio
 	}
 	for {
 		candidate := assemble(req, base, b.memory.History, b.recent, question)
-		if EstimateInputTokens(candidate) <= limit && !force {
+		if tokens := estimateInputTokens(candidate); tokens <= limit && !force {
 			b.info.RecentExchanges = len(b.recent)
 			b.info.HistorySummarized = b.memory.History != ""
-			b.info.EstimatedInputTokens = EstimateInputTokens(candidate)
+			b.info.EstimatedInputTokens = tokens
 			return candidate, nil
 		}
 		if force || len(b.recent) <= 2 {
@@ -277,9 +272,9 @@ func (b *contextBuilder) prepare(ctx context.Context, snapshot Snapshot, questio
 		}
 	}
 	static := assemble(req, nil, b.memory.History, b.recent, question)
-	available := limit - EstimateInputTokens(static) - 2400
+	available := limit - estimateInputTokens(static) - 2400
 	if available < 0 {
-		return req, ErrContextBudget
+		return req, errContextBudget
 	}
 	data, _ := json.Marshal(snapshot)
 	hash := sha256.Sum256(data)
@@ -292,12 +287,13 @@ func (b *contextBuilder) prepare(ctx context.Context, snapshot Snapshot, questio
 		return req, err
 	}
 	req = assemble(req, base, b.memory.History, b.recent, question)
-	if EstimateInputTokens(req) > limit {
-		return req, ErrContextBudget
+	tokens := estimateInputTokens(req)
+	if tokens > limit {
+		return req, errContextBudget
 	}
 	b.info.RecentExchanges, b.info.HistorySummarized = len(b.recent), b.memory.History != ""
 	b.info.SnapshotSummarized = true
-	b.info.EstimatedInputTokens = EstimateInputTokens(req)
+	b.info.EstimatedInputTokens = tokens
 	return req, nil
 }
 
@@ -314,14 +310,14 @@ func isContextOverflow(err error) bool {
 	return false
 }
 
-// Respond owns preparation and at most one overflow recovery. No tools, main
+// respond owns preparation and at most one overflow recovery. No tools, main
 // transcript or model-failover chain are introduced by the summary calls.
-func (s SideQuestionService) Respond(ctx context.Context, snapshot Snapshot, question string, replay Replay, options ContextOptions, update func(Answer, ContextInfo)) (out Answer, info ContextInfo, err error) {
+func (s responder) respond(ctx context.Context, snapshot dto.SideQuestionSnapshot, question string, replay historyReplay, update func(modelAnswer, dto.SideQuestionContextInfo)) (out modelAnswer, info dto.SideQuestionContextInfo, err error) {
 	window := snapshot.Model.WindowTokens
 	if window <= 0 {
 		window = 200000
 	}
-	b := &contextBuilder{service: s, replay: replay, memory: replay.Memory, window: window, onUpdate: update}
+	b := &contextBuilder{responder: s, replay: replay, memory: replay.Memory, window: window, onUpdate: update}
 	defer func() { info = b.info; out.Usage.Add(b.usage) }()
 	b.progress("preparing")
 	if err = b.loadHistory(ctx); err != nil {
@@ -330,17 +326,17 @@ func (s SideQuestionService) Respond(ctx context.Context, snapshot Snapshot, que
 	previousSize := 0
 	for attempt := 0; attempt < 2; attempt++ {
 		var req llm.CompletionRequest
-		req, err = b.prepare(ctx, snapshot, question, options, attempt > 0)
+		req, err = b.prepare(ctx, snapshot, question, attempt > 0)
 		if err != nil {
 			return
 		}
-		if attempt > 0 && EstimateInputTokens(req) >= previousSize {
+		if attempt > 0 && b.info.EstimatedInputTokens >= previousSize {
 			err = errors.New("旁路压缩未能进一步缩减上下文，已停止重试")
 			return
 		}
-		previousSize = EstimateInputTokens(req)
+		previousSize = b.info.EstimatedInputTokens
 		b.progress("answering")
-		out, err = s.Answer(ctx, req, snapshot.Model.Streaming, func(a Answer) {
+		out, err = s.answer(ctx, req, snapshot.Model.Streaming, func(a modelAnswer) {
 			a.Usage.Add(b.usage)
 			if update != nil {
 				update(a, b.info)
@@ -350,7 +346,7 @@ func (s SideQuestionService) Respond(ctx context.Context, snapshot Snapshot, que
 			return
 		}
 		b.usage.Add(out.Usage)
-		out = Answer{}
+		out = modelAnswer{}
 		b.info.OverflowRetried = true
 		b.progress("retrying")
 	}
