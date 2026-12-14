@@ -1,4 +1,4 @@
-package agent
+package siderequest
 
 import (
 	"context"
@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/sidequestion"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -64,13 +66,13 @@ func TestSideActualChatCheckpointToolResultAndTranscriptIsolation(t *testing.T) 
 				t.Fatal(err)
 			}
 			p := &sideAgentProvider{path: file}
-			bound := sidequestion.Bind(p, sidequestion.Model{Model: "fixture", Streaming: streaming})
+			bound := sideruntime.BindProvider(p, dto.ModelConfig{Model: "fixture", Stream: streaming}, 0, "fixture")
 			store := transcript.NewStore(filepath.Join(dir, "transcripts"))
-			chat := NewChatAgent(bound, "fixture", dir, store, 100000)
+			chat := agent.NewChatAgent(bound, "fixture", dir, store, 100000)
 			chat.SetNonStreaming(func() bool { return !streaming })
-			var snapshots []sidequestion.Snapshot
+			var snapshots []dto.SideQuestionSnapshot
 			var activities []db.Activity
-			ctx := sidequestion.WithPublisher(t.Context(), func(s sidequestion.Snapshot) { snapshots = append(snapshots, s) })
+			ctx := sideruntime.WithPublisher(t.Context(), func(s dto.SideQuestionSnapshot) { snapshots = append(snapshots, s) })
 			if _, err := chat.Chat(ctx, "mainagent", "conv-987654", "Read the local fixture", 5, time.Minute, false, func(a db.Activity) { activities = append(activities, a) }); err != nil {
 				t.Fatal(err)
 			}
@@ -96,14 +98,10 @@ func TestSideActualChatCheckpointToolResultAndTranscriptIsolation(t *testing.T) 
 			if tools != 1 {
 				t.Fatalf("main fixture tool executions: %d", tools)
 			}
-			req, err := sidequestion.BuildRequest(last, nil, "side-only-question")
-			if err != nil {
-				t.Fatal(err)
-			}
 			// Reset the fake to request another Read; the side executor cannot run it.
 			p.calls = 0
 			p.path = filepath.Join(dir, "nonexistent")
-			answer, err := (sidequestion.SideQuestionService{Provider: bound}).Answer(t.Context(), req, streaming, nil)
+			answer, _, err := (responder{provider: bound}).respond(ctx, last, "side-only-question", historyReplay{}, nil)
 			if err != nil || !answer.ToolUse || p.calls != 1 || !strings.Contains(answer.Text, "不能执行工具") {
 				t.Fatalf("tool denial %+v %v", answer, err)
 			}

@@ -8,7 +8,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
-	"github.com/Autumn-27/artex/sidequestion"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -129,7 +129,7 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 		case harness.KindResult:
 			if ev.Terminal != nil {
 				if ev.Terminal.Reason != harness.ReasonAbortedStreaming {
-					sidequestion.Finish(ctx, ev.Terminal.Messages)
+					sideruntime.FinishCapture(ctx, ev.Terminal.Messages)
 				}
 				finalText = ev.Terminal.Text
 				reason = ev.Terminal.Reason

@@ -24,7 +24,6 @@ import (
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/server/startup"
-	"github.com/Autumn-27/artex/sidequestion"
 )
 
 // Server owns application startup and runtime bindings. Task admission and
@@ -87,7 +86,7 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 	defer context.AfterFunc(ctx, releaseContext)
 	s.ctx = ctx
 	if s.pg != nil {
-		s.ctx = sidequestion.WithPublisher(s.ctx, func(snapshot dto.SideQuestionSnapshot) {
+		s.ctx = sideruntime.WithPublisher(s.ctx, func(snapshot dto.SideQuestionSnapshot) {
 			s.side.PublishSnapshot(snapshot)
 		})
 	}

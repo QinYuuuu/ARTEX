@@ -10,23 +10,12 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/llmcontext"
-	"github.com/Autumn-27/artex/sidequestion"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
+	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
-
-type testProvider struct {
-	complete func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error)
-	stream   func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error]
-}
-
-func (p *testProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-	return p.complete(ctx, req)
-}
-func (p *testProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
-	return p.stream(ctx, req)
-}
 
 type testModels struct {
 	current, cached   dto.ModelConfig
@@ -68,10 +57,10 @@ func TestProviderValidatesPersistedAndCachedIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			models := &testModels{current: tc.current, cached: tc.cached, exists: tc.exists, available: tc.available}
 			if !tc.nilProvider {
-				models.provider = &testProvider{}
+				models.provider = &testutil.LLMProvider{}
 			}
 			s := &execution{models: models}
-			got, err := s.Provider(sidequestion.ModelForConfig(cfg, tc.profileID, "fixture"))
+			got, err := s.Provider(sideruntime.ModelForConfig(cfg, tc.profileID, "fixture"))
 			if tc.valid {
 				require.NoError(t, err)
 				require.Same(t, models.provider, got)
@@ -122,12 +111,12 @@ func TestRunPersistsAnswerUsageAndRetriesFinalWrite(t *testing.T) {
 				require.Equal(t, 1024, req.MaxTokens)
 				require.Contains(t, req.Messages[len(req.Messages)-1].Text(), "expanded question")
 			}
-			provider := &testProvider{
-				complete: func(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+			provider := &testutil.LLMProvider{
+				CompleteFunc: func(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 					checkRequest(ctx, req)
 					return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("answer")}}, "end_turn", llm.Usage{InputTokens: 19, OutputTokens: 4}, nil
 				},
-				stream: func(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+				StreamFunc: func(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 					checkRequest(ctx, req)
 					return func(y func(llm.StreamEvent, error) bool) {
 						for _, event := range []llm.StreamEvent{{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 19}}, {Type: llm.SETextDelta, Text: "answer"}, {Type: llm.SEMessageDelta, Usage: llm.Usage{OutputTokens: 4}}, {Type: llm.SEMessageStop}} {
@@ -185,7 +174,7 @@ func TestRunTerminalErrorsPersistOutsideCancelledContext(t *testing.T) {
 				final = row
 				return true, nil
 			})
-			s.Run(ctx, cancel, e, snap.Parent, &testProvider{}, snap, "question")
+			s.Run(ctx, cancel, e, snap.Parent, &testutil.LLMProvider{}, snap, "question")
 			require.Equal(t, tc.status, final.Status)
 			require.Equal(t, tc.message, final.Error)
 		})
@@ -205,7 +194,7 @@ func TestRunCancelsBlockedProviderWhenPersistedRequestDisappears(t *testing.T) {
 		final = row
 		return true, nil
 	})
-	provider := &testProvider{complete: func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	provider := &testutil.LLMProvider{CompleteFunc: func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 		<-ctx.Done()
 		return llm.Message{}, "", llm.Usage{InputTokens: 19}, ctx.Err()
 	}}
@@ -227,7 +216,7 @@ func TestRunSavesSummaryForAdmittedGeneration(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	store.EXPECT().Memory(mock.Anything, e).Return(dto.SideQuestionMemory{}, nil).Once()
-	rows := make([]dto.SideRequest, sidequestion.MaxRecentExchanges+1)
+	rows := make([]dto.SideRequest, maxRecentExchanges+1)
 	for i := range rows {
 		rows[i] = dto.SideRequest{Ordinal: int64(i + 1), Status: "completed", Question: "past question", Answer: "past answer"}
 	}
@@ -238,7 +227,7 @@ func TestRunSavesSummaryForAdmittedGeneration(t *testing.T) {
 	})).Return(failure).Once()
 	var final dto.SideRequest
 	store.EXPECT().Update(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, row dto.SideRequest) (bool, error) { final = row; return true, nil })
-	provider := &testProvider{complete: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	provider := &testutil.LLMProvider{CompleteFunc: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("history summary")}}, "end_turn", llm.Usage{InputTokens: 13}, nil
 	}}
 	s.Run(ctx, cancel, e, snap.Parent, provider, snap, "question")

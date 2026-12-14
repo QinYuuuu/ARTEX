@@ -11,7 +11,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/sidequestion"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -33,27 +33,27 @@ type execution struct {
 	outputTokens int
 }
 
-func (s *execution) Provider(model sidequestion.Model) (llm.Provider, error) {
+func (s *execution) Provider(model dto.SideQuestionModel) (llm.Provider, error) {
 	var p llm.Provider
 	var cfg dto.ModelConfig
 	var ok bool
 	if model.ProfileID > 0 {
 		// Validate the persisted reference even if a previous provider is cached.
 		current, exists := s.models.LoadProfileConfig(model.ProfileID)
-		if !exists || sidequestion.ModelForConfig(current, model.ProfileID, model.Name).Identity != model.Identity {
+		if !exists || sideruntime.ModelForConfig(current, model.ProfileID, model.Name).Identity != model.Identity {
 			return nil, errors.New("模型配置已删除或变化，请先运行主 Agent 更新上下文")
 		}
 		p, cfg, ok = s.models.ProviderForProfile(model.ProfileID)
 	} else {
 		p, cfg, ok = s.models.DirectProvider()
 	}
-	if !ok || p == nil || sidequestion.ModelForConfig(cfg, model.ProfileID, model.Name).Identity != model.Identity {
+	if !ok || p == nil || sideruntime.ModelForConfig(cfg, model.ProfileID, model.Name).Identity != model.Identity {
 		return nil, errors.New("模型配置已删除或变化，请先运行主 Agent 更新上下文")
 	}
 	return p, nil
 }
 
-func (s *execution) Run(ctx context.Context, cancel context.CancelFunc, e sidequestion.Exchange, parent sidequestion.Parent, provider llm.Provider, snapshot sidequestion.Snapshot, agentQuestion string) {
+func (s *execution) Run(ctx context.Context, cancel context.CancelFunc, e dto.SideRequest, parent dto.SideQuestionParent, provider llm.Provider, snapshot dto.SideQuestionSnapshot, agentQuestion string) {
 	defer cancel()
 	ctx = transcript.WithSessionID(ctx, fmt.Sprintf("exp%d-btw-%s", parent.ExplorationID, e.ID))
 	if parent.TaskID > 0 {
@@ -96,17 +96,18 @@ func (s *execution) Run(ctx context.Context, cancel context.CancelFunc, e sidequ
 		return ok, nil
 	}
 	memory, runErr := s.store.Memory(ctx, e)
-	var answer sidequestion.Answer
+	var answer modelAnswer
 	if runErr == nil {
-		answer, e.Context, runErr = (sidequestion.SideQuestionService{Provider: provider}).Respond(ctx, snapshot, agentQuestion, sidequestion.Replay{
+		runner := responder{provider: provider, outputTokens: s.outputTokens}
+		answer, e.Context, runErr = runner.respond(ctx, snapshot, agentQuestion, historyReplay{
 			Memory: memory,
-			Load: func(ctx context.Context, after int64) ([]sidequestion.Exchange, error) {
+			Load: func(ctx context.Context, after int64) ([]dto.SideRequest, error) {
 				return s.store.ReplayPage(ctx, e, after)
 			},
-			Save: func(ctx context.Context, memory sidequestion.Memory) error {
+			Save: func(ctx context.Context, memory dto.SideQuestionMemory) error {
 				return s.store.SaveMemory(ctx, e, memory)
 			},
-		}, sidequestion.ContextOptions{OutputTokens: s.outputTokens}, func(a sidequestion.Answer, info sidequestion.ContextInfo) {
+		}, func(a modelAnswer, info dto.SideQuestionContextInfo) {
 			phaseChanged := e.Context.Phase != info.Phase
 			e.Answer, e.Usage, e.Context = a.Text, a.Usage, info
 			if phaseChanged || time.Since(lastSave) >= 250*time.Millisecond {

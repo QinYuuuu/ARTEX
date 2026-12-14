@@ -1,4 +1,4 @@
-package sidequestion
+package siderequest
 
 import (
 	"context"
@@ -8,21 +8,23 @@ import (
 	"github.com/Autumn-27/norma/llm"
 )
 
-// SideQuestionService has no harness, tool executor, transcript writer or model
-// failover chain. Answer is one completion; Respond adds bounded preparation
-// and at most one context-overflow recovery around that completion.
-type SideQuestionService struct{ Provider llm.Provider }
+// responder uses the model selected by the main run. It has no tool executor,
+// transcript writer or failover chain.
+type responder struct {
+	provider     llm.Provider
+	outputTokens int
+}
 
-type Answer struct {
+type modelAnswer struct {
 	Text    string
 	Usage   llm.Usage
 	ToolUse bool
 }
 
-func (s SideQuestionService) Answer(ctx context.Context, req llm.CompletionRequest, streaming bool, update func(Answer)) (out Answer, err error) {
+func (s responder) answer(ctx context.Context, req llm.CompletionRequest, streaming bool, update func(modelAnswer)) (out modelAnswer, err error) {
 	if streaming {
 		complete := false
-		for ev, streamErr := range s.Provider.Stream(ctx, req) {
+		for ev, streamErr := range s.provider.Stream(ctx, req) {
 			if streamErr != nil {
 				err = streamErr
 				break
@@ -50,7 +52,7 @@ func (s SideQuestionService) Answer(ctx context.Context, req llm.CompletionReque
 		}
 	} else {
 		var msg llm.Message
-		msg, _, out.Usage, err = s.Provider.Complete(ctx, req)
+		msg, _, out.Usage, err = s.provider.Complete(ctx, req)
 		out.Text, out.ToolUse = msg.Text(), len(msg.ToolUses()) > 0
 	}
 	if ctx.Err() != nil {

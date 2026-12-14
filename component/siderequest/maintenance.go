@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
-	"github.com/Autumn-27/artex/sidequestion"
 )
 
 type maintenance struct {
@@ -62,7 +62,7 @@ func (s *maintenance) DrainTask(ctx context.Context, taskID string) error {
 	}
 	id, _ := strconv.ParseInt(taskID, 10, 64)
 	unlock := s.runs.LockCommands()
-	done := s.runs.CancelWhere(func(p sidequestion.Parent) bool { return p.TaskID == id })
+	done := s.runs.CancelWhere(func(p dto.SideQuestionParent) bool { return p.TaskID == id })
 	unlock()
 	for _, ch := range done {
 		select {
