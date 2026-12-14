@@ -10,12 +10,26 @@ import (
 
 // ExplorationAnchorStore links nodes and assets through exploration_anchors.
 type ExplorationAnchorStore interface {
+	AssetRefsWithSources(assetID int64) ([]AssetRef, error)
+
 	Anchor(nodeID, assetID int64) error
 	AssetRefs(assetID int64) ([]AssetRef, error)
 	NodeAssets(ids []int64) (map[int64][]int64, error)
 }
 
-type explorationAnchorStore struct{ *explorationScope }
+type explorationAnchorStore struct{ explorationScope }
+
+// NewExplorationAnchorStore uses the initialized shared pool.
+func NewExplorationAnchorStore(id int64) ExplorationAnchorStore {
+	return GetDB().ExplorationAnchors(id)
+}
+
+func (d *DB) ExplorationAnchors(id int64) ExplorationAnchorStore {
+	if d == nil {
+		return nil
+	}
+	return &explorationAnchorStore{explorationScope{db: d, expID: id}}
+}
 
 // Anchor records a node→asset reference edge (many-to-many): it captures which
 // global assets an exploration node touched, as lineage/provenance. The asset

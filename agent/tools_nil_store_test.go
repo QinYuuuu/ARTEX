@@ -9,7 +9,7 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-// The server-level ToolSet behind buildDomainReg carries a nil ExplorationStore,
+// The server-level ToolSet behind buildDomainReg carries a nil Blackboard,
 // and the tools table can bind any of its tools to any agent — including agents
 // that never run inside a task. Every domain tool must therefore survive being
 // called with nil stores: a nil deref here runs on the harness's own goroutine,

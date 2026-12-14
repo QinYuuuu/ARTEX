@@ -11,18 +11,14 @@ import (
 // TestNodesPageQueryMatchesID verifies the 播报板 search filters on node id (both
 // the bare number and the「#id」form the UI shows) in addition to payload/origin.
 func TestNodesPageQueryMatchesID(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	expID, err := d.CreateExploration("test", "id 搜索")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	es := d.ExplorationNodes(expID)
 
 	target, err := es.AddNode("fact", map[string]any{"summary": "needle-alpha"}, 0, "confirmed", "worker-a", nil)
 	if err != nil {
@@ -59,18 +55,14 @@ func TestNodesPageQueryMatchesID(t *testing.T) {
 // TestIntentListPagination covers the paged worker(intent) list that lets the
 // session list reach past the old fixed 300 cap.
 func TestIntentListPagination(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	expID, err := d.CreateExploration("test", "意图分页")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	es := d.ExplorationNodes(expID)
 
 	const total = 25
 	for range total {
@@ -110,18 +102,14 @@ func TestIntentListPagination(t *testing.T) {
 }
 
 func TestIntentPauseResumeAndCancelCleanup(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	expID, err := d.CreateExploration("test", "worker control cleanup")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	es := d.ExplorationNodes(expID)
 
 	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{
 		Domain: fmt.Sprintf("cancel-intent-%d.invalid", expID),
@@ -180,21 +168,21 @@ func TestIntentPauseResumeAndCancelCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := es.Link(intentID, RelYields, directFact); err != nil {
+	if err := d.ExplorationEdges(expID).Link(intentID, RelYields, directFact); err != nil {
 		t.Fatal(err)
 	}
-	if err := es.Link(intentID, RelYields, directFinding); err != nil {
+	if err := d.ExplorationEdges(expID).Link(intentID, RelYields, directFinding); err != nil {
 		t.Fatal(err)
 	}
-	findingRowID, err := es.AddStandaloneFinding(0, directFinding, "test", "cancelled finding", SeverityHigh, "summary", "evidence", "worker", []int64{assetID})
+	findingRowID, err := d.Exploration(expID).AddStandaloneFinding(0, directFinding, "test", "cancelled finding", SeverityHigh, "summary", "evidence", "worker", []int64{assetID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	activityID, err := es.AppendActivity(Activity{NodeID: &intentID, Worker: "worker", Kind: "result", Summary: "remove activity"})
+	activityID, err := d.ExplorationActivities(expID).AppendActivity(Activity{NodeID: &intentID, Worker: "worker", Kind: "result", Summary: "remove activity"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	keptActivityID, err := es.AppendActivity(Activity{NodeID: &otherIntent, Worker: "other-worker", Kind: "result", Summary: "keep activity"})
+	keptActivityID, err := d.ExplorationActivities(expID).AppendActivity(Activity{NodeID: &otherIntent, Worker: "other-worker", Kind: "result", Summary: "keep activity"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,17 +229,13 @@ func TestIntentPauseResumeAndCancelCleanup(t *testing.T) {
 }
 
 func TestCompareAndSetIntentStateAllowsSingleWinner(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	expID, err := d.CreateExploration("intent CAS", "only one controller wins")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	store := d.Exploration(expID)
+	store := d.ExplorationNodes(expID)
 	intentID, err := store.AddIntent(map[string]any{"summary": "controlled"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
@@ -291,17 +275,13 @@ func TestCompareAndSetIntentStateAllowsSingleWinner(t *testing.T) {
 }
 
 func TestCancelIntentPreservesTokenMeteringWithoutDoubleCount(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	expID, err := d.CreateExploration("cancel token rollup", "preserve consumed tokens")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	store := d.Exploration(expID)
+	store := d.ExplorationNodes(expID)
 	intentID, err := store.AddIntent(map[string]any{"summary": "cancelled"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +298,7 @@ func TestCancelIntentPreservesTokenMeteringWithoutDoubleCount(t *testing.T) {
 
 	appendUsage := func(kind string, at time.Time, input, output, read, write *int) {
 		t.Helper()
-		activityID, appendErr := store.AppendActivity(Activity{
+		activityID, appendErr := d.ExplorationActivities(expID).AppendActivity(Activity{
 			NodeID: &intentID, Worker: "work#1", Kind: kind,
 			InputTokens: input, OutputTokens: output,
 			CacheReadTokens: read, CacheWriteTokens: write,
@@ -377,7 +357,7 @@ func TestCancelIntentPreservesTokenMeteringWithoutDoubleCount(t *testing.T) {
 	if cleanup.Activities != 5 {
 		t.Fatalf("deleted activities=%d, want 5", cleanup.Activities)
 	}
-	total, err := store.TokenTotal()
+	total, err := d.ExplorationActivities(expID).TokenTotal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +372,7 @@ func TestCancelIntentPreservesTokenMeteringWithoutDoubleCount(t *testing.T) {
 	assertDailyTokenDelta(t, afterCancel, baseline, trailingDay, 30, 31, 32)
 	assertDailyTokenDelta(t, afterCancel, baseline, now, 0, 0, 0)
 
-	sessions, err := store.TokenStatsBySession()
+	sessions, err := d.ExplorationActivities(expID).TokenStatsBySession()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,7 +393,7 @@ func TestCancelIntentPreservesTokenMeteringWithoutDoubleCount(t *testing.T) {
 	if _, err := store.CancelIntent(intentID); err == nil {
 		t.Fatal("second cancellation unexpectedly succeeded")
 	}
-	afterRetry, err := store.TokenTotal()
+	afterRetry, err := d.ExplorationActivities(expID).TokenTotal()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,17 +439,13 @@ func assertDailyTokenBucketsEqual(t *testing.T, got, want map[string]DailyTokenB
 }
 
 func TestCancelIntentPreservesOutputsYieldedByAnotherIntent(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	expID, err := d.CreateExploration("shared intent output", "preserve shared facts and findings")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	store := d.Exploration(expID)
+	store := d.ExplorationNodes(expID)
 	first, err := store.AddIntent(map[string]any{"summary": "first"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
@@ -487,10 +463,10 @@ func TestCancelIntentPreservesOutputsYieldedByAnotherIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, intentID := range []int64{first, second} {
-		if err := store.Link(intentID, RelYields, fact); err != nil {
+		if err := d.ExplorationEdges(expID).Link(intentID, RelYields, fact); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.Link(intentID, RelYields, finding); err != nil {
+		if err := d.ExplorationEdges(expID).Link(intentID, RelYields, finding); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -553,17 +529,13 @@ func gone(t *testing.T, es ExplorationNodeStore, id int64) bool {
 
 // TestSoftDeleteIntent 假删除置 deleted + delete_reason,保留节点。
 func TestSoftDeleteIntent(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	expID, err := d.CreateExploration("soft delete", "假删除")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	es := d.ExplorationNodes(expID)
 
 	intent := mustIntent(t, es, "待删意图")
 	if err := es.SetIntentState(intent, "paused"); err != nil {
@@ -600,26 +572,22 @@ func TestSoftDeleteIntent(t *testing.T) {
 
 // TestHardDeleteCascadesExclusiveDescendants 真删除沿链路级联删除独占子孙到叶子。
 func TestHardDeleteCascadesExclusiveDescendants(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	expID, err := d.CreateExploration("hard cascade", "级联删除")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	es := d.ExplorationNodes(expID)
 
 	// intent1 --yields--> fact1 --derived_from--> intent2 --yields--> fact2(叶子)
 	intent1 := mustIntent(t, es, "根意图")
 	fact1 := mustNode(t, es, KindFact, "事实1")
-	mustLink(t, es, intent1, RelYields, fact1)
+	mustLink(t, d.ExplorationEdges(expID), intent1, RelYields, fact1)
 	intent2 := mustIntent(t, es, "衍生意图")
-	mustLink(t, es, fact1, RelDerivedFrom, intent2)
+	mustLink(t, d.ExplorationEdges(expID), fact1, RelDerivedFrom, intent2)
 	fact2 := mustNode(t, es, KindFact, "事实2")
-	mustLink(t, es, intent2, RelYields, fact2)
+	mustLink(t, d.ExplorationEdges(expID), intent2, RelYields, fact2)
 
 	cleanup, err := es.CancelIntent(intent1)
 	if err != nil {
@@ -637,17 +605,13 @@ func TestHardDeleteCascadesExclusiveDescendants(t *testing.T) {
 
 // TestHardDeletePreservesSharedAndGoal 真删除保留共享子孙(还有其它父)与目标。
 func TestHardDeletePreservesSharedAndGoal(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	expID, err := d.CreateExploration("hard preserve", "保留共享/目标")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	es := d.ExplorationNodes(expID)
 
 	goal, err := es.AddGoal(map[string]any{"text": "拿下后台"}, "human")
 	if err != nil {
@@ -657,13 +621,13 @@ func TestHardDeletePreservesSharedAndGoal(t *testing.T) {
 	intent1 := mustIntent(t, es, "待删意图")
 	intentX := mustIntent(t, es, "旁路意图")
 	finding := mustNode(t, es, KindFinding, "漏洞")
-	mustLink(t, es, intent1, RelYields, finding)
-	mustLink(t, es, finding, RelProves, goal)
+	mustLink(t, d.ExplorationEdges(expID), intent1, RelYields, finding)
+	mustLink(t, d.ExplorationEdges(expID), finding, RelProves, goal)
 	shared := mustNode(t, es, KindFact, "共享事实")
-	mustLink(t, es, intent1, RelYields, shared)
-	mustLink(t, es, intentX, RelYields, shared)
+	mustLink(t, d.ExplorationEdges(expID), intent1, RelYields, shared)
+	mustLink(t, d.ExplorationEdges(expID), intentX, RelYields, shared)
 	intent2 := mustIntent(t, es, "由共享事实衍生")
-	mustLink(t, es, shared, RelDerivedFrom, intent2)
+	mustLink(t, d.ExplorationEdges(expID), shared, RelDerivedFrom, intent2)
 
 	cleanup, err := es.CancelIntent(intent1)
 	if err != nil {

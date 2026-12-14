@@ -21,17 +21,20 @@ import (
 const maxTaskNameRunes = 200
 
 type service struct {
-	tasks        db.TaskStore
-	profiles     db.LLMStore
-	archives     db.TaskArchiveStore
-	assets       db.AssetStore
-	explorations func(int64) db.ExplorationStore
-	categories   db.TaskCategoryStore
-	agents       db.AgentStore
-	providers    profileProvider
-	mentions     component.ChatMentions
-	registry     taskruntime.TaskRegistry
-	queries      taskruntime.TaskReader
+	tasks       db.TaskStore
+	profiles    db.LLMStore
+	archives    db.TaskArchiveStore
+	assets      db.AssetStore
+	nodes       func(int64) db.ExplorationNodeStore
+	edges       func(int64) db.ExplorationEdgeStore
+	anchors     func(int64) db.ExplorationAnchorStore
+	constraints func(int64) db.TaskConstraintStore
+	categories  db.TaskCategoryStore
+	agents      db.AgentStore
+	providers   profileProvider
+	mentions    component.ChatMentions
+	registry    taskruntime.TaskRegistry
+	queries     taskruntime.TaskReader
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
@@ -49,17 +52,20 @@ func New(cfg *config.Config) (component.Tasks, error) {
 	}
 
 	return &service{
-		tasks:        db.NewTaskStore(),
-		profiles:     db.NewLLMStore(),
-		archives:     db.NewTaskArchiveStore(),
-		assets:       db.NewAssetStore(),
-		explorations: db.NewExplorationStore,
-		categories:   db.NewTaskCategoryStore(),
-		agents:       db.NewAgentStore(),
-		providers:    providers,
-		mentions:     mentions,
-		registry:     registry,
-		queries:      queries,
+		tasks:       db.NewTaskStore(),
+		profiles:    db.NewLLMStore(),
+		archives:    db.NewTaskArchiveStore(),
+		assets:      db.NewAssetStore(),
+		nodes:       db.NewExplorationNodeStore,
+		edges:       db.NewExplorationEdgeStore,
+		anchors:     db.NewExplorationAnchorStore,
+		constraints: db.NewTaskConstraintStore,
+		categories:  db.NewTaskCategoryStore(),
+		agents:      db.NewAgentStore(),
+		providers:   providers,
+		mentions:    mentions,
+		registry:    registry,
+		queries:     queries,
 	}, nil
 }
 
@@ -94,16 +100,16 @@ func (s *service) CheckExists(ctx context.Context, id string) error {
 
 // Resolve the exact task at access time. Writes recheck membership after
 // admission and request decoding.
-func (s *service) taskExplorationStore(id string) (db.ExplorationStore, error) {
+func (s *service) taskNodes(id string) (db.ExplorationNodeStore, error) {
 	expID, ok := s.registry.ExplorationID(id)
 	if !ok {
 		return nil, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	return s.explorationStore(expID)
+	return s.nodeStore(expID)
 }
 
-func (s *service) explorationStore(expID int64) (db.ExplorationStore, error) {
-	store := s.explorations(expID)
+func (s *service) nodeStore(expID int64) (db.ExplorationNodeStore, error) {
+	store := s.nodes(expID)
 	if store == nil {
 		return nil, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
 	}

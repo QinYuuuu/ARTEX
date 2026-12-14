@@ -14,7 +14,17 @@ type MainSessionStore interface {
 	NewMainSession() (MainSession, error)
 }
 
-type mainSessionStore struct{ *explorationScope }
+type mainSessionStore struct{ explorationScope }
+
+// NewMainSessionStore uses the initialized shared pool.
+func NewMainSessionStore(id int64) MainSessionStore { return GetDB().MainSessions(id) }
+
+func (d *DB) MainSessions(id int64) MainSessionStore {
+	if d == nil {
+		return nil
+	}
+	return &mainSessionStore{explorationScope{db: d, expID: id}}
+}
 
 // MainSession is one resettable main-agent conversation segment of a task. Segment 0
 // is the original session (implicit, never stored); further segments are created by

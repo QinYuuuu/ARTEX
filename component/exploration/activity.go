@@ -12,10 +12,11 @@ import (
 
 func (s *service) Activity(ctx context.Context, in dto.ExplorationActivityQuery) (dto.ExplorationActivityPage, error) {
 	out := dto.ExplorationActivityPage{Items: []dto.Activity{}}
-	store, ok := s.resolve(in.Task)
+	expID, ok := s.resolve(in.Task)
 	if !ok {
 		return out, nil
 	}
+	store := s.activity(expID)
 	var rows []db.Activity
 	var err error
 	if in.Intent != nil {
@@ -32,7 +33,7 @@ func (s *service) Activity(ctx context.Context, in dto.ExplorationActivityQuery)
 
 func (s *service) History(ctx context.Context, in dto.ExplorationHistoryQuery) (dto.ExplorationHistoryPage, error) {
 	out := dto.ExplorationHistoryPage{}
-	local, ok := s.resolve(in.Task)
+	expID, ok := s.resolve(in.Task)
 	if !ok {
 		return out, apperrors.New(apperrors.NotFound, "task not found")
 	}
@@ -41,20 +42,20 @@ func (s *service) History(ctx context.Context, in dto.ExplorationHistoryQuery) (
 		return out, apperrors.New(apperrors.Invalid, "bad session")
 	}
 	if filter.Main && filter.MainSeg == nil {
-		seg, err := local.CurrentMainSeg()
+		seg, err := s.sessions(expID).CurrentMainSeg()
 		if err != nil {
 			return out, err
 		}
 		filter.MainSeg = &seg
 	}
-	store, sourceID, err := activitySessionStore(local, filter)
+	store, sourceID, err := s.activitySessionStore(expID, filter)
 	if err != nil {
 		return out, err
 	}
 	if store == nil {
 		return out, apperrors.New(apperrors.NotFound, "session not found")
 	}
-	snapshot, err := local.ActivityMaxID()
+	snapshot, err := s.activity(expID).ActivityMaxID()
 	if err != nil {
 		return out, err
 	}
@@ -84,11 +85,11 @@ func (s *service) History(ctx context.Context, in dto.ExplorationHistoryQuery) (
 }
 
 func (s *service) Detail(ctx context.Context, task string, seq int64) (string, error) {
-	store, ok := s.resolve(task)
+	expID, ok := s.resolve(task)
 	if !ok {
 		return "", apperrors.New(apperrors.NotFound, "no task")
 	}
-	return store.ActivityDetailWithSources(seq)
+	return s.activity(expID).ActivityDetailWithSources(seq)
 }
 
 func (s *service) PrepareStream(ctx context.Context, id string) (dto.ExplorationTask, error) {
@@ -106,7 +107,7 @@ func (s *service) Stream(ctx context.Context, task dto.ExplorationTask, in dto.E
 	}
 	ch, unsub := s.activities.Subscribe(task.ID)
 	defer unsub()
-	store := s.store(task.ExplorationID)
+	store := s.activity(task.ExplorationID)
 	since := in.Since
 	const batch = 500
 	for {

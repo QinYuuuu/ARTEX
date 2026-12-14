@@ -12,7 +12,7 @@ import (
 )
 
 type ConstraintsReader interface {
-	Exploration(id int64) db.ExplorationStore
+	TaskConstraints(id int64) db.TaskConstraintStore
 }
 
 type Retests struct {
@@ -42,7 +42,7 @@ func (s Retests) Tools() []actool.CoreTool {
 				}
 				if f != nil && f.TaskID != nil {
 					if expID, ok := s.Registry.ExplorationID(strconv.FormatInt(*f.TaskID, 10)); ok {
-						constraints, err = s.Reader.Exploration(expID).ListConstraints()
+						constraints, err = s.Reader.TaskConstraints(expID).ListConstraints()
 						if err != nil {
 							return actool.Errorf(err.Error()), nil
 						}

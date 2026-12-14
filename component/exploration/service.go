@@ -42,6 +42,11 @@ type service struct {
 	chat            explorationruntime.ChatAvailability
 	conversations   conversationStarter
 	store           func(int64) db.ExplorationStore
+	nodes           func(int64) db.ExplorationNodeStore
+	edges           func(int64) db.ExplorationEdgeStore
+	anchors         func(int64) db.ExplorationAnchorStore
+	activity        func(int64) db.ExplorationActivityStore
+	sessions        func(int64) db.MainSessionStore
 	assets          interface {
 		GetByIDs([]int64) ([]*db.Asset, error)
 	}
@@ -79,6 +84,11 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		chat:            runtime.Chat,
 		conversations:   conversations,
 		store:           db.NewExplorationStore,
+		nodes:           db.NewExplorationNodeStore,
+		edges:           db.NewExplorationEdgeStore,
+		anchors:         db.NewExplorationAnchorStore,
+		activity:        db.NewExplorationActivityStore,
+		sessions:        db.NewMainSessionStore,
 	}
 	s.bindingEvidence = func() (evidenceBinder, error) { return evidence, nil }
 	if s.findings != nil {
@@ -89,32 +99,29 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 	return s, nil
 }
 
-func (s *service) resolve(id string) (db.ExplorationStore, bool) {
+func (s *service) resolve(id string) (int64, bool) {
 	task, ok := s.registry.ResolveExplorationTask(id)
-	if !ok {
-		return nil, false
-	}
-	return s.store(task.ExplorationID), true
+	return task.ExplorationID, ok
 }
 
 func (s *service) Frontier(ctx context.Context, task string, limit int) ([]dto.ExplorationNode, error) {
-	store, ok := s.resolve(task)
+	expID, ok := s.resolve(task)
 	if !ok {
 		return []dto.ExplorationNode{}, nil
 	}
-	nodes, _ := store.Frontier(limit) // Preserve the legacy best-effort endpoint.
+	nodes, _ := s.nodes(expID).Frontier(limit) // Preserve the legacy best-effort endpoint.
 	return nodeDTOs(nodes), nil
 }
 
 func (s *service) Intents(ctx context.Context, in dto.ExplorationIntentQuery) (dto.ExplorationIntentPage, error) {
 	out := dto.ExplorationIntentPage{Items: []dto.ExplorationNode{}}
-	store, ok := s.resolve(in.Task)
+	expID, ok := s.resolve(in.Task)
 	if !ok {
 		return out, nil
 	}
 	limit := min(in.Limit, 500)
 	if !in.Paged {
-		nodes, err := store.ListByKind(db.KindIntent, limit)
+		nodes, err := s.nodes(expID).ListByKind(db.KindIntent, limit)
 		if err != nil {
 			return out, err
 		}
@@ -122,16 +129,16 @@ func (s *service) Intents(ctx context.Context, in dto.ExplorationIntentQuery) (d
 		return out, nil
 	}
 	out.Paged = true
-	nodes, more, err := taskIntentHistoryPage(store, in.Before, limit, false, 0)
+	nodes, more, err := taskIntentHistoryPage(s.nodes(expID), in.Before, limit, false, 0)
 	if err != nil {
 		return out, err
 	}
-	sources, err := store.DirectSources()
+	sources, err := s.store(expID).DirectSources()
 	if err != nil {
 		return out, err
 	}
 	for _, source := range sources {
-		sourceStore := store.ForExploration(source.ExplorationID)
+		sourceStore := s.nodes(source.ExplorationID)
 		rows, sourceMore, err := taskIntentHistoryPage(sourceStore, in.Before, limit, true, source.TaskID)
 		if err != nil {
 			return out, err
@@ -150,29 +157,29 @@ func (s *service) Intents(ctx context.Context, in dto.ExplorationIntentQuery) (d
 
 func (s *service) Graph(ctx context.Context, task string) (dto.ExplorationGraph, error) {
 	out := dto.ExplorationGraph{Nodes: []dto.ExplorationNode{}, Edges: []dto.ExplorationEdge{}}
-	store, ok := s.resolve(task)
+	expID, ok := s.resolve(task)
 	if !ok {
 		return out, nil
 	}
-	nodes, err := store.Nodes(2000)
+	nodes, err := s.nodes(expID).Nodes(2000)
 	if err != nil {
 		return out, err
 	}
-	edges, err := store.Edges(5000)
+	edges, err := s.edges(expID).Edges(5000)
 	if err != nil {
 		return out, err
 	}
-	sources, err := store.DirectSources()
+	sources, err := s.store(expID).DirectSources()
 	if err != nil {
 		return out, err
 	}
 	for _, source := range sources {
-		sourceStore := store.ForExploration(source.ExplorationID)
+		sourceStore := s.nodes(source.ExplorationID)
 		ns, err := sourceStore.Nodes(2000)
 		if err != nil {
 			return out, err
 		}
-		es, err := sourceStore.Edges(5000)
+		es, err := s.edges(source.ExplorationID).Edges(5000)
 		if err != nil {
 			return out, err
 		}
@@ -186,10 +193,11 @@ func (s *service) Graph(ctx context.Context, task string) (dto.ExplorationGraph,
 
 func (s *service) Nodes(ctx context.Context, in dto.ExplorationNodeQuery) (dto.ExplorationNodePage, error) {
 	out := dto.ExplorationNodePage{Items: []dto.ExplorationNode{}, Edges: []dto.ExplorationEdge{}, Refs: map[string]dto.ExplorationNode{}, Page: in.Page, Size: in.Size}
-	store, ok := s.resolve(in.Task)
+	expID, ok := s.resolve(in.Task)
 	if !ok {
 		return out, nil
 	}
+	store := s.nodes(expID)
 	nodes, total, err := store.NodesPage(db.NodeFilter{Kinds: in.Kinds, States: in.States, Query: in.Query, Asc: in.Asc}, in.Page, in.Size)
 	if err != nil {
 		return out, err
@@ -200,7 +208,7 @@ func (s *service) Nodes(ctx context.Context, in dto.ExplorationNodeQuery) (dto.E
 		ids = append(ids, n.ID)
 		onPage[n.ID] = true
 	}
-	edges, err := store.EdgesTouching(ids)
+	edges, err := s.edges(expID).EdgesTouching(ids)
 	if err != nil {
 		return out, err
 	}
@@ -224,7 +232,7 @@ func (s *service) Nodes(ctx context.Context, in dto.ExplorationNodeQuery) (dto.E
 	for _, n := range neighbours {
 		out.Refs[i64s(n.ID)] = nodeDTO(n)
 	}
-	assets := s.nodeAssets(store, append(ids, neighbourIDs...))
+	assets := s.nodeAssets(s.anchors(expID), append(ids, neighbourIDs...))
 	out.Items, out.Total, out.Edges, out.Assets = nodeDTOs(nodes), total, edgeDTOs(edges), &assets
 	return out, nil
 }
@@ -251,10 +259,11 @@ func (s *service) nodeAssets(store db.ExplorationAnchorStore, ids []int64) map[s
 
 func (s *service) Tokens(ctx context.Context, task string) (dto.ExplorationTokens, error) {
 	out := dto.ExplorationTokens{Workers: []dto.ExplorationWorkerTokens{}, Sessions: []dto.ExplorationSessionTokens{}}
-	store, ok := s.resolve(task)
+	expID, ok := s.resolve(task)
 	if !ok {
 		return out, nil
 	}
+	store := s.activity(expID)
 	workers, err := store.TokenStatsByWorker()
 	if err != nil {
 		return out, err
@@ -279,11 +288,11 @@ func (s *service) Tokens(ctx context.Context, task string) (dto.ExplorationToken
 
 func (s *service) MainSessions(ctx context.Context, task string) (dto.ExplorationMainSessions, error) {
 	out := dto.ExplorationMainSessions{}
-	store, ok := s.resolve(task)
+	expID, ok := s.resolve(task)
 	if !ok {
 		return out, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	rows, err := store.ListMainSessions()
+	rows, err := s.sessions(expID).ListMainSessions()
 	if err != nil {
 		return out, err
 	}

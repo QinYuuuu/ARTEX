@@ -42,7 +42,7 @@ func (s *service) Prepare(ctx context.Context, in dto.SideRequestParentRef, with
 			if in.IntentID <= 0 {
 				return out, apperrors.New(apperrors.Invalid, "bad intent id")
 			}
-			n, err := s.explorations(expID).GetNode(in.IntentID)
+			n, err := s.nodes(expID).GetNode(in.IntentID)
 			if err != nil {
 				return out, err
 			}

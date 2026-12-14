@@ -15,6 +15,10 @@ import (
 
 // ExplorationNodeStore manages exploration_nodes and atomic changes to their dependent records.
 type ExplorationNodeStore interface {
+	ListByKindWithSources(kind string, limit int) ([]*Node, error)
+	ListByKindPageWithSources(kind string, before int64, limit int, q string) (nodes []*Node, hasMore bool, total int, err error)
+	GetNodeWithSources(id int64) (*Node, error)
+
 	AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error)
 	AddGoal(payload map[string]any, origin string) (int64, error)
 	OriginFactID() (int64, error)
@@ -55,7 +59,17 @@ type ExplorationNodeStore interface {
 	SupersedeDigests(ids []int64) error
 }
 
-type explorationNodeStore struct{ *explorationScope }
+type explorationNodeStore struct{ explorationScope }
+
+// NewExplorationNodeStore uses the initialized shared pool.
+func NewExplorationNodeStore(id int64) ExplorationNodeStore { return GetDB().ExplorationNodes(id) }
+
+func (d *DB) ExplorationNodes(id int64) ExplorationNodeStore {
+	if d == nil {
+		return nil
+	}
+	return &explorationNodeStore{explorationScope{db: d, expID: id}}
+}
 
 // Exploration node kinds (exploration_nodes.kind).
 const (

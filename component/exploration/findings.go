@@ -122,18 +122,17 @@ func (s *service) Findings(ctx context.Context, in dto.FindingQuery) (dto.Findin
 	if !ok {
 		return out, nil
 	}
-	store := s.store(task.ExplorationID)
-	rows, err := s.ownerFindings(task, store, false)
+	rows, err := s.ownerFindings(task, s.nodes(task.ExplorationID), false)
 	if err != nil {
 		return out, err
 	}
 	out.Items = rows
-	sources, err := store.DirectSources()
+	sources, err := s.store(task.ExplorationID).DirectSources()
 	if err != nil {
 		return out, err
 	}
 	for _, source := range sources {
-		sourceStore := store.ForExploration(source.ExplorationID)
+		sourceStore := s.nodes(source.ExplorationID)
 		rows, err := s.ownerFindings(dto.ExplorationTask{ID: i64s(source.TaskID), Description: source.Description}, sourceStore, true)
 		if err != nil {
 			return out, err
@@ -251,11 +250,11 @@ func (s *service) FindingLineage(ctx context.Context, id int64) (dto.Exploration
 	if row.TaskID == nil || row.NodeID == nil {
 		return out, nil
 	}
-	store, ok := s.resolve(i64s(*row.TaskID))
+	expID, ok := s.resolve(i64s(*row.TaskID))
 	if !ok {
 		return out, nil
 	}
-	nodes, edges, err := store.FindingLineage(*row.NodeID)
+	nodes, edges, err := s.edges(expID).FindingLineage(*row.NodeID)
 	if err != nil {
 		return out, err
 	}

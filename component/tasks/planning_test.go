@@ -39,8 +39,8 @@ func TestGoalValidation(t *testing.T) {
 func TestListGoalsUsesTaskExploration(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
 	registry.EXPECT().ExplorationID("7").Return(70, true).Times(3)
-	store := mockdb.NewMockExplorationStore(t)
-	s := &service{registry: registry, explorations: func(expID int64) db.ExplorationStore {
+	store := mockdb.NewMockExplorationNodeStore(t)
+	s := &service{registry: registry, nodes: func(expID int64) db.ExplorationNodeStore {
 		require.EqualValues(t, 70, expID)
 		return store
 	}}
@@ -78,7 +78,7 @@ func TestListGoalsRequiresExactTaskAndStore(t *testing.T) {
 		require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
 	}
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
-	s.explorations = func(int64) db.ExplorationStore { return nil }
+	s.nodes = func(int64) db.ExplorationNodeStore { return nil }
 	_, err := s.ListGoals(t.Context(), "7")
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
@@ -87,10 +87,10 @@ func TestListGoalsRequiresExactTaskAndStore(t *testing.T) {
 
 func TestDeleteGoalOnlyNotifiesAfterSuccess(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
-	store := mockdb.NewMockExplorationStore(t)
+	store := mockdb.NewMockExplorationNodeStore(t)
 	var events []string
 	notify := func(text string) { events = append(events, "notify "+text) }
-	s := &service{registry: registry, explorations: func(expID int64) db.ExplorationStore {
+	s := &service{registry: registry, nodes: func(expID int64) db.ExplorationNodeStore {
 		require.EqualValues(t, 70, expID)
 		return store
 	}}
@@ -117,13 +117,13 @@ func TestDeleteGoalRejectsMissingTaskOrInvalidNode(t *testing.T) {
 	require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), s.DeleteGoal(t.Context(), "7", 42))
 
 	registry.EXPECT().GoalDeletionTarget("7").Return(70, func(string) { t.Fatal("unexpected notification") }, true).Times(4)
-	s.explorations = func(int64) db.ExplorationStore { return nil }
+	s.nodes = func(int64) db.ExplorationNodeStore { return nil }
 	var app *apperrors.Error
 	require.ErrorAs(t, s.DeleteGoal(t.Context(), "7", 42), &app)
 	require.Equal(t, apperrors.Unavailable, app.Kind)
 
-	store := mockdb.NewMockExplorationStore(t)
-	s.explorations = func(int64) db.ExplorationStore { return store }
+	store := mockdb.NewMockExplorationNodeStore(t)
+	s.nodes = func(int64) db.ExplorationNodeStore { return store }
 	failure := errors.New("read failed")
 	store.EXPECT().GetNode(int64(42)).Return(nil, failure).Once()
 	require.ErrorIs(t, s.DeleteGoal(t.Context(), "7", 42), failure)
@@ -135,8 +135,8 @@ func TestDeleteGoalRejectsMissingTaskOrInvalidNode(t *testing.T) {
 
 func TestEditGoalPublishesBeforeReadback(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
-	store := mockdb.NewMockExplorationStore(t)
-	s := &service{registry: registry, explorations: func(expID int64) db.ExplorationStore {
+	store := mockdb.NewMockExplorationNodeStore(t)
+	s := &service{registry: registry, nodes: func(expID int64) db.ExplorationNodeStore {
 		require.EqualValues(t, 70, expID)
 		return store
 	}}
@@ -185,8 +185,8 @@ func TestEditGoalPublishesBeforeReadback(t *testing.T) {
 
 func TestEditGoalRejectsMissingTaskAndNonGoal(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
-	store := mockdb.NewMockExplorationStore(t)
-	s := &service{registry: registry, explorations: func(int64) db.ExplorationStore { return store }}
+	store := mockdb.NewMockExplorationNodeStore(t)
+	s := &service{registry: registry, nodes: func(int64) db.ExplorationNodeStore { return store }}
 	in := dto.GoalInput{Text: "change"}
 	registry.EXPECT().GoalEditTarget("7").Return(0, nil, false).Once()
 	_, err := s.EditGoal(t.Context(), "7", 42, in)
@@ -199,8 +199,8 @@ func TestEditGoalRejectsMissingTaskAndNonGoal(t *testing.T) {
 
 func TestAddGoalLinksBeforePublishingAndReadingBack(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
-	store := mockdb.NewMockExplorationStore(t)
-	s := &service{registry: registry, explorations: func(expID int64) db.ExplorationStore {
+	store := mockdb.NewMockExplorationNodeStore(t)
+	s := &service{registry: registry, nodes: func(expID int64) db.ExplorationNodeStore {
 		require.EqualValues(t, 70, expID)
 		return store
 	}}
@@ -218,7 +218,9 @@ func TestAddGoalLinksBeforePublishingAndReadingBack(t *testing.T) {
 		events = append(events, "origin")
 		return 9, nil
 	}).Once()
-	store.EXPECT().Link(int64(9), db.RelSpawns, int64(42)).RunAndReturn(func(int64, string, int64) error {
+	edges := mockdb.NewMockExplorationEdgeStore(t)
+	s.edges = func(id int64) db.ExplorationEdgeStore { require.EqualValues(t, 70, id); return edges }
+	edges.EXPECT().Link(int64(9), db.RelSpawns, int64(42)).RunAndReturn(func(int64, string, int64) error {
 		events = append(events, "link")
 		return errors.New("link failed")
 	}).Once()
@@ -249,14 +251,14 @@ func TestAddGoalFailureBoundaries(t *testing.T) {
 	registry.EXPECT().GoalAdditionTarget("7").Return(70, func(text string) {
 		published = append(published, text)
 	}, true).Times(3)
-	s.explorations = func(int64) db.ExplorationStore { return nil }
+	s.nodes = func(int64) db.ExplorationNodeStore { return nil }
 	_, err = s.AddGoal(t.Context(), "7", in)
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Unavailable, app.Kind)
 
-	store := mockdb.NewMockExplorationStore(t)
-	s.explorations = func(int64) db.ExplorationStore { return store }
+	store := mockdb.NewMockExplorationNodeStore(t)
+	s.nodes = func(int64) db.ExplorationNodeStore { return store }
 	payload := map[string]any{"text": "goal"}
 	failure := errors.New("insert failed")
 	store.EXPECT().AddGoal(payload, "human").Return(0, failure).Once()

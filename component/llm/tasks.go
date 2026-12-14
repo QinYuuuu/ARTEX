@@ -16,8 +16,8 @@ type profileTasks struct {
 		Notify(string)
 		CommitTaskLLMState(string, taskruntime.LLMState) bool
 	}
-	store        db.TaskStore
-	explorations func(int64) db.ExplorationStore
+	store db.TaskStore
+	nodes func(int64) db.ExplorationNodeStore
 }
 
 // Deleting a profile may advance or clear a chain. Re-read committed rows
@@ -37,7 +37,7 @@ func (t profileTasks) restoreAfterDelete(models modelState) {
 			continue
 		}
 		if expID, state, ok := t.registry.LLMRecoveryTarget(id); ok && models.TaskAvailable(state, "planner", "worker") {
-			if _, err := t.explorations(expID).ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota); err != nil {
+			if _, err := t.nodes(expID).ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota); err != nil {
 				log.Printf("[llm-profile] task %s reopen quota-blocked intents after profile delete: %v", id, err)
 			}
 		}

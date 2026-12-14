@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-
-	"github.com/Autumn-27/artex/db"
 )
 
 // RunInfo identifies WHICH run a tool call belongs to. Tool assembly only receives
@@ -24,11 +22,11 @@ type RunInfo struct {
 
 // explorationID reads a store's exploration id, tolerating a nil store (planner and
 // worker runs can be driven without one in tests).
-func explorationID(ts db.ExplorationStore) int64 {
+func explorationID(ts *Blackboard) int64 {
 	if ts == nil {
 		return 0
 	}
-	return ts.ID()
+	return ts.id
 }
 
 type runInfoKey struct{}

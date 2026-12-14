@@ -182,7 +182,7 @@ func (d *DB) DeleteConversations(ids []int64) ([]int64, error) {
 }
 
 // AppendConvActivity records one step of a conversation (human message or an agent
-// execution step) and returns its id. Mirrors ExplorationStore.AppendActivity but
+// execution step) and returns its id. Mirrors ExplorationActivityStore.AppendActivity but
 // keyed by conversation_id. Reuses the Activity struct (NodeID is ignored here).
 func (d *DB) AppendConvActivity(convID int64, a Activity) (int64, error) {
 	values := map[string]any{

@@ -166,7 +166,7 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 		s.deleteTestTask(holder.TaskID(), dto.TaskDeleteOptions{})
 		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 	}()
-	intentID, err := s.pg.Exploration(task.Info().ExplorationID).AddIntent(map[string]any{"summary": "follow-up"}, 10, nil, "human")
+	intentID, err := s.pg.ExplorationNodes(task.Info().ExplorationID).AddIntent(map[string]any{"summary": "follow-up"}, 10, nil, "human")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 	if execCtx := s.engine.execContextFor(context.Background(), task.TaskID()); execCtx.Err() == nil {
 		t.Fatal("queued terminal task received a live execution context")
 	}
-	node, err := s.pg.Exploration(task.Info().ExplorationID).GetNode(intentID)
+	node, err := s.pg.ExplorationNodes(task.Info().ExplorationID).GetNode(intentID)
 	if err != nil || node == nil || node.State != "open" {
 		t.Fatalf("queued intent changed before admission: node=%+v err=%v", node, err)
 	}

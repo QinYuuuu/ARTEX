@@ -72,7 +72,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil) })
 
-	tools := NewToolSet(d.Exploration(task.ExplorationID), "planner")
+	tools := NewToolSet(&Blackboard{stores: d, id: task.ExplorationID}, "planner")
 	tools.SetTaskID(task.ID)
 	tools.SetAssetStore(assets, companies)
 	linkedAssets, err := assets.QueryByTask(task.ID, "root_domain", 10, 0)
@@ -152,7 +152,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(disabledTask.ID, false, false, false, nil)
 	})
-	disabledTools := NewToolSet(d.Exploration(disabledTask.ExplorationID), "planner")
+	disabledTools := NewToolSet(&Blackboard{stores: d, id: disabledTask.ExplorationID}, "planner")
 	disabledTools.SetTaskID(disabledTask.ID)
 	disabledTools.SetCoverageEnabled(false)
 	disabledTools.SetAssetStore(assets, companies)
@@ -214,9 +214,9 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 		_, _ = db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(grand.ID, false, false, false, nil)
 	})
 
-	grandStore := d.Exploration(grand.ExplorationID)
-	sourceStore := d.Exploration(source.ExplorationID)
-	currentStore := d.Exploration(current.ExplorationID)
+	grandStore := d.ExplorationNodes(grand.ExplorationID)
+	sourceStore := d.ExplorationNodes(source.ExplorationID)
+	currentStore := &Blackboard{stores: d, id: current.ExplorationID}
 	grandFact, err := grandStore.AddNode(db.KindFact, map[string]any{"summary": "indirect-only"}, 0, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -238,10 +238,10 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sourceStore.Link(sourceIntent, db.RelYields, sourceFinding); err != nil {
+	if err := d.ExplorationEdges(source.ExplorationID).Link(sourceIntent, db.RelYields, sourceFinding); err != nil {
 		t.Fatal(err)
 	}
-	stepID, err := sourceStore.AppendActivity(db.Activity{
+	stepID, err := d.ExplorationActivities(source.ExplorationID).AppendActivity(db.Activity{
 		NodeID: &sourceIntent, Worker: "source-worker", Kind: "result", Tool: "HTTP",
 		Summary: "shared trace marker", Detail: "shared trace full detail",
 	})
@@ -274,15 +274,15 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive from inherited fact: %v", err)
 	}
-	if derived, err := currentStore.GetNode(derivedID); err != nil || derived == nil {
+	if derived, err := d.ExplorationNodes(current.ExplorationID).GetNode(derivedID); err != nil || derived == nil {
 		t.Fatalf("derived intent must be local: node=%+v err=%v", derived, err)
 	}
-	beforeFacts, _ := currentStore.ListByKind(db.KindFact, 100)
+	beforeFacts, _ := d.ExplorationNodes(current.ExplorationID).ListByKind(db.KindFact, 100)
 	sourceIntentID, _ := json.Marshal(sourceIntent)
 	if _, err := tools.recordOneFact(factItem{Summary: "must not attach to inherited intent", IntentID: json.RawMessage(sourceIntentID)}, sourceIntent); err == nil {
 		t.Fatal("record_fact must reject inherited intent")
 	}
-	afterFacts, _ := currentStore.ListByKind(db.KindFact, 100)
+	afterFacts, _ := d.ExplorationNodes(current.ExplorationID).ListByKind(db.KindFact, 100)
 	if len(afterFacts) != len(beforeFacts) {
 		t.Fatalf("rejected inherited write persisted a fact: before=%d after=%d", len(beforeFacts), len(afterFacts))
 	}
@@ -385,15 +385,15 @@ func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil) })
-	store := d.Exploration(task.ExplorationID)
-	intent, err := store.AddIntent(map[string]any{"summary": "cap work"}, 1, nil, "planner")
+	store := &Blackboard{stores: d, id: task.ExplorationID}
+	intent, err := d.ExplorationNodes(task.ExplorationID).AddIntent(map[string]any{"summary": "cap work"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	var stepIDs []int64
 	for i := range 6 {
-		sid, err := store.AppendActivity(db.Activity{
+		sid, err := d.ExplorationActivities(task.ExplorationID).AppendActivity(db.Activity{
 			NodeID: &intent, Worker: "w", Kind: "result", Tool: "HTTP",
 			Summary: fmt.Sprintf("step %d", i), Detail: fmt.Sprintf("detail %d", i),
 		})

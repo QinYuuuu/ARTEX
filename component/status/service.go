@@ -20,7 +20,7 @@ type service struct {
 	runtime taskruntime.TaskReader
 	traffic trafficstore.Store
 	assets  db.AssetStore
-	store   func(int64) db.ExplorationStore
+	store   func(int64) db.ExplorationNodeStore
 }
 
 func New(cfg *config.Config, version string) (component.Status, error) {
@@ -34,7 +34,7 @@ func New(cfg *config.Config, version string) (component.Status, error) {
 	}
 	s := &service{version: version, runtime: runtime,
 		traffic: trafficstore.New(traffic.Recorder),
-		store:   db.NewExplorationStore,
+		store:   db.NewExplorationNodeStore,
 	}
 	s.assets = db.NewAssetStore()
 	return s, nil

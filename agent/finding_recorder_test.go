@@ -28,7 +28,7 @@ func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
 	}
 	defer db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
 	ts := NewToolSet(nil, "")
-	ts.ts, ts.taskID = d.Exploration(task.ExplorationID), task.ID
+	ts.ts, ts.taskID = NewBlackboard(task.ExplorationID), task.ID
 	cfg := &config.Config{}
 	recorder, err := exploration.NewFindingEvidence(cfg, t.TempDir())
 	if err != nil {
@@ -67,7 +67,7 @@ func TestReportFindingAtomicContract(t *testing.T) {
 	}
 	defer db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
 	ts := NewToolSet(nil, "")
-	ts.ts = d.Exploration(task.ExplorationID)
+	ts.ts = &Blackboard{stores: d, id: task.ExplorationID}
 	ts.taskID = task.ID
 	ts.worker = "fixture"
 	notices := 0

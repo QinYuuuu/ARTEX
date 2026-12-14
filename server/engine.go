@@ -93,7 +93,8 @@ func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
 
 // Engine operations bind an exploration to the shared pool for the duration of the work.
 type engineQueries interface {
-	Exploration(id int64) db.ExplorationStore
+	ExplorationNodes(int64) db.ExplorationNodeStore
+	ExplorationActivities(int64) db.ExplorationActivityStore
 	ExplorationDiag(expID int64) (exists bool, taskRefs int, maxID int64, err error)
 	LLMRetryPolicy() db.LLMRetryPolicy
 }
@@ -523,7 +524,7 @@ func (e *Engine) releaseWorkControl(intentID int64, run *workExecution, action s
 	e.workMu.Unlock()
 }
 
-func transitionIntentState(store db.ExplorationStore, intentID int64, expected, state string) error {
+func transitionIntentState(store db.ExplorationNodeStore, intentID int64, expected, state string) error {
 	changed, err := store.CompareAndSetIntentState(intentID, expected, state)
 	if err != nil {
 		return err
@@ -685,7 +686,7 @@ func (e *Engine) Broadcaster() *explorationruntime.Broadcaster { return e.bc }
 // emitActivity persists one captured step AND fans it out to live subscribers,
 // from a single point so storage and the SSE stream never diverge.
 func (e *Engine) emitActivity(t dto.TaskInfo, r db.Activity) db.Activity {
-	store := e.pg.Exploration(t.ExplorationID)
+	store := e.pg.ExplorationActivities(t.ExplorationID)
 	id, err := appendActivity(t.ID, store, r)
 	if err != nil {
 		// NO LONGER SILENT: dropping a record breaks command↔result pairing in the
@@ -726,7 +727,7 @@ func (e *Engine) emitActivity(t dto.TaskInfo, r db.Activity) db.Activity {
 // occasionally fail; a couple of quick retries recover most. Crucially, every
 // failure is now LOGGED (it used to be swallowed by an `if err == nil`), so the
 // underlying DB error is finally visible for diagnosis.
-func appendActivity(taskID string, store db.ExplorationStore, r db.Activity) (int64, error) {
+func appendActivity(taskID string, store db.ExplorationActivityStore, r db.Activity) (int64, error) {
 	var id int64
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -813,7 +814,7 @@ func (e *Engine) Run(ctx context.Context, t taskruntime.Handle) {
 	// 首轮 planner,worker 直接领种子意图开跑,跑完由 NotifyDone/心跳唤醒 planner。
 	// ⚠️ 不能用 Frontier(只数 open):worker 领取(open→running)与本检查存在竞态,会误 kick。
 	// 重启自动恢复时也可能只剩 running 意图,同样应跳过。
-	if has, _ := e.pg.Exploration(info.ExplorationID).HasActiveIntent(); !has {
+	if has, _ := e.pg.ExplorationNodes(info.ExplorationID).HasActiveIntent(); !has {
 		t.Notify() // kick the first planning round (acted on once LLM is ready)
 	}
 }
@@ -841,7 +842,7 @@ func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 
 func (e *Engine) plannerLoop(ctx context.Context, t taskruntime.Handle) {
 	info := t.Info()
-	store := e.pg.Exploration(info.ExplorationID)
+	store := e.pg.ExplorationNodes(info.ExplorationID)
 	interval := plannerHeartbeatInterval(info)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
 	// (Run 里 frontier 非空不 kick 首轮)、这里一直阻塞,心跳也会在「任务 start + interval」
@@ -921,7 +922,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t taskruntime.Handle) {
 		triggers := t.DrainTriggers()
 		taskIDInt, _ := strconv.ParseInt(info.ID, 10, 64)
 		e.BeginLLMCall(info.ID)
-		met, reason, err := planner.Plan(ectx, taskIDInt, e.assets, store, info.Goal, triggers, emit)
+		met, reason, err := planner.Plan(ectx, taskIDInt, e.assets, agent.NewBlackboard(info.ExplorationID), info.Goal, triggers, emit)
 		e.EndLLMCall(info.ID)
 		switch {
 		case err != nil && ectx.Err() == nil:
@@ -1008,7 +1009,7 @@ func (e *Engine) workerLoop(ctx context.Context, t taskruntime.Handle, name stri
 // runIntent. Returns false when nothing was claimable. The pool worker loop is its
 // only caller.
 func (e *Engine) runWorkerStep(ctx context.Context, t taskruntime.Handle, name string, worker *agent.Worker) bool {
-	intent := claimNext(e.pg.Exploration(t.Info().ExplorationID), name)
+	intent := claimNext(e.pg.ExplorationNodes(t.Info().ExplorationID), name)
 	if intent == nil {
 		return false
 	}
@@ -1026,7 +1027,8 @@ func (e *Engine) runWorkerStep(ctx context.Context, t taskruntime.Handle, name s
 // cannot observe quiescence between the LLM return and the final DB writes.
 func (e *Engine) runIntent(ctx context.Context, t taskruntime.Handle, name string, worker *agent.Worker, intent *db.Node, requestID, message string) bool {
 	info := t.Info()
-	store := e.pg.Exploration(info.ExplorationID)
+	store := e.pg.ExplorationNodes(info.ExplorationID)
+	board := agent.NewBlackboard(info.ExplorationID)
 	hasChatMessage := message != ""
 	e.stampFirstRun(info) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 	e.touch(info.ID)
@@ -1068,9 +1070,9 @@ func (e *Engine) runIntent(ctx context.Context, t taskruntime.Handle, name strin
 	var wrote agent.WriteCounts
 	var err error
 	if hasChatMessage {
-		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, store, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
+		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, board, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
 	} else {
-		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, store, intent, hooks, emit, e.enrich, t.NotifyFinding)
+		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, board, intent, hooks, emit, e.enrich, t.NotifyFinding)
 	}
 	e.EndLLMCall(info.ID)
 	// model_error 收场 → 额外重跑几次（退避后再试）。仅在意图仍属本 work、任务
@@ -1087,9 +1089,9 @@ func (e *Engine) runIntent(ctx context.Context, t taskruntime.Handle, name strin
 		}
 		e.BeginLLMCall(info.ID)
 		if hasChatMessage {
-			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, store, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
+			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, board, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
 		} else {
-			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, store, intent, hooks, emit, e.enrich, t.NotifyFinding)
+			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, board, intent, hooks, emit, e.enrich, t.NotifyFinding)
 		}
 		e.EndLLMCall(info.ID)
 	}
@@ -1250,7 +1252,7 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t taskruntime.Handle, in
 	if worker == nil {
 		return fmt.Errorf("worker 尚未就绪")
 	}
-	store := e.pg.Exploration(info.ExplorationID)
+	store := e.pg.ExplorationNodes(info.ExplorationID)
 	node, err := store.GetNode(intentID)
 	if err != nil {
 		return err
@@ -1305,7 +1307,7 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 	}
 }
 
-func claimNext(store db.ExplorationStore, name string) *db.Node {
+func claimNext(store db.ExplorationNodeStore, name string) *db.Node {
 	fr, _ := store.Frontier(20)
 	for _, in := range fr {
 		if ok, _ := store.ClaimIntent(in.ID, name); ok {

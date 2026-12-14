@@ -224,6 +224,36 @@ packages:
           pkgname: mock_db
           structname: MockExplorationStore
           filename: exploration_store.go
+      ExplorationNodeStore:
+        config:
+          pkgname: mock_db
+          structname: MockExplorationNodeStore
+          filename: exploration_node_store.go
+      ExplorationEdgeStore:
+        config:
+          pkgname: mock_db
+          structname: MockExplorationEdgeStore
+          filename: exploration_edge_store.go
+      ExplorationAnchorStore:
+        config:
+          pkgname: mock_db
+          structname: MockExplorationAnchorStore
+          filename: exploration_anchor_store.go
+      ExplorationActivityStore:
+        config:
+          pkgname: mock_db
+          structname: MockExplorationActivityStore
+          filename: exploration_activity_store.go
+      MainSessionStore:
+        config:
+          pkgname: mock_db
+          structname: MockMainSessionStore
+          filename: main_session_store.go
+      TaskConstraintStore:
+        config:
+          pkgname: mock_db
+          structname: MockTaskConstraintStore
+          filename: task_constraint_store.go
       AssetInterceptStore:
         config:
           pkgname: mock_db

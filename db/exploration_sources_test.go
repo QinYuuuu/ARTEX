@@ -19,8 +19,8 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) })
-	store := d.Exploration(expID)
-	intentID, err := store.AddIntent(map[string]any{"summary": "source work"}, 1, nil, "planner")
+	store := d.ExplorationActivities(expID)
+	intentID, err := d.ExplorationNodes(expID).AddIntent(map[string]any{"summary": "source work"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 	thinkingID := appendStep("thinking", "private reasoning")
 	usageID := appendStep("usage", "private accounting")
 	resultID := appendStep("result", "shared result")
-	if err := store.SetIntentState(intentID, "done"); err != nil {
+	if err := d.ExplorationNodes(expID).SetIntentState(intentID, "done"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -65,7 +65,7 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 
 	// Reopening a source intent must close every inherited activity read even if
 	// callers still hold a stale terminal-state snapshot.
-	if err := store.SetIntentState(intentID, "running"); err != nil {
+	if err := d.ExplorationNodes(expID).SetIntentState(intentID, "running"); err != nil {
 		t.Fatal(err)
 	}
 	page, _, err = store.ActivityPageForTerminalIntent(intentID, 0, 10)
@@ -119,9 +119,9 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(grand.ID, false, false, false, nil)
 	})
 
-	grandStore := d.Exploration(grand.ExplorationID)
-	sourceStore := d.Exploration(source.ExplorationID)
-	currentStore := d.Exploration(current.ExplorationID)
+	grandStore := d.ExplorationNodes(grand.ExplorationID)
+	sourceStore := d.ExplorationNodes(source.ExplorationID)
+	currentStore := d.ExplorationActivities(current.ExplorationID)
 
 	grandFact, err := grandStore.AddNode(KindFact, map[string]any{"summary": "grand-only fact"}, 0, "confirmed", "worker", nil)
 	if err != nil {
@@ -139,19 +139,19 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sourceStore.Link(sourceIntent, RelYields, sourceFinding); err != nil {
+	if err := d.ExplorationEdges(source.ExplorationID).Link(sourceIntent, RelYields, sourceFinding); err != nil {
 		t.Fatal(err)
 	}
-	currentIntent, err := currentStore.AddIntent(map[string]any{"summary": "current work"}, 1, nil, "planner")
+	currentIntent, err := d.ExplorationNodes(current.ExplorationID).AddIntent(map[string]any{"summary": "current work"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	currentFact, err := currentStore.AddNode(KindFact, map[string]any{"summary": "current fact"}, 0, "confirmed", "worker", nil)
+	currentFact, err := d.ExplorationNodes(current.ExplorationID).AddNode(KindFact, map[string]any{"summary": "current fact"}, 0, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	sources, err := currentStore.DirectSources()
+	sources, err := d.Exploration(current.ExplorationID).DirectSources()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,27 +159,27 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 		t.Fatalf("want only direct source %d, got %+v", source.ID, sources)
 	}
 
-	frontier, err := currentStore.Frontier(20)
+	frontier, err := d.ExplorationNodes(current.ExplorationID).Frontier(20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(frontier) != 1 || frontier[0].ID != currentIntent {
 		t.Fatalf("source intent leaked into local frontier: %+v", frontier)
 	}
-	if claimed, err := currentStore.ClaimIntent(sourceIntent, "wrong-task-worker"); err != nil || claimed {
+	if claimed, err := d.ExplorationNodes(current.ExplorationID).ClaimIntent(sourceIntent, "wrong-task-worker"); err != nil || claimed {
 		t.Fatalf("source intent must not be claimable: claimed=%v err=%v", claimed, err)
 	}
-	if got, err := currentStore.GetNodeWithSources(sourceIntent); err != nil || got != nil {
+	if got, err := d.ExplorationNodes(current.ExplorationID).GetNodeWithSources(sourceIntent); err != nil || got != nil {
 		t.Fatalf("live source intent must not be readable as inherited history: node=%+v err=%v", got, err)
 	}
-	if got, err := currentStore.ListByKindWithSources(KindIntent, 100); err != nil || len(got) != 1 || got[0].ID != currentIntent {
+	if got, err := d.ExplorationNodes(current.ExplorationID).ListByKindWithSources(KindIntent, 100); err != nil || len(got) != 1 || got[0].ID != currentIntent {
 		t.Fatalf("live source intent leaked through inherited list: nodes=%+v err=%v", got, err)
 	}
-	if got, err := currentStore.FindingIntentsWithSources(); err != nil || got[sourceFinding] != 0 {
+	if got, err := d.ExplorationEdges(current.ExplorationID).FindingIntentsWithSources(); err != nil || got[sourceFinding] != 0 {
 		t.Fatalf("live source intent leaked through finding lineage: lineage=%+v err=%v", got, err)
 	}
 
-	facts, err := currentStore.ListByKindWithSources(KindFact, 100)
+	facts, err := d.ExplorationNodes(current.ExplorationID).ListByKindWithSources(KindFact, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,18 +198,18 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 		t.Fatalf("unexpected direct-source fact view: current=%v source=%v grand=%v", seenCurrent, seenSource, seenGrand)
 	}
 
-	gotSource, err := currentStore.GetNodeWithSources(sourceFact)
+	gotSource, err := d.ExplorationNodes(current.ExplorationID).GetNodeWithSources(sourceFact)
 	if err != nil || gotSource == nil || !gotSource.Inherited || gotSource.SourceTaskID != source.ID {
 		t.Fatalf("source node lookup: node=%+v err=%v", gotSource, err)
 	}
-	gotGrand, err := currentStore.GetNodeWithSources(grandFact)
+	gotGrand, err := d.ExplorationNodes(current.ExplorationID).GetNodeWithSources(grandFact)
 	if err != nil || gotGrand != nil {
 		t.Fatalf("indirect source must be invisible: node=%+v err=%v", gotGrand, err)
 	}
 
 	// Existing write methods remain bound to currentStore.expID. Passing an
 	// inherited id is a no-op and cannot mutate the source blackboard.
-	if err := currentStore.SetNodeState(sourceFact, "dismissed"); err != nil {
+	if err := d.ExplorationNodes(current.ExplorationID).SetNodeState(sourceFact, "dismissed"); err != nil {
 		t.Fatal(err)
 	}
 	unchanged, err := sourceStore.GetNode(sourceFact)
@@ -220,13 +220,13 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 	if err := sourceStore.SetIntentState(sourceIntent, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := currentStore.GetNodeWithSources(sourceIntent); err != nil || got == nil || !got.Inherited {
+	if got, err := d.ExplorationNodes(current.ExplorationID).GetNodeWithSources(sourceIntent); err != nil || got == nil || !got.Inherited {
 		t.Fatalf("terminal source intent should become readable history: node=%+v err=%v", got, err)
 	}
-	if got, err := currentStore.FindingIntentsWithSources(); err != nil || got[sourceFinding] != sourceIntent {
+	if got, err := d.ExplorationEdges(current.ExplorationID).FindingIntentsWithSources(); err != nil || got[sourceFinding] != sourceIntent {
 		t.Fatalf("terminal source finding lineage missing: lineage=%+v err=%v", got, err)
 	}
-	sourcePlannerStep, err := sourceStore.AppendActivity(Activity{
+	sourcePlannerStep, err := d.ExplorationActivities(source.ExplorationID).AppendActivity(Activity{
 		Worker: "planner", Kind: "text", Summary: "private source planner", Detail: "private source planner transcript",
 	})
 	if err != nil {
@@ -239,14 +239,14 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 	if err := sourceStore.SetIntentState(openSourceIntent, "running"); err != nil {
 		t.Fatal(err)
 	}
-	openSourceStep, err := sourceStore.AppendActivity(Activity{
+	openSourceStep, err := d.ExplorationActivities(source.ExplorationID).AppendActivity(Activity{
 		NodeID: &openSourceIntent, Worker: "source-live-worker", Kind: "text",
 		Summary: "private live source work", Detail: "private live source transcript",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceStep, err := sourceStore.AppendActivity(Activity{
+	sourceStep, err := d.ExplorationActivities(source.ExplorationID).AppendActivity(Activity{
 		NodeID: &sourceIntent, Worker: "source-worker", Kind: "tool_result", Tool: "HTTP",
 		Summary: "source-secret response", Detail: "source-secret full detail",
 	})
@@ -265,7 +265,7 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	grandStep, err := grandStore.AppendActivity(Activity{
+	grandStep, err := d.ExplorationActivities(grand.ExplorationID).AppendActivity(Activity{
 		NodeID: &grandFact, Worker: "grand-worker", Kind: "tool_result", Tool: "HTTP",
 		Summary: "grand-only response", Detail: "grand-only detail",
 	})
@@ -367,13 +367,13 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 	if _, err := assets.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: grand.ID, Kind: "root_domain", Domain: grandDomain, Reason: "test", Source: "agent"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exploration(source.ExplorationID).AddNode(KindFact, map[string]any{"summary": "tested source asset"}, 0, "confirmed", "worker", []int64{sourceTestedID}); err != nil {
+	if _, err := d.ExplorationNodes(source.ExplorationID).AddNode(KindFact, map[string]any{"summary": "tested source asset"}, 0, "confirmed", "worker", []int64{sourceTestedID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exploration(source.ExplorationID).AddNode(KindFact, map[string]any{"summary": "anchored-only source asset"}, 0, "confirmed", "worker", []int64{sourceAnchoredOnlyID}); err != nil {
+	if _, err := d.ExplorationNodes(source.ExplorationID).AddNode(KindFact, map[string]any{"summary": "anchored-only source asset"}, 0, "confirmed", "worker", []int64{sourceAnchoredOnlyID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exploration(grand.ExplorationID).AddNode(KindFact, map[string]any{"summary": "indirect tested asset"}, 0, "confirmed", "worker", []int64{grandID}); err != nil {
+	if _, err := d.ExplorationNodes(grand.ExplorationID).AddNode(KindFact, map[string]any{"summary": "indirect tested asset"}, 0, "confirmed", "worker", []int64{grandID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -409,11 +409,11 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 	if !hostSet[sourceTestedDomain] || !hostSet[sourceUntestedDomain] || !hostSet[sourceAnchoredOnlyDomain] || hostSet[grandDomain] {
 		t.Fatalf("direct source hosts only: %v", hosts)
 	}
-	refs, err := d.Exploration(current.ExplorationID).AssetRefsWithSources(sourceAnchoredOnlyID)
+	refs, err := d.ExplorationAnchors(current.ExplorationID).AssetRefsWithSources(sourceAnchoredOnlyID)
 	if err != nil || len(refs) != 1 || !refs[0].Inherited || refs[0].SourceTaskID != source.ID || refs[0].Kind != KindFact {
 		t.Fatalf("source asset refs provenance: refs=%+v err=%v", refs, err)
 	}
-	grandRefs, err := d.Exploration(current.ExplorationID).AssetRefsWithSources(grandID)
+	grandRefs, err := d.ExplorationAnchors(current.ExplorationID).AssetRefsWithSources(grandID)
 	if err != nil || len(grandRefs) != 0 {
 		t.Fatalf("indirect source asset refs leaked: refs=%+v err=%v", grandRefs, err)
 	}

@@ -14,7 +14,17 @@ type TaskConstraintStore interface {
 	DeleteConstraint(id int64) error
 }
 
-type taskConstraintStore struct{ *explorationScope }
+type taskConstraintStore struct{ explorationScope }
+
+// NewTaskConstraintStore uses the initialized shared pool.
+func NewTaskConstraintStore(id int64) TaskConstraintStore { return GetDB().TaskConstraints(id) }
+
+func (d *DB) TaskConstraints(id int64) TaskConstraintStore {
+	if d == nil {
+		return nil
+	}
+	return &taskConstraintStore{explorationScope{db: d, expID: id}}
+}
 
 // Constraint is one operator-authored operation constraint for a task: kind=allow
 // (permitted operations) or kind=deny (forbidden operations), free-text. Stored in

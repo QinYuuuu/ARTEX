@@ -29,7 +29,7 @@ func (p readyProvider) ProfileAvailable(int64) bool { return p.available }
 func TestUpdateLLMValidationAndMapping(t *testing.T) {
 	profiles := mockdb.NewMockLLMStore(t)
 	tasks := mockdb.NewMockTaskStore(t)
-	explorations := mockdb.NewMockExplorationStore(t)
+	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := registryWithTask(t, "7")
 	ids := []int64{8, 2}
 	active := int64(2)
@@ -37,7 +37,7 @@ func TestUpdateLLMValidationAndMapping(t *testing.T) {
 	after := taskruntime.LLMState{ProfileIDs: ids, ActiveID: &active, FailoverState: "ok"}
 	s := &service{
 		registry: registry, profiles: profiles, tasks: tasks,
-		explorations: func(int64) db.ExplorationStore { return explorations },
+		nodes: func(int64) db.ExplorationNodeStore { return nodes },
 	}
 
 	profiles.EXPECT().ProfileByID(int64(8)).Return(&db.LLMProfile{APIKey: " key "}, nil).Once()
@@ -52,7 +52,7 @@ func TestUpdateLLMValidationAndMapping(t *testing.T) {
 		ProfileIDs: ids, ActiveID: &active, ChainRevision: 3, FailoverState: "ok",
 	}).Return(true).Once()
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
-	explorations.EXPECT().ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota).Return(int64(2), nil).Once()
+	nodes.EXPECT().ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota).Return(int64(2), nil).Once()
 	registry.EXPECT().Notify("7").Once()
 	registry.EXPECT().Reconcile().Once()
 	registry.EXPECT().TaskLLMState("7").Return(after, true).Once()
@@ -91,13 +91,13 @@ func TestUpdateLLMTerminalTaskDoesNotReopenIntents(t *testing.T) {
 func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	profiles := mockdb.NewMockLLMStore(t)
 	tasks := mockdb.NewMockTaskStore(t)
-	explorations := mockdb.NewMockExplorationStore(t)
+	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := registryWithTask(t, "7")
 	previous, next := int64(4), int64(2)
 	before := taskruntime.LLMState{ActiveID: &previous}
 	after := taskruntime.LLMState{ActiveID: &next}
 	s := &service{registry: registry, profiles: profiles, tasks: tasks,
-		explorations: func(int64) db.ExplorationStore { return explorations }}
+		nodes: func(int64) db.ExplorationNodeStore { return nodes }}
 
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, APIKey: "key"}, nil).Once()
 	registry.EXPECT().TaskLLMState("7").Return(before, true).Once()
@@ -105,7 +105,7 @@ func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	tasks.EXPECT().GetTask(int64(7)).Return(&db.Task{ID: 7, Status: "running", LLMProfileIDs: []int64{2}, ActiveLLMProfileID: &next}, nil).Once()
 	registry.EXPECT().CommitTaskLLMState("7", mock.Anything).Return(true).Once()
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
-	explorations.EXPECT().ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota).Return(int64(0), nil).Once()
+	nodes.EXPECT().ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota).Return(int64(0), nil).Once()
 	registry.EXPECT().Notify("7").Once()
 	registry.EXPECT().Reconcile().Once()
 	registry.EXPECT().TaskLLMState("7").Return(after, true).Once()

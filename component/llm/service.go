@@ -47,7 +47,7 @@ func New(cfg *config.Config) (component.LLM, error) {
 	}
 	return &service{
 		store: db.NewLLMStore(), settings: db.NewSettingsStore(),
-		tasks:  profileTasks{registry: registry, store: db.NewTaskStore(), explorations: db.NewExplorationStore},
+		tasks:  profileTasks{registry: registry, store: db.NewTaskStore(), nodes: db.NewExplorationNodeStore},
 		models: models, client: llmclient.New(),
 	}, nil
 }

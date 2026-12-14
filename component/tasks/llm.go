@@ -104,7 +104,7 @@ func (s *service) reopenQuotaBlockedIntents(id string) (int64, error) {
 	if !ok {
 		return 0, nil
 	}
-	store, err := s.explorationStore(expID)
+	store, err := s.nodeStore(expID)
 	if err != nil {
 		return 0, err
 	}

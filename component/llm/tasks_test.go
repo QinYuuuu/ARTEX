@@ -46,9 +46,9 @@ func TestProfileRecoverySkipsMissingTerminalAndUnavailableTasks(t *testing.T) {
 	for _, id := range []int64{2, 3, 4, 5} {
 		store.EXPECT().GetTask(id).Return(&db.Task{ID: id, LLMChainRevision: id, LLMFailoverState: "default"}, nil).Once()
 	}
-	exploration := mockdb.NewMockExplorationStore(t)
+	exploration := mockdb.NewMockExplorationNodeStore(t)
 	exploration.EXPECT().ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota).Return(int64(0), errors.New("best effort")).Once()
-	tasks := profileTasks{registry: registry, store: store, explorations: func(id int64) db.ExplorationStore {
+	tasks := profileTasks{registry: registry, store: store, nodes: func(id int64) db.ExplorationNodeStore {
 		require.EqualValues(t, 50, id)
 		return exploration
 	}}

@@ -517,7 +517,7 @@ func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int
 	// Follow-ups do not belong to a main-agent conversation segment.
 	step := audit
 	step.MainSeg = nil
-	if err := s.activityInsert(tx, step).Returning("id, created_at").Scan(ctx, &audit.ID, &audit.CreatedAt); err != nil {
+	if err := activityInsert(tx, s.expID, step).Returning("id, created_at").Scan(ctx, &audit.ID, &audit.CreatedAt); err != nil {
 		return 0, Activity{}, err
 	}
 	if err := tx.Commit(); err != nil {

@@ -8,6 +8,8 @@ import (
 
 // ExplorationEdgeStore manages exploration_edges and queries graph relationships.
 type ExplorationEdgeStore interface {
+	FindingIntentsWithSources() (map[int64]int64, error)
+
 	Link(from int64, rel string, to int64) error
 	Edges(limit int) ([]Edge, error)
 	EdgesTouching(ids []int64) ([]Edge, error)
@@ -19,7 +21,17 @@ type ExplorationEdgeStore interface {
 	DigestMembers(digestID int64) ([]int64, error)
 }
 
-type explorationEdgeStore struct{ *explorationScope }
+type explorationEdgeStore struct{ explorationScope }
+
+// NewExplorationEdgeStore uses the initialized shared pool.
+func NewExplorationEdgeStore(id int64) ExplorationEdgeStore { return GetDB().ExplorationEdges(id) }
+
+func (d *DB) ExplorationEdges(id int64) ExplorationEdgeStore {
+	if d == nil {
+		return nil
+	}
+	return &explorationEdgeStore{explorationScope{db: d, expID: id}}
+}
 
 // Exploration edge relations (exploration_edges.rel).
 const (

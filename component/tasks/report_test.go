@@ -24,7 +24,7 @@ func TestReportContentAndBestEffort(t *testing.T) {
 		{name: "failed queries", err: errors.New("query failure"), empty: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := mockdb.NewMockExplorationStore(t)
+			store := mockdb.NewMockExplorationNodeStore(t)
 			assets := mockdb.NewMockAssetStore(t)
 			var findings []*db.Node
 			if !tc.empty {
@@ -45,7 +45,7 @@ func TestReportContentAndBestEffort(t *testing.T) {
 			registry.EXPECT().ReportSource("active").Return(dto.TaskReportSource{Description: "任务标题", Goal: "任务目标", ExplorationID: 70}, true).Once()
 			s := &service{
 				registry: registry,
-				explorations: func(id int64) db.ExplorationStore {
+				nodes: func(id int64) db.ExplorationNodeStore {
 					require.EqualValues(t, 70, id)
 					return store
 				},

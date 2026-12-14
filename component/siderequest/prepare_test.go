@@ -102,7 +102,7 @@ func TestPrepareTaskAndWorkerValidation(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
 			queries := mockruntime.NewMockTaskReader(t)
 			tasks := mockdb.NewMockTaskStore(t)
-			nodes := mockdb.NewMockExplorationStore(t)
+			nodes := mockdb.NewMockExplorationNodeStore(t)
 			registry.EXPECT().ExplorationID(key).Return(int64(70), !tc.missing).Once()
 			if !tc.missing {
 				var row *db.Task
@@ -119,7 +119,7 @@ func TestPrepareTaskAndWorkerValidation(t *testing.T) {
 			}
 			s := &service{
 				store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}, registry: registry, queries: queries, tasks: tasks,
-				explorations: func(id int64) db.ExplorationStore { require.EqualValues(t, 70, id); return nodes },
+				nodes: func(id int64) db.ExplorationNodeStore { require.EqualValues(t, 70, id); return nodes },
 			}
 			kind := "main"
 			if tc.worker {

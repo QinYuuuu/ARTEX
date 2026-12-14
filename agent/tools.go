@@ -54,7 +54,7 @@ type ToolSet struct {
 	findingRecorder FindingRecorder
 	as              db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs              db.CompanyStore // company store (optional)
-	ts              db.ExplorationStore
+	ts              *Blackboard
 	worker          string
 	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
@@ -160,7 +160,7 @@ func (w WriteCounts) String() string {
 // honest breakdown instead of calling assets/findings "facts").
 func (t *ToolSet) Writes() WriteCounts { return t.writes }
 
-func NewToolSet(ts db.ExplorationStore, worker string) *ToolSet {
+func NewToolSet(ts *Blackboard, worker string) *ToolSet {
 	return &ToolSet{ts: ts, worker: worker}
 }
 
@@ -230,7 +230,7 @@ func (t *ToolSet) SetOwnerNode(id int64) { t.ownerNode = id }
 // this no longer affects which assets a task can read.
 func (t *ToolSet) anchorOwner(assetID int64) {
 	if t.ts != nil && t.ownerNode > 0 && assetID > 0 {
-		_ = t.ts.Anchor(t.ownerNode, assetID)
+		_ = t.ts.anchors().Anchor(t.ownerNode, assetID)
 	}
 }
 
@@ -300,7 +300,7 @@ func writeTool(name, desc string, schema map[string]any, run func(context.Contex
 }
 
 // readExpTool / writeExpTool build a domain tool whose handler dereferences the
-// task-bound ExplorationStore. Two ToolSets carry a nil store: the catalog's
+// task-bound Blackboard. Two ToolSets carry a nil store: the catalog's
 // seed-only shell (never called) and the server-level one behind buildDomainReg,
 // which the tools table can bind to ANY agent — including ones that never run
 // inside a task (auto/pentest/reporter/自定义 agent/旁路提问). Refusing there
@@ -354,7 +354,7 @@ func (t *ToolSet) graphOverview() actool.CoreTool {
 func (t *ToolSet) graphOverviewData() map[string]any {
 	out := map[string]any{}
 	// goals summary folded in so the planner needn't call list_goals each round.
-	goals, _ := t.ts.ListByKind(db.KindGoal, 100)
+	goals, _ := t.ts.nodes().ListByKind(db.KindGoal, 100)
 	gsum := make([]map[string]any, 0, len(goals))
 	for _, g := range goals {
 		var p map[string]any
@@ -364,7 +364,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	out["goals"] = gsum
 	// hints: 人类/主 agent 通过 add_hint 挂上图的战略提示；folded in so the
 	// planner reads them every round when generating intents (否则只写不读).
-	hints, _ := t.ts.ListByKind(db.KindHint, 50)
+	hints, _ := t.ts.nodes().ListByKind(db.KindHint, 50)
 	hsum := make([]map[string]any, 0, len(hints))
 	for _, h := range hints {
 		var p map[string]any
@@ -380,7 +380,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	// derived_from — possibly several facts combined) and its yields (the
 	// facts/findings it produced). factFrom maps a fact → the intent that
 	// produced it. This is the relationship layer the flat lists lacked.
-	edges, _ := t.ts.Edges(5000)
+	edges, _ := t.ts.edges().Edges(5000)
 	parentsOf := map[int64][]int64{}
 	yieldsOf := map[int64][]int64{}
 	factFrom := map[int64]int64{}
@@ -398,7 +398,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	// §6 render-time revival check: a covered member that has become hot again (a new
 	// intent derived from it) must reappear this round — so `hidden` folds a member out
 	// only when it is covered AND still cold.
-	covered, _ := t.ts.CoveredMembers()
+	covered, _ := t.ts.edges().CoveredMembers()
 	// Render-time hot set (ancestor of a live intent / fact under a live intent).
 	// §6 revival check: a covered member that revived (now hot) must NOT stay folded
 	// — hidden() only folds a member out when it is covered AND still cold. Computed
@@ -409,9 +409,9 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	}
 	hidden := func(id int64) bool { _, c := covered[id]; return c && !hotAtRender[id] }
 	const openIntentsCap = 30
-	fr, _ := t.ts.Frontier(openIntentsCap) // priority DESC, id ASC —— 优先级最高的前 N 条；真实总数见 frontier_open
+	fr, _ := t.ts.nodes().Frontier(openIntentsCap) // priority DESC, id ASC —— 优先级最高的前 N 条；真实总数见 frontier_open
 	out["open_intents"] = compactIntents(fr, parentsOf, yieldsOf)
-	all, _ := t.ts.ListByKind(db.KindIntent, 300)
+	all, _ := t.ts.nodes().ListByKind(db.KindIntent, 300)
 	var running, recentDone []*db.Node
 	for _, n := range all {
 		switch n.State {
@@ -428,11 +428,11 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	// done_intents_total：已结束意图（done/blocked/exhausted）总数，与 recent_done_intents
 	// 平行命名——后者只是它的最新窗口截断视图。两键并排即自描述："看到的是 N/总数"，
 	// 让 planner 去重时别把"没显示"当成"没派过"，无需在提示词里另行解释。
-	if dt, err := t.ts.CountFinishedIntents(); err == nil {
+	if dt, err := t.ts.nodes().CountFinishedIntents(); err == nil {
 		out["done_intents_total"] = dt
 	}
 	// frontier_open：开放意图真实总数（open_intents 只是其中优先级最高的前 N 条截断视图）。
-	if fo, err := t.ts.CountOpenIntents(); err == nil {
+	if fo, err := t.ts.nodes().CountOpenIntents(); err == nil {
 		out["frontier_open"] = fo
 	} else {
 		out["frontier_open"] = len(fr)
@@ -441,10 +441,10 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	// now distinct node kinds. recent_facts surfaces fact summaries (esp.
 	// negative results) so the planner sees them in one call; full content
 	// via node_detail(id).
-	vulnNodes, _ := t.ts.ListByKind(db.KindFinding, 1000)
-	factNodes, _ := t.ts.ListByKind(db.KindFact, 1000) // newest first
-	out["findings_total"] = len(vulnNodes)             // 确认漏洞总数（目标判定看它）；明细见 finding_list（最新一窗）
-	out["facts"] = len(factNodes)                      // 探索事实/结论数（含否定结论）
+	vulnNodes, _ := t.ts.nodes().ListByKind(db.KindFinding, 1000)
+	factNodes, _ := t.ts.nodes().ListByKind(db.KindFact, 1000) // newest first
+	out["findings_total"] = len(vulnNodes)                     // 确认漏洞总数（目标判定看它）；明细见 finding_list（最新一窗）
+	out["facts"] = len(factNodes)                              // 探索事实/结论数（含否定结论）
 	// findings 是任务里最高价值的产物 → 概览带最新一窗（≤10 条，vulnNodes 已按 id 降序即最新在前），
 	// 让 planner 每轮判目标时一眼看到最近确认的漏洞；全量/更早的用 list_findings 取。
 	// 每条只留 {id, summary, from_intent?}：from_intent 是产生本漏洞的意图。
@@ -509,7 +509,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	}
 	// the original task (root) so the planner always has it, not just the
 	// decomposed goals.
-	if description, goal, err := t.ts.Root(); err == nil {
+	if description, goal, err := t.ts.root().Root(); err == nil {
 		out["task"] = map[string]any{"description": description, "goal": goal}
 	}
 	// Direct source tasks are a live, read-only blackboard view. Keep their
@@ -659,7 +659,7 @@ func recentTerminalIntents(store db.ExplorationNodeStore, limit int) []*db.Node 
 // tasks. It intentionally reads each source's local store methods, never its own
 // related sources, so inheritance is one level only.
 func (t *ToolSet) relatedTaskOverviews() []map[string]any {
-	sources, err := t.ts.DirectSources()
+	sources, err := t.ts.root().DirectSources()
 	if err != nil {
 		return []map[string]any{}
 	}
@@ -669,7 +669,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 	perSourceTextBudget := relatedOverviewBudgetForSources(len(sources))
 	out := make([]map[string]any, 0, len(sources))
 	for _, source := range sources {
-		ts := t.ts.ForExploration(source.ExplorationID)
+		ts := t.ts.source(source.ExplorationID)
 		// §2 cross-task: render the source task's OWN folded view — fold out the
 		// members it has already folded, and surface its cold_digests read-only.
 		hidden := hiddenMembersFor(ts)
@@ -683,9 +683,9 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 				"status":      source.Status,
 			},
 		}
-		stats, statsErr := ts.Stats()
+		stats, statsErr := ts.nodes().Stats()
 
-		edges, _ := ts.Edges(5000)
+		edges, _ := ts.edges().Edges(5000)
 		parentsOf := map[int64][]int64{}
 		yieldsOf := map[int64][]int64{}
 		factFrom := map[int64]int64{}
@@ -699,7 +699,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			}
 		}
 
-		goals, _ := ts.ListByKind(db.KindGoal, relatedOverviewMaxGoalsPerSource)
+		goals, _ := ts.nodes().ListByKind(db.KindGoal, relatedOverviewMaxGoalsPerSource)
 		goalSummary := make([]map[string]any, 0, len(goals))
 		for _, goal := range goals {
 			var payload map[string]any
@@ -710,7 +710,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		}
 		item["goals"] = goalSummary
 
-		hints, _ := ts.ListByKind(db.KindHint, relatedOverviewMaxHintsPerSource)
+		hints, _ := ts.nodes().ListByKind(db.KindHint, relatedOverviewMaxHintsPerSource)
 		hintSummary := make([]map[string]any, 0, len(hints))
 		for _, hint := range hints {
 			var payload map[string]any
@@ -721,9 +721,9 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		}
 		item["hints"] = hintSummary
 
-		facts, _ := ts.ListByKind(db.KindFact, relatedOverviewMaxFactsPerSource)
-		findings, _ := ts.ListByKind(db.KindFinding, relatedOverviewMaxFindingsPerTask)
-		intentNodes, _ := ts.ListByKind(db.KindIntent, 300)
+		facts, _ := ts.nodes().ListByKind(db.KindFact, relatedOverviewMaxFactsPerSource)
+		findings, _ := ts.nodes().ListByKind(db.KindFinding, relatedOverviewMaxFindingsPerTask)
+		intentNodes, _ := ts.nodes().ListByKind(db.KindIntent, 300)
 		terminalIntent := make(map[int64]bool, len(intentNodes))
 		for _, intent := range intentNodes {
 			terminalIntent[intent.ID] = inheritedIntentSummaryState(intent.State)
@@ -765,7 +765,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		}
 		item["recent_facts"] = recentFacts
 
-		recentDoneRaw := recentTerminalIntents(ts, relatedOverviewMaxIntentsPerTask)
+		recentDoneRaw := recentTerminalIntents(ts.nodes(), relatedOverviewMaxIntentsPerTask)
 		recentDone := recentDoneRaw[:0] // in-place filter: drop this source's folded intents (§2)
 		for _, intent := range recentDoneRaw {
 			if hidden(intent.ID) {
@@ -780,7 +780,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		intentResults := compactIntents(recentDone, parentsOf, yieldsOf)
 		for i, intent := range recentDone {
 			intentResults[i]["summary"] = budget.take(intentResults[i]["summary"], 400)
-			acts, _, err := ts.ActivityPageForTerminalIntent(intent.ID, 0, 20)
+			acts, _, err := ts.activity().ActivityPageForTerminalIntent(intent.ID, 0, 20)
 			if err != nil {
 				continue
 			}
@@ -902,14 +902,14 @@ func (t *ToolSet) listFindings() actool.CoreTool {
 	return t.readExpTool("list_findings", "列本任务及直接关联任务的【确认漏洞】(紧凑：id+task_id+intent_id+vulnclass+severity+摘要+状态)。关联任务条目带 source_task_id/inherited=true 且只读。这里只含漏洞；普通探索事实用 list_facts，详情用 node_detail(id)。",
 		obj(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
-			f, _ := t.ts.ListByKindWithSources(db.KindFinding, 500)
-			if err := t.ts.PopulateFindingTrafficIDs(f); err != nil {
+			f, _ := t.ts.nodes().ListByKindWithSources(db.KindFinding, 500)
+			if err := t.ts.root().PopulateFindingTrafficIDs(f); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
-			intentOf, _ := t.ts.FindingIntentsWithSources() // finding id -> 产生它的 intent id
+			intentOf, _ := t.ts.edges().FindingIntentsWithSources() // finding id -> 产生它的 intent id
 			taskID := t.taskID
 			if taskID <= 0 {
-				taskID, _ = t.ts.TaskID()
+				taskID, _ = t.ts.root().TaskID()
 			}
 			out := make([]map[string]any, 0, len(f))
 			for _, n := range f {
@@ -957,7 +957,7 @@ func (t *ToolSet) listFacts() actool.CoreTool {
 			if limit > 100 {
 				limit = 100
 			}
-			f, hasMore, total, err := t.ts.ListByKindPageWithSources(db.KindFact, a.Before, limit, strings.TrimSpace(a.Q))
+			f, hasMore, total, err := t.ts.nodes().ListByKindPageWithSources(db.KindFact, a.Before, limit, strings.TrimSpace(a.Q))
 			if err != nil {
 				return actool.Result{}, err
 			}
@@ -1001,14 +1001,14 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 			if id <= 0 {
 				return actool.Errorf("id 必填"), nil
 			}
-			n, err := t.ts.GetNodeWithSources(id)
+			n, err := t.ts.nodes().GetNodeWithSources(id)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			if n == nil {
 				return actool.Errorf(fmt.Sprintf("未找到探索节点 %d。若你想查的是资产，请用 list_assets / asset_neighbors（资产与探索节点是不同的 id 空间，资产 id 不能传给 node_detail）。", id)), nil
 			}
-			if err := t.ts.PopulateFindingTrafficIDs([]*db.Node{n}); err != nil {
+			if err := t.ts.root().PopulateFindingTrafficIDs([]*db.Node{n}); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return jsonResult(n) // full payload incl. detail / evidence, plus explicit finding IDs
@@ -1036,7 +1036,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	// 先校验锚点（建节点前，避免坏锚点留下孤儿意图）。
 	parents := pidList(it.ParentIDs)
 	for _, pidv := range parents {
-		n, err := t.ts.GetNodeWithSources(pidv)
+		n, err := t.ts.nodes().GetNodeWithSources(pidv)
 		if err != nil || n == nil {
 			return 0, fmt.Errorf("parent_id %d 不存在于本任务或直接关联任务：parent_ids 必须是已存在的【事实(fact)/发现(finding)】节点 id；顶层全新方向请留空 parent_ids", pidv)
 		}
@@ -1068,21 +1068,21 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
-	id, err := t.ts.AddIntent(payload, priority, anchors, "planner")
+	id, err := t.ts.nodes().AddIntent(payload, priority, anchors, "planner")
 	if err != nil {
 		return 0, err
 	}
 	// upstream lineage: link each (validated) fact/finding parent → this intent, so
 	// "multiple facts combine into one new intent" is expressible.
 	for _, parent := range parents {
-		_ = t.ts.Link(parent, db.RelDerivedFrom, id)
+		_ = t.ts.edges().Link(parent, db.RelDerivedFrom, id)
 	}
 	// a top-level intent (no explicit parent) connects to the origin fact, so every
 	// intent still traces back to a fact node — at task start the only fact is the
 	// origin, and the first intents derive from it.
 	if len(parents) == 0 {
-		if origin, _ := t.ts.OriginFactID(); origin > 0 {
-			_ = t.ts.Link(origin, db.RelDerivedFrom, id)
+		if origin, _ := t.ts.nodes().OriginFactID(); origin > 0 {
+			_ = t.ts.edges().Link(origin, db.RelDerivedFrom, id)
 		}
 	}
 	return id, nil
@@ -1149,7 +1149,7 @@ func (t *ToolSet) listGoals() actool.CoreTool {
 	return t.readExpTool("list_goals", "列出本任务的目标节点及其状态（open/met），用于判断是否达成。",
 		obj(map[string]any{}),
 		func(context.Context, json.RawMessage) (actool.Result, error) {
-			g, _ := t.ts.ListByKind(db.KindGoal, 100)
+			g, _ := t.ts.nodes().ListByKind(db.KindGoal, 100)
 			return jsonResult(g)
 		})
 }
@@ -1172,19 +1172,19 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if goal == 0 || ev == 0 {
 				return actool.Errorf("goal_id 和 evidence_id 必填"), nil
 			}
-			goalNode, err := t.ts.GetNode(goal)
+			goalNode, err := t.ts.nodes().GetNode(goal)
 			if err != nil || goalNode == nil || goalNode.Kind != db.KindGoal {
 				return actool.Errorf("goal_id 必须是本任务的目标节点（关联任务目标只读）"), nil
 			}
-			evidenceNode, err := t.ts.GetNodeWithSources(ev)
+			evidenceNode, err := t.ts.nodes().GetNodeWithSources(ev)
 			if err != nil || evidenceNode == nil || (evidenceNode.Kind != db.KindFact && evidenceNode.Kind != db.KindFinding) {
 				return actool.Errorf("evidence_id 必须是本任务或直接关联任务的事实/漏洞节点"), nil
 			}
-			_ = t.ts.Link(ev, db.RelProves, goal)
-			_ = t.ts.SetNodeState(goal, "met")
+			_ = t.ts.edges().Link(ev, db.RelProves, goal)
+			_ = t.ts.nodes().SetNodeState(goal, "met")
 			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
 			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。
-			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
+			if goals, err := t.ts.nodes().ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
 				allMet := true
 				for _, g := range goals {
 					if g.State != "met" {
@@ -1253,14 +1253,14 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		if err != nil {
 			return actool.Errorf(err.Error()), nil
 		}
-		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.ID(), IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
+		input := db.RecordFindingInput{TaskID: t.taskID, ExplorationID: t.ts.id, IntentID: pid(a.IntentID), VulnClass: a.VulnClass, Name: a.Name, Severity: a.Severity, Summary: a.Summary, Evidence: a.Evidence, Worker: t.worker, AssetIDs: pidList(a.AssetIDs)}
 		var recorded *db.RecordedFinding
 		if t.findingRecorder != nil {
 			recorded, err = t.findingRecorder.Record(ctx, input, refs)
 		} else if len(refs) > 0 {
 			return actool.Errorf("流量证据存储不可用；未登记漏洞"), nil
 		} else {
-			recorded, err = t.ts.RecordFinding(ctx, input)
+			recorded, err = t.ts.root().RecordFinding(ctx, input)
 		}
 		if err != nil {
 			return actool.Errorf(err.Error()), nil
@@ -1333,18 +1333,18 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		intent = defaultIntent
 	}
 	if intent > 0 {
-		node, err := t.ts.GetNode(intent)
+		node, err := t.ts.nodes().GetNode(intent)
 		if err != nil || node == nil || node.Kind != db.KindIntent {
 			return 0, fmt.Errorf("intent_id 必须是本任务的意图（关联任务意图只读）")
 		}
 	}
 	// a fact is its OWN node kind (distinct from a vuln finding).
-	id, err := t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, pidList(it.AssetIDs))
+	id, err := t.ts.nodes().AddNode(db.KindFact, payload, 5, "confirmed", t.worker, pidList(it.AssetIDs))
 	if err != nil {
 		return 0, err
 	}
 	if intent > 0 {
-		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
+		_ = t.ts.edges().Link(intent, db.RelYields, id) // chain: intent -> fact
 	}
 	t.writes.Facts++
 	return id, nil
@@ -1435,7 +1435,7 @@ func (t *ToolSet) addOneHint(it hintItem) (int64, error) {
 	}
 	// 唤醒 planner 不在此处逐条做——由 addHint 在整批写完后统一触发一次（带上提示文本），
 	// 避免一次 add_hint 多条提示逐条刷屏 planner 的触发行。
-	return t.ts.AddNode(db.KindHint, payload, 0, "active", "human", anchors)
+	return t.ts.nodes().AddNode(db.KindHint, payload, 0, "active", "human", anchors)
 }
 
 type goalItem struct {
@@ -1459,12 +1459,12 @@ func (t *ToolSet) addOneGoal(it goalItem) (int64, error) {
 	if origin == "" {
 		origin = "system"
 	}
-	id, err := t.ts.AddNode(db.KindGoal, payload, 0, "open", origin, nil)
+	id, err := t.ts.nodes().AddNode(db.KindGoal, payload, 0, "open", origin, nil)
 	if err != nil {
 		return 0, err
 	}
-	if of, _ := t.ts.OriginFactID(); of > 0 && id > 0 {
-		_ = t.ts.Link(of, db.RelSpawns, id) // goals descend from the task root (origin fact)
+	if of, _ := t.ts.nodes().OriginFactID(); of > 0 && id > 0 {
+		_ = t.ts.edges().Link(of, db.RelSpawns, id) // goals descend from the task root (origin fact)
 	}
 	return id, nil
 }
@@ -1558,7 +1558,7 @@ func (t *ToolSet) addOneConstraint(it constraintItem) (int64, error) {
 	if kind != "allow" && kind != "deny" {
 		return 0, fmt.Errorf("type 必须是 allow 或 deny")
 	}
-	return t.ts.AddConstraint(kind, text, t.worker)
+	return t.ts.constraints().AddConstraint(kind, text, t.worker)
 }
 
 // setConstraints 给【本任务】新增操作约束(allow=允许做什么 / deny=禁止做什么)。既是目标
@@ -1688,7 +1688,7 @@ func (t *ToolSet) killWorkTool() actool.CoreTool {
 			if id <= 0 {
 				return actool.Errorf("intent_id 必填"), nil
 			}
-			node, err := t.ts.GetNode(id)
+			node, err := t.ts.nodes().GetNode(id)
 			if err != nil || node == nil || node.Kind != db.KindIntent {
 				return actool.Errorf("intent_id 必须是本任务的意图（关联任务意图只读）"), nil
 			}
@@ -1722,7 +1722,7 @@ func (t *ToolSet) steerWorkTool() actool.CoreTool {
 			if id <= 0 {
 				return actool.Errorf("intent_id 必填"), nil
 			}
-			node, err := t.ts.GetNode(id)
+			node, err := t.ts.nodes().GetNode(id)
 			if err != nil || node == nil || node.Kind != db.KindIntent {
 				return actool.Errorf("intent_id 必须是本任务的意图（关联任务意图只读）"), nil
 			}
@@ -1749,14 +1749,14 @@ func (t *ToolSet) getWorkerOutput() actool.CoreTool {
 			if id <= 0 {
 				return actool.Errorf("intent_id 必填"), nil
 			}
-			intentNode, err := t.ts.GetNodeWithSources(id)
+			intentNode, err := t.ts.nodes().GetNodeWithSources(id)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			if intentNode == nil || intentNode.Kind != db.KindIntent {
 				return actool.Errorf("intent_id 不属于本任务或其直接关联任务"), nil
 			}
-			acts, _, err := t.ts.ActivityListWithSources(id, 0, 1000)
+			acts, _, err := t.ts.activity().ActivityListWithSources(id, 0, 1000)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -1782,7 +1782,7 @@ func (t *ToolSet) getWorkerOutput() actool.CoreTool {
 				}
 				return actool.Text("（该 work 尚无任何输出）"), nil
 			}
-			detail, _ := t.ts.ActivityDetailWithSources(pick.ID)
+			detail, _ := t.ts.activity().ActivityDetailWithSources(pick.ID)
 			if detail == "" {
 				detail = pick.Summary
 			}
@@ -1843,7 +1843,7 @@ func (t *ToolSet) getWorkerTrace() actool.CoreTool {
 			if id <= 0 {
 				return actool.Errorf("intent_id 必填"), nil
 			}
-			intentNode, nodeErr := t.ts.GetNodeWithSources(id)
+			intentNode, nodeErr := t.ts.nodes().GetNodeWithSources(id)
 			if nodeErr != nil {
 				return actool.Errorf(nodeErr.Error()), nil
 			}
@@ -1871,7 +1871,7 @@ func (t *ToolSet) getWorkerTrace() actool.CoreTool {
 					omitted = append(omitted, ids[maxStepIDs:]...)
 					ids = ids[:maxStepIDs]
 				}
-				acts, err := t.ts.ActivityByIDsWithSources(ids)
+				acts, err := t.ts.activity().ActivityByIDsWithSources(ids)
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
@@ -1909,9 +1909,9 @@ func (t *ToolSet) getWorkerTrace() actool.CoreTool {
 			var acts []db.Activity
 			var err error
 			if strings.TrimSpace(a.Q) != "" {
-				acts, err = t.ts.ActivityTraceSearchWithSources(id, a.Q, a.Limit)
+				acts, err = t.ts.activity().ActivityTraceSearchWithSources(id, a.Q, a.Limit)
 			} else {
-				acts, err = t.ts.ActivityTraceWithSources(id, a.Limit)
+				acts, err = t.ts.activity().ActivityTraceWithSources(id, a.Limit)
 			}
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -1946,7 +1946,7 @@ func (t *ToolSet) searchAllWorkerTraces() actool.CoreTool {
 				return actool.Errorf("q 必填"), nil
 			}
 			// 排除调用者自身这条意图的步骤（worker 的自有 trace 已在其上下文里）。
-			acts, err := t.ts.ActivityTraceSearchAllWithSources(t.ownerNode, a.Q, a.Limit)
+			acts, err := t.ts.activity().ActivityTraceSearchAllWithSources(t.ownerNode, a.Q, a.Limit)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -1995,7 +1995,7 @@ func (t *ToolSet) listWorkerTraces() actool.CoreTool {
 			if limit <= 0 {
 				limit = 50
 			}
-			all, err := t.ts.ListByKindWithSources(db.KindIntent, 500)
+			all, err := t.ts.nodes().ListByKindWithSources(db.KindIntent, 500)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
