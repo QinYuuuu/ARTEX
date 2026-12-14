@@ -107,7 +107,7 @@ func TestRecordNotificationEventTxUnwindsOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tx, err := d.BeginTx(ctx, nil)
+	tx, err := d.Core.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

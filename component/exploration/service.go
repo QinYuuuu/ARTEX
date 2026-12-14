@@ -229,7 +229,7 @@ func (s *service) Nodes(ctx context.Context, in dto.ExplorationNodeQuery) (dto.E
 	return out, nil
 }
 
-func (s *service) nodeAssets(store db.ExplorationStore, ids []int64) map[string][]dto.ExplorationAsset {
+func (s *service) nodeAssets(store db.ExplorationAnchorStore, ids []int64) map[string][]dto.ExplorationAsset {
 	out := map[string][]dto.ExplorationAsset{}
 	anchors, err := store.NodeAssets(ids)
 	if err != nil {

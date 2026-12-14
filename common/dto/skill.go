@@ -9,7 +9,7 @@ type SkillFileNode struct {
 	Compatibility string   `json:"compatibility,omitempty"`
 	MCPs          []string `json:"mcps,omitempty"`
 	Files         []string `json:"files"`
-	// Usage ledger (db/skill_usage.go). Calls is 0 and LastUsed nil for a skill that
+	// Usage ledger (db/skills.go). Calls is 0 and LastUsed nil for a skill that
 	// was never invoked — the ledger only has rows for skills agents actually loaded.
 	Calls    int        `json:"calls"`
 	Tasks    int        `json:"tasks"`

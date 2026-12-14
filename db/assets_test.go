@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/stretchr/testify/require"
 )
 
 // testSetup opens a DB and returns both stores. Only short mode skips the container.
@@ -1113,4 +1115,341 @@ func TestQueryDSLInScopeMembership(t *testing.T) {
 	if !sawOut {
 		t.Fatalf("taskID<=0 should fall back to global and include out-of-scope asset %d", outIDs[0])
 	}
+}
+
+func TestAssetReadsBunOnly(t *testing.T) {
+	d, _ := initTestDB(t)
+	// The read path cannot fall back to database/sql.
+	store := NewAssetStoreWithDB(&DB{Operator: d.Operator})
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("read", "fixture", TaskCreateOptions{})
+	require.NoError(t, err)
+	company, err := d.Companies().UpsertByName("fixture")
+	require.NoError(t, err)
+	const title = "Owner's ?0"
+	var id int64
+	var seen string
+	err = d.QueryRow(`INSERT INTO assets(
+		type,company_id,task_ids,domain,root_domain,ip,c_segment,port,icp,bound_domains,open_ports,
+		record_type,record_value,bundle_id,app_name,category,app_description,app_icp,url,service_type,
+		service_name,favicon_mmh3,status_code,content_length,page_title,technologies,auth,method,params,extra)
+		VALUES ('service',$1,ARRAY[$2]::bigint[],'api.example.org','example.org','192.0.2.7','192.0.2.0/24',443,
+		'ICP 1',ARRAY['example.org'],ARRAY['{"port":443}'::jsonb],'A',ARRAY['192.0.2.7'],
+		'bundle','name','category','description','ICP 2','https://api.example.org/','http','HTTPS',
+		'123',200,5000000000,$3,ARRAY['Example'],ARRAY['{"type":"fixture"}'::jsonb],'GET',
+		ARRAY['{"name":"key"}'::jsonb],'{"ok":true}') RETURNING id,last_seen::text`, company, task.ID, title).Scan(&id, &seen)
+	require.NoError(t, err)
+	node, err := d.Exploration(task.ExplorationID).AddNode(KindFact, map[string]any{"summary": "fixture"}, 0, "confirmed", "worker", []int64{id})
+	require.NoError(t, err)
+	require.NoError(t, d.Assets().SetTaskAssetSource(task.ID, id, "manual", "fixture", &node))
+	port, status, size := 443, 200, int64(5000000000)
+	want := &Asset{ID: id, Type: "service", CompanyID: &company, TaskIDs: []int64{task.ID}, Domain: "api.example.org", RootDomain: "example.org",
+		IP: "192.0.2.7", CSegment: "192.0.2.0/24", Port: &port, ICP: "ICP 1", BoundDomains: []string{"example.org"},
+		OpenPorts: []map[string]any{{"port": float64(443)}}, RecordType: "A", RecordValue: []string{"192.0.2.7"},
+		BundleID: "bundle", AppName: "name", Category: "category", AppDescription: "description", AppICP: "ICP 2",
+		URL: "https://api.example.org/", ServiceType: "http", ServiceName: "HTTPS", FaviconMMH3: "123", StatusCode: &status, ContentLength: &size,
+		PageTitle: title, Technologies: []string{"Example"}, Auth: []map[string]any{{"type": "fixture"}}, Method: "GET",
+		Params: []map[string]any{{"name": "key"}}, Extra: map[string]any{"ok": true}, LastSeen: seen}
+	rows, err := store.GetByIDs([]int64{id, id})
+	require.NoError(t, err)
+	require.Equal(t, []*Asset{want}, rows)
+	rows, err = store.QueryByCompany(company, "", 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, []*Asset{want}, rows)
+	want.TaskSource, want.TaskSourceSummary, want.TaskSourceNodeID = "manual", "fixture", &node
+	before := d.BunDB.DBStats().Queries
+	rows, err = store.QueryByTask(task.ID, "service", 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, uint32(1), d.BunDB.DBStats().Queries-before)
+	require.Equal(t, []*Asset{want}, rows)
+	const dsl = `title=="Owner's ?0" AND (tech==Example OR port==80)`
+	rows, err = store.QueryDSL(dsl, "service", task.ID, 10, 0)
+	require.NoError(t, err)
+	require.Equal(t, []*Asset{want}, rows)
+	n, err := store.CountDSL(dsl, "service", task.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	var findingID int64
+	err = d.QueryRow("INSERT INTO findings(task_id,node_id,asset_ids) VALUES ($1,$2,jsonb_build_array($3::bigint)) RETURNING id", task.ID, node, id).Scan(&findingID)
+	require.NoError(t, err)
+	meta, err := store.FindingMetaByNodeID(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, FindingMeta{ID: findingID, Status: "pending", AssetIDs: []int64{id}}, meta[node])
+}
+
+func TestAssetReadsKeepFiltersAcrossDSLAlternatives(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := NewAssetStoreWithDB(&DB{Operator: d.Operator})
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("read", "fixture", TaskCreateOptions{})
+	require.NoError(t, err)
+	_, err = d.Exec(`INSERT INTO assets(type,domain,root_domain,task_ids) VALUES
+		('root_domain','other.example','other.example','{}'),
+		('subdomain','other.example','example',ARRAY[$1]::bigint[]),
+		('root_domain','own.example','own.example',ARRAY[$1]::bigint[])`, task.ID)
+	require.NoError(t, err)
+	_, err = store.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "root_domain", Domain: "own.example"})
+	require.NoError(t, err)
+	const filter = "domain==other.example OR domain==own.example"
+	n, err := store.CountDSL(filter, "root_domain", task.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	for _, read := range []func(string, string, int64, int, int) ([]*Asset, error){store.QueryDSL, store.QueryDSLInScope} {
+		rows, err := read(filter, "root_domain", task.ID, 0, -1)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, "own.example", rows[0].Domain)
+		require.Nil(t, rows[0].RecordValue)
+		require.Nil(t, rows[0].CompanyID)
+		require.Nil(t, rows[0].Port)
+		require.Equal(t, []string{}, rows[0].BoundDomains)
+		require.Equal(t, []map[string]any{}, rows[0].Auth)
+	}
+	_, err = store.CountDSL("domain==own.example\x00", "", 0)
+	require.Error(t, err)
+	_, err = store.QueryByType("root_domain\x00", 1, 0)
+	require.Error(t, err)
+	rows, err := store.QueryByType("", 0, 0)
+	require.NoError(t, err)
+	require.Nil(t, rows)
+}
+
+func TestAssetReadsUseCallerTransaction(t *testing.T) {
+	d, _ := initTestDB(t)
+	enabled := false
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("read", "fixture", TaskCreateOptions{CoverageEnabled: &enabled})
+	require.NoError(t, err)
+	tx, err := d.Core.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	store := &assetStoreImpl{core: tx}
+	var id int64
+	err = tx.QueryRow(`INSERT INTO assets(type,domain,root_domain,task_ids)
+		VALUES ('root_domain','example.org','example.org',ARRAY[?]::bigint[]) RETURNING id`, task.ID).Scan(&id)
+	require.NoError(t, err)
+	_, err = store.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "root_domain", Domain: "example.org"})
+	require.NoError(t, err)
+	require.False(t, store.CoverageEnabled(task.ID))
+	counts, err := store.CountsByTypeForTask(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"root_domain": 1}, counts)
+	records, err := store.GetByIDsInScope(task.ID, []int64{id})
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	require.Equal(t, "system", records[0].TaskSource)
+	cov, err := store.TaskCoverage(task.ID, task.ExplorationID)
+	require.NoError(t, err)
+	require.Equal(t, 1, cov.ScopeRows)
+	require.Equal(t, 1, cov.Denominator)
+	page, total, err := store.ListUntestedAssets(task.ID, task.ExplorationID, "root_domain", 0, -1)
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+	require.Equal(t, []CoverageAsset{{ID: id, Type: "root_domain", Label: "example.org"}}, page)
+	hosts, err := store.HostsByTask(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"example.org"}, hosts)
+	hosts, err = store.HostsForTaskDeletion(task.ID, task.ExplorationID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"example.org"}, hosts)
+	require.NoError(t, tx.Rollback())
+	counts, err = d.Assets().CountsByType()
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{}, counts)
+}
+
+func TestAssetReadsBatchGraphConnectors(t *testing.T) {
+	d, _ := initTestDB(t)
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("graph", "fixture", TaskCreateOptions{})
+	require.NoError(t, err)
+	store := NewAssetStoreWithDB(&DB{Operator: d.Operator})
+	var edges []CoverageGraphEdge
+	for _, root := range []string{"one.example", "two.example", "missing.example"} {
+		domain := "child." + root
+		var child int64
+		err = d.QueryRow("INSERT INTO assets(type,domain,root_domain) VALUES ('subdomain',$1,$2) RETURNING id", domain, root).Scan(&child)
+		require.NoError(t, err)
+		_, err = store.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "subdomain", Domain: domain})
+		require.NoError(t, err)
+		if root == "missing.example" {
+			edges = append(edges, CoverageGraphEdge{Src: assetKey(child), Dst: "r:" + root})
+			continue
+		}
+		company, err := d.Companies().UpsertByName(root)
+		require.NoError(t, err)
+		var parent int64
+		err = d.QueryRow("INSERT INTO assets(type,domain,company_id) VALUES ('root_domain',$1,$2) RETURNING id", root, company).Scan(&parent)
+		require.NoError(t, err)
+		edges = append(edges, CoverageGraphEdge{Src: assetKey(child), Dst: assetKey(parent)}, CoverageGraphEdge{Src: assetKey(parent), Dst: companyKey(company)})
+	}
+	before := d.BunDB.DBStats().Queries
+	graph, err := store.BuildCoverageGraph(task.ID, task.ExplorationID)
+	require.NoError(t, err)
+	require.Equal(t, uint32(3), d.BunDB.DBStats().Queries-before)
+	require.Len(t, graph.Nodes, 8)
+	require.ElementsMatch(t, edges, graph.Edges)
+	for _, node := range graph.Nodes {
+		require.Equal(t, node.Kind == "subdomain", node.InScope)
+	}
+}
+
+func TestAssetWritesBunArraysAndConflicts(t *testing.T) {
+	d, _ := initTestDB(t)
+	// Exercise the production write path without a legacy SQL handle.
+	s := NewAssetStoreWithDB(&DB{Operator: d.Operator})
+	marker := `Owner's "?0" \ example, 你好`
+	values := []string{marker, "NULL", "", "{a,b}"}
+	auth := []map[string]any{{"type": "fixture", "description": marker}}
+	req := UpsertHTTPServiceReq{URL: "https://app.example.org/", Technologies: values, Auth: auth, PageTitle: marker, TaskID: 1}
+	id, err := s.UpsertHTTPService(req)
+	require.NoError(t, err)
+	req.TaskID = 2
+	req.PageTitle = ""
+	req.Technologies = []string{marker, "new"}
+	again, err := s.UpsertHTTPService(req)
+	require.NoError(t, err)
+	require.Equal(t, id, again)
+	rows, err := s.GetByIDs([]int64{id})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, marker, rows[0].PageTitle)
+	require.ElementsMatch(t, append(values, "new"), rows[0].Technologies)
+	require.ElementsMatch(t, []int64{1, 2}, rows[0].TaskIDs)
+	require.Equal(t, auth, rows[0].Auth)
+	ip, err := s.UpsertIP(UpsertIPReq{IP: "192.0.2.1"})
+	require.NoError(t, err)
+	rows, err = s.GetByIDs([]int64{ip})
+	require.NoError(t, err)
+	require.Equal(t, []string{}, rows[0].BoundDomains)
+	require.Equal(t, []map[string]any{}, rows[0].OpenPorts)
+	require.Equal(t, []int64{}, rows[0].TaskIDs)
+	require.NoError(t, s.AppendIPBoundDomain("192.0.2.1", marker))
+	require.NoError(t, s.AppendIPPort("192.0.2.1", 1234, marker))
+	rows, err = s.GetByIDs([]int64{ip})
+	require.NoError(t, err)
+	require.Equal(t, []string{marker}, rows[0].BoundDomains)
+	require.Equal(t, []map[string]any{{"port": float64(1234), "service": marker}}, rows[0].OpenPorts)
+}
+
+func TestAssetWritesRollbackDerivedRows(t *testing.T) {
+	d, _ := initTestDB(t)
+	s := NewAssetStoreWithDB(&DB{Operator: d.Operator})
+	// The subdomain write follows both the root domain and the IP writes.
+	_, err := s.UpsertSubdomain(UpsertSubdomainReq{
+		Domain: "child.example.org", RecordType: "A", RecordValue: []string{"192.0.2.1", "bad\x00text"},
+	})
+	require.Error(t, err)
+	counts, err := s.CountsByType()
+	require.NoError(t, err)
+	require.Empty(t, counts)
+	_, err = s.UpsertApp(UpsertAppReq{Name: "app\x00"})
+	require.Error(t, err)
+	_, err = s.DeleteByHost("child.example.org\x00")
+	require.Error(t, err)
+	// The database rejects an invalid port after the transaction has begun.
+	_, err = s.UpsertOtherService(UpsertOtherServiceReq{IP: "192.0.2.8", Port: 65536, ServiceName: "fixture"})
+	require.Error(t, err)
+	counts, err = s.CountsByType()
+	require.NoError(t, err)
+	require.Empty(t, counts)
+}
+
+func TestAssetWritesBorrowCallerTransaction(t *testing.T) {
+	d, _ := initTestDB(t)
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("writes", "fixture", TaskCreateOptions{})
+	require.NoError(t, err)
+	tx, err := d.Core.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	s := &assetStoreImpl{core: tx}
+	id, err := s.UpsertIP(UpsertIPReq{IP: "192.0.2.7"})
+	require.NoError(t, err)
+	require.NoError(t, s.AppendIPBoundDomain("192.0.2.7", "example.org"))
+	require.NoError(t, s.AppendIPPort("192.0.2.7", 1234, "fixture"))
+	m, err := s.AttachAssetsToTask(task.ID, []int64{id, id}, "manual fixture")
+	require.NoError(t, err)
+	require.Equal(t, TaskAssetMutation{Requested: 1, Attached: 1}, m)
+	scope := dto.TaskScope{TaskID: task.ID, Kind: "root_domain", Domain: "example.org", Source: "manual", Reason: "fixture"}
+	batch, err := s.RegisterTaskAssetScopes([]dto.TaskScope{scope, scope})
+	require.NoError(t, err)
+	require.Equal(t, dto.TaskAssetScopeMutation{Requested: 2, AssetsLinked: 1, AssetsExisting: 1, ScopesAdded: 1, ScopesExisting: 1}, batch)
+	inside, err := s.QueryByTask(task.ID, "ip", 0, 0)
+	require.NoError(t, err)
+	require.Len(t, inside, 1)
+	require.Equal(t, "manual fixture", inside[0].TaskSourceSummary)
+	require.Len(t, inside[0].OpenPorts, 1)
+	require.Equal(t, []string{"example.org"}, inside[0].BoundDomains)
+	outside, err := d.Assets().CountsByType()
+	require.NoError(t, err)
+	require.Empty(t, outside)
+	detached, err := s.DetachAssetFromTask(task.ID, id)
+	require.NoError(t, err)
+	require.True(t, detached)
+	require.NoError(t, tx.Rollback())
+	scopes, err := d.Assets().TaskScopes().List(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Empty(t, scopes)
+	outside, err = d.Assets().CountsByType()
+	require.NoError(t, err)
+	require.Empty(t, outside)
+}
+
+func TestAssetWritesAppOwnershipAndDeletion(t *testing.T) {
+	d, _ := initTestDB(t)
+	s := NewAssetStoreWithDB(&DB{Operator: d.Operator})
+	owner, err := s.Companies().UpsertByName("owner")
+	require.NoError(t, err)
+	other, err := s.Companies().UpsertByName("other")
+	require.NoError(t, err)
+	req := UpsertAppReq{Name: "first", BundleID: "org.example", CompanyID: &owner}
+	id, err := s.UpsertApp(req)
+	require.NoError(t, err)
+	req.Name = "renamed"
+	req.CompanyID = nil
+	again, err := s.UpsertApp(req)
+	require.NoError(t, err)
+	require.Equal(t, id, again)
+	rows, err := s.GetByIDs([]int64{id})
+	require.NoError(t, err)
+	require.Equal(t, &owner, rows[0].CompanyID)
+	require.Equal(t, "renamed", rows[0].AppName)
+	req.CompanyID = &other
+	_, err = s.UpsertApp(req)
+	require.NoError(t, err)
+	deleted, err := s.DeleteByCompanyID(other)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), deleted)
+	_, err = s.UpsertSubdomain(UpsertSubdomainReq{Domain: "child.example.org"})
+	require.NoError(t, err)
+	counts, err := s.DeleteByHost(" Example.ORG. ")
+	require.NoError(t, err)
+	require.Equal(t, map[string]int64{"root_domain": 1, "subdomain": 1}, counts)
+	counts, err = s.DeleteByHost("example.org")
+	require.NoError(t, err)
+	require.Empty(t, counts)
+}
+
+func TestAssetWritesTaskRuleOwnership(t *testing.T) {
+	d, _ := initTestDB(t)
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("rules", "fixture", TaskCreateOptions{})
+	require.NoError(t, err)
+	s := NewAssetStoreWithDB(&DB{Operator: d.Operator})
+	rule, err := s.CreateTaskInterceptRule(task.ID, "", "exact_domain", "example.org", "owner's ?0", true)
+	require.NoError(t, err)
+	require.Equal(t, "block", rule.Action)
+	require.Equal(t, "owner's ?0", rule.Note)
+	_, err = s.UpdateTaskInterceptRule(task.ID+1, rule.ID, "block", rule.Kind, rule.Pattern, "wrong", false)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	updated, err := s.UpdateTaskInterceptRule(task.ID, rule.ID, "block", rule.Kind, rule.Pattern, "new", false)
+	require.NoError(t, err)
+	require.Equal(t, "new", updated.Note)
+	require.False(t, updated.Enabled)
+	require.NoError(t, s.ToggleTaskInterceptRule(task.ID, rule.ID, true))
+	rules, err := s.ListTaskInterceptRules(task.ID)
+	require.NoError(t, err)
+	require.Len(t, rules, 1)
+	require.True(t, rules[0].Enabled)
+	deleted, err := s.DeleteTaskInterceptRule(task.ID+1, rule.ID)
+	require.NoError(t, err)
+	require.False(t, deleted)
+	deleted, err = s.DeleteTaskInterceptRule(task.ID, rule.ID)
+	require.NoError(t, err)
+	require.True(t, deleted)
 }

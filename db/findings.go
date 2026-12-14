@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 )
 
 type RecordFindingInput = dto.RecordFindingInput
@@ -122,55 +122,34 @@ func ValidSeverity(s string) bool {
 	return false
 }
 
-// AddFinding inserts a finding into the standalone findings table. taskID and
-// nodeID may be 0 (stored as NULL). name may be "" (frontend falls back to
-// vulnclass). Returns the new finding id.
-func (d *findingStore) AddFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error) {
-	aidsJSON, _ := json.Marshal(assetIDs)
-	if assetIDs == nil {
-		aidsJSON = []byte("[]")
-	}
-	var tid, nid *int64
-	if taskID > 0 {
-		tid = &taskID
-	}
-	if nodeID > 0 {
-		nid = &nodeID
-	}
-	var id int64
-	err := d.db.QueryRow(
-		`INSERT INTO findings (task_id, node_id, vulnclass, name, severity, summary, evidence, worker, asset_ids)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		tid, nid, vulnclass, name, severity, summary, evidence, worker, string(aidsJSON),
-	).Scan(&id)
-	return id, err
+const findingSeverityRank = `CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`
+
+func joinedFindings(core bun.IDB) *bun.SelectQuery {
+	return core.NewSelect().TableExpr("findings AS f").Join("LEFT JOIN tasks AS t ON t.id = f.task_id")
 }
 
-// findingSelectCols is the column list (with task_description join) every finding
-// list query selects, so scanFinding stays in sync across callers.
-const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.name, ''), f.severity, f.summary,
-	       f.evidence, f.worker, f.asset_ids, COALESCE(f.status, 'pending'), f.created_at,
-	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
- (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id)`
-
-// scanFindings materializes rows selected via findingSelectCols.
-func scanFindings(rows interface {
-	Next() bool
-	Scan(...any) error
-	Err() error
-}) ([]*DBFinding, error) {
-	var out []*DBFinding
-	for rows.Next() {
-		f := &DBFinding{}
-		var aidsJSON string
-		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
-		out = append(out, f)
+// Only detail and export callers add f.report. Decode asset IDs best-effort,
+// as legacy rows can contain JSON values other than arrays of integers.
+func readFindings(q *bun.SelectQuery) ([]*DBFinding, error) {
+	var rows []struct {
+		*DBFinding
+		RawAssets []byte
 	}
-	return out, rows.Err()
+	err := q.Column("f.id", "f.task_id", "f.node_id", "f.name", "f.severity", "f.summary", "f.evidence", "f.worker",
+		"f.created_at", "f.evidence_version", "f.report_evidence_version").
+		ColumnExpr("f.vulnclass AS vuln_class, f.asset_ids AS raw_assets, COALESCE(f.status,'pending') AS status").
+		ColumnExpr("t.description AS task_description").
+		ColumnExpr("(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id = f.id) AS traffic_count").
+		Scan(context.Background(), &rows)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	out := make([]*DBFinding, len(rows))
+	for i, row := range rows {
+		_ = json.Unmarshal(row.RawAssets, &row.AssetIDs)
+		out[i] = row.DBFinding
+	}
+	return out, nil
 }
 
 // ListFindings returns all findings (newest first), joined with task description.
@@ -179,17 +158,7 @@ func (d *findingStore) ListFindings(limit int) ([]*DBFinding, error) {
 	if limit <= 0 {
 		limit = 500
 	}
-	rows, err := d.db.Query(`
-		SELECT `+findingSelectCols+`
-		FROM findings f
-		LEFT JOIN tasks t ON f.task_id = t.id
-		ORDER BY f.created_at DESC
-		LIMIT $1`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanFindings(rows)
+	return readFindings(joinedFindings(d.db.Core).Order("f.created_at DESC").Limit(limit))
 }
 
 // FindingFilter narrows a paginated findings query. Empty-string fields mean "no
@@ -217,64 +186,46 @@ type FindingFilter struct {
 // originating task was deleted (the findings FK is ON DELETE SET NULL).
 const FindingUnassignedTask = "__unassigned__"
 
-// where builds the WHERE clause (shared by the page and count queries) plus its
-// positional args. All values are parameterized; Query also escapes ILIKE
-// wildcards so user input is always matched literally.
-func (f FindingFilter) where() (string, []any) {
-	var conds []string
-	var args []any
-	add := func(col, val string) {
-		if val == "" {
-			return
-		}
-		args = append(args, val)
-		conds = append(conds, fmt.Sprintf("f.%s = $%d", col, len(args)))
+// Keep the list, groups, export and asset tree on the same predicates. Asset
+// scope is resolved separately because the tree itself ignores the selection.
+func (d *findingStore) filteredFindings(f FindingFilter) *bun.SelectQuery {
+	q := joinedFindings(d.db.Core)
+	if err := postgresTextError(f.Severity, f.Status, f.VulnClass, f.Query); err != nil {
+		return q.Err(err)
 	}
-	add("severity", f.Severity)
-	add("status", f.Status)
-	add("vulnclass", f.VulnClass)
-	// task_id 是 bigint 列,按整数比较(不能走上面的文本 add);空/非法值忽略。
+	if f.Severity != "" {
+		q.Where("f.severity = ?", f.Severity)
+	}
+	if f.Status != "" {
+		q.Where("f.status = ?", f.Status)
+	}
+	if f.VulnClass != "" {
+		q.Where("f.vulnclass = ?", f.VulnClass)
+	}
 	if f.TaskID == FindingUnassignedTask {
-		conds = append(conds, "(f.task_id IS NULL OR t.id IS NULL)")
+		q.Where("f.task_id IS NULL OR t.id IS NULL")
 	} else if tid, err := strconv.ParseInt(f.TaskID, 10, 64); err == nil && tid > 0 {
-		args = append(args, tid)
-		conds = append(conds, fmt.Sprintf("f.task_id = $%d", len(args)))
+		q.Where("f.task_id = ?", tid)
 	}
-	// 资产筛选:asset_ids 是 jsonb 数组,@> ANY(...) 能走 idx_findings_asset_ids。
 	switch {
 	case f.assetMiss:
-		conds = append(conds, "FALSE")
+		q.Where("FALSE")
 	case f.assetNone:
-		// 「未关联资产」= asset_ids 为空,或者里面的 id 一个都不在 assets 表里
-		// (资产已被删除)。两类都进资产树的未关联桶,这里必须同样收下,否则桶上
-		// 的计数会大于点开后能查到的条数。
-		conds = append(conds, `(
-			jsonb_array_length(COALESCE(f.asset_ids, '[]'::jsonb)) = 0
-			OR NOT EXISTS (
-				SELECT 1 FROM jsonb_array_elements_text(f.asset_ids) e(v)
-				JOIN assets a ON a.id = e.v::bigint
-			)
-		)`)
+		// A finding whose assets have all been deleted belongs to the same
+		// unassigned bucket as one that never had asset IDs.
+		linked := d.db.Core.NewSelect().TableExpr("jsonb_array_elements_text(f.asset_ids) AS e(v)").
+			ColumnExpr("1").Join("JOIN assets AS a ON a.id = e.v::bigint")
+		q.Where("jsonb_array_length(COALESCE(f.asset_ids, '[]'::jsonb)) = 0 OR NOT EXISTS (?)", linked)
 	case len(f.assetIDs) > 0:
-		args = append(args, assetIDContainments(f.assetIDs))
-		conds = append(conds, fmt.Sprintf("f.asset_ids @> ANY($%d::jsonb[])", len(args)))
+		q.Where("f.asset_ids @> ANY(?::jsonb[])", pgdialect.Array(assetIDContainments(f.assetIDs)))
 	}
-	if query := strings.TrimSpace(f.Query); query != "" {
-		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
-		args = append(args, "%"+escaped+"%")
-		placeholder := fmt.Sprintf("$%d", len(args))
-		conds = append(conds, fmt.Sprintf(`(
-			COALESCE(f.name, '') ILIKE %s ESCAPE '\' OR
-			f.vulnclass ILIKE %s ESCAPE '\' OR
-			f.summary ILIKE %s ESCAPE '\' OR
-			f.evidence ILIKE %s ESCAPE '\' OR
-			COALESCE(f.report, '') ILIKE %s ESCAPE '\'
-		)`, placeholder, placeholder, placeholder, placeholder, placeholder))
+	if term := strings.TrimSpace(f.Query); term != "" {
+		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(term)
+		q.Where(`COALESCE(f.name,'') ILIKE ?0 ESCAPE '\' OR
+			f.vulnclass ILIKE ?0 ESCAPE '\' OR f.summary ILIKE ?0 ESCAPE '\' OR
+			f.evidence ILIKE ?0 ESCAPE '\' OR COALESCE(f.report,'') ILIKE ?0 ESCAPE '\'`, "%"+escaped+"%")
 	}
-	if len(conds) == 0 {
-		return "", args
-	}
-	return " WHERE " + strings.Join(conds, " AND "), args
+	return q
 }
 
 // ListFindingsPage returns one page of findings matching the filter, plus the
@@ -290,36 +241,20 @@ func (d *findingStore) ListFindingsPage(f FindingFilter, page, pageSize int) ([]
 	if err != nil {
 		return nil, 0, err
 	}
-	where, args := f.where()
-
-	var total int
-	if err := d.db.QueryRow(`SELECT COUNT(*) FROM findings f LEFT JOIN tasks t ON f.task_id=t.id`+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	// Avoid overflowing (page-1)*pageSize for an arbitrarily large page number.
-	// Once the requested page is beyond the exact count, no data query is needed.
-	if total == 0 || page > (total-1)/pageSize+1 {
-		return []*DBFinding{}, total, nil
-	}
-
-	order := "f.created_at DESC, f.id DESC"
-	if f.Sort == "severity" {
-		// critical > high > medium > low > 其它, then newest first.
-		order = `CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, f.created_at DESC, f.id DESC`
-	}
-	pageArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
-	q := fmt.Sprintf(`
-		SELECT %s
-		FROM findings f
-		LEFT JOIN tasks t ON f.task_id = t.id%s
-		ORDER BY %s
-		LIMIT $%d OFFSET $%d`, findingSelectCols, where, order, len(args)+1, len(args)+2)
-	rows, err := d.db.Query(q, pageArgs...)
+	q := d.filteredFindings(f)
+	total, err := q.Count(context.Background())
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-	out, err := scanFindings(rows)
+	// Check the page before multiplying to avoid overflow for large inputs.
+	if total == 0 || page > (total-1)/pageSize+1 {
+		return []*DBFinding{}, total, nil
+	}
+	if f.Sort == "severity" {
+		q.OrderExpr(findingSeverityRank + " DESC")
+	}
+	out, err := readFindings(q.Order("f.created_at DESC", "f.id DESC").
+		Limit(pageSize).Offset((page - 1) * pageSize))
 	return out, total, err
 }
 
@@ -331,7 +266,7 @@ type FindingGroup struct {
 	TaskName        string    `json:"task_name"` // 可选任务名称;空=未命名
 	TaskDescription string    `json:"task_description"`
 	TaskStatus      string    `json:"task_status"`
-	Count           int       `json:"count"`
+	Count           int       `json:"count" bun:"finding_count"`
 	Critical        int       `json:"critical"`
 	High            int       `json:"high"`
 	Medium          int       `json:"medium"`
@@ -353,162 +288,38 @@ func (d *findingStore) ListFindingGroups(f FindingFilter, page, pageSize int) ([
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	where, args := f.where()
-	grouped := ` FROM findings f LEFT JOIN tasks t ON f.task_id=t.id` + where +
-		` GROUP BY t.id, t.name, t.description, t.status, t.paused, t.queued`
-
+	grouped := d.filteredFindings(f).ColumnExpr("count(*) AS finding_count").
+		Group("t.id", "t.name", "t.description", "t.status", "t.paused", "t.queued")
 	var groupTotal, findingTotal int
-	countQuery := `SELECT COUNT(*), COALESCE(SUM(finding_count),0) FROM (` +
-		`SELECT COUNT(*) AS finding_count` + grouped + `) grouped_findings`
-	if err := d.db.QueryRow(countQuery, args...).Scan(&groupTotal, &findingTotal); err != nil {
+	err = d.db.Core.NewSelect().TableExpr("(?) AS grouped_findings", grouped).
+		ColumnExpr("count(*), COALESCE(SUM(finding_count),0)").Scan(context.Background(), &groupTotal, &findingTotal)
+	if err != nil {
 		return nil, 0, 0, err
 	}
 	if groupTotal == 0 || page > (groupTotal-1)/pageSize+1 {
 		return []FindingGroup{}, groupTotal, findingTotal, nil
 	}
-
-	order := "MAX(f.created_at) DESC, t.id DESC NULLS LAST"
 	if f.Sort == "severity" {
-		order = `MAX(CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) DESC, MAX(f.created_at) DESC, t.id DESC NULLS LAST`
+		grouped.OrderExpr("MAX(" + findingSeverityRank + ") DESC")
 	}
-	pageArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
-	query := fmt.Sprintf(`SELECT t.id, COALESCE(t.name,''), COALESCE(t.description,''), COALESCE(
-		CASE
+	groups := []FindingGroup{}
+	err = grouped.ColumnExpr("t.id AS task_id, t.name AS task_name, t.description AS task_description").
+		ColumnExpr(`CASE
 			WHEN t.status IN ('done','failed','timeout') THEN t.status
 			WHEN t.queued THEN 'queued'
 			WHEN t.paused THEN 'paused'
-			ELSE t.status
-		END, ''),
-		COUNT(*),
-		COUNT(*) FILTER (WHERE f.severity='critical'),
-		COUNT(*) FILTER (WHERE f.severity='high'),
-		COUNT(*) FILTER (WHERE f.severity='medium'),
-		COUNT(*) FILTER (WHERE f.severity='low'),
-		MAX(f.created_at)%s
-		ORDER BY %s LIMIT $%d OFFSET $%d`, grouped, order, len(args)+1, len(args)+2)
-	rows, err := d.db.Query(query, pageArgs...)
+			ELSE t.status END AS task_status`).
+		ColumnExpr("COUNT(*) FILTER (WHERE f.severity='critical') AS critical").
+		ColumnExpr("COUNT(*) FILTER (WHERE f.severity='high') AS high").
+		ColumnExpr("COUNT(*) FILTER (WHERE f.severity='medium') AS medium").
+		ColumnExpr("COUNT(*) FILTER (WHERE f.severity='low') AS low").
+		ColumnExpr("MAX(f.created_at) AS last_found_at").
+		OrderExpr("MAX(f.created_at) DESC, t.id DESC NULLS LAST").
+		Limit(pageSize).Offset((page-1)*pageSize).Scan(context.Background(), &groups)
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	defer rows.Close()
-	groups := []FindingGroup{}
-	for rows.Next() {
-		var group FindingGroup
-		var taskID sql.NullInt64
-		if err := rows.Scan(&taskID, &group.TaskName, &group.TaskDescription, &group.TaskStatus, &group.Count,
-			&group.Critical, &group.High, &group.Medium, &group.Low, &group.LastFoundAt); err != nil {
-			return nil, 0, 0, err
-		}
-		if taskID.Valid {
-			id := taskID.Int64
-			group.TaskID = &id
-		}
-		groups = append(groups, group)
-	}
-	return groups, groupTotal, findingTotal, rows.Err()
-}
-
-// ErrFindingOriginUnavailable means a retained finding no longer has a live
-// owning task and finding node from which a follow-up intent can be derived.
-var ErrFindingOriginUnavailable = errors.New("finding origin is no longer available")
-
-// AddFindingFollowUpIntent atomically creates a priority-10 human intent from a
-// live finding node, copies that finding's asset anchors, records the
-// finding --derived_from--> intent lineage edge, and persists its audit activity.
-// The returned activity is the committed row and can be broadcast as-is without
-// calling AppendActivity again.
-func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, Activity{}, err
-	}
-	defer tx.Rollback()
-
-	var liveNodeID int64
-	err = tx.QueryRow(`SELECT n.id
-		FROM findings f
-		JOIN tasks t ON t.id=f.task_id
-		JOIN exploration_nodes n ON n.id=f.node_id AND n.exploration_id=t.exploration_id
-		WHERE f.id=$1 AND f.node_id=$2 AND t.exploration_id=$3 AND n.kind='finding'
-		FOR SHARE OF f, t, n`, findingID, findingNodeID, s.expID).Scan(&liveNodeID)
-	if err == sql.ErrNoRows {
-		return 0, Activity{}, ErrFindingOriginUnavailable
-	}
-	if err != nil {
-		return 0, Activity{}, err
-	}
-
-	anchors := []int64{}
-	anchorRows, err := tx.Query(`SELECT asset_id FROM exploration_anchors WHERE node_id=$1 ORDER BY asset_id`, liveNodeID)
-	if err != nil {
-		return 0, Activity{}, err
-	}
-	for anchorRows.Next() {
-		var assetID int64
-		if err := anchorRows.Scan(&assetID); err != nil {
-			anchorRows.Close()
-			return 0, Activity{}, err
-		}
-		anchors = append(anchors, assetID)
-	}
-	if err := anchorRows.Err(); err != nil {
-		anchorRows.Close()
-		return 0, Activity{}, err
-	}
-	if err := anchorRows.Close(); err != nil {
-		return 0, Activity{}, err
-	}
-
-	payload := map[string]any{
-		"summary":                description,
-		"source_finding_id":      findingID,
-		"source_finding_node_id": liveNodeID,
-	}
-	if len(anchors) > 0 {
-		payload["asset_ids"] = anchors
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return 0, Activity{}, err
-	}
-	var intentID int64
-	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)
-		VALUES ($1,'intent',$2,10,'open','human') RETURNING id`, s.expID, raw).Scan(&intentID); err != nil {
-		return 0, Activity{}, err
-	}
-	if _, err := tx.Exec(`INSERT INTO exploration_anchors(node_id,asset_id)
-		SELECT $1, asset_id FROM exploration_anchors WHERE node_id=$2
-		ON CONFLICT DO NOTHING`, intentID, liveNodeID); err != nil {
-		return 0, Activity{}, err
-	}
-	if _, err := tx.Exec(`INSERT INTO exploration_edges(exploration_id,src_id,rel,dst_id)
-		VALUES ($1,$2,$3,$4)`, s.expID, liveNodeID, RelDerivedFrom, intentID); err != nil {
-		return 0, Activity{}, err
-	}
-
-	audit.NodeID = &intentID
-	if summary := strings.TrimSpace(audit.Summary); summary != "" {
-		audit.Summary = fmt.Sprintf("%s #%d", summary, intentID)
-	} else {
-		audit.Summary = ""
-	}
-	metadata := audit.Metadata
-	if len(metadata) == 0 {
-		metadata = json.RawMessage(`{}`)
-	}
-	if err := tx.QueryRow(`
-INSERT INTO activity(exploration_id, node_id, worker, kind, tool, tool_use_id, is_error, summary, detail, metadata, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
-VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14)
-RETURNING id, created_at`, s.expID, audit.NodeID, utf8Clean(audit.Worker), utf8Clean(audit.Kind), utf8Clean(audit.Tool), utf8Clean(audit.ToolUseID), audit.IsError,
-		utf8Clean(audit.Summary), utf8Clean(audit.Detail), metadata, audit.InputTokens, audit.OutputTokens, audit.CacheReadTokens, audit.CacheWriteTokens).
-		Scan(&audit.ID, &audit.CreatedAt); err != nil {
-		return 0, Activity{}, err
-	}
-	audit.Metadata = metadata
-	if err := tx.Commit(); err != nil {
-		return 0, Activity{}, err
-	}
-	return intentID, audit, nil
+	return groups, groupTotal, findingTotal, nil
 }
 
 // ListFindingsForExport returns findings for the 发现 page 导出功能，携带完整
@@ -516,55 +327,22 @@ RETURNING id, created_at`, s.expID, audit.NodeID, utf8Clean(audit.Worker), utf8C
 // filter;ids 为空时按 filter 导出(导出当前筛选/全部)。结果按严重等级降序、
 // 再按时间倒序,与「导出汇总报告」的分组顺序一致。
 func (d *findingStore) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, error) {
-	const order = `ORDER BY CASE f.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, f.created_at DESC`
-	cols := findingSelectCols + `, COALESCE(f.report, '')`
-
-	var q string
-	var args []any
+	var q *bun.SelectQuery
 	if len(ids) > 0 {
-		ph := make([]string, len(ids))
-		for i, id := range ids {
-			ph[i] = fmt.Sprintf("$%d", i+1)
-			args = append(args, id)
-		}
-		q = `SELECT ` + cols + `
-			FROM findings f
-			LEFT JOIN tasks t ON f.task_id = t.id
-			WHERE f.id IN (` + strings.Join(ph, ",") + `)
-			` + order
+		q = joinedFindings(d.db.Core).Where("f.id IN (?)", bun.In(ids))
 	} else {
 		scoped, err := d.applyAssetScope(f)
 		if err != nil {
 			return nil, err
 		}
-		where, wargs := scoped.where()
-		q = `SELECT ` + cols + `
-			FROM findings f
-			LEFT JOIN tasks t ON f.task_id = t.id` + where + `
-			` + order
-		args = wargs
+		q = d.filteredFindings(scoped)
 	}
-
-	rows, err := d.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []*DBFinding
-	for rows.Next() {
-		f := &DBFinding{}
-		var aidsJSON string
-		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
-			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Report); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
-		out = append(out, f)
-	}
-	return out, rows.Err()
+	return readFindings(q.Column("f.report").OrderExpr(findingSeverityRank + " DESC").Order("f.created_at DESC"))
 }
+
+// FindingSeverityCounts breaksa task's findings down by severity for the task
+// list (severity 白名单外/为空的记录不计入任一档)。
+type FindingSeverityCounts struct{ Critical, High, Medium, Low int }
 
 // FindingStats is the whole-table aggregate powering the 发现 page's stat cards
 // and vuln-class filter — computed server-side so it stays exact regardless of
@@ -594,56 +372,29 @@ type FindingTaskOption struct {
 // FindingStats returns whole-table counts (by severity + pending) and the sorted
 // set of distinct vuln classes.
 func (d *statisticsStoreImpl) FindingStats() (*FindingStats, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
+	if d.db == nil || d.db.Core == nil {
+		return nil, ErrDBUninitialized
 	}
+	ctx := context.Background()
 	st := &FindingStats{VulnClasses: []string{}, Tasks: []FindingTaskOption{}}
-	err := d.db.QueryRow(`SELECT
-		COUNT(*),
-		COUNT(*) FILTER (WHERE status = 'pending'),
-		COUNT(*) FILTER (WHERE severity = 'critical'),
-		COUNT(*) FILTER (WHERE severity = 'high'),
-		COUNT(*) FILTER (WHERE severity = 'medium'),
-		COUNT(*) FILTER (WHERE severity = 'low')
-		FROM findings`).Scan(&st.Total, &st.Pending, &st.Critical, &st.High, &st.Medium, &st.Low)
+	err := d.db.Core.NewSelect().Table("findings").ColumnExpr("COUNT(*) AS total").
+		ColumnExpr("COUNT(*) FILTER (WHERE status='pending') AS pending").
+		ColumnExpr("COUNT(*) FILTER (WHERE severity='critical') AS critical").
+		ColumnExpr("COUNT(*) FILTER (WHERE severity='high') AS high").
+		ColumnExpr("COUNT(*) FILTER (WHERE severity='medium') AS medium").
+		ColumnExpr("COUNT(*) FILTER (WHERE severity='low') AS low").Scan(ctx, st)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.db.Query(`SELECT DISTINCT vulnclass FROM findings WHERE vulnclass <> '' ORDER BY vulnclass`)
+	err = d.db.Core.NewSelect().Table("findings").Distinct().Column("vulnclass").
+		Where("vulnclass <> ''").Order("vulnclass").Scan(ctx, &st.VulnClasses)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var vc string
-		if err := rows.Scan(&vc); err != nil {
-			return nil, err
-		}
-		st.VulnClasses = append(st.VulnClasses, vc)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// 任务下拉:有漏洞的任务,带描述(任务删除后为空,前端回退 id)和条数,最新有漏洞的排前。
-	trows, err := d.db.Query(`SELECT f.task_id, COALESCE(t.name, ''), COALESCE(t.description, ''), COUNT(*)
-		FROM findings f
-		LEFT JOIN tasks t ON f.task_id = t.id
-		WHERE f.task_id IS NOT NULL
-		GROUP BY f.task_id, t.name, t.description
-		ORDER BY MAX(f.created_at) DESC`)
+	err = joinedFindings(d.db.Core).ColumnExpr("f.task_id AS id, t.name, t.description, count(*) AS count").
+		Where("f.task_id IS NOT NULL").Group("f.task_id", "t.name", "t.description").
+		OrderExpr("MAX(f.created_at) DESC").Scan(ctx, &st.Tasks)
 	if err != nil {
-		return nil, err
-	}
-	defer trows.Close()
-	for trows.Next() {
-		var opt FindingTaskOption
-		if err := trows.Scan(&opt.ID, &opt.Name, &opt.Description, &opt.Count); err != nil {
-			return nil, err
-		}
-		st.Tasks = append(st.Tasks, opt)
-	}
-	if err := trows.Err(); err != nil {
 		return nil, err
 	}
 	return st, nil
@@ -653,23 +404,126 @@ func (d *statisticsStoreImpl) FindingStats() (*FindingStats, error) {
 // full Markdown report), or nil when no row has that id. Unlike the list queries
 // it also selects `report` — that column is only needed on the detail page.
 func (d *findingStore) GetFinding(id int64) (*DBFinding, error) {
-	f := &DBFinding{}
-	var aidsJSON string
-	err := d.db.QueryRow(`SELECT `+findingSelectCols+`, COALESCE(f.report, '')
-		FROM findings f
-		LEFT JOIN tasks t ON f.task_id = t.id
-		WHERE f.id = $1`, id).Scan(
-		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
-		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
-		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Report)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
+	rows, err := readFindings(joinedFindings(d.db.Core).Column("f.report").Where("f.id = ?", id))
+	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
-	return f, nil
+	return rows[0], nil
+}
+
+// AddStandaloneFinding writes a finding to the standalone findings table, which
+// persists across task deletion (task_id / node_id become NULL when the task or
+// exploration node is deleted). taskID and nodeID may be 0 (stored as NULL).
+func (s *explorationStore) AddStandaloneFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error) {
+	return s.db.AddFinding(taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)
+}
+
+// AddFinding inserts a finding into the standalone findings table. taskID and
+// nodeID may be 0 (stored as NULL). name may be "" (frontend falls back to
+// vulnclass). Returns the new finding id.
+func (d *findingStore) AddFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error) {
+	return insertFinding(context.Background(), d.db.Core.NewInsert(), max(nodeID, 0), RecordFindingInput{
+		TaskID: max(taskID, 0), VulnClass: vulnclass, Name: name, Severity: severity, Summary: summary,
+		Evidence: evidence, Worker: worker, AssetIDs: assetIDs,
+	})
+}
+
+func insertFinding(ctx context.Context, q *bun.InsertQuery, nodeID int64, in RecordFindingInput) (int64, error) {
+	if err := postgresTextError(in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker); err != nil {
+		return 0, err
+	}
+	if in.AssetIDs == nil {
+		in.AssetIDs = []int64{}
+	}
+	raw, _ := json.Marshal(in.AssetIDs)
+	values := map[string]any{
+		"task_id": bun.NullZero(in.TaskID), "node_id": bun.NullZero(nodeID),
+		"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary,
+		"evidence": in.Evidence, "worker": in.Worker, "asset_ids": string(raw),
+	}
+	var id int64
+	err := q.Table("findings").Model(&values).Returning("id").Scan(ctx, &id)
+	return id, err
+}
+
+// ErrFindingOriginUnavailable means a retained finding no longer has a live
+// owning task and finding node from which a follow-up intent can be derived.
+var ErrFindingOriginUnavailable = errors.New("finding origin is no longer available")
+
+// AddFindingFollowUpIntent atomically creates a priority-10 human intent from a
+// live finding node, copies that finding's asset anchors, records the
+// finding --derived_from--> intent lineage edge, and persists its audit activity.
+// The returned activity is the committed row and can be broadcast as-is without
+// calling AppendActivity again.
+func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error) {
+	ctx := context.Background()
+	tx, err := s.db.Core.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, Activity{}, err
+	}
+	defer tx.Rollback()
+
+	var liveNodeID int64
+	err = tx.NewSelect().TableExpr("findings AS f").Column("n.id").
+		Join("JOIN tasks AS t ON t.id = f.task_id").
+		Join("JOIN exploration_nodes AS n ON n.id = f.node_id AND n.exploration_id = t.exploration_id").
+		Where("f.id = ?", findingID).Where("f.node_id = ?", findingNodeID).
+		Where("t.exploration_id = ?", s.expID).Where("n.kind = 'finding'").
+		For("SHARE OF f, t, n").Scan(ctx, &liveNodeID)
+	if err == sql.ErrNoRows {
+		return 0, Activity{}, ErrFindingOriginUnavailable
+	}
+	if err != nil {
+		return 0, Activity{}, err
+	}
+
+	var anchors []int64
+	if err := tx.NewSelect().Table("exploration_anchors").Column("asset_id").
+		Where("node_id = ?", liveNodeID).Order("asset_id").Scan(ctx, &anchors); err != nil {
+		return 0, Activity{}, err
+	}
+
+	payload := map[string]any{
+		"summary":                description,
+		"source_finding_id":      findingID,
+		"source_finding_node_id": liveNodeID,
+	}
+	if len(anchors) > 0 {
+		payload["asset_ids"] = anchors
+	}
+	intentID, err := insertExplorationNode(ctx, tx.NewInsert(), s.expID, KindIntent, payload, 10, "open", "human")
+	if err != nil {
+		return 0, Activity{}, err
+	}
+	source := tx.NewSelect().Table("exploration_anchors").ColumnExpr("?::bigint AS node_id", intentID).
+		Column("asset_id").Where("node_id = ?", liveNodeID)
+	if _, err := tx.NewInsert().Table("exploration_anchors").TableExpr("(?) AS source", source).
+		Column("node_id", "asset_id").On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
+		return 0, Activity{}, err
+	}
+	if err := insertExplorationEdge(ctx, tx.NewInsert(), s.expID, liveNodeID, RelDerivedFrom, intentID); err != nil {
+		return 0, Activity{}, err
+	}
+
+	audit.NodeID = &intentID
+	if summary := strings.TrimSpace(audit.Summary); summary != "" {
+		audit.Summary = fmt.Sprintf("%s #%d", summary, intentID)
+	} else {
+		audit.Summary = ""
+	}
+	if len(audit.Metadata) == 0 {
+		audit.Metadata = json.RawMessage(`{}`)
+	}
+	// Follow-ups do not belong to a main-agent conversation segment.
+	step := audit
+	step.MainSeg = nil
+	if err := s.activityInsert(tx, step).Returning("id, created_at").Scan(ctx, &audit.ID, &audit.CreatedAt); err != nil {
+		return 0, Activity{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, Activity{}, err
+	}
+	return intentID, audit, nil
 }
 
 // DeleteFinding removes a finding entirely: the standalone findings row and its
@@ -678,19 +532,20 @@ func (d *findingStore) GetFinding(id int64) (*DBFinding, error) {
 // cascades its edges + node_assets and nulls any activity referencing it. Returns
 // rows affected (0 = no finding with that id).
 func (d *findingStore) DeleteFinding(id int64) (n int64, err error) {
-	err = d.db.WithEvidenceTx(context.Background(), func(tx *sql.Tx) error {
-		if err := LockFindingEvidenceTx(tx, id, nil); err != nil {
+	ctx := context.Background()
+	err = withEvidenceTx(ctx, d.db.Core, func(tx bun.Tx) error {
+		if err := lockFindingEvidence(ctx, tx, id, nil); err != nil {
 			if errors.Is(err, ErrFindingNotFound) {
 				return nil
 			}
 			return err
 		}
 		var nodeID sql.NullInt64
-		if err := tx.QueryRow(`DELETE FROM findings WHERE id=$1 RETURNING node_id`, id).Scan(&nodeID); err != nil {
+		if err := tx.NewDelete().Table("findings").Where("id = ?", id).Returning("node_id").Scan(ctx, &nodeID); err != nil {
 			return err
 		}
 		if nodeID.Valid {
-			if _, err := tx.Exec(`DELETE FROM exploration_nodes WHERE id=$1 AND kind='finding'`, nodeID.Int64); err != nil {
+			if _, err := tx.NewDelete().Table("exploration_nodes").Where("id = ?", nodeID.Int64).Where("kind = 'finding'").Exec(ctx); err != nil {
 				return err
 			}
 		}
@@ -704,7 +559,7 @@ func (d *findingStore) DeleteFinding(id int64) (n int64, err error) {
 // exploration finding nodes are cascade-deleted separately when the task's
 // exploration subgraph is dropped. Returns rows deleted.
 func (d *findingStore) DeleteFindingsByTask(taskID int64) (int64, error) {
-	res, err := d.db.Exec(`DELETE FROM findings WHERE task_id=$1`, taskID)
+	res, err := d.db.Core.NewDelete().Table("findings").Where("task_id = ?", taskID).Exec(context.Background())
 	if err != nil {
 		return 0, err
 	}
@@ -717,7 +572,10 @@ func (d *findingStore) DeleteFindingsByTask(taskID int64) (int64, error) {
 // SetFindingStatusWithNotify —— 直接调本函数会让「状态变更推送」静默失效。
 // 保留它是为了让不关心通知的用例（参数校验、复测流程）能单独驱动状态。
 func (d *findingStore) SetFindingStatus(id int64, status string) (int64, error) {
-	res, err := d.db.Exec(`UPDATE findings SET status=$1 WHERE id=$2`, status, id)
+	if err := postgresTextError(status); err != nil {
+		return 0, err
+	}
+	res, err := d.db.Core.NewUpdate().Table("findings").Set("status = ?", status).Where("id = ?", id).Exec(context.Background())
 	if err != nil {
 		return 0, err
 	}
@@ -732,24 +590,27 @@ func (d *findingStore) SetFindingReportByNodeID(nodeID int64, report string) (in
 }
 
 // setFindingCol updates one text column on the standalone finding row AND mirrors
-// the new value into the originating exploration node's payload under jsonKey, so the
+// the new value into the originating exploration node's payload under the same key, so the
 // per-task 发现 Tab (which reads the node payload, not this table) stays in sync.
 // Returns rows affected (0 when no finding has that id); the node sync is best-effort.
-// col and jsonKey MUST be trusted constants (they are interpolated into SQL) — never
-// pass user input.
-func (d *findingStore) setFindingCol(id int64, col, jsonKey, val string) (int64, error) {
-	var nodeID *int64
-	err := d.db.QueryRow(`UPDATE findings SET `+col+`=$1 WHERE id=$2 RETURNING node_id`, val, id).Scan(&nodeID)
+func (d *findingStore) setFindingCol(id int64, col, val string) (int64, error) {
+	if err := postgresTextError(val); err != nil {
+		return 0, err
+	}
+	ctx := context.Background()
+	var nodeID sql.NullInt64
+	err := d.db.Core.NewUpdate().Table("findings").Set("? = ?", bun.Ident(col), val).
+		Where("id = ?", id).Returning("node_id").Scan(ctx, &nodeID)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	if nodeID != nil {
-		_, _ = d.db.Exec(`UPDATE exploration_nodes
-			SET payload = jsonb_set(payload, '{`+jsonKey+`}', to_jsonb($1::text))
-			WHERE id = $2`, val, *nodeID)
+	if nodeID.Valid {
+		_, _ = d.db.Core.NewUpdate().Table("exploration_nodes").
+			Set("payload = jsonb_set(payload, ARRAY[?]::text[], to_jsonb(?::text))", col, val).
+			Where("id = ?", nodeID.Int64).Exec(ctx)
 	}
 	return 1, nil
 }
@@ -757,18 +618,18 @@ func (d *findingStore) setFindingCol(id int64, col, jsonKey, val string) (int64,
 // SetFindingSeverity updates one finding's severity (+ node payload sync). Returns
 // rows affected (0 when no finding has that id).
 func (d *findingStore) SetFindingSeverity(id int64, severity string) (int64, error) {
-	return d.setFindingCol(id, "severity", "severity", severity)
+	return d.setFindingCol(id, "severity", severity)
 }
 
 // SetFindingName updates one finding's 漏洞名称 (+ node payload sync). Empty name is
 // allowed — the frontend falls back to the vuln class for display.
 func (d *findingStore) SetFindingName(id int64, name string) (int64, error) {
-	return d.setFindingCol(id, "name", "name", name)
+	return d.setFindingCol(id, "name", name)
 }
 
 // SetFindingVulnClass updates one finding's 漏洞类别 (+ node payload sync).
 func (d *findingStore) SetFindingVulnClass(id int64, vulnclass string) (int64, error) {
-	return d.setFindingCol(id, "vulnclass", "vulnclass", vulnclass)
+	return d.setFindingCol(id, "vulnclass", vulnclass)
 }
 
 // FindingMeta is the standalone-row data (id, triage state, anchored assets) the
@@ -823,18 +684,23 @@ func findingMetaByNodeID(q *bun.SelectQuery, taskID int64) (map[int64]FindingMet
 }
 
 func (d *findingStore) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, report string, version *int64) (n int64, err error) {
-	err = WithEvidenceTx(ctx, d.db.DB, func(tx *sql.Tx) error {
+	err = withEvidenceTx(ctx, d.db.Core, func(tx bun.Tx) error {
 		var id int64
-		if err := tx.QueryRow(`SELECT id FROM findings WHERE node_id=$1`, nodeID).Scan(&id); err != nil {
+		if err := tx.NewSelect().Table("findings").Column("id").Where("node_id = ?", nodeID).Scan(ctx, &id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
 			return err
 		}
-		if err := LockFindingEvidenceTx(tx, id, version); err != nil {
+		if err := lockFindingEvidence(ctx, tx, id, version); err != nil {
 			return err
 		}
-		res, err := tx.Exec(`UPDATE findings SET report=$2,report_evidence_version=COALESCE($3::bigint,CASE WHEN evidence_version=0 THEN 0 ELSE -1 END) WHERE id=$1`, id, report, version)
+		if err := postgresTextError(report); err != nil {
+			return err
+		}
+		res, err := tx.NewUpdate().Table("findings").Set("report = ?", report).
+			Set("report_evidence_version = COALESCE(?::bigint, CASE WHEN evidence_version = 0 THEN 0 ELSE -1 END)", version).
+			Where("id = ?", id).Exec(ctx)
 		if err != nil {
 			return err
 		}
@@ -847,12 +713,16 @@ func (d *findingStore) SetFindingReportVersionByNodeID(ctx context.Context, node
 // RecordFinding is the atomic legacy/no-recorder path used by tools and tests.
 func (s *explorationStore) RecordFinding(ctx context.Context, in RecordFindingInput) (out *RecordedFinding, err error) {
 	in.ExplorationID = s.expID
-	err = s.db.WithEvidenceTx(ctx, func(tx *sql.Tx) error { var e error; out, e = RecordFindingTx(ctx, tx, in, nil); return e })
+	err = withEvidenceTx(ctx, s.db.Core, func(tx bun.Tx) error {
+		var txErr error
+		out, txErr = recordFinding(ctx, tx, in, nil)
+		return txErr
+	})
 	return
 }
 
 func (d *findingStore) FindingIDByNodeID(nodeID int64) (id int64, err error) {
-	err = d.db.QueryRow(`SELECT id FROM findings WHERE node_id=$1`, nodeID).Scan(&id)
+	err = d.db.Core.NewSelect().Table("findings").Column("id").Where("node_id = ?", nodeID).Scan(context.Background(), &id)
 	return
 }
 
@@ -860,41 +730,43 @@ func (d *findingStore) FindingIDByNodeID(nodeID int64) (id int64, err error) {
 // discovery or ID guessing, and leaves the legacy node ID unchanged.
 func (s *explorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
 	byID := map[int64]*Node{}
-	var args []any
-	var placeholders []string
+	var ids []int64
 	for _, n := range nodes {
 		if n == nil || n.Kind != KindFinding || byID[n.ID] != nil {
 			continue
 		}
 		byID[n.ID] = n
-		args = append(args, n.ID)
-		placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
+		ids = append(ids, n.ID)
 	}
-	if len(args) == 0 {
+	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT f.id,f.node_id,(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id) FROM findings f WHERE f.node_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	var rows []struct {
+		ID, NodeID   int64
+		TrafficCount int
+	}
+	err := s.db.Core.NewSelect().TableExpr("findings AS f").Column("f.id", "f.node_id").
+		ColumnExpr("(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id = f.id) AS traffic_count").
+		Where("f.node_id IN (?)", bun.In(ids)).Scan(context.Background(), &rows)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var findingID, nodeID int64
-		var count int
-		if err := rows.Scan(&findingID, &nodeID, &count); err != nil {
-			return err
-		}
-		n := byID[nodeID]
-		n.FindingID, n.FindingNodeID, n.TrafficCount = findingID, nodeID, count
+	for _, row := range rows {
+		n := byID[row.NodeID]
+		n.FindingID, n.FindingNodeID, n.TrafficCount = row.ID, row.NodeID, row.TrafficCount
 	}
-	return rows.Err()
+	return nil
 }
 
 // RecordFindingTx coordinates finding creation, notification registration and
 // evidence binding on the caller's transaction. Notification failure is isolated
 // by a savepoint; failures in the remaining writes roll back the entire operation.
 func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, prepared []PreparedTrafficEvidence) (*RecordedFinding, error) {
-	out, err := createFindingTx(tx, in)
+	return recordFinding(ctx, legacyEvidenceTx(tx), in, prepared)
+}
+
+func recordFinding(ctx context.Context, tx evidenceTx, in RecordFindingInput, prepared []PreparedTrafficEvidence) (*RecordedFinding, error) {
+	out, err := createFindingTx(ctx, tx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -906,20 +778,20 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 		Kind: dto.NotifyEventFindingCreated, FindingID: out.FindingID, TaskID: in.TaskID,
 		VulnClass: in.VulnClass, Name: in.Name, Severity: in.Severity, Summary: in.Summary, AssetIDs: assets,
 	})
-	if err := AddFindingTrafficTx(tx, out.FindingID, prepared); err != nil {
+	if err := addFindingTraffic(ctx, tx, out.FindingID, prepared); err != nil {
 		return nil, err
 	}
-	out.Traffic, err = FindingTrafficTx(tx, out.FindingID)
+	out.Traffic, err = findingTraffic(ctx, tx, out.FindingID)
 	return out, err
 }
 
-func createFindingTx(tx *sql.Tx, in RecordFindingInput) (*RecordedFinding, error) {
-	if err := LockTaskEvidenceTx(tx, in.TaskID); err != nil {
+func createFindingTx(ctx context.Context, tx evidenceTx, in RecordFindingInput) (*RecordedFinding, error) {
+	if err := lockTaskEvidence(ctx, tx, in.TaskID); err != nil {
 		return nil, err
 	}
 	if in.TaskID > 0 {
 		var expID int64
-		if err := tx.QueryRow(`SELECT exploration_id FROM tasks WHERE id=$1`, in.TaskID).Scan(&expID); err != nil {
+		if err := tx.NewSelect().Table("tasks").Column("exploration_id").Where("id = ?", in.TaskID).Scan(ctx, &expID); err != nil {
 			return nil, err
 		}
 		if expID != in.ExplorationID {
@@ -927,707 +799,103 @@ func createFindingTx(tx *sql.Tx, in RecordFindingInput) (*RecordedFinding, error
 		}
 	}
 	if in.IntentID > 0 {
-		var ok bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM exploration_nodes WHERE id=$1 AND exploration_id=$2 AND kind='intent')`, in.IntentID, in.ExplorationID).Scan(&ok); err != nil {
+		ok, err := tx.NewSelect().Table("exploration_nodes").Where("id = ?", in.IntentID).
+			Where("exploration_id = ?", in.ExplorationID).Where("kind = 'intent'").Exists(ctx)
+		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			return nil, errors.New("intent_id 必须是本任务的意图（关联任务意图只读）")
 		}
 	}
-	payload, _ := json.Marshal(map[string]any{"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary, "evidence": map[string]any{"by": in.Worker, "poc": in.Evidence}})
-	out := &RecordedFinding{}
-	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)
-VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string(payload), in.Worker).Scan(&out.NodeID); err != nil {
+	payload := map[string]any{
+		"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary,
+		"evidence": map[string]any{"by": in.Worker, "poc": in.Evidence},
+	}
+	nodeID, err := insertExplorationNode(ctx, tx.NewInsert(), in.ExplorationID, KindFinding, payload, 9, "confirmed", in.Worker)
+	if err != nil {
 		return nil, err
 	}
 	for _, asset := range in.AssetIDs {
-		if _, err := tx.Exec(`INSERT INTO exploration_anchors(node_id,asset_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, out.NodeID, asset); err != nil {
+		if err := insertAnchor(ctx, tx.NewInsert(), nodeID, asset); err != nil {
 			return nil, err
 		}
 	}
 	if in.IntentID > 0 {
-		if _, err := tx.Exec(`INSERT INTO exploration_edges(exploration_id,src_id,rel,dst_id) VALUES($1,$2,$3,$4)`, in.ExplorationID, in.IntentID, "yields", out.NodeID); err != nil {
+		if err := insertExplorationEdge(ctx, tx.NewInsert(), in.ExplorationID, in.IntentID, RelYields, nodeID); err != nil {
 			return nil, err
 		}
 	}
-	assets := in.AssetIDs
-	if assets == nil {
-		assets = []int64{}
-	}
-	raw, _ := json.Marshal(assets)
-	if err := tx.QueryRow(`INSERT INTO findings(task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids)
-VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw)).Scan(&out.FindingID); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// ---------------------------------------------------------------------------
-// Finding asset tree — the「按资产」view of the global findings list.
-//
-// 层级与 BuildCoverageGraph 同源(company → root_domain/ip/app → subdomain →
-// service → endpoint),但那份是「某个任务的范围内资产」的力导向图,这份是
-// 「全库有发现的资产」的树:只收有发现的资产及其祖先链,节点带子树聚合计数。
-// 两者的父子优先级规则必须保持一致,改一处请对照 task_scope.go 改另一处。
-// ---------------------------------------------------------------------------
-
-// FindingUnassignedAsset 是「未关联资产」的节点 key,也是列表接口的筛选哨兵:
-// 命中 asset_ids 为空、或所指资产已被删除的发现。
-const FindingUnassignedAsset = "__none__"
-
-// findingAssetTreeMaxNodes 是返回给前端的节点上限。超出时自底向上丢弃整层
-// (endpoint 优先,其次 service):它们的计数已经累加进父节点,丢节点不丢数字。
-const findingAssetTreeMaxNodes = 3000
-
-// FindingAssetNode 是资产树的一个节点。Key 与覆盖图同构:资产行是 "a:<id>"、
-// 企业是 "c:<id>"、没有资产行的根域名是合成的 "r:<domain>"、未关联桶是 "__none__"。
-type FindingAssetNode struct {
-	Key       string `json:"key"`
-	Parent    string `json:"parent,omitempty"`
-	Kind      string `json:"kind"` // company|root_domain|subdomain|ip|service|app|endpoint|none
-	Label     string `json:"label"`
-	AssetID   int64  `json:"asset_id,omitempty"`
-	CompanyID int64  `json:"company_id,omitempty"`
-	// Self 是直接挂在该资产上的发现数;Total 含全部子孙且按 finding 去重
-	// (一个发现挂多个资产时,只在共同祖先上计一次)。
-	Self        int       `json:"self"`
-	Total       int       `json:"total"`
-	Critical    int       `json:"critical"`
-	High        int       `json:"high"`
-	Medium      int       `json:"medium"`
-	Low         int       `json:"low"`
-	LastFoundAt time.Time `json:"last_found_at"`
-}
-
-// FindingAssetTree 是整棵树的一次性快照。Nodes 已排好序:同一父节点下按发现数
-// 降序、标签升序,「未关联资产」恒在最后。
-type FindingAssetTree struct {
-	Nodes        []FindingAssetNode `json:"nodes"`
-	FindingTotal int                `json:"finding_total"`
-	// Truncated=true 表示为控制体积丢弃了 DroppedKinds 里的层级。
-	Truncated    bool     `json:"truncated"`
-	DroppedKinds []string `json:"dropped_kinds,omitempty"`
-}
-
-// assetRow 是构树需要的资产字段子集。
-type assetRow struct {
-	id          int64
-	kind        string
-	companyID   int64
-	domain      string
-	rootDomain  string
-	ip          string
-	url         string
-	port        int
-	serviceType string
-	appName     string
-}
-
-func (a *assetRow) coverageNode() CoverageGraphNode {
-	return CoverageGraphNode{
-		Kind: a.kind, Domain: a.domain, RootDomain: a.rootDomain, IP: a.ip,
-		URL: a.url, Port: a.port, ServiceType: a.serviceType, AppName: a.appName,
-	}
-}
-
-// label 复用覆盖图的标签规则(URL > domain > ip > app_name > root_domain),但没有
-// URL 的服务(SMB、非 HTTP 端口等)要补上端口:否则它的标签会和宿主 IP/域名那行
-// 一模一样,树上父子两行看起来完全重复。
-func (a *assetRow) label() string {
-	if a.kind == "service" && a.url == "" {
-		if host, port := a.hostPort(); host != "" && port > 0 {
-			return host + ":" + strconv.Itoa(port)
-		}
-	}
-	n := a.coverageNode()
-	n.Key = assetKey(a.id)
-	return coverageNodeLabel(&n)
-}
-
-// hostPort 与覆盖图一致:优先 domain,其次 URL 里的 host,最后 ip。
-func (a *assetRow) hostPort() (string, int) {
-	n := a.coverageNode()
-	return hostPortOf(&n)
-}
-
-const findingAssetSelectCols = `a.id, a.type, COALESCE(a.company_id,0),
-       COALESCE(a.domain,''), COALESCE(a.root_domain,''), COALESCE(a.ip,''),
-       COALESCE(a.url,''), COALESCE(a.port,0), COALESCE(a.service_type,''),
-       COALESCE(a.app_name,'')`
-
-func scanAssetRows(rows interface {
-	Next() bool
-	Scan(...any) error
-	Err() error
-	Close() error
-}) ([]*assetRow, error) {
-	defer rows.Close()
-	var out []*assetRow
-	for rows.Next() {
-		a := &assetRow{}
-		if err := rows.Scan(&a.id, &a.kind, &a.companyID, &a.domain, &a.rootDomain,
-			&a.ip, &a.url, &a.port, &a.serviceType, &a.appName); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
-
-// findingAssetHit 是一条发现在构树阶段需要的最小信息。
-type findingAssetHit struct {
-	severity string
-	ts       time.Time
-	assetIDs []int64
-}
-
-// BuildFindingAssetTree 按当前筛选构建资产树。AssetScope 自身不参与(否则树会随
-// 选中节点塌缩成一条链)。
-func (d *findingStore) BuildFindingAssetTree(f FindingFilter) (*FindingAssetTree, error) {
-	return d.buildFindingAssetTree(f, findingAssetTreeMaxNodes)
-}
-
-// buildFindingAssetTree 是带节点上限的内部实现。maxNodes<=0 表示不截断——解析
-// AssetScope 时必须用这个模式,否则被丢掉的 endpoint 会让子树 id 集合不全。
-func (d *findingStore) buildFindingAssetTree(f FindingFilter, maxNodes int) (*FindingAssetTree, error) {
-	f.AssetScope = ""
-	f.assetIDs, f.assetNone, f.assetMiss = nil, false, false
-	where, args := f.where()
-
-	rows, err := d.db.Query(`SELECT COALESCE(f.severity,''), f.created_at,
-       COALESCE(f.asset_ids::text,'[]')
-FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`+where, args...)
+	id, err := insertFinding(ctx, tx.NewInsert(), nodeID, in)
 	if err != nil {
 		return nil, err
 	}
-	hits := []findingAssetHit{}
-	assetIDs := map[int64]bool{}
-	for rows.Next() {
-		var h findingAssetHit
-		var aidsJSON string
-		if err := rows.Scan(&h.severity, &h.ts, &aidsJSON); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		_ = json.Unmarshal([]byte(aidsJSON), &h.assetIDs)
-		for _, id := range h.assetIDs {
-			if id > 0 {
-				assetIDs[id] = true
-			}
-		}
-		hits = append(hits, h)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-
-	tree := &FindingAssetTree{Nodes: []FindingAssetNode{}, FindingTotal: len(hits)}
-	byID, err := d.loadFindingAssetRows(assetIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	nodes, parentOf := d.assembleFindingAssetNodes(byID)
-	if err := d.attachCompanyNodes(nodes, parentOf); err != nil {
-		return nil, err
-	}
-
-	// 计数:一条发现沿它每个资产的祖先链向上,收集去重后的 key 集合再逐个 +1,
-	// 所以父节点不会因为一条发现挂了多个子资产而重复计数。
-	unassigned := &FindingAssetNode{Key: FindingUnassignedAsset, Kind: "none", Label: "未关联资产"}
-	touched := map[string]bool{}
-	for _, h := range hits {
-		clear(touched)
-		var direct []*FindingAssetNode
-		for _, id := range h.assetIDs {
-			node := nodes[assetKey(id)]
-			if node == nil {
-				continue
-			}
-			direct = append(direct, node)
-			for key := node.Key; key != ""; key = parentOf[key] {
-				touched[key] = true
-			}
-		}
-		if len(direct) == 0 {
-			countFinding(unassigned, h)
-			unassigned.Self++
-			continue
-		}
-		for _, node := range direct {
-			node.Self++
-		}
-		for key := range touched {
-			countFinding(nodes[key], h)
-		}
-	}
-
-	for _, node := range nodes {
-		if node.Total > 0 {
-			tree.Nodes = append(tree.Nodes, *node)
-		}
-	}
-	if unassigned.Total > 0 {
-		tree.Nodes = append(tree.Nodes, *unassigned)
-	}
-	sortFindingAssetNodes(tree.Nodes)
-	truncateFindingAssetTree(tree, maxNodes)
-	return tree, nil
+	return &RecordedFinding{NodeID: nodeID, FindingID: id}, nil
 }
 
-// countFinding 把一条发现累加到节点上(总数 / 严重度分桶 / 最近发现时间)。
-func countFinding(n *FindingAssetNode, h findingAssetHit) {
-	if n == nil {
-		return
+// Manual changes and completed retests lock the same finding before updating
+// status. Only a real transition creates an event, isolated by a savepoint.
+func setFindingStatusTx(ctx context.Context, tx bun.Tx, id int64, status string) (from string, found bool, changed bool, notified bool, err error) {
+	var (
+		vulnclass, name, severity, summary string
+		taskID                             sql.NullInt64
+		assetIDs                           []byte
+	)
+	scanErr := tx.NewSelect().Table("findings").Column("vulnclass", "name", "severity", "summary", "task_id", "asset_ids", "status").
+		Where("id = ?", id).For("UPDATE").Scan(ctx, &vulnclass, &name, &severity, &summary, &taskID, &assetIDs, &from)
+	if scanErr == sql.ErrNoRows {
+		return "", false, false, false, nil
 	}
-	n.Total++
-	switch h.severity {
-	case "critical":
-		n.Critical++
-	case "high":
-		n.High++
-	case "medium":
-		n.Medium++
-	case "low":
-		n.Low++
+	if scanErr != nil {
+		return "", false, false, false, scanErr
 	}
-	if h.ts.After(n.LastFoundAt) {
-		n.LastFoundAt = h.ts
+	found = true
+	if from == status {
+		// 状态没有真的变化就不登记事件：重复提交同一个值、幂等重放都不该
+		// 产生推送噪音。
+		return from, true, false, false, nil
 	}
-}
-
-// loadFindingAssetRows 读取命中的资产行,并逐轮补齐祖先(service 的宿主域名/IP、
-// 子域名的根域名)。祖先自身可能没有任何发现,但树需要它们才能成形。
-func (d *findingStore) loadFindingAssetRows(ids map[int64]bool) (map[int64]*assetRow, error) {
-	byID := map[int64]*assetRow{}
-	if len(ids) == 0 {
-		return byID, nil
+	if err := postgresTextError(status); err != nil {
+		return from, true, false, false, err
 	}
-	idList := make([]int64, 0, len(ids))
-	for id := range ids {
-		idList = append(idList, id)
+	if _, err := tx.NewUpdate().Table("findings").Set("status = ?", status).Where("id = ?", id).Exec(ctx); err != nil {
+		return from, true, false, false, err
 	}
-	rows, err := d.db.Query(`SELECT `+findingAssetSelectCols+` FROM assets a WHERE a.id = ANY($1::bigint[])`, idList)
-	if err != nil {
-		return nil, err
-	}
-	found, err := scanAssetRows(rows)
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range found {
-		byID[a.id] = a
-	}
-
-	// 每轮找出还缺父节点的宿主标识,批量补一层;层数固定(endpoint→service→
-	// subdomain/ip→root_domain),4 轮足够收敛。
-	for range 4 {
-		want := missingParents(byID)
-		if want.empty() {
-			break
-		}
-		added, err := d.loadAssetsByHost(want, byID)
-		if err != nil {
-			return nil, err
-		}
-		if added == 0 {
-			break
-		}
-	}
-	return byID, nil
-}
-
-// missingHosts 是一轮补齐里要去库里找的宿主标识,按目标资产类型分开。
-type missingHosts struct {
-	services []string // endpoint 的宿主(找 service 行)
-	domains  []string // service/endpoint 的宿主域名(找 subdomain 行)
-	ips      []string // service/endpoint 的宿主 IP(找 ip 行)
-	roots    []string // 子域名的根域名(找 root_domain 行)
-}
-
-func (m missingHosts) empty() bool {
-	return len(m.services) == 0 && len(m.domains) == 0 && len(m.ips) == 0 && len(m.roots) == 0
-}
-
-// missingParents 汇总还没被加载的宿主:service(供 endpoint 挂靠)、子域名/IP(供
-// service 与 endpoint 挂靠)与根域名(供子域名挂靠)。
-func missingParents(byID map[int64]*assetRow) missingHosts {
-	haveService := map[string]bool{}
-	haveDomain := map[string]bool{}
-	haveIP := map[string]bool{}
-	haveRoot := map[string]bool{}
-	for _, a := range byID {
-		switch a.kind {
-		case "service":
-			if host, _ := a.hostPort(); host != "" {
-				haveService[host] = true
-			}
-		case "subdomain":
-			haveDomain[a.domain] = true
-		case "ip":
-			haveIP[a.ip] = true
-		case "root_domain":
-			haveRoot[a.domain] = true
-		}
-	}
-	wantService := map[string]bool{}
-	wantDomain := map[string]bool{}
-	wantIP := map[string]bool{}
-	wantRoot := map[string]bool{}
-	for _, a := range byID {
-		switch a.kind {
-		case "service", "endpoint":
-			host, _ := a.hostPort()
-			// endpoint 先找同宿主的 service;端口对不上的 service 会以 Total=0
-			// 被最终过滤掉,不会污染树。
-			if a.kind == "endpoint" && host != "" && !haveService[host] {
-				wantService[host] = true
-			}
-			if host != "" && !haveDomain[host] && !haveIP[host] && !haveRoot[host] {
-				if isIPLiteral(host) {
-					wantIP[host] = true
-				} else {
-					wantDomain[host] = true
-				}
-			}
-			if a.ip != "" && !haveIP[a.ip] {
-				wantIP[a.ip] = true
-			}
-		case "subdomain":
-			if a.rootDomain != "" && !haveRoot[a.rootDomain] {
-				wantRoot[a.rootDomain] = true
-			}
-		}
-	}
-	return missingHosts{
-		services: keysOf(wantService),
-		domains:  keysOf(wantDomain),
-		ips:      keysOf(wantIP),
-		roots:    keysOf(wantRoot),
-	}
-}
-
-func keysOf(m map[string]bool) []string {
-	if len(m) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
-}
-
-// isIPLiteral 粗判一个 host 是不是 IP 字面量(用于决定去 ip 还是 subdomain 表找宿主)。
-func isIPLiteral(host string) bool {
-	if strings.Contains(host, ":") {
-		return true // IPv6
-	}
-	if host == "" {
-		return false
-	}
-	for _, part := range strings.Split(host, ".") {
-		if part == "" {
-			return false
-		}
-		if _, err := strconv.Atoi(part); err != nil {
-			return false
-		}
-	}
-	return strings.Count(host, ".") == 3
-}
-
-// loadAssetsByHost 按宿主标识批量补齐资产行,返回本轮新增的行数。
-func (d *findingStore) loadAssetsByHost(want missingHosts, byID map[int64]*assetRow) (int, error) {
-	added := 0
-	load := func(q string, arg []string) error {
-		if len(arg) == 0 {
-			return nil
-		}
-		rows, err := d.db.Query(q, arg)
-		if err != nil {
-			return err
-		}
-		found, err := scanAssetRows(rows)
-		if err != nil {
-			return err
-		}
-		for _, a := range found {
-			if _, ok := byID[a.id]; ok {
-				continue
-			}
-			byID[a.id] = a
-			added++
-		}
-		return nil
-	}
-	if err := load(`SELECT `+findingAssetSelectCols+` FROM assets a
-WHERE a.type='service' AND (a.domain = ANY($1::text[]) OR a.ip = ANY($1::text[]))`, want.services); err != nil {
-		return 0, err
-	}
-	if err := load(`SELECT `+findingAssetSelectCols+` FROM assets a
-WHERE a.type='subdomain' AND a.domain = ANY($1::text[])`, want.domains); err != nil {
-		return 0, err
-	}
-	if err := load(`SELECT `+findingAssetSelectCols+` FROM assets a
-WHERE a.type='ip' AND a.ip = ANY($1::text[])`, want.ips); err != nil {
-		return 0, err
-	}
-	if err := load(`SELECT `+findingAssetSelectCols+` FROM assets a
-WHERE a.type='root_domain' AND a.domain = ANY($1::text[])`, want.roots); err != nil {
-		return 0, err
-	}
-	return added, nil
-}
-
-// assembleFindingAssetNodes 把资产行变成节点并连上父子关系。父节点缺位时(库里
-// 根本没有那条根域名资产)合成 "r:<domain>" 占位节点,与覆盖图的处理一致。
-func (d *findingStore) assembleFindingAssetNodes(byID map[int64]*assetRow) (map[string]*FindingAssetNode, map[string]string) {
-	nodes := map[string]*FindingAssetNode{}
-	parentOf := map[string]string{}
-	rootByDomain := map[string]string{}
-	subByDomain := map[string]string{}
-	ipByAddr := map[string]string{}
-	svcByHost := map[string]string{}
-	svcByHostPort := map[string]string{}
-
-	for _, a := range byID {
-		key := assetKey(a.id)
-		nodes[key] = &FindingAssetNode{
-			Key: key, Kind: a.kind, Label: a.label(),
-			AssetID: a.id, CompanyID: a.companyID,
-		}
-		switch a.kind {
-		case "root_domain":
-			if a.domain != "" {
-				rootByDomain[a.domain] = key
-			}
-		case "subdomain":
-			if a.domain != "" {
-				subByDomain[a.domain] = key
-			}
-		case "ip":
-			if a.ip != "" {
-				ipByAddr[a.ip] = key
-			}
-		case "service":
-			if host, port := a.hostPort(); host != "" {
-				svcByHost[host] = key
-				svcByHostPort[host+"|"+strconv.Itoa(port)] = key
-			}
-		}
-	}
-
-	// 子域名的根域名在库里没有资产行时,合成一个占位根,免得子域名散成顶层。
-	for _, a := range byID {
-		if a.kind != "subdomain" || a.rootDomain == "" {
-			continue
-		}
-		if _, ok := rootByDomain[a.rootDomain]; ok {
-			continue
-		}
-		key := "r:" + a.rootDomain
-		nodes[key] = &FindingAssetNode{Key: key, Kind: "root_domain", Label: a.rootDomain}
-		rootByDomain[a.rootDomain] = key
-	}
-
-	firstOf := func(keys ...string) string {
-		for _, k := range keys {
-			if k != "" {
-				if _, ok := nodes[k]; ok {
-					return k
-				}
-			}
-		}
-		return ""
-	}
-	for _, a := range byID {
-		key := assetKey(a.id)
-		var parent string
-		switch a.kind {
-		case "subdomain":
-			parent = firstOf(rootByDomain[a.rootDomain])
-		case "service":
-			host, _ := a.hostPort()
-			parent = firstOf(subByDomain[a.domain], subByDomain[host],
-				ipByAddr[a.ip], ipByAddr[host], rootByDomain[a.rootDomain], rootByDomain[host])
-		case "endpoint":
-			host, port := a.hostPort()
-			parent = firstOf(svcByHostPort[host+"|"+strconv.Itoa(port)], svcByHost[host],
-				subByDomain[host], subByDomain[a.domain], ipByAddr[host], ipByAddr[a.ip],
-				rootByDomain[a.rootDomain], rootByDomain[host])
-		}
-		if parent != "" && parent != key {
-			parentOf[key] = parent
-			nodes[key].Parent = parent
-		}
-	}
-	return nodes, parentOf
-}
-
-// attachCompanyNodes 给顶层资产(根域名 / IP / 应用)补企业父节点——只有资产确实
-// 归属了企业才会出现企业层,没归属的资产仍然自己就是顶层。
-func (d *findingStore) attachCompanyNodes(nodes map[string]*FindingAssetNode, parentOf map[string]string) error {
-	want := map[int64]bool{}
-	for _, n := range nodes {
-		if n.Parent != "" || n.CompanyID <= 0 {
-			continue
-		}
-		switch n.Kind {
-		case "root_domain", "ip", "app":
-			want[n.CompanyID] = true
-		}
-	}
-	if len(want) == 0 {
-		return nil
-	}
-	ids := make([]int64, 0, len(want))
-	for id := range want {
-		ids = append(ids, id)
-	}
-	rows, err := d.db.Query(`SELECT id, COALESCE(name,'') FROM companies WHERE id = ANY($1::bigint[])`, ids)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	names := map[int64]string{}
-	for rows.Next() {
-		var id int64
-		var name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return err
-		}
-		names[id] = name
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for id, name := range names {
-		key := companyKey(id)
-		if _, ok := nodes[key]; ok {
-			continue
-		}
-		if name == "" {
-			name = "企业 #" + strconv.FormatInt(id, 10)
-		}
-		nodes[key] = &FindingAssetNode{Key: key, Kind: "company", Label: name, CompanyID: id}
-	}
-	for _, n := range nodes {
-		if n.Parent != "" || n.CompanyID <= 0 || n.Kind == "company" {
-			continue
-		}
-		switch n.Kind {
-		case "root_domain", "ip", "app":
-			key := companyKey(n.CompanyID)
-			if _, ok := nodes[key]; !ok {
-				continue
-			}
-			n.Parent = key
-			parentOf[n.Key] = key
-		}
-	}
-	return nil
-}
-
-// sortFindingAssetNodes 排序:发现多的在前,同数按标签;「未关联资产」恒在最后。
-// 前端按数组顺序挂子节点,所以只要同一父节点下的相对顺序正确即可。
-func sortFindingAssetNodes(nodes []FindingAssetNode) {
-	sort.SliceStable(nodes, func(i, j int) bool {
-		a, b := nodes[i], nodes[j]
-		if (a.Kind == "none") != (b.Kind == "none") {
-			return b.Kind == "none"
-		}
-		if a.Total != b.Total {
-			return a.Total > b.Total
-		}
-		return a.Label < b.Label
+	var assets []int64
+	_ = json.Unmarshal(assetIDs, &assets)
+	notified = recordNotificationEventTx(ctx, tx, dto.NotifySnapshot{
+		Kind:       dto.NotifyEventFindingStatusChanged,
+		FindingID:  id,
+		TaskID:     taskID.Int64,
+		VulnClass:  vulnclass,
+		Name:       name,
+		Severity:   severity,
+		Summary:    summary,
+		AssetIDs:   assets,
+		FromStatus: from,
+		ToStatus:   status,
 	})
+	return from, true, true, notified, nil
 }
 
-// truncateFindingAssetTree 在节点过多时整层丢弃(先 endpoint 再 service)。计数已
-// 累加到父节点,丢的只是可展开的细节层级。
-func truncateFindingAssetTree(tree *FindingAssetTree, maxNodes int) {
-	if maxNodes <= 0 || len(tree.Nodes) <= maxNodes {
-		return
-	}
-	for _, kind := range []string{"endpoint", "service"} {
-		kept := tree.Nodes[:0]
-		for _, n := range tree.Nodes {
-			if n.Kind == kind {
-				continue
-			}
-			kept = append(kept, n)
-		}
-		tree.Nodes = kept
-		tree.Truncated = true
-		tree.DroppedKinds = append(tree.DroppedKinds, kind)
-		if len(tree.Nodes) <= maxNodes {
-			return
-		}
-	}
-}
-
-// applyAssetScope 把 AssetScope(节点 key)解析成可用于 SQL 的资产 id 集合。选中
-// 一个节点等于选中它的整棵子树,所以要先把树建出来再收集子孙。
-func (d *findingStore) applyAssetScope(f FindingFilter) (FindingFilter, error) {
-	scope := strings.TrimSpace(f.AssetScope)
-	f.assetIDs, f.assetNone, f.assetMiss = nil, false, false
-	if scope == "" {
-		return f, nil
-	}
-	if scope == FindingUnassignedAsset {
-		f.assetNone = true
-		return f, nil
-	}
-	// 不截断:被丢掉的 endpoint 同样要参与 id 收集,否则列表会少数据。
-	tree, err := d.buildFindingAssetTree(f, 0)
-	if err != nil {
-		return f, err
-	}
-	children := map[string][]FindingAssetNode{}
-	byKey := map[string]FindingAssetNode{}
-	for _, n := range tree.Nodes {
-		byKey[n.Key] = n
-		children[n.Parent] = append(children[n.Parent], n)
-	}
-	if _, ok := byKey[scope]; !ok {
-		// 选中的节点在当前筛选下已经不存在,结果应当为空而不是退化成不过滤。
-		f.assetMiss = true
-		return f, nil
-	}
-	seen := map[string]bool{scope: true}
-	queue := []string{scope}
-	for len(queue) > 0 {
-		key := queue[0]
-		queue = queue[1:]
-		if id := byKey[key].AssetID; id > 0 {
-			f.assetIDs = append(f.assetIDs, id)
-		}
-		for _, child := range children[key] {
-			if seen[child.Key] {
-				continue
-			}
-			seen[child.Key] = true
-			queue = append(queue, child.Key)
-		}
-	}
-	if len(f.assetIDs) == 0 {
-		f.assetMiss = true
-	}
-	return f, nil
-}
-
-// assetIDContainments 把资产 id 变成 jsonb 包含判断的右操作数集合,配合
-// idx_findings_asset_ids(GIN jsonb_path_ops)使用。
-func assetIDContainments(ids []int64) []string {
-	out := make([]string, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, "["+strconv.FormatInt(id, 10)+"]")
-	}
-	return out
+// SetFindingStatusWithNotify 更新漏洞处置状态，并在同一事务里登记一条状态变更
+// 推送事件。
+//
+// 返回 from=变更前的状态；found=漏洞是否存在；notified=事件是否登记成功。
+//
+// 三条刻意的行为：
+//   - 状态未实际变化时不登记事件。前端抽屉重复提交同一个值、或自动化脚本
+//     幂等重放，都不该产出推送噪音。
+//   - 漏洞不存在时返回 found=false 且不做任何写入，由调用方翻译成 404。
+//   - 事件登记失败不影响状态更新（见 recordNotificationEventTx 的保存点说明），
+//     所以 notified=false 时状态已经改成功了，调用方不应因此报错。
+func (d *findingStore) SetFindingStatusWithNotify(ctx context.Context, id int64, status string) (from string, found bool, notified bool, err error) {
+	err = withEvidenceTx(ctx, d.db.Core, func(tx bun.Tx) error {
+		var txErr error
+		from, found, _, notified, txErr = setFindingStatusTx(ctx, tx, id, status)
+		return txErr
+	})
+	return from, found, notified, err
 }
 
 // Legacy DB entry points forward to the table store; queries have one implementation.
@@ -1697,75 +965,4 @@ func (d *DB) FindingIDByNodeID(nodeID int64) (id int64, err error) {
 
 func (d *DB) BuildFindingAssetTree(f FindingFilter) (*FindingAssetTree, error) {
 	return NewFindingStoreWithDB(d).BuildFindingAssetTree(f)
-}
-
-// setFindingStatusTx 在**调用方的事务**内更新漏洞状态并登记状态变更推送事件。
-//
-// 抽成事务级函数是为了让所有改状态的路径共用同一套语义——此前只有
-// patchFinding 走带通知的版本，而**复测结论为「已修复」时**（finding_retests
-// 里那条 `UPDATE findings SET status=...`）是直接写库的，于是配了
-// `on_status_change` 的渠道对这类状态流转完全收不到推送：界面上状态悄悄变了，
-// 运维要到打开平台才发现。
-//
-// 返回 from=变更前状态、found=漏洞是否存在、changed=状态是否真的变了、
-// notified=事件是否登记成功（登记失败不影响状态更新，见 recordNotificationEventTx）。
-func setFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string) (from string, found bool, changed bool, notified bool, err error) {
-	var (
-		vulnclass, name, severity, summary string
-		taskID                             sql.NullInt64
-		assetIDs                           []byte
-	)
-	scanErr := tx.QueryRowContext(ctx, `SELECT vulnclass, name, severity, summary, task_id, asset_ids, status
-FROM findings WHERE id=$1 FOR UPDATE`, id).
-		Scan(&vulnclass, &name, &severity, &summary, &taskID, &assetIDs, &from)
-	if scanErr == sql.ErrNoRows {
-		return "", false, false, false, nil
-	}
-	if scanErr != nil {
-		return "", false, false, false, scanErr
-	}
-	found = true
-	if from == status {
-		// 状态没有真的变化就不登记事件：重复提交同一个值、幂等重放都不该
-		// 产生推送噪音。
-		return from, true, false, false, nil
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE findings SET status=$2 WHERE id=$1`, id, status); err != nil {
-		return from, true, false, false, err
-	}
-	var assets []int64
-	_ = json.Unmarshal(assetIDs, &assets)
-	notified = recordNotificationEventTx(ctx, tx, dto.NotifySnapshot{
-		Kind:       dto.NotifyEventFindingStatusChanged,
-		FindingID:  id,
-		TaskID:     taskID.Int64,
-		VulnClass:  vulnclass,
-		Name:       name,
-		Severity:   severity,
-		Summary:    summary,
-		AssetIDs:   assets,
-		FromStatus: from,
-		ToStatus:   status,
-	})
-	return from, true, true, notified, nil
-}
-
-// SetFindingStatusWithNotify 更新漏洞处置状态，并在同一事务里登记一条状态变更
-// 推送事件。
-//
-// 返回 from=变更前的状态；found=漏洞是否存在；notified=事件是否登记成功。
-//
-// 三条刻意的行为：
-//   - 状态未实际变化时不登记事件。前端抽屉重复提交同一个值、或自动化脚本
-//     幂等重放，都不该产出推送噪音。
-//   - 漏洞不存在时返回 found=false 且不做任何写入，由调用方翻译成 404。
-//   - 事件登记失败不影响状态更新（见 recordNotificationEventTx 的保存点说明），
-//     所以 notified=false 时状态已经改成功了，调用方不应因此报错。
-func (d *findingStore) SetFindingStatusWithNotify(ctx context.Context, id int64, status string) (from string, found bool, notified bool, err error) {
-	err = d.db.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		var txErr error
-		from, found, _, notified, txErr = setFindingStatusTx(ctx, tx, id, status)
-		return txErr
-	})
-	return from, found, notified, err
 }

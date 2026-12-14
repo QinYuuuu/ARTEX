@@ -1,15 +1,21 @@
 package server
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/api/router"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/component"
+	taskcomponent "github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/Autumn-27/artex/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 // testServer wires the composition owners around rt exactly as New does, so
@@ -99,4 +105,39 @@ func (s *Server) shutdownForTest() {
 	if s.life != nil {
 		s.life.Shutdown(agent.AbortShutdown)
 	}
+}
+
+// Cross-layer tests own their router and signing key independently of Server.
+func routerForTest(t testing.TB, s *Server, version string) (http.Handler, string) {
+	t.Helper()
+	cfg := s.RuntimeConfig()
+	key := make([]byte, 32)
+	h, err := router.New(&cfg, s.dir, version, key)
+	require.NoError(t, err)
+	token, err := testutil.SignToken(key)
+	require.NoError(t, err)
+	return h, token
+}
+
+func newTestRouter(t *testing.T, s *Server) (http.Handler, string) {
+	t.Helper()
+	startTestServer(t, s)
+	return routerForTest(t, s, "dev")
+}
+
+func taskComponentForTest(t *testing.T, s *Server) component.Tasks {
+	t.Helper()
+	cfg, err := s.bindRuntime()
+	require.NoError(t, err)
+	tasks, err := taskcomponent.New(cfg)
+	require.NoError(t, err)
+	return tasks
+}
+
+func newTestHandle(info dto.TaskInfo) taskruntime.Handle {
+	return taskWithLifecycleForTest(info, taskruntime.LifecycleSnapshot{})
+}
+
+func taskWithLifecycleForTest(info dto.TaskInfo, state taskruntime.LifecycleSnapshot) taskruntime.Handle {
+	return taskruntime.NewHandle(info, state, taskruntime.LLMState{}, nil)
 }

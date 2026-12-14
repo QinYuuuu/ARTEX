@@ -295,7 +295,7 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 
 // restoreRerunIntent rewinds one intent after admission fails so a rejected
 // rerun keeps its persisted state and blocked reason.
-func restoreRerunIntent(store db.ExplorationStore, before *db.Node) error {
+func restoreRerunIntent(store db.ExplorationNodeStore, before *db.Node) error {
 	if store == nil || before == nil {
 		return fmt.Errorf("missing intent rollback snapshot")
 	}

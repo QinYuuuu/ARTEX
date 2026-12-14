@@ -19,7 +19,7 @@ import (
 // digestMemberEntry builds the compact per-member view expand_digest returns —
 // same shape as recent_facts / recent_done_intents (§6.1 middle level). store is
 // the digest's OWNING store (the current task, or a read-only source task §2).
-func (t *ToolSet) digestMemberEntry(store db.ExplorationStore, id int64) map[string]any {
+func (t *ToolSet) digestMemberEntry(store db.ExplorationNodeStore, id int64) map[string]any {
 	n, _ := store.GetNode(id)
 	if n == nil {
 		return map[string]any{"id": id, "missing": true}

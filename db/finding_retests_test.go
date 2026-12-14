@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func retestDB(t *testing.T) (*DB, int64) {
@@ -239,4 +241,49 @@ func TestRetestFixedTriageOnlyAfterSuccessfulCompletion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFindingBunRetestSnapshotScope(t *testing.T) {
+	pg, _ := initTestDB(t)
+	tasks := NewTaskStoreWithDB(pg)
+	task, err := tasks.CreateTaskWithOptions("retest", "fixture", TaskCreateOptions{})
+	require.NoError(t, err)
+	other, err := tasks.CreateTaskWithOptions("other", "fixture", TaskCreateOptions{})
+	require.NoError(t, err)
+	d := &DB{Operator: pg.Operator}
+	_, err = d.Exploration(task.ExplorationID).AddConstraint("allow", "local", "human")
+	require.NoError(t, err)
+	_, err = d.Exploration(other.ExplorationID).AddConstraint("allow", "foreign", "human")
+	require.NoError(t, err)
+	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "local.invalid"})
+	require.NoError(t, err)
+	_, err = d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "foreign.invalid"})
+	require.NoError(t, err)
+	fid, err := d.AddFinding(task.ID, 0, "fixture", "", "medium", "summary", "", "", []int64{asset})
+	require.NoError(t, err)
+	r, c, created, err := d.CreateFindingRetest(t.Context(), fid, " owner’s ?0 ")
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NotNil(t, c)
+	require.Nil(t, r.Snapshot)
+	require.Equal(t, "owner’s ?0", r.Notes)
+	require.False(t, c.CreatedAt.IsZero())
+	full, err := d.FindingRetestForConversation(t.Context(), c.ID)
+	require.NoError(t, err)
+	require.NotNil(t, full)
+	var snap struct {
+		Assets      []struct{ ID int64 }
+		Constraints []struct{ Text string }
+	}
+	require.NoError(t, json.Unmarshal(full.Snapshot, &snap))
+	require.Len(t, snap.Assets, 1)
+	require.Equal(t, asset, snap.Assets[0].ID)
+	require.Len(t, snap.Constraints, 1)
+	require.Equal(t, "local", snap.Constraints[0].Text)
+	require.NoError(t, d.FailPendingRetestForConversation(c.ID, "cancelled"))
+	history, err := d.ListFindingRetests(fid)
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	require.Equal(t, "failed", history[0].Status)
+	require.Nil(t, history[0].Snapshot)
 }

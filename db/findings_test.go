@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -792,4 +794,154 @@ func TestFindingStoreMirrorsEditsAndDeletesOriginAtomically(t *testing.T) {
 	origin, err = exploration.GetNode(node)
 	require.NoError(t, err)
 	require.Nil(t, origin)
+}
+
+func TestFindingBunFiltersAndExport(t *testing.T) {
+	pg, _ := initTestDB(t)
+	// No legacy connection is available to the store or its asset-tree queries.
+	d := &DB{Operator: pg.Operator}
+	store := NewFindingStoreWithDB(d)
+	rows, err := store.ListFindings(10)
+	require.NoError(t, err)
+	require.Nil(t, rows)
+	empty, err := NewStatisticsStoreWithDB(d).FindingStats()
+	require.NoError(t, err)
+	require.Equal(t, []string{}, empty.VulnClasses)
+	require.Equal(t, []FindingTaskOption{}, empty.Tasks)
+
+	exp, err := d.CreateExploration("fixture", "fixture")
+	require.NoError(t, err)
+	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "finding.invalid"})
+	require.NoError(t, err)
+	marker := "Owner's ?0 %_\\ 中文"
+	result, err := d.Exploration(exp).RecordFinding(t.Context(), RecordFindingInput{
+		VulnClass: "fixture", Severity: SeverityHigh, AssetIDs: []int64{asset}, Summary: "summary",
+	})
+	require.NoError(t, err)
+	_, err = store.SetFindingReportByNodeID(result.NodeID, marker)
+	require.NoError(t, err)
+	// This row would also match if percent and underscore were treated as wildcards.
+	_, err = store.AddFinding(0, 0, "fixture", "Owner's ?0 XYZ\\ 中文", SeverityHigh, "", "", "", []int64{asset})
+	require.NoError(t, err)
+	detached, err := store.AddFinding(0, 0, "other", marker, SeverityLow, "", "", "", nil)
+	require.NoError(t, err)
+	filter := FindingFilter{Query: marker, Severity: SeverityHigh, Status: FindingPending,
+		VulnClass: "fixture", TaskID: FindingUnassignedTask, AssetScope: assetKey(asset), Sort: "severity"}
+	rows, total, err := store.ListFindingsPage(filter, 1, 5)
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+	require.Len(t, rows, 1)
+	require.Equal(t, result.FindingID, rows[0].ID)
+	require.Equal(t, "fixture", rows[0].VulnClass)
+	require.Equal(t, []int64{asset}, rows[0].AssetIDs)
+	require.Empty(t, rows[0].Report)
+	groups, count, total, err := store.ListFindingGroups(filter, 1, 5)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	require.Equal(t, 1, total)
+	require.Len(t, groups, 1)
+	require.Nil(t, groups[0].TaskID)
+	require.Equal(t, 1, groups[0].High)
+	tree, err := store.BuildFindingAssetTree(filter)
+	require.NoError(t, err)
+	require.Equal(t, 1, tree.FindingTotal)
+	export, err := store.ListFindingsForExport(filter, nil)
+	require.NoError(t, err)
+	require.Len(t, export, 1)
+	require.Equal(t, marker, export[0].Report)
+	export, err = store.ListFindingsForExport(filter, []int64{detached, detached})
+	require.NoError(t, err)
+	require.Len(t, export, 1)
+	require.Equal(t, detached, export[0].ID)
+	require.Nil(t, export[0].TaskID)
+	require.Nil(t, export[0].NodeID)
+	require.Equal(t, []int64{}, export[0].AssetIDs)
+	_, err = store.SetFindingName(detached, "bad\x00name")
+	require.Error(t, err)
+	_, _, _, err = store.ListFindingGroups(FindingFilter{Query: "bad\x00query"}, 1, 2)
+	require.Error(t, err)
+}
+
+func TestFindingBunEvidenceBorrowsCallerTransaction(t *testing.T) {
+	pg, _ := initTestDB(t)
+	ctx := t.Context()
+	task, err := NewTaskStoreWithDB(pg).CreateTaskWithOptions("transaction", "fixture", TaskCreateOptions{})
+	require.NoError(t, err)
+	intent, err := pg.Exploration(task.ExplorationID).AddIntent(nil, 1, nil, "")
+	require.NoError(t, err)
+	in := RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, IntentID: intent,
+		Name: "owner's ?0", VulnClass: "fixture", Summary: "fixture", Severity: SeverityMedium}
+	snapshot := TrafficEvidenceSnapshot{SourceTrafficID: "fixture", Method: "GET", URL: "https://fixture.invalid/",
+		Status: 200, ReqHash: strings.Repeat("a", 64), RespHash: strings.Repeat("b", 64)}
+	snapshot.ID = TrafficSnapshotID(snapshot)
+	prepared := []PreparedTrafficEvidence{{Snapshot: snapshot, Ref: TrafficRef{Role: "proof", Note: in.Name}}}
+	aborted := errors.New("caller rollback")
+	for _, legacy := range []bool{false, true} {
+		var recorded *RecordedFinding
+		err = pg.RunInTx(ctx, func(ctx context.Context, op Operator) error {
+			borrowed := &DB{Operator: op}
+			if legacy {
+				err := borrowed.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
+					var err error
+					recorded, err = RecordFindingTx(ctx, tx, in, prepared)
+					if err != nil {
+						return err
+					}
+					require.NoError(t, LockFindingEvidenceTx(tx, recorded.FindingID, &recorded.Traffic.Version))
+					require.NoError(t, AddFindingTrafficTx(tx, recorded.FindingID, prepared))
+					traffic, err := FindingTrafficTx(tx, recorded.FindingID)
+					require.NoError(t, err)
+					require.Equal(t, recorded.Traffic, traffic)
+					return nil
+				})
+				require.NoError(t, err)
+			} else {
+				var err error
+				recorded, err = NewEvidenceStoreWithDB(borrowed).Record(ctx, in, func() ([]PreparedTrafficEvidence, error) { return prepared, nil })
+				require.NoError(t, err)
+			}
+			require.Len(t, recorded.Traffic.Bindings, 1)
+			binding := recorded.Traffic.Bindings[0]
+			require.Equal(t, snapshot.ID, binding.Snapshot.ID)
+			require.Equal(t, in.Name, binding.Note)
+			require.EqualValues(t, 1, recorded.Traffic.Version)
+			store := NewFindingStoreWithDB(borrowed)
+			_, err := store.SetFindingReportVersionByNodeID(ctx, recorded.NodeID, "report", &recorded.Traffic.Version)
+			require.NoError(t, err)
+			_, found, notified, err := store.SetFindingStatusWithNotify(ctx, recorded.FindingID, FindingConfirmed)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.True(t, notified)
+			row, err := store.GetFinding(recorded.FindingID)
+			require.NoError(t, err)
+			require.NotNil(t, row)
+			require.Equal(t, 1, row.TrafficCount)
+			require.Equal(t, "report", row.Report)
+			require.Equal(t, recorded.Traffic.Version, row.ReportEvidenceVersion)
+			events, err := op.Core.NewSelect().Table("notification_events").Where("finding_id = ?", row.ID).Count(ctx)
+			require.NoError(t, err)
+			require.Equal(t, 2, events)
+			return aborted
+		})
+		require.ErrorIs(t, err, aborted)
+		row, err := pg.GetFinding(recorded.FindingID)
+		require.NoError(t, err)
+		require.Nil(t, row)
+		node, err := pg.Exploration(task.ExplorationID).GetNode(recorded.NodeID)
+		require.NoError(t, err)
+		require.Nil(t, node)
+		for _, table := range []string{"notification_events", "traffic_evidence_snapshots", "finding_traffic_bindings"} {
+			n, err := pg.Core.NewSelect().Table(table).Count(ctx)
+			require.NoError(t, err)
+			require.Zero(t, n, table)
+		}
+	}
+}
+
+func TestFindingEvidenceLockNamespace(t *testing.T) {
+	for _, reserved := range []int64{7337741001, 7337741002, 7337741003} {
+		if findingEvidenceLockKey == reserved {
+			t.Fatal("evidence lock collides with migration/test/company lock")
+		}
+	}
 }
