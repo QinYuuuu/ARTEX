@@ -11,14 +11,8 @@ import (
 // TestPoolProfilesOrder pins the failover chain query: keyless profiles can't
 // serve a request and excluded ones aren't fallback targets, so neither belongs
 // in the chain; the rest come back by priority, highest first.
-// Deliberately does NOT touch is_default — flipping the active profile would be a
-// side effect on the shared dev database.
 func TestPoolProfilesOrder(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	mk := func(name string, priority int, exclude bool, key string) int64 {
 		id, err := d.SaveProfile(&LLMProfile{
@@ -66,11 +60,7 @@ func TestDeleteProfileContextHonorsCancellation(t *testing.T) {
 }
 
 func TestConfigStores(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	// LLM profile: save, active, key never serialized
 	pid, err := d.SaveProfile(&LLMProfile{Name: "t-default", Format: "openai", Model: "gpt-x", APIKey: "secret123"})
@@ -198,17 +188,9 @@ func indexOf(s, sub string) int {
 
 // TestProfileMaxTokensRoundTrip pins the output-cap columns through the whole
 // read/write surface: both column lists (list vs keyed loads) must carry them,
-// and an update must not drop them. A miscounted column list silently shifts
-// every later Scan target, so this is the test that catches it.
+// and an update must not drop them.
 func TestProfileMaxTokensRoundTrip(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	// Close via Cleanup, registered FIRST so it runs LAST: cleanups are LIFO, and a
-	// plain `defer d.Close()` would fire before them — the row-deleting cleanups
-	// would then run against a closed pool and silently leave test rows behind.
-	t.Cleanup(func() { d.Close() })
+	d, _ := initTestDB(t)
 
 	id, err := d.SaveProfile(&LLMProfile{
 		Name: "t-maxtok", Format: "openai", Model: "m", APIKey: "k",
@@ -219,7 +201,7 @@ func TestProfileMaxTokensRoundTrip(t *testing.T) {
 	}
 	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 
-	// Keyed single-row load (profileColsKey).
+	// Keyed single-row load.
 	p, err := d.ProfileByID(id)
 	if err != nil || p == nil {
 		t.Fatalf("ProfileByID: %v, p=%v", err, p)
@@ -228,7 +210,7 @@ func TestProfileMaxTokensRoundTrip(t *testing.T) {
 		t.Fatalf("keyed load: max_tokens=%d field=%q", p.MaxTokens, p.MaxTokensField)
 	}
 
-	// List load (profileCols — the hint variant, a separate column list).
+	// List load (hint only).
 	ps, err := d.ListProfiles()
 	if err != nil {
 		t.Fatal(err)
@@ -269,14 +251,7 @@ func TestProfileMaxTokensRoundTrip(t *testing.T) {
 // A profile saved without touching the new fields must read back as "no cap,
 // classic field name" — the pre-feature behaviour old rows also get.
 func TestProfileMaxTokensDefaults(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	// Close via Cleanup, registered FIRST so it runs LAST: cleanups are LIFO, and a
-	// plain `defer d.Close()` would fire before them — the row-deleting cleanups
-	// would then run against a closed pool and silently leave test rows behind.
-	t.Cleanup(func() { d.Close() })
+	d, _ := initTestDB(t)
 
 	id, err := d.SaveProfile(&LLMProfile{Name: "t-maxtok-default", Format: "openai", Model: "m", APIKey: "k"})
 	if err != nil {
@@ -298,11 +273,7 @@ func TestProfileMaxTokensDefaults(t *testing.T) {
 // columns at once. Also pins the "empty api key on update keeps the row usable"
 // path, since that UPDATE has its own parameter numbering.
 func TestProfileRetryRoundTrip(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	want := RetryOverride{
 		Connect: RetryRule{Attempts: 5, IntervalMS: 2000},
@@ -355,11 +326,7 @@ func TestProfileRetryRoundTrip(t *testing.T) {
 // Out-of-range values are clamped on the way in, so the DB CHECK constraint is
 // never what the user hears about.
 func TestProfileRetryClampedOnSave(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	id, err := d.SaveProfile(&LLMProfile{
 		Name: "t-retry-clamp", Format: "openai", Model: "m", APIKey: "k",
@@ -381,11 +348,7 @@ func TestProfileRetryClampedOnSave(t *testing.T) {
 // The global policy round-trips through settings, and an unset key reads back as
 // "everything on its built-in default".
 func TestLLMRetryPolicyRoundTrip(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	before, hadBefore, err := d.GetSetting(settingLLMRetryPolicy)
 	if err != nil {

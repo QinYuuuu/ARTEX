@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/uptrace/bun"
 )
 
 // ---------- LLM profiles ----------
@@ -64,7 +66,7 @@ type LLMProfile struct {
 	// Retry overrides this profile's share of the retry ladder. Zero value =
 	// inherit the global policy (LLMRetryPolicy), so an untouched profile behaves
 	// exactly as before. See RetryOverride.
-	Retry RetryOverride `json:"retry"`
+	Retry RetryOverride `json:"retry" bun:"embed:retry_"`
 }
 
 // RetryOverride is one profile's optional override of the three retry layers
@@ -72,114 +74,89 @@ type LLMProfile struct {
 // (stream). Each rule's zero value means "inherit the global policy"; see
 // RetryRule for the -1 / 0 / >0 semantics.
 type RetryOverride struct {
-	Connect RetryRule `json:"connect"`
-	Empty   RetryRule `json:"empty"`
-	Stream  RetryRule `json:"stream"`
+	Connect RetryRule `json:"connect" bun:"embed:connect_"`
+	Empty   RetryRule `json:"empty" bun:"embed:empty_"`
+	Stream  RetryRule `json:"stream" bun:"embed:stream_"`
 }
 
-// profileCols is the read column list (hint variant, no api key) shared by the
-// list query; profileColsKey is the same with api_key for the single-row loads.
-const profileRetryCols = `COALESCE(retry_connect_attempts,0),COALESCE(retry_connect_interval_ms,0),COALESCE(retry_empty_attempts,0),COALESCE(retry_empty_interval_ms,0),COALESCE(retry_stream_attempts,0),COALESCE(retry_stream_interval_ms,0)`
-const profileCols = `id,name,format,COALESCE(base_url,''),COALESCE(proxy,''),model,COALESCE(api_key_hint,''),rate_per_second,rate_per_minute,context_window_k,COALESCE(reasoning_effort,''),is_default,priority,pool_exclude,COALESCE(thinking_type,''),COALESCE(streaming,true),COALESCE(max_tokens,0),COALESCE(max_tokens_field,''),COALESCE(session_header_key,''),` + profileRetryCols
-const profileColsKey = `id,name,format,COALESCE(base_url,''),COALESCE(proxy,''),model,COALESCE(api_key,''),rate_per_second,rate_per_minute,context_window_k,COALESCE(reasoning_effort,''),is_default,priority,pool_exclude,COALESCE(thinking_type,''),COALESCE(streaming,true),COALESCE(max_tokens,0),COALESCE(max_tokens_field,''),COALESCE(session_header_key,''),` + profileRetryCols
-
-// scanProfile reads one row in the profileCols / profileColsKey column order. The
-// 7th column lands in APIKeyHint or APIKey depending on which list the caller used.
-func scanProfile(sc interface{ Scan(...any) error }, into *string, p *LLMProfile) error {
-	return sc.Scan(&p.ID, &p.Name, &p.Format, &p.BaseURL, &p.Proxy, &p.Model, into,
-		&p.RatePerSecond, &p.RatePerMinute, &p.ContextWindowK, &p.ReasoningEffort, &p.IsDefault, &p.Priority, &p.PoolExclude, &p.ThinkingType, &p.Streaming,
-		&p.MaxTokens, &p.MaxTokensField, &p.SessionHeaderKey,
-		&p.Retry.Connect.Attempts, &p.Retry.Connect.IntervalMS,
-		&p.Retry.Empty.Attempts, &p.Retry.Empty.IntervalMS,
-		&p.Retry.Stream.Attempts, &p.Retry.Stream.IntervalMS)
+// Only runtime reads select the key. Management lists select the hint instead.
+func (d *DB) profiles() *bun.SelectQuery {
+	return d.Core.NewSelect().Table("llm_profiles").
+		Column("id", "name", "format", "base_url", "proxy", "model", "rate_per_second", "rate_per_minute",
+			"context_window_k", "reasoning_effort", "is_default", "priority", "pool_exclude", "thinking_type",
+			"max_tokens", "max_tokens_field", "session_header_key", "retry_connect_attempts", "retry_connect_interval_ms",
+			"retry_empty_attempts", "retry_empty_interval_ms", "retry_stream_attempts", "retry_stream_interval_ms").
+		ColumnExpr("COALESCE(streaming, true) AS streaming")
 }
 
 func (d *DB) ListProfiles() ([]*LLMProfile, error) {
-	rows, err := d.Query(`SELECT ` + profileCols + ` FROM llm_profiles ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []*LLMProfile
-	for rows.Next() {
-		var p LLMProfile
-		if err := scanProfile(rows, &p.APIKeyHint, &p); err != nil {
-			return nil, err
-		}
-		out = append(out, &p)
+	err := d.profiles().Column("api_key_hint").Order("id").Scan(context.Background(), &out)
+	return out, err
+}
+
+func keyedProfile(q *bun.SelectQuery) (*LLMProfile, error) {
+	var p LLMProfile
+	err := q.Column("api_key").Scan(context.Background(), &p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	return out, rows.Err()
+	return &p, err
 }
 
 // ActiveProfile returns the default (active) profile with its api key, or nil.
 func (d *DB) ActiveProfile() (*LLMProfile, error) {
-	var p LLMProfile
-	err := scanProfile(d.QueryRow(`SELECT `+profileColsKey+` FROM llm_profiles WHERE is_default LIMIT 1`), &p.APIKey, &p)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	return &p, err
+	return keyedProfile(d.profiles().Where("is_default").Limit(1))
 }
 
 // ProfileByID returns one profile with its api key by id, or nil if not found.
-// Used to run a task on a specific (non-default) LLM profile.
 func (d *DB) ProfileByID(id int64) (*LLMProfile, error) {
-	var p LLMProfile
-	err := scanProfile(d.QueryRow(`SELECT `+profileColsKey+` FROM llm_profiles WHERE id=$1`, id), &p.APIKey, &p)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	return &p, err
+	return keyedProfile(d.profiles().Where("id = ?", id))
 }
 
-// PoolProfiles returns the failover chain in run order, api keys included: the
-// active profile first, then every other keyed profile that isn't excluded, by
-// priority DESC (id ASC to stay stable). Profiles without an api key can't serve
-// a request, so they never enter the chain. The ordering IS the policy — callers
-// walk the slice front to back.
+// PoolProfiles returns the active profile first, then keyed fallback profiles
+// by descending priority, with stable ID ordering for equal priorities.
 func (d *DB) PoolProfiles() ([]*LLMProfile, error) {
-	rows, err := d.Query(`SELECT ` + profileColsKey + ` FROM llm_profiles
-WHERE COALESCE(api_key,'') <> '' AND (is_default OR NOT pool_exclude)
-ORDER BY is_default DESC, priority DESC, id ASC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []*LLMProfile
-	for rows.Next() {
-		var p LLMProfile
-		if err := scanProfile(rows, &p.APIKey, &p); err != nil {
-			return nil, err
-		}
-		out = append(out, &p)
-	}
-	return out, rows.Err()
+	err := d.profiles().Column("api_key").Where("api_key <> ''").Where("is_default OR NOT pool_exclude").
+		Order("is_default DESC", "priority DESC", "id").Scan(context.Background(), &out)
+	return out, err
 }
 
 // SaveProfile inserts (id==0) or updates a profile. Empty apiKey on update keeps existing.
 func (d *DB) SaveProfile(p *LLMProfile) (int64, error) {
-	hint := p.APIKeyHint
-	if len(p.APIKey) >= 4 {
-		hint = "…" + p.APIKey[len(p.APIKey)-4:]
-	}
-	r := p.Retry.Clamped()
-	if p.ID == 0 {
-		var id int64
-		err := d.QueryRow(`INSERT INTO llm_profiles(name,format,base_url,proxy,model,api_key,api_key_hint,rate_per_second,rate_per_minute,context_window_k,reasoning_effort,priority,pool_exclude,thinking_type,streaming,max_tokens,max_tokens_field,session_header_key,retry_connect_attempts,retry_connect_interval_ms,retry_empty_attempts,retry_empty_interval_ms,retry_stream_attempts,retry_stream_interval_ms)
-VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING id`,
-			p.Name, p.Format, p.BaseURL, p.Proxy, p.Model, p.APIKey, hint, p.RatePerSecond, p.RatePerMinute, p.ContextWindowK, p.ReasoningEffort, p.Priority, p.PoolExclude, p.ThinkingType, p.Streaming, p.MaxTokens, p.MaxTokensField, p.SessionHeaderKey,
-			r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS).Scan(&id)
-		return id, err
-	}
-	if p.APIKey == "" {
-		_, err := d.Exec(`UPDATE llm_profiles SET name=$1,format=$2,base_url=NULLIF($3,''),proxy=NULLIF($4,''),model=$5,rate_per_second=$6,rate_per_minute=$7,context_window_k=$8,reasoning_effort=$9,priority=$10,pool_exclude=$11,thinking_type=$12,streaming=$13,max_tokens=$14,max_tokens_field=$15,session_header_key=$16,retry_connect_attempts=$17,retry_connect_interval_ms=$18,retry_empty_attempts=$19,retry_empty_interval_ms=$20,retry_stream_attempts=$21,retry_stream_interval_ms=$22 WHERE id=$23`,
-			p.Name, p.Format, p.BaseURL, p.Proxy, p.Model, p.RatePerSecond, p.RatePerMinute, p.ContextWindowK, p.ReasoningEffort, p.Priority, p.PoolExclude, p.ThinkingType, p.Streaming, p.MaxTokens, p.MaxTokensField, p.SessionHeaderKey,
-			r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS, p.ID)
+	if err := postgresTextError(p.Name, p.Format, p.BaseURL, p.Proxy, p.Model, p.ReasoningEffort, p.ThinkingType, p.MaxTokensField, p.SessionHeaderKey); err != nil {
 		return p.ID, err
 	}
-	_, err := d.Exec(`UPDATE llm_profiles SET name=$1,format=$2,base_url=NULLIF($3,''),proxy=NULLIF($4,''),model=$5,api_key=$6,api_key_hint=$7,rate_per_second=$8,rate_per_minute=$9,context_window_k=$10,reasoning_effort=$11,priority=$12,pool_exclude=$13,thinking_type=$14,streaming=$15,max_tokens=$16,max_tokens_field=$17,session_header_key=$18,retry_connect_attempts=$19,retry_connect_interval_ms=$20,retry_empty_attempts=$21,retry_empty_interval_ms=$22,retry_stream_attempts=$23,retry_stream_interval_ms=$24 WHERE id=$25`,
-		p.Name, p.Format, p.BaseURL, p.Proxy, p.Model, p.APIKey, hint, p.RatePerSecond, p.RatePerMinute, p.ContextWindowK, p.ReasoningEffort, p.Priority, p.PoolExclude, p.ThinkingType, p.Streaming, p.MaxTokens, p.MaxTokensField, p.SessionHeaderKey,
-		r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS, p.ID)
+	r := p.Retry.Clamped()
+	values := map[string]any{
+		"name": p.Name, "format": p.Format, "base_url": bun.NullZero(p.BaseURL), "proxy": bun.NullZero(p.Proxy), "model": p.Model,
+		"rate_per_second": p.RatePerSecond, "rate_per_minute": p.RatePerMinute, "context_window_k": p.ContextWindowK,
+		"reasoning_effort": p.ReasoningEffort, "priority": p.Priority, "pool_exclude": p.PoolExclude,
+		"thinking_type": p.ThinkingType, "streaming": p.Streaming, "max_tokens": p.MaxTokens,
+		"max_tokens_field": p.MaxTokensField, "session_header_key": p.SessionHeaderKey,
+		"retry_connect_attempts": r.Connect.Attempts, "retry_connect_interval_ms": r.Connect.IntervalMS,
+		"retry_empty_attempts": r.Empty.Attempts, "retry_empty_interval_ms": r.Empty.IntervalMS,
+		"retry_stream_attempts": r.Stream.Attempts, "retry_stream_interval_ms": r.Stream.IntervalMS,
+	}
+	if p.ID == 0 || p.APIKey != "" {
+		hint := p.APIKeyHint
+		if len(p.APIKey) >= 4 {
+			hint = "…" + p.APIKey[len(p.APIKey)-4:]
+		}
+		if err := postgresTextError(p.APIKey, hint); err != nil {
+			return p.ID, err
+		}
+		values["api_key"] = bun.NullZero(p.APIKey)
+		values["api_key_hint"] = bun.NullZero(hint)
+	}
+	ctx := context.Background()
+	if p.ID == 0 {
+		var id int64
+		err := d.Core.NewInsert().Table("llm_profiles").Model(&values).Returning("id").Scan(ctx, &id)
+		return id, err
+	}
+	_, err := d.Core.NewUpdate().Table("llm_profiles").Model(&values).Where("id = ?", p.ID).Exec(ctx)
 	return p.ID, err
 }
 
@@ -209,246 +186,162 @@ func (d *DB) DeleteProfileContext(ctx context.Context, id int64) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		retry, err := d.deleteProfile(ctx, id)
-		if err != nil || !retry {
+		err := d.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
+			return deleteProfile(ctx, tx.Core, id)
+		})
+		if !errors.Is(err, ErrLLMProfileReferencesChanged) {
 			return err
 		}
 	}
 	return fmt.Errorf("%w: profile %d", ErrLLMProfileReferencesChanged, id)
 }
 
-func (d *DB) deleteProfile(ctx context.Context, id int64) (bool, error) {
-	tx, err := d.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
+type profileReference struct {
+	Kind string
+	ID   int64
+}
 
-	// Reference setters lock their task/agent/conversation row before an
-	// llm_profiles row can be locked by a foreign-key check. Keep deletion in the
-	// same order: the old profile -> child order deadlocked with a setter's child
-	// -> profile order. Sorting also gives concurrent profile deletions a stable
-	// order when their chains overlap multiple tasks.
-	lockedTasks, err := lockProfileReferenceRows(ctx, tx, `SELECT t.id
-FROM tasks t
-WHERE t.llm_profile_id=$1
-   OR t.active_llm_profile_id=$1
-   OR EXISTS (
-       SELECT 1 FROM task_llm_profiles x
-       WHERE x.task_id=t.id AND x.profile_id=$1
-   )
-ORDER BY t.id
-FOR UPDATE OF t`, id)
-	if err != nil {
-		return false, err
+// Use the same predicates when locking children and rechecking the reference
+// set after acquiring the profile lock.
+func profileReferences(tx bun.IDB, table string, id int64) *bun.SelectQuery {
+	q := tx.NewSelect().Table(table).ColumnExpr("?::text AS kind", table).Column("id").Where("llm_profile_id = ?", id)
+	if table == "tasks" {
+		chain := tx.NewSelect().Table("task_llm_profiles").ColumnExpr("1").Where("task_id = tasks.id").Where("profile_id = ?", id)
+		q.WhereOr("active_llm_profile_id = ?", id).WhereOr("EXISTS (?)", chain)
 	}
-	lockedAgents, err := lockProfileReferenceRows(ctx, tx, `SELECT id FROM agents
-WHERE llm_profile_id=$1
-ORDER BY id
-FOR UPDATE`, id)
-	if err != nil {
-		return false, err
-	}
-	lockedConversations, err := lockProfileReferenceRows(ctx, tx, `SELECT id FROM conversations
-WHERE llm_profile_id=$1
-ORDER BY id
-FOR UPDATE`, id)
-	if err != nil {
-		return false, err
+	return q
+}
+
+func deleteProfile(ctx context.Context, tx bun.IDB, id int64) error {
+	// Match the setters' child-before-profile order. Sort overlapping task chains
+	// consistently so two deletions cannot lock the same rows in opposite orders.
+	locked := make(map[profileReference]struct{})
+	var recheck *bun.SelectQuery
+	for _, table := range []string{"tasks", "agents", "conversations"} {
+		var refs []profileReference
+		if err := profileReferences(tx, table, id).Order("id").For("UPDATE").Scan(ctx, &refs); err != nil {
+			return err
+		}
+		for _, ref := range refs {
+			locked[ref] = struct{}{}
+		}
+		q := profileReferences(tx, table, id)
+		if recheck == nil {
+			recheck = q
+		} else {
+			recheck.UnionAll(q)
+		}
 	}
 
 	var isDefault bool
-	if err := tx.QueryRowContext(ctx, `SELECT is_default FROM llm_profiles WHERE id=$1 FOR UPDATE`, id).Scan(&isDefault); err != nil {
-		if err == sql.ErrNoRows {
-			return false, ErrLLMProfileNotFound
-		}
-		return false, err
+	err := tx.NewSelect().Table("llm_profiles").Column("is_default").Where("id = ?", id).For("UPDATE").Scan(ctx, &isDefault)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrLLMProfileNotFound
+	}
+	if err != nil {
+		return err
 	}
 	if isDefault {
-		return false, ErrActiveLLMProfileDelete
+		return ErrActiveLLMProfileDelete
 	}
 
-	type affectedTask struct {
-		id        int64
-		position  int
-		wasActive bool
+	// A reference may have committed between the initial scan and profile lock.
+	// Roll back and retry instead of taking another child lock in reverse order.
+	var current []profileReference
+	if err := recheck.Scan(ctx, &current); err != nil {
+		return err
 	}
-	// A task may have committed a new reference after the first statement took
-	// its snapshot but before this transaction acquired the profile lock. The
-	// profile lock now prevents further references; retry if that committed task
-	// was not part of the task-first lock set. Never acquire a new task lock while
-	// holding the profile lock, because that would recreate the inversion.
-	rows, err := tx.QueryContext(ctx, `SELECT ref_kind, ref_id FROM (
-	SELECT 'task'::text AS ref_kind, t.id AS ref_id
-FROM tasks t
-WHERE t.llm_profile_id=$1
-   OR t.active_llm_profile_id=$1
-   OR EXISTS (
-       SELECT 1 FROM task_llm_profiles x
-       WHERE x.task_id=t.id AND x.profile_id=$1
-   )
-	UNION ALL
-	SELECT 'agent', a.id FROM agents a WHERE a.llm_profile_id=$1
-	UNION ALL
-	SELECT 'conversation', c.id FROM conversations c WHERE c.llm_profile_id=$1
-) refs
-ORDER BY ref_kind, ref_id`, id)
-	if err != nil {
-		return false, err
-	}
-	for rows.Next() {
-		var (
-			kind  string
-			rowID int64
-		)
-		if err := rows.Scan(&kind, &rowID); err != nil {
-			rows.Close()
-			return false, err
+	for _, ref := range current {
+		if _, ok := locked[ref]; !ok {
+			return ErrLLMProfileReferencesChanged
 		}
-		locked := false
-		switch kind {
-		case "task":
-			_, locked = lockedTasks[rowID]
-		case "agent":
-			_, locked = lockedAgents[rowID]
-		case "conversation":
-			_, locked = lockedConversations[rowID]
-		}
-		if !locked {
-			rows.Close()
-			return true, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return false, err
-	}
-	if err := rows.Close(); err != nil {
-		return false, err
 	}
 
-	rows, err = tx.QueryContext(ctx, `SELECT x.task_id, x.position, COALESCE(t.active_llm_profile_id=$1, false)
-FROM task_llm_profiles x
-JOIN tasks t ON t.id=x.task_id
-WHERE x.profile_id=$1
-ORDER BY x.task_id`, id)
-	if err != nil {
-		return false, err
+	var affected []struct {
+		TaskID    int64
+		Position  int
+		WasActive bool
 	}
-	var affected []affectedTask
-	for rows.Next() {
-		var task affectedTask
-		if err := rows.Scan(&task.id, &task.position, &task.wasActive); err != nil {
-			rows.Close()
-			return false, err
-		}
-		affected = append(affected, task)
+	if err := tx.NewSelect().TableExpr("task_llm_profiles AS x").Column("x.task_id", "x.position").
+		ColumnExpr("COALESCE(t.active_llm_profile_id = ?, false) AS was_active", id).
+		Join("JOIN tasks AS t ON t.id = x.task_id").Where("x.profile_id = ?", id).Order("x.task_id").Scan(ctx, &affected); err != nil {
+		return err
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return false, err
+	if _, err := tx.NewDelete().Table("llm_profiles").Where("id = ?", id).Exec(ctx); err != nil {
+		return err
 	}
-	if err := rows.Close(); err != nil {
-		return false, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM llm_profiles WHERE id=$1`, id); err != nil {
-		return false, err
-	}
-	// Only a successor after the deleted cursor is eligible. If there is none,
-	// clear the explicit chain so the task falls back to its Agent/global provider;
-	// profiles before a manually selected cursor must never be revived.
 	for _, task := range affected {
-		if !task.wasActive {
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET llm_chain_revision=llm_chain_revision+1 WHERE id=$1`, task.id); err != nil {
-				return false, err
+		update := tx.NewUpdate().Table("tasks").Set("llm_chain_revision = llm_chain_revision + 1").Where("id = ?", task.TaskID)
+		if task.WasActive {
+			// Only advance past the deleted cursor. With no successor, clear the
+			// explicit chain and fall back to the agent/global provider.
+			var next *int64
+			err := tx.NewSelect().Table("task_llm_profiles").Column("profile_id").
+				Where("task_id = ?", task.TaskID).Where("position > ?", task.Position).Where("status = 'ready'").
+				Order("position").Limit(1).Scan(ctx, &next)
+			if errors.Is(err, sql.ErrNoRows) {
+				if _, err := tx.NewDelete().Table("task_llm_profiles").Where("task_id = ?", task.TaskID).Exec(ctx); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
 			}
-			continue
+			update.Set("active_llm_profile_id = ?", next).Set("llm_profile_id = ?", next)
 		}
-		var next int64
-		err := tx.QueryRowContext(ctx, `SELECT profile_id FROM task_llm_profiles
-WHERE task_id=$1 AND position>$2 AND status='ready'
-ORDER BY position
-LIMIT 1`, task.id, task.position).Scan(&next)
-		if err != nil && err != sql.ErrNoRows {
-			return false, err
-		}
-		if err == sql.ErrNoRows {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM task_llm_profiles WHERE task_id=$1`, task.id); err != nil {
-				return false, err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks
-SET active_llm_profile_id=NULL, llm_profile_id=NULL, llm_chain_revision=llm_chain_revision+1
-WHERE id=$1`, task.id); err != nil {
-				return false, err
-			}
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks
-SET active_llm_profile_id=$2, llm_profile_id=$2, llm_chain_revision=llm_chain_revision+1
-WHERE id=$1`, task.id, next); err != nil {
-			return false, err
+		if _, err := update.Exec(ctx); err != nil {
+			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return false, nil
-}
-
-func lockProfileReferenceRows(ctx context.Context, tx *sql.Tx, query string, profileID int64) (map[int64]struct{}, error) {
-	rows, err := tx.QueryContext(ctx, query, profileID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	locked := make(map[int64]struct{})
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		locked[id] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return locked, nil
+	return nil
 }
 
 // SetActiveProfile makes one profile the global default (single-default invariant).
 func (d *DB) SetActiveProfile(id int64) error {
-	tx, err := d.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE llm_profiles SET is_default=false WHERE is_default`); err != nil {
-		return err
-	}
-	res, err := tx.Exec(`UPDATE llm_profiles SET is_default=true WHERE id=$1`, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrLLMProfileNotFound
-	}
-	return tx.Commit()
+	return d.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		if _, err := tx.Core.NewUpdate().Table("llm_profiles").Set("is_default = false").Where("is_default").Exec(ctx); err != nil {
+			return err
+		}
+		res, err := tx.Core.NewUpdate().Table("llm_profiles").Set("is_default = true").Where("id = ?", id).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrLLMProfileNotFound
+		}
+		return nil
+	})
 }
 
-// lockLLMProfileForReference makes the profile side of the shared lock-order
-// protocol explicit. Callers must already own the referencing child row.
-func lockLLMProfileForReference(tx *sql.Tx, profileID *int64) error {
+// Agent and conversation bindings both lock their child before the profile.
+// Updating an unknown child remains a no-op even if the requested profile is missing.
+func (d *DB) setProfileReference(table, column string, value any, profileID *int64) error {
+	return d.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		var id int64
+		err := tx.Core.NewSelect().Table(table).Column("id").Where("? = ?", bun.Ident(column), value).For("UPDATE").Scan(ctx, &id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := lockLLMProfileForReference(ctx, tx.Core, profileID); err != nil {
+			return err
+		}
+		_, err = tx.Core.NewUpdate().Table(table).Set("llm_profile_id = ?", profileID).Where("id = ?", id).Exec(ctx)
+		return err
+	})
+}
+
+func lockLLMProfileForReference(ctx context.Context, tx bun.IDB, profileID *int64) error {
 	if profileID == nil {
 		return nil
 	}
 	var lockedID int64
-	if err := tx.QueryRow(`SELECT id FROM llm_profiles WHERE id=$1 FOR KEY SHARE`, *profileID).Scan(&lockedID); err != nil {
-		if err == sql.ErrNoRows {
-			return ErrLLMProfileNotFound
-		}
-		return err
+	err := tx.NewSelect().Table("llm_profiles").Column("id").Where("id = ?", *profileID).For("KEY SHARE").Scan(ctx, &lockedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrLLMProfileNotFound
 	}
-	return nil
+	return err
 }
 
 // LLM 重试策略：五层重试的「次数 + 间隔」全局配置，见 docs/LLM重试设计.md。

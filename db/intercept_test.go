@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/stretchr/testify/require"
 )
 
 func TestInterceptApprovalFilters(t *testing.T) {
@@ -492,4 +494,39 @@ func TestDeleteEndpointPathPattern(t *testing.T) {
 			t.Errorf("误拦: %s", s)
 		}
 	}
+}
+
+func TestInterceptRuleAndPendingRoundTrip(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := NewInterceptStoreWithDB(d)
+	rule, err := store.CreateInterceptRule("first", "tool_name", "string", "Read", "ask", "", 1, true, true, 60, "deny")
+	require.NoError(t, err)
+	updated, err := store.UpdateInterceptRule(rule.ID, "updated", "tool_input", "regex", "owner's ?0", "ask", "review", 0, false, false, 0, "allow")
+	require.NoError(t, err)
+	require.Equal(t, rule.ID, updated.ID)
+	require.False(t, updated.Enabled)
+	require.False(t, updated.TimeoutEnabled)
+	require.Zero(t, updated.TimeoutSeconds)
+	require.Equal(t, "owner's ?0", updated.Pattern)
+	require.NoError(t, store.ToggleInterceptRule(rule.ID, true))
+	rules, err := store.ListInterceptRules()
+	require.NoError(t, err)
+	require.True(t, slices.ContainsFunc(rules, func(r InterceptRule) bool { return r.ID == rule.ID && r.Enabled }))
+	id, err := store.CreateInterceptPending(rule.ID, 0, "", "agent", "Read", nil, "review")
+	require.NoError(t, err)
+	pending, err := store.GetInterceptPending(id)
+	require.NoError(t, err)
+	require.Nil(t, pending.ConversationID)
+	require.Nil(t, pending.TaskID)
+	require.Nil(t, pending.DecidedAt)
+	require.JSONEq(t, "{}", string(pending.ToolInput))
+	rows, err := store.ListPendingIntercepts()
+	require.NoError(t, err)
+	require.Contains(t, rows, *pending)
+	all, err := store.ListAllIntercepts(0)
+	require.NoError(t, err)
+	require.Nil(t, all)
+	require.NoError(t, store.DeleteInterceptRule(rule.ID))
+	_, err = store.UpdateInterceptRule(rule.ID, "deleted", "tool_name", "string", "Read", "ask", "", 1, true, true, 60, "deny")
+	require.ErrorIs(t, err, sql.ErrNoRows)
 }

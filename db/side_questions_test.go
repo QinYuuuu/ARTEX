@@ -433,3 +433,48 @@ func TestSideRequestStoreReads(t *testing.T) {
 	_, err = store.Snapshot(ctx, snapshot.Parent.Key())
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestSideConcurrentStartAndStoppedIntent(t *testing.T) {
+	d, _ := initTestDB(t)
+	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("side", "history", TaskCreateOptions{})
+	require.NoError(t, err)
+	es := d.Exploration(task.ExplorationID)
+	intent, err := es.AddIntent(nil, 1, nil, "planner")
+	require.NoError(t, err)
+	store := &sideRequestStore{db: d}
+	ctx := t.Context()
+	snapshot := dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{TaskID: task.ID, ExplorationID: task.ExplorationID, IntentID: intent}, CapturedAt: time.Now(), RunID: 1, Version: 1}
+	require.NoError(t, store.SaveSnapshot(ctx, snapshot))
+	type result struct {
+		request *dto.SideRequest
+		created bool
+		err     error
+	}
+	results := make([]result, 6)
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Go(func() {
+			r := &results[i]
+			r.request, r.created, r.err = store.Start(ctx, snapshot, "same", "owner's ?0")
+		})
+	}
+	wg.Wait()
+	created := 0
+	for _, r := range results {
+		require.NoError(t, r.err)
+		require.NotNil(t, r.request)
+		require.Equal(t, results[0].request.ID, r.request.ID)
+		if r.created {
+			created++
+		}
+	}
+	require.Equal(t, 1, created)
+	history, err := store.History(ctx, snapshot.Parent.Key(), 0, 0)
+	require.NoError(t, err)
+	require.Equal(t, []dto.SideRequest{}, history)
+	require.NoError(t, es.SetIntentState(intent, "stopped"))
+	snapshot.Version++
+	require.ErrorIs(t, store.SaveSnapshot(ctx, snapshot), ErrSideParentGone)
+	_, _, err = store.Start(ctx, snapshot, "same", "owner's ?0")
+	require.ErrorIs(t, err, ErrSideParentGone)
+}

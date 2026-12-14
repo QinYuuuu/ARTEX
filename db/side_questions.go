@@ -5,10 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/google/uuid"
+	"github.com/uptrace/bun"
 )
 
 // SideRequestStore persists side-question snapshots, requests and history.
@@ -44,28 +44,25 @@ var ErrSideParentGone = errors.New("旁路父会话已删除或归档")
 
 // Lock the real parent before the side session, also covering soft task/intent
 // deletion. A delayed checkpoint cannot recreate data after archive cleanup.
-func lockSideParent(ctx context.Context, tx *sql.Tx, p dto.SideQuestionParent) error {
-	var id int64
-	var err error
-	if p.ConversationID > 0 {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM conversations WHERE id=$1 FOR SHARE`, p.ConversationID).Scan(&id)
-	} else {
-		err = tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE id=$1 AND exploration_id=$2 AND deleted_at IS NULL AND archived_at IS NULL FOR SHARE`, p.TaskID, p.ExplorationID).Scan(&id)
-		if err == nil && p.IntentID > 0 {
-			err = tx.QueryRowContext(ctx, `SELECT id FROM exploration_nodes WHERE id=$1 AND exploration_id=$2 AND kind='intent' AND state<>'stopped' FOR SHARE`, p.IntentID, p.ExplorationID).Scan(&id)
+func lockSideParent(ctx context.Context, tx bun.IDB, p dto.SideQuestionParent) error {
+	lock := func(q *bun.SelectQuery) error {
+		var id int64
+		err := q.Column("id").For("SHARE").Scan(ctx, &id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrSideParentGone
 		}
+		return err
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrSideParentGone
+	if p.ConversationID > 0 {
+		return lock(tx.NewSelect().Table("conversations").Where("id = ?", p.ConversationID))
 	}
-	return err
-}
-
-func nullableSideID(id int64) any {
-	if id == 0 {
-		return nil
+	err := lock(tx.NewSelect().Table("tasks").Where("id = ?", p.TaskID).Where("exploration_id = ?", p.ExplorationID).
+		Where("deleted_at IS NULL").Where("archived_at IS NULL"))
+	if err != nil || p.IntentID <= 0 {
+		return err
 	}
-	return id
+	return lock(tx.NewSelect().Table("exploration_nodes").Where("id = ?", p.IntentID).
+		Where("exploration_id = ?", p.ExplorationID).Where("kind = 'intent'").Where("state <> 'stopped'"))
 }
 
 func (s *sideRequestStore) SaveSnapshot(ctx context.Context, snapshot dto.SideQuestionSnapshot) error {
@@ -73,28 +70,22 @@ func (s *sideRequestStore) SaveSnapshot(ctx context.Context, snapshot dto.SideQu
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
+	p := snapshot.Parent
+	values := map[string]any{
+		"session_key": p.Key(), "conversation_id": bun.NullZero(p.ConversationID), "task_id": bun.NullZero(p.TaskID),
+		"exploration_id": bun.NullZero(p.ExplorationID), "intent_id": bun.NullZero(p.IntentID),
+		"run_id": snapshot.RunID, "version": snapshot.Version, "snapshot": string(jsonbClean(b)),
 	}
-	defer tx.Rollback()
-	parent := snapshot.Parent
-	if err = lockSideParent(ctx, tx, parent); err != nil {
+	return s.db.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
+		if err := lockSideParent(ctx, tx.Core, p); err != nil {
+			return err
+		}
+		_, err := tx.Core.NewInsert().Table("side_question_sessions").Model(&values).
+			On("CONFLICT (session_key) DO UPDATE").Set("run_id = EXCLUDED.run_id").
+			Set("version = EXCLUDED.version").Set("snapshot = EXCLUDED.snapshot").
+			Where("(side_question_sessions.run_id, side_question_sessions.version) < (EXCLUDED.run_id, EXCLUDED.version)").Exec(ctx)
 		return err
-	}
-	_, err = tx.ExecContext(ctx, `
-INSERT INTO side_question_sessions(session_key,conversation_id,task_id,exploration_id,intent_id,run_id,version,snapshot)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-ON CONFLICT(session_key) DO UPDATE
-SET run_id=EXCLUDED.run_id, version=EXCLUDED.version, snapshot=EXCLUDED.snapshot
-WHERE (side_question_sessions.run_id,side_question_sessions.version)<(EXCLUDED.run_id,EXCLUDED.version)`,
-		parent.Key(), nullableSideID(parent.ConversationID), nullableSideID(parent.TaskID),
-		nullableSideID(parent.ExplorationID), nullableSideID(parent.IntentID),
-		snapshot.RunID, snapshot.Version, string(jsonbClean(b)))
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 func (s *sideRequestStore) Snapshot(ctx context.Context, key string) (*dto.SideQuestionSnapshot, error) {
@@ -112,117 +103,111 @@ func (s *sideRequestStore) Snapshot(ctx context.Context, key string) (*dto.SideQ
 	return &snapshot, err
 }
 
-const sideCols = `id,ordinal,session_key,generation,client_id,question,answer,status,error,model,snapshot_at,created_at,sequence,usage,context_info`
+const sideCols = `id, ordinal, session_key, generation, client_id, question, answer, status, error,
+ model, snapshot_at, created_at, sequence, usage, context_info AS context`
 
-func scanSide(row interface{ Scan(...any) error }) (dto.SideRequest, error) {
-	var e dto.SideRequest
-	var model, usage, info []byte
-	err := row.Scan(&e.ID, &e.Ordinal, &e.SessionKey, &e.Generation, &e.ClientID, &e.Question, &e.Answer, &e.Status, &e.Error, &model, &e.SnapshotAt, &e.CreatedAt, &e.Sequence, &usage, &info)
-	if err != nil {
-		return e, err
-	}
-	if err = json.Unmarshal(model, &e.Model); err != nil {
-		return e, err
-	}
-	if err = json.Unmarshal(info, &e.Context); err != nil {
-		return e, err
-	}
-	err = json.Unmarshal(usage, &e.Usage)
-	return e, err
+func sideRequests(core bun.IDB) *bun.SelectQuery {
+	return core.NewSelect().Table("side_question_requests").ColumnExpr(sideCols)
 }
 
-func scanOptionalSideRequest(row *sql.Row) (*dto.SideRequest, error) {
-	e, err := scanSide(row)
+func optionalSideRequest(ctx context.Context, q *bun.SelectQuery) (*dto.SideRequest, error) {
+	var e dto.SideRequest
+	err := q.Scan(ctx, &e)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
-	return &e, err
-}
-
-func (s *sideRequestStore) Existing(ctx context.Context, key, clientID string) (*dto.SideRequest, error) {
-	return scanOptionalSideRequest(s.db.QueryRowContext(ctx, `
-SELECT `+sideCols+` FROM side_question_requests
-WHERE session_key=$1 AND client_id=$2
-  AND generation=(SELECT generation FROM side_question_sessions WHERE session_key=$1)`, key, clientID))
-}
-
-func (s *sideRequestStore) Request(ctx context.Context, id string) (*dto.SideRequest, error) {
-	return scanOptionalSideRequest(s.db.QueryRowContext(ctx, `SELECT `+sideCols+` FROM side_question_requests WHERE id=$1`, id))
-}
-
-func (s *sideRequestStore) Current(ctx context.Context, key string) (*dto.SideRequest, error) {
-	return scanOptionalSideRequest(s.db.QueryRowContext(ctx, `
-SELECT `+sideCols+` FROM side_question_requests WHERE session_key=$1 AND status='running'`, key))
-}
-
-func (s *sideRequestStore) History(ctx context.Context, key string, before int64, limit int) ([]dto.SideRequest, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT `+sideCols+` FROM side_question_requests
-WHERE session_key=$1 AND ($2::bigint=0 OR ordinal<$2)
-ORDER BY ordinal DESC LIMIT $3`, key, before, limit)
 	if err != nil {
 		return nil, err
 	}
-	return scanSideRequests(rows, []dto.SideRequest{})
+	return &e, nil
 }
 
-func scanSideRequests(rows *sql.Rows, out []dto.SideRequest) ([]dto.SideRequest, error) {
-	defer rows.Close()
-	for rows.Next() {
-		e, err := scanSide(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, e)
+func (s *sideRequestStore) Existing(ctx context.Context, key, clientID string) (*dto.SideRequest, error) {
+	generation := s.db.Core.NewSelect().Table("side_question_sessions").Column("generation").Where("session_key = ?", key)
+	return optionalSideRequest(ctx, sideRequests(s.db.Core).Where("session_key = ?", key).
+		Where("client_id = ?", clientID).Where("generation = (?)", generation).Err(postgresTextError(key, clientID)))
+}
+
+func (s *sideRequestStore) Request(ctx context.Context, id string) (*dto.SideRequest, error) {
+	return optionalSideRequest(ctx, sideRequests(s.db.Core).Where("id = ?", id).Err(postgresTextError(id)))
+}
+
+func (s *sideRequestStore) Current(ctx context.Context, key string) (*dto.SideRequest, error) {
+	return optionalSideRequest(ctx, sideRequests(s.db.Core).Where("session_key = ?", key).
+		Where("status = 'running'").Err(postgresTextError(key)))
+}
+
+func (s *sideRequestStore) History(ctx context.Context, key string, before int64, limit int) ([]dto.SideRequest, error) {
+	out := []dto.SideRequest{}
+	if limit < 0 {
+		return nil, errors.New("LIMIT must not be negative")
 	}
-	return out, rows.Err()
+	q := sideRequests(s.db.Core).Where("session_key = ?", key).Err(postgresTextError(key))
+	if before != 0 {
+		q.Where("ordinal < ?", before)
+	}
+	if limit == 0 {
+		q.Where("false")
+	}
+	if err := q.Order("ordinal DESC").Limit(limit).Scan(ctx, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *sideRequestStore) Start(ctx context.Context, snapshot dto.SideQuestionSnapshot, clientID, question string) (*dto.SideRequest, bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	if err := postgresTextError(clientID, question); err != nil {
 		return nil, false, err
 	}
-	defer tx.Rollback()
-	if err = lockSideParent(ctx, tx, snapshot.Parent); err != nil {
-		return nil, false, err
-	}
-	key := snapshot.Parent.Key()
-	var generation int64
-	if err = tx.QueryRowContext(ctx, `SELECT generation FROM side_question_sessions WHERE session_key=$1 FOR UPDATE`, key).Scan(&generation); err != nil {
-		return nil, false, err
-	}
-	e, err := scanSide(tx.QueryRowContext(ctx, `
-SELECT `+sideCols+` FROM side_question_requests
-WHERE session_key=$1 AND generation=$2 AND client_id=$3`, key, generation, clientID))
-	if err == nil {
-		if e.Question != question {
-			return nil, false, fmt.Errorf("同一请求 ID 不能用于不同问题")
+	var request *dto.SideRequest
+	var created bool
+	err := s.db.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
+		if err := lockSideParent(ctx, tx.Core, snapshot.Parent); err != nil {
+			return err
 		}
-		return &e, false, tx.Commit()
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, false, err
-	}
-	var busy bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM side_question_requests WHERE session_key=$1 AND status='running')`, key).Scan(&busy); err != nil {
-		return nil, false, err
-	}
-	if busy {
-		return nil, false, ErrSideBusy
-	}
-	model, err := json.Marshal(snapshot.Model)
-	if err != nil {
-		return nil, false, err
-	}
-	e, err = scanSide(tx.QueryRowContext(ctx, `
-INSERT INTO side_question_requests(id,session_key,generation,client_id,question,status,model,snapshot_at)
-VALUES($1,$2,$3,$4,$5,'running',$6,$7) RETURNING `+sideCols,
-		uuid.NewString(), key, generation, clientID, question, string(model), snapshot.CapturedAt))
-	if err != nil {
-		return nil, false, err
-	}
-	return &e, true, tx.Commit()
+		key := snapshot.Parent.Key()
+		var generation int64
+		if err := tx.Core.NewSelect().Table("side_question_sessions").Column("generation").
+			Where("session_key = ?", key).For("UPDATE").Scan(ctx, &generation); err != nil {
+			return err
+		}
+
+		existing, err := optionalSideRequest(ctx, sideRequests(tx.Core).Where("session_key = ?", key).
+			Where("generation = ?", generation).Where("client_id = ?", clientID))
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			if existing.Question != question {
+				return errors.New("同一请求 ID 不能用于不同问题")
+			}
+			request = existing
+			return nil
+		}
+		busy, err := tx.Core.NewSelect().Table("side_question_requests").Where("session_key = ?", key).
+			Where("status = 'running'").Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if busy {
+			return ErrSideBusy
+		}
+		model, err := json.Marshal(snapshot.Model)
+		if err != nil {
+			return err
+		}
+		values := map[string]any{
+			"id": uuid.NewString(), "session_key": key, "generation": generation, "client_id": clientID,
+			"question": question, "status": "running", "model": string(model), "snapshot_at": snapshot.CapturedAt,
+		}
+		var e dto.SideRequest
+		if err := tx.Core.NewInsert().Table("side_question_requests").Model(&values).Returning(sideCols).Scan(ctx, &e); err != nil {
+			return err
+		}
+		request, created = &e, true
+		return nil
+	})
+	return request, created, err
 }
 
 // Conditional updates cannot resurrect deleted history or overwrite a terminal
@@ -236,8 +221,14 @@ func (s *sideRequestStore) Update(ctx context.Context, e dto.SideRequest) (bool,
 	if err != nil {
 		return false, err
 	}
-	r, err := s.db.ExecContext(ctx, `UPDATE side_question_requests r SET answer=$2,status=$3,error=$4,sequence=$5,usage=$6,context_info=$7
-WHERE r.id=$1 AND r.status='running' AND r.sequence<$5 AND EXISTS(SELECT 1 FROM side_question_sessions s WHERE s.session_key=r.session_key AND s.generation=r.generation)`, e.ID, e.Answer, e.Status, e.Error, e.Sequence, string(usage), string(info))
+	session := s.db.Core.NewSelect().TableExpr("side_question_sessions AS s").ColumnExpr("1").
+		Where("s.session_key = r.session_key").Where("s.generation = r.generation")
+	r, err := s.db.Core.NewUpdate().TableExpr("side_question_requests AS r").
+		Set("answer = ?", e.Answer).Set("status = ?", e.Status).Set("error = ?", e.Error).Set("sequence = ?", e.Sequence).
+		Set("usage = ?", string(usage)).Set("context_info = ?", string(info)).
+		Where("r.id = ?", e.ID).Where("r.status = 'running'").Where("r.sequence < ?", e.Sequence).
+		Where("EXISTS (?)", session).Err(postgresTextError(e.ID, e.Answer, e.Status, e.Error)).Exec(ctx)
+
 	if err != nil {
 		return false, err
 	}
@@ -275,14 +266,14 @@ func (s *sideRequestStore) Memory(ctx context.Context, e dto.SideRequest) (dto.S
 
 // ReplayPage returns completed requests after the summary cursor and before the admitted request.
 func (s *sideRequestStore) ReplayPage(ctx context.Context, e dto.SideRequest, after int64) ([]dto.SideRequest, error) {
-	rows, err := s.db.Core.NewSelect().Table("side_question_requests").ColumnExpr(sideCols).
-		Where("session_key = ?", e.SessionKey).Where("generation = ?", e.Generation).
+	var out []dto.SideRequest
+	err := sideRequests(s.db.Core).Where("session_key = ?", e.SessionKey).Where("generation = ?", e.Generation).
 		Where("status = 'completed'").Where("ordinal > ?", after).Where("ordinal < ?", e.Ordinal).
-		Order("ordinal").Limit(20).Rows(ctx)
+		Order("ordinal").Limit(20).Scan(ctx, &out)
 	if err != nil {
 		return nil, err
 	}
-	return scanSideRequests(rows, nil)
+	return out, nil
 }
 
 func (s *sideRequestStore) SaveMemory(ctx context.Context, e dto.SideRequest, memory dto.SideQuestionMemory) error {
@@ -290,8 +281,12 @@ func (s *sideRequestStore) SaveMemory(ctx context.Context, e dto.SideRequest, me
 	if err != nil {
 		return err
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE side_question_sessions s SET memory=$3 WHERE s.session_key=$1 AND s.generation=$2
-AND EXISTS(SELECT 1 FROM side_question_requests r WHERE r.id=$4 AND r.session_key=s.session_key AND r.generation=s.generation AND r.status='running')`, e.SessionKey, e.Generation, string(raw), e.ID)
+	running := s.db.Core.NewSelect().TableExpr("side_question_requests AS r").ColumnExpr("1").
+		Where("r.id = ?", e.ID).Where("r.session_key = s.session_key").Where("r.generation = s.generation").Where("r.status = 'running'")
+	result, err := s.db.Core.NewUpdate().TableExpr("side_question_sessions AS s").Set("memory = ?", string(raw)).
+		Where("s.session_key = ?", e.SessionKey).Where("s.generation = ?", e.Generation).Where("EXISTS (?)", running).
+		Err(postgresTextError(e.SessionKey, e.ID)).Exec(ctx)
+
 	if err != nil {
 		return err
 	}
