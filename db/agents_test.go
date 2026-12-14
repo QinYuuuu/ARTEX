@@ -92,3 +92,33 @@ func TestFindingRetesterSeedConcurrent(t *testing.T) {
 	require.NoError(t, d.QueryRow(`SELECT count(*) FROM agent_triggers WHERE agent_key=$1`, a.Key).Scan(&triggers))
 	require.Zero(t, triggers)
 }
+
+func TestAgentSettingsAndBindingCounts(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := NewAgentStoreWithDB(d)
+	a, err := store.CreateAgent("settings_test", "Settings", "")
+	require.NoError(t, err)
+	const prompt = "owner's ?0"
+	require.NoError(t, store.SetAgentRunSeconds(a.Key, 37))
+	require.NoError(t, store.SetAgentTriggerBehavior(a.Key, "parallel", "none", 0))
+	require.NoError(t, store.SetAgentTaskTimeoutWrapup(a.Key, prompt, 3))
+	require.Error(t, store.SetAgentRunSeconds("settings_\x00test", 42))
+	got, err := store.GetAgentByKey(a.Key)
+	require.NoError(t, err)
+	require.Equal(t, 37, got.RunSecs)
+	require.Equal(t, "parallel", got.TriggerRunMode)
+	require.Equal(t, "none", got.TriggerMergeMode)
+	require.Zero(t, got.TriggerMaxParallel)
+	require.Equal(t, prompt, got.TaskTimeoutWrapupPrompt)
+	require.Equal(t, 3, got.TaskTimeoutWrapupMaxTurns)
+	_, err = d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,mcp_tool_name,enabled)
+ VALUES ($1,'mcp',1,'a',true),($1,'mcp',1,'b',true),($1,'mcp',2,'c',false)`, a.ID)
+	require.NoError(t, err)
+	require.NoError(t, d.SetAgentSkillVisibility(a.ID, []string{"one", "two"}))
+	require.NoError(t, d.SeedTool("settings_tool", "", []byte("{}"), []byte(`["settings_test"]`)))
+	mcp, skills, tools, err := store.AgentBindingCounts()
+	require.NoError(t, err)
+	require.Equal(t, 1, mcp[a.ID])
+	require.Equal(t, 2, skills[a.ID])
+	require.Equal(t, 1, tools[a.Key])
+}

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/uptrace/bun"
 )
 
 // InterceptRule is one row of intercept_rules.
@@ -48,65 +50,57 @@ type InterceptPending struct {
 
 const interceptRuleCols = `id, name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action, created_at, updated_at`
 
-func scanInterceptRule(row interface{ Scan(...any) error }) (InterceptRule, error) {
-	var r InterceptRule
-	err := row.Scan(&r.ID, &r.Name, &r.Enabled, &r.Priority,
-		&r.MatchTarget, &r.MatchType, &r.Pattern, &r.Action, &r.Message,
-		&r.TimeoutEnabled, &r.TimeoutSeconds, &r.TimeoutAction,
-		&r.CreatedAt, &r.UpdatedAt)
-	return r, err
+func interceptRuleValues(name, matchTarget, matchType, pattern, action, message string, priority int, enabled, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (map[string]any, error) {
+	if err := postgresTextError(name, matchTarget, matchType, pattern, action, message, timeoutAction); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"name": name, "enabled": enabled, "priority": priority, "match_target": matchTarget, "match_type": matchType,
+		"pattern": pattern, "action": action, "message": message, "timeout_enabled": timeoutEnabled,
+		"timeout_seconds": timeoutSeconds, "timeout_action": timeoutAction,
+	}, nil
 }
 
 // ListInterceptRules returns all rules ordered by priority DESC then id.
 func (d *DB) ListInterceptRules() ([]InterceptRule, error) {
-	rows, err := d.Query(`SELECT ` + interceptRuleCols + ` FROM intercept_rules ORDER BY priority DESC, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []InterceptRule
-	for rows.Next() {
-		r, err := scanInterceptRule(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	err := d.Core.NewSelect().Table("intercept_rules").ColumnExpr(interceptRuleCols).Order("priority DESC", "id").Scan(context.Background(), &out)
+	return out, err
 }
 
 // CreateInterceptRule inserts a new rule.
 func (d *DB) CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
-	row := d.QueryRow(`
-INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-RETURNING `+interceptRuleCols,
-		name, enabled, priority, matchTarget, matchType, pattern, action, message, timeoutEnabled, timeoutSeconds, timeoutAction)
-	return scanInterceptRule(row)
+	var rule InterceptRule
+	values, err := interceptRuleValues(name, matchTarget, matchType, pattern, action, message, priority, enabled, timeoutEnabled, timeoutSeconds, timeoutAction)
+	if err != nil {
+		return rule, err
+	}
+	err = d.Core.NewInsert().Table("intercept_rules").Model(&values).
+		Returning(interceptRuleCols).Scan(context.Background(), &rule)
+	return rule, err
 }
 
 // UpdateInterceptRule replaces all editable fields of an existing rule.
 func (d *DB) UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
-	row := d.QueryRow(`
-UPDATE intercept_rules
-   SET name=$2, enabled=$3, priority=$4, match_target=$5,
-       match_type=$6, pattern=$7, action=$8, message=$9,
-       timeout_enabled=$10, timeout_seconds=$11, timeout_action=$12
-WHERE id=$1
-RETURNING `+interceptRuleCols,
-		id, name, enabled, priority, matchTarget, matchType, pattern, action, message, timeoutEnabled, timeoutSeconds, timeoutAction)
-	return scanInterceptRule(row)
+	var rule InterceptRule
+	values, err := interceptRuleValues(name, matchTarget, matchType, pattern, action, message, priority, enabled, timeoutEnabled, timeoutSeconds, timeoutAction)
+	if err != nil {
+		return rule, err
+	}
+	err = d.Core.NewUpdate().Table("intercept_rules").Model(&values).Where("id = ?", id).
+		Returning(interceptRuleCols).Scan(context.Background(), &rule)
+	return rule, err
 }
 
 // DeleteInterceptRule removes a rule.
 func (d *DB) DeleteInterceptRule(id int64) error {
-	_, err := d.Exec(`DELETE FROM intercept_rules WHERE id=$1`, id)
+	_, err := d.Core.NewDelete().Table("intercept_rules").Where("id = ?", id).Exec(context.Background())
 	return err
 }
 
 // ToggleInterceptRule flips the enabled state of a rule.
 func (d *DB) ToggleInterceptRule(id int64, enabled bool) error {
-	_, err := d.Exec(`UPDATE intercept_rules SET enabled=$2 WHERE id=$1`, id, enabled)
+	_, err := d.Core.NewUpdate().Table("intercept_rules").Set("enabled = ?", enabled).Where("id = ?", id).Exec(context.Background())
 	return err
 }
 
@@ -114,34 +108,13 @@ func (d *DB) ToggleInterceptRule(id int64, enabled bool) error {
 // convID == 0 → conversation_id stored as NULL (background task).
 // taskID == "" → task_id stored as NULL.
 func (d *DB) CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error) {
-	raw := json.RawMessage(input)
-	if len(raw) == 0 {
-		raw = json.RawMessage("{}")
-	}
-	var convIDPtr *int64
-	if convID != 0 {
-		convIDPtr = &convID
-	}
-	var taskIDPtr *string
-	if taskID != "" {
-		taskIDPtr = &taskID
-	}
-	// ruleID == 0 → NULL: the LLM fallback judge has no owning rule.
-	var ruleIDPtr *int64
-	if ruleID != 0 {
-		ruleIDPtr = &ruleID
-	}
-	var id int64
-	err := d.QueryRow(`
-INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, reason, decision_source, audit)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-		ruleIDPtr, convIDPtr, taskIDPtr, agentName, toolName, raw, reason, interceptSource(ruleID, reason), firstAudit(audits)).Scan(&id)
-	return id, err
+	return d.insertIntercept(ruleID, convID, taskID, agentName, toolName, input, nil, reason, audits)
 }
 
 // DecideInterceptPending updates a pending record's status (allowed/denied/timeout).
 func (d *DB) DecideInterceptPending(id int64, status string) error {
-	_, err := d.Exec(`UPDATE intercept_pending SET status=$2, decided_at=NOW() WHERE id=$1`, id, status)
+	_, err := d.Core.NewUpdate().Table("intercept_pending").Set("status = ?", status).Set("decided_at = now()").
+		Where("id = ?", id).Err(postgresTextError(status)).Exec(context.Background())
 	return err
 }
 
@@ -150,64 +123,52 @@ func (d *DB) DecideInterceptPending(id int64, status string) error {
 // rule matches for observability — they don't block and need no user action, so unlike
 // CreateInterceptPending (which starts 'pending') this records the outcome directly.
 func (d *DB) CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error) {
-	raw := json.RawMessage(input)
-	if len(raw) == 0 {
-		raw = json.RawMessage("{}")
+	return d.insertIntercept(ruleID, convID, taskID, agentName, toolName, input, &status, reason, audits)
+}
+
+func (d *DB) insertIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status *string, reason string, audits []*InterceptAudit) (int64, error) {
+	raw := string(input)
+	if raw == "" {
+		raw = "{}"
 	}
-	var convIDPtr *int64
-	if convID != 0 {
-		convIDPtr = &convID
+	if err := postgresTextError(taskID, agentName, toolName, raw, reason); err != nil {
+		return 0, err
 	}
-	var taskIDPtr *string
-	if taskID != "" {
-		taskIDPtr = &taskID
+	values := map[string]any{
+		"rule_id": bun.NullZero(ruleID), "conversation_id": bun.NullZero(convID), "task_id": bun.NullZero(taskID),
+		"agent_name": agentName, "tool_name": toolName, "tool_input": raw, "reason": reason,
+		"decision_source": interceptSource(ruleID, reason), "audit": firstAudit(audits),
 	}
-	// ruleID == 0 → NULL: the LLM fallback judge has no owning rule.
-	var ruleIDPtr *int64
-	if ruleID != 0 {
-		ruleIDPtr = &ruleID
+	if status != nil {
+		if err := postgresTextError(*status); err != nil {
+			return 0, err
+		}
+		values["status"] = *status
+		values["decided_at"] = bun.Safe("now()")
 	}
 	var id int64
-	err := d.QueryRow(`
-INSERT INTO intercept_pending(rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, decision_source, audit)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9, $10) RETURNING id`,
-		ruleIDPtr, convIDPtr, taskIDPtr, agentName, toolName, raw, status, reason, interceptSource(ruleID, reason), firstAudit(audits)).Scan(&id)
+	err := d.Core.NewInsert().Table("intercept_pending").Model(&values).Returning("id").Scan(context.Background(), &id)
 	return id, err
 }
 
 const interceptPendingCols = `id, rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, created_at, decision_source`
 
-func scanInterceptPending(s interface{ Scan(...any) error }, p *InterceptPending) error {
-	return s.Scan(&p.ID, &p.RuleID, &p.ConversationID, &p.TaskID, &p.AgentName,
-		&p.ToolName, &p.ToolInput, &p.Status, &p.Reason, &p.DecidedAt, &p.CreatedAt, &p.DecisionSource)
+func (d *DB) intercepts() *bun.SelectQuery {
+	return d.Core.NewSelect().Table("intercept_pending").ColumnExpr(interceptPendingCols)
 }
 
 // ListPendingIntercepts returns all unresolved approval requests, newest first.
 func (d *DB) ListPendingIntercepts() ([]InterceptPending, error) {
-	rows, err := d.Query(`SELECT ` + interceptPendingCols + ` FROM intercept_pending WHERE status='pending' ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []InterceptPending
-	for rows.Next() {
-		var p InterceptPending
-		if err := scanInterceptPending(rows, &p); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	err := d.intercepts().Where("status = 'pending'").Order("created_at DESC").Scan(context.Background(), &out)
+	return out, err
 }
 
 // GetInterceptPending returns one pending record (nil if absent).
 func (d *DB) GetInterceptPending(id int64) (*InterceptPending, error) {
 	var p InterceptPending
-	err := scanInterceptPending(
-		d.QueryRow(`SELECT `+interceptPendingCols+` FROM intercept_pending WHERE id=$1`, id),
-		&p,
-	)
-	if err == sql.ErrNoRows {
+	err := d.intercepts().Where("id = ?", id).Scan(context.Background(), &p)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return &p, err
@@ -221,32 +182,26 @@ type InterceptApprovalRow struct {
 	RuleName     string `json:"rule_name"`
 }
 
-func scanInterceptApprovalRow(rows interface{ Scan(...any) error }, r *InterceptApprovalRow) error {
-	return rows.Scan(
-		&r.ID, &r.RuleID, &r.ConversationID, &r.TaskID, &r.AgentName,
-		&r.ToolName, &r.ToolInput, &r.Status, &r.Reason, &r.DecidedAt, &r.CreatedAt,
-		&r.DecisionSource, &r.ConvTitle, &r.ConvAgentKey, &r.RuleName,
-	)
-}
-
 // Keep legacy rows without decision_source consistent with their displayed source.
 const approvalDecisionSource = `COALESCE(NULLIF(ip.decision_source,''), CASE
  WHEN ip.rule_id IS NOT NULL THEN 'rule'
  WHEN ip.reason LIKE '[模型]%' THEN 'model' ELSE 'unknown' END)`
 
 const approvalRowColumns = `ip.id, ip.rule_id, ip.conversation_id, ip.task_id, ip.agent_name,
-       ip.tool_name, ip.tool_input, ip.status, ip.reason, ip.decided_at, ip.created_at, ` + approvalDecisionSource + `,
+       ip.tool_name, ip.tool_input, ip.status, ip.reason, ip.decided_at, ip.created_at, ` + approvalDecisionSource + ` AS decision_source,
        COALESCE(c.title,'') AS conv_title,
        COALESCE(c.agent_key,'') AS conv_agent_key,
        COALESCE(ir.name,'') AS rule_name`
 
-const approvalRowJoins = `
-FROM intercept_pending ip
-LEFT JOIN conversations c ON c.id = ip.conversation_id
-LEFT JOIN intercept_rules ir ON ir.id = ip.rule_id`
+func (d *DB) approvals() *bun.SelectQuery {
+	return d.Core.NewSelect().TableExpr("intercept_pending AS ip")
+}
 
-const approvalRowSelect = `SELECT ` + approvalRowColumns + approvalRowJoins
-const approvalRowSelectWithAudit = `SELECT ` + approvalRowColumns + `, ip.audit` + approvalRowJoins
+func approvalDetails(q *bun.SelectQuery) *bun.SelectQuery {
+	return q.ColumnExpr(approvalRowColumns).
+		Join("LEFT JOIN conversations AS c ON c.id = ip.conversation_id").
+		Join("LEFT JOIN intercept_rules AS ir ON ir.id = ip.rule_id")
+}
 
 func interceptSource(ruleID int64, reason string) string {
 	if ruleID != 0 {
@@ -266,26 +221,21 @@ func firstAudit(audits []*InterceptAudit) any {
 	if err != nil {
 		return nil
 	}
-	return raw
+	return string(raw)
 }
 
 // ListAllIntercepts returns up to limit intercept_pending rows (newest first)
 // joined with conversation and rule info.
 func (d *DB) ListAllIntercepts(limit int) ([]InterceptApprovalRow, error) {
-	rows, err := d.Query(approvalRowSelect+` ORDER BY ip.created_at DESC LIMIT $1`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []InterceptApprovalRow
-	for rows.Next() {
-		var r InterceptApprovalRow
-		if err := scanInterceptApprovalRow(rows, &r); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+	if limit == 0 {
+		return nil, nil
 	}
-	return out, rows.Err()
+	if limit < 0 {
+		return nil, errors.New("LIMIT must not be negative")
+	}
+	err := approvalDetails(d.approvals()).Order("ip.created_at DESC").Limit(limit).Scan(context.Background(), &out)
+	return out, err
 }
 
 // InterceptApprovalFilter combines exact status and decision-source filters.
@@ -302,20 +252,10 @@ func (d *DB) ListAllInterceptsPage(page, size int, filter InterceptApprovalFilte
 
 // ListTaskIntercepts returns all intercept_pending rows for a specific task (newest first).
 func (d *DB) ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error) {
-	rows, err := d.Query(approvalRowSelect+` WHERE ip.task_id=$1 ORDER BY ip.created_at DESC`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var out []InterceptApprovalRow
-	for rows.Next() {
-		var r InterceptApprovalRow
-		if err := scanInterceptApprovalRow(rows, &r); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	err := approvalDetails(d.approvals()).Where("ip.task_id = ?", taskID).Err(postgresTextError(taskID)).
+		Order("ip.created_at DESC").Scan(context.Background(), &out)
+	return out, err
 }
 
 // ListTaskInterceptsPage is the paginated variant of ListTaskIntercepts.
@@ -335,46 +275,33 @@ func (d *DB) listInterceptsPage(taskID string, page, size int, filter InterceptA
 	}
 	offset := (page - 1) * size
 
-	conditions := []string{}
-	args := []any{}
-	add := func(column, value string) {
-		if value != "" {
-			args = append(args, value)
-			conditions = append(conditions, column+"=$"+fmt.Sprint(len(args)))
-		}
-	}
-	add("ip.task_id", taskID)
-	add("ip.status", filter.Status)
-	add(approvalDecisionSource, filter.DecisionSource)
-	where := ""
-	if len(conditions) > 0 {
-		where = " WHERE " + strings.Join(conditions, " AND ")
-	}
-	var total int
-	if err := d.QueryRow("SELECT COUNT(*) FROM intercept_pending ip"+where, args...).Scan(&total); err != nil {
+	if err := postgresTextError(taskID, filter.Status, filter.DecisionSource); err != nil {
 		return nil, 0, err
 	}
-
-	limitArg := len(args) + 1
-	offsetArg := limitArg + 1
-	dataQ := approvalRowSelect + where +
-		" ORDER BY ip.created_at DESC, ip.id DESC LIMIT $" + fmt.Sprint(limitArg) +
-		" OFFSET $" + fmt.Sprint(offsetArg)
-	args = append(args, size, offset)
-	rows, err := d.Query(dataQ, args...)
+	ctx := context.Background()
+	q := d.approvals()
+	if taskID != "" {
+		q.Where("ip.task_id = ?", taskID)
+	}
+	if filter.Status != "" {
+		q.Where("ip.status = ?", filter.Status)
+	}
+	if filter.DecisionSource != "" {
+		q.Where(approvalDecisionSource+" = ?", filter.DecisionSource)
+	}
+	total, err := q.Count(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
 	out := []InterceptApprovalRow{}
-	for rows.Next() {
-		var r InterceptApprovalRow
-		if err := scanInterceptApprovalRow(rows, &r); err != nil {
-			return nil, 0, err
-		}
-		out = append(out, r)
+	if offset >= total {
+		return out, total, nil
 	}
-	return out, total, rows.Err()
+	err = approvalDetails(q).Order("ip.created_at DESC", "ip.id DESC").Limit(size).Offset(offset).Scan(ctx, &out)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
 // InterceptStore borrows the owner's pool and reuses the authoritative queries.
@@ -501,22 +428,12 @@ type InterceptDetail struct {
 
 func (d *DB) GetInterceptDetail(id int64) (*InterceptDetail, error) {
 	var out InterceptDetail
-	var raw []byte
-	err := d.QueryRow(approvalRowSelectWithAudit+` WHERE ip.id=$1`, id).Scan(
-		&out.ID, &out.RuleID, &out.ConversationID, &out.TaskID, &out.AgentName,
-		&out.ToolName, &out.ToolInput, &out.Status, &out.Reason, &out.DecidedAt, &out.CreatedAt,
-		&out.DecisionSource, &out.ConvTitle, &out.ConvAgentKey, &out.RuleName, &raw,
-	)
-	if err == sql.ErrNoRows {
+	err := approvalDetails(d.approvals()).Column("ip.audit").Where("ip.id = ?", id).Scan(context.Background(), &out)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
-	}
-	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &out.Audit); err != nil {
-			return nil, err
-		}
 	}
 	return &out, nil
 }
@@ -534,11 +451,12 @@ func (d *DB) ResolveIntercept(id int64, status, action, reason string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	r, err := d.Exec(`UPDATE intercept_pending SET status=$2, decided_at=NOW(),
-		audit=CASE WHEN audit IS NULL THEN NULL ELSE audit || $3::jsonb ||
-        CASE WHEN $4='allow' AND audit->>'correlation' IS DISTINCT FROM 'exact'
-        THEN '{"execution_status":"unknown"}'::jsonb ELSE '{}'::jsonb END END
-        WHERE id=$1 AND status='pending'`, id, status, patch, action)
+	r, err := d.Core.NewUpdate().Table("intercept_pending").Set("status = ?", status).Set("decided_at = now()").
+		Set(`audit = CASE WHEN audit IS NULL THEN NULL ELSE audit || ?::jsonb ||
+ CASE WHEN ? = 'allow' AND audit->>'correlation' IS DISTINCT FROM 'exact'
+ THEN '{"execution_status":"unknown"}'::jsonb ELSE '{}'::jsonb END END`, string(patch), action).
+		Where("id = ?", id).Where("status = 'pending'").Err(postgresTextError(status, action)).Exec(context.Background())
+
 	if err != nil {
 		return false, err
 	}
@@ -556,10 +474,10 @@ func (d *DB) CompleteIntercept(id int64, runID, toolUseID, status, output string
 	if err != nil {
 		return err
 	}
-	_, err = d.Exec(`UPDATE intercept_pending SET audit=audit || $4::jsonb
-		WHERE id=$1 AND audit->>'run_id'=$2 AND audit->>'tool_use_id'=$3
-		AND audit->>'effective_action'='allow' AND audit->>'execution_status'='awaiting_result'`,
-		id, runID, toolUseID, patch)
+	_, err = d.Core.NewUpdate().Table("intercept_pending").Set("audit = audit || ?::jsonb", string(patch)).
+		Where("id = ?", id).Where("audit->>'run_id' = ?", runID).Where("audit->>'tool_use_id' = ?", toolUseID).
+		Where("audit->>'effective_action' = 'allow'").Where("audit->>'execution_status' = 'awaiting_result'").
+		Err(postgresTextError(runID, toolUseID)).Exec(context.Background())
 	return err
 }
 
@@ -587,45 +505,36 @@ func (d *DB) GetInterceptExecution(id int64) (*InterceptExecution, error) {
 	if audit == nil || audit.Correlation != "exact" || audit.ToolUseID == "" {
 		return nil, ErrInterceptExecutionUnavailable
 	}
-	var query string
-	var scope any
+	ctx := context.Background()
+	q := d.Core.NewSelect().Column("id", "worker", "kind", "tool", "tool_use_id", "is_error", "summary", "created_at")
 	if approval.ConversationID != nil {
-		scope = *approval.ConversationID
-		query = `SELECT id, NULL::bigint, COALESCE(worker,''), kind, COALESCE(tool,''), tool_use_id, is_error, COALESCE(summary,''), created_at, NULL::integer FROM conversation_activities WHERE conversation_id=$1`
+		q.Table("conversation_activities").Where("conversation_id = ?", *approval.ConversationID)
 	} else if approval.TaskID != nil {
 		taskID, parseErr := strconv.ParseInt(*approval.TaskID, 10, 64)
 		if parseErr != nil || taskID <= 0 {
 			return nil, ErrInterceptExecutionUnavailable
 		}
-		var exists bool
-		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND archived_at IS NULL AND deleted_at IS NULL)`, taskID).Scan(&exists); err != nil {
+		task := d.Core.NewSelect().Table("tasks").Column("exploration_id").Where("id = ?", taskID).
+			Where("archived_at IS NULL").Where("deleted_at IS NULL")
+		exists, err := task.Exists(ctx)
+		if err != nil {
 			return nil, err
 		}
 		if !exists {
 			return nil, ErrInterceptTaskDeleted
 		}
-		scope = taskID
-		query = `SELECT id, node_id, COALESCE(worker,''), kind, COALESCE(tool,''), tool_use_id, is_error, COALESCE(summary,''), created_at, main_seg FROM activity WHERE exploration_id=(SELECT exploration_id FROM tasks WHERE id=$1 AND archived_at IS NULL AND deleted_at IS NULL)`
+		q.Table("activity").Column("node_id", "main_seg").Where("exploration_id = (?)", task)
 	} else {
 		return nil, ErrInterceptExecutionUnavailable
 	}
 	// Three matches suffice to detect duplicate IDs without loading a transcript.
-	rows, err := d.Query(query+` AND tool_use_id=$2 AND kind IN ('tool_use','tool_result') ORDER BY id LIMIT 3`, scope, audit.ToolUseID)
+	out := &InterceptExecution{ConversationID: approval.ConversationID, TaskID: approval.TaskID}
+	err = q.Where("tool_use_id = ?", audit.ToolUseID).Where("kind IN ('tool_use','tool_result')").
+		Order("id").Limit(3).Scan(ctx, &out.Items)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := &InterceptExecution{ConversationID: approval.ConversationID, TaskID: approval.TaskID}
-	for rows.Next() {
-		var a Activity
-		if err := rows.Scan(&a.ID, &a.NodeID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.CreatedAt, &a.MainSeg); err != nil {
-			return nil, err
-		}
-		out.Items = append(out.Items, a)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+
 	if len(out.Items) == 0 {
 		return nil, ErrInterceptSessionDeleted
 	}
