@@ -48,6 +48,136 @@ func (_m *MockNotificationDeliveryStore) EXPECT() *MockNotificationDeliveryStore
 	return &MockNotificationDeliveryStore_Expecter{mock: &_m.Mock}
 }
 
+// Assets provides a mock function for the type MockNotificationDeliveryStore
+func (_mock *MockNotificationDeliveryStore) Assets(ctx context.Context, ids []int64) ([]db.Asset, error) {
+	ret := _mock.Called(ctx, ids)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Assets")
+	}
+
+	var r0 []db.Asset
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []int64) ([]db.Asset, error)); ok {
+		return returnFunc(ctx, ids)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []int64) []db.Asset); ok {
+		r0 = returnFunc(ctx, ids)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]db.Asset)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, []int64) error); ok {
+		r1 = returnFunc(ctx, ids)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockNotificationDeliveryStore_Assets_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Assets'
+type MockNotificationDeliveryStore_Assets_Call struct {
+	*mock.Call
+}
+
+// Assets is a helper method to define mock.On call
+//   - ctx context.Context
+//   - ids []int64
+func (_e *MockNotificationDeliveryStore_Expecter) Assets(ctx any, ids any) *MockNotificationDeliveryStore_Assets_Call {
+	return &MockNotificationDeliveryStore_Assets_Call{Call: _e.mock.On("Assets", ctx, ids)}
+}
+
+func (_c *MockNotificationDeliveryStore_Assets_Call) Run(run func(ctx context.Context, ids []int64)) *MockNotificationDeliveryStore_Assets_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 []int64
+		if args[1] != nil {
+			arg1 = args[1].([]int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockNotificationDeliveryStore_Assets_Call) Return(assets []db.Asset, err error) *MockNotificationDeliveryStore_Assets_Call {
+	_c.Call.Return(assets, err)
+	return _c
+}
+
+func (_c *MockNotificationDeliveryStore_Assets_Call) RunAndReturn(run func(ctx context.Context, ids []int64) ([]db.Asset, error)) *MockNotificationDeliveryStore_Assets_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Channels provides a mock function for the type MockNotificationDeliveryStore
+func (_mock *MockNotificationDeliveryStore) Channels(ctx context.Context) ([]*db.NotificationChannel, error) {
+	ret := _mock.Called(ctx)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Channels")
+	}
+
+	var r0 []*db.NotificationChannel
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]*db.NotificationChannel, error)); ok {
+		return returnFunc(ctx)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context) []*db.NotificationChannel); ok {
+		r0 = returnFunc(ctx)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.NotificationChannel)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
+		r1 = returnFunc(ctx)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockNotificationDeliveryStore_Channels_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Channels'
+type MockNotificationDeliveryStore_Channels_Call struct {
+	*mock.Call
+}
+
+// Channels is a helper method to define mock.On call
+//   - ctx context.Context
+func (_e *MockNotificationDeliveryStore_Expecter) Channels(ctx any) *MockNotificationDeliveryStore_Channels_Call {
+	return &MockNotificationDeliveryStore_Channels_Call{Call: _e.mock.On("Channels", ctx)}
+}
+
+func (_c *MockNotificationDeliveryStore_Channels_Call) Run(run func(ctx context.Context)) *MockNotificationDeliveryStore_Channels_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockNotificationDeliveryStore_Channels_Call) Return(notificationChannels []*db.NotificationChannel, err error) *MockNotificationDeliveryStore_Channels_Call {
+	_c.Call.Return(notificationChannels, err)
+	return _c
+}
+
+func (_c *MockNotificationDeliveryStore_Channels_Call) RunAndReturn(run func(ctx context.Context) ([]*db.NotificationChannel, error)) *MockNotificationDeliveryStore_Channels_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ClaimDigestBatch provides a mock function for the type MockNotificationDeliveryStore
 func (_mock *MockNotificationDeliveryStore) ClaimDigestBatch(ctx context.Context, channelID int64, limit int, lease time.Duration) ([]*db.NotificationDelivery, error) {
 	ret := _mock.Called(ctx, channelID, limit, lease)
@@ -407,8 +537,8 @@ func (_c *MockNotificationDeliveryStore_FailDeliveries_Call) RunAndReturn(run fu
 }
 
 // FanOutPendingEvents provides a mock function for the type MockNotificationDeliveryStore
-func (_mock *MockNotificationDeliveryStore) FanOutPendingEvents(ctx context.Context, limit int) (int, int, error) {
-	ret := _mock.Called(ctx, limit)
+func (_mock *MockNotificationDeliveryStore) FanOutPendingEvents(ctx context.Context, limit int, match db.NotificationMatcher) (int, int, error) {
+	ret := _mock.Called(ctx, limit, match)
 
 	if len(ret) == 0 {
 		panic("no return value specified for FanOutPendingEvents")
@@ -417,21 +547,21 @@ func (_mock *MockNotificationDeliveryStore) FanOutPendingEvents(ctx context.Cont
 	var r0 int
 	var r1 int
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int) (int, int, error)); ok {
-		return returnFunc(ctx, limit)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int, db.NotificationMatcher) (int, int, error)); ok {
+		return returnFunc(ctx, limit, match)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int) int); ok {
-		r0 = returnFunc(ctx, limit)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int, db.NotificationMatcher) int); ok {
+		r0 = returnFunc(ctx, limit, match)
 	} else {
 		r0 = ret.Get(0).(int)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, int) int); ok {
-		r1 = returnFunc(ctx, limit)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int, db.NotificationMatcher) int); ok {
+		r1 = returnFunc(ctx, limit, match)
 	} else {
 		r1 = ret.Get(1).(int)
 	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, int) error); ok {
-		r2 = returnFunc(ctx, limit)
+	if returnFunc, ok := ret.Get(2).(func(context.Context, int, db.NotificationMatcher) error); ok {
+		r2 = returnFunc(ctx, limit, match)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -446,11 +576,12 @@ type MockNotificationDeliveryStore_FanOutPendingEvents_Call struct {
 // FanOutPendingEvents is a helper method to define mock.On call
 //   - ctx context.Context
 //   - limit int
-func (_e *MockNotificationDeliveryStore_Expecter) FanOutPendingEvents(ctx any, limit any) *MockNotificationDeliveryStore_FanOutPendingEvents_Call {
-	return &MockNotificationDeliveryStore_FanOutPendingEvents_Call{Call: _e.mock.On("FanOutPendingEvents", ctx, limit)}
+//   - match db.NotificationMatcher
+func (_e *MockNotificationDeliveryStore_Expecter) FanOutPendingEvents(ctx any, limit any, match any) *MockNotificationDeliveryStore_FanOutPendingEvents_Call {
+	return &MockNotificationDeliveryStore_FanOutPendingEvents_Call{Call: _e.mock.On("FanOutPendingEvents", ctx, limit, match)}
 }
 
-func (_c *MockNotificationDeliveryStore_FanOutPendingEvents_Call) Run(run func(ctx context.Context, limit int)) *MockNotificationDeliveryStore_FanOutPendingEvents_Call {
+func (_c *MockNotificationDeliveryStore_FanOutPendingEvents_Call) Run(run func(ctx context.Context, limit int, match db.NotificationMatcher)) *MockNotificationDeliveryStore_FanOutPendingEvents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -460,9 +591,14 @@ func (_c *MockNotificationDeliveryStore_FanOutPendingEvents_Call) Run(run func(c
 		if args[1] != nil {
 			arg1 = args[1].(int)
 		}
+		var arg2 db.NotificationMatcher
+		if args[2] != nil {
+			arg2 = args[2].(db.NotificationMatcher)
+		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -473,192 +609,7 @@ func (_c *MockNotificationDeliveryStore_FanOutPendingEvents_Call) Return(n int, 
 	return _c
 }
 
-func (_c *MockNotificationDeliveryStore_FanOutPendingEvents_Call) RunAndReturn(run func(ctx context.Context, limit int) (int, int, error)) *MockNotificationDeliveryStore_FanOutPendingEvents_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// GetBool provides a mock function for the type MockNotificationDeliveryStore
-func (_mock *MockNotificationDeliveryStore) GetBool(key string, fallback bool) bool {
-	ret := _mock.Called(key, fallback)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetBool")
-	}
-
-	var r0 bool
-	if returnFunc, ok := ret.Get(0).(func(string, bool) bool); ok {
-		r0 = returnFunc(key, fallback)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	return r0
-}
-
-// MockNotificationDeliveryStore_GetBool_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetBool'
-type MockNotificationDeliveryStore_GetBool_Call struct {
-	*mock.Call
-}
-
-// GetBool is a helper method to define mock.On call
-//   - key string
-//   - fallback bool
-func (_e *MockNotificationDeliveryStore_Expecter) GetBool(key any, fallback any) *MockNotificationDeliveryStore_GetBool_Call {
-	return &MockNotificationDeliveryStore_GetBool_Call{Call: _e.mock.On("GetBool", key, fallback)}
-}
-
-func (_c *MockNotificationDeliveryStore_GetBool_Call) Run(run func(key string, fallback bool)) *MockNotificationDeliveryStore_GetBool_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 bool
-		if args[1] != nil {
-			arg1 = args[1].(bool)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockNotificationDeliveryStore_GetBool_Call) Return(b bool) *MockNotificationDeliveryStore_GetBool_Call {
-	_c.Call.Return(b)
-	return _c
-}
-
-func (_c *MockNotificationDeliveryStore_GetBool_Call) RunAndReturn(run func(key string, fallback bool) bool) *MockNotificationDeliveryStore_GetBool_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// GetSetting provides a mock function for the type MockNotificationDeliveryStore
-func (_mock *MockNotificationDeliveryStore) GetSetting(key string) (string, bool, error) {
-	ret := _mock.Called(key)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetSetting")
-	}
-
-	var r0 string
-	var r1 bool
-	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(string) (string, bool, error)); ok {
-		return returnFunc(key)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string) string); ok {
-		r0 = returnFunc(key)
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-	if returnFunc, ok := ret.Get(1).(func(string) bool); ok {
-		r1 = returnFunc(key)
-	} else {
-		r1 = ret.Get(1).(bool)
-	}
-	if returnFunc, ok := ret.Get(2).(func(string) error); ok {
-		r2 = returnFunc(key)
-	} else {
-		r2 = ret.Error(2)
-	}
-	return r0, r1, r2
-}
-
-// MockNotificationDeliveryStore_GetSetting_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetSetting'
-type MockNotificationDeliveryStore_GetSetting_Call struct {
-	*mock.Call
-}
-
-// GetSetting is a helper method to define mock.On call
-//   - key string
-func (_e *MockNotificationDeliveryStore_Expecter) GetSetting(key any) *MockNotificationDeliveryStore_GetSetting_Call {
-	return &MockNotificationDeliveryStore_GetSetting_Call{Call: _e.mock.On("GetSetting", key)}
-}
-
-func (_c *MockNotificationDeliveryStore_GetSetting_Call) Run(run func(key string)) *MockNotificationDeliveryStore_GetSetting_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockNotificationDeliveryStore_GetSetting_Call) Return(s string, b bool, err error) *MockNotificationDeliveryStore_GetSetting_Call {
-	_c.Call.Return(s, b, err)
-	return _c
-}
-
-func (_c *MockNotificationDeliveryStore_GetSetting_Call) RunAndReturn(run func(key string) (string, bool, error)) *MockNotificationDeliveryStore_GetSetting_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListNotificationChannels provides a mock function for the type MockNotificationDeliveryStore
-func (_mock *MockNotificationDeliveryStore) ListNotificationChannels(ctx context.Context) ([]*db.NotificationChannel, error) {
-	ret := _mock.Called(ctx)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListNotificationChannels")
-	}
-
-	var r0 []*db.NotificationChannel
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) ([]*db.NotificationChannel, error)); ok {
-		return returnFunc(ctx)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context) []*db.NotificationChannel); ok {
-		r0 = returnFunc(ctx)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.NotificationChannel)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
-		r1 = returnFunc(ctx)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockNotificationDeliveryStore_ListNotificationChannels_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListNotificationChannels'
-type MockNotificationDeliveryStore_ListNotificationChannels_Call struct {
-	*mock.Call
-}
-
-// ListNotificationChannels is a helper method to define mock.On call
-//   - ctx context.Context
-func (_e *MockNotificationDeliveryStore_Expecter) ListNotificationChannels(ctx any) *MockNotificationDeliveryStore_ListNotificationChannels_Call {
-	return &MockNotificationDeliveryStore_ListNotificationChannels_Call{Call: _e.mock.On("ListNotificationChannels", ctx)}
-}
-
-func (_c *MockNotificationDeliveryStore_ListNotificationChannels_Call) Run(run func(ctx context.Context)) *MockNotificationDeliveryStore_ListNotificationChannels_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockNotificationDeliveryStore_ListNotificationChannels_Call) Return(notificationChannels []*db.NotificationChannel, err error) *MockNotificationDeliveryStore_ListNotificationChannels_Call {
-	_c.Call.Return(notificationChannels, err)
-	return _c
-}
-
-func (_c *MockNotificationDeliveryStore_ListNotificationChannels_Call) RunAndReturn(run func(ctx context.Context) ([]*db.NotificationChannel, error)) *MockNotificationDeliveryStore_ListNotificationChannels_Call {
+func (_c *MockNotificationDeliveryStore_FanOutPendingEvents_Call) RunAndReturn(run func(ctx context.Context, limit int, match db.NotificationMatcher) (int, int, error)) *MockNotificationDeliveryStore_FanOutPendingEvents_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -716,74 +667,6 @@ func (_c *MockNotificationDeliveryStore_MarkDeliveriesSent_Call) Return(err erro
 }
 
 func (_c *MockNotificationDeliveryStore_MarkDeliveriesSent_Call) RunAndReturn(run func(ctx context.Context, ids []int64) error) *MockNotificationDeliveryStore_MarkDeliveriesSent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// NotificationAssetNames provides a mock function for the type MockNotificationDeliveryStore
-func (_mock *MockNotificationDeliveryStore) NotificationAssetNames(ctx context.Context, ids []int64) ([]string, error) {
-	ret := _mock.Called(ctx, ids)
-
-	if len(ret) == 0 {
-		panic("no return value specified for NotificationAssetNames")
-	}
-
-	var r0 []string
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, []int64) ([]string, error)); ok {
-		return returnFunc(ctx, ids)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, []int64) []string); ok {
-		r0 = returnFunc(ctx, ids)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]string)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, []int64) error); ok {
-		r1 = returnFunc(ctx, ids)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockNotificationDeliveryStore_NotificationAssetNames_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NotificationAssetNames'
-type MockNotificationDeliveryStore_NotificationAssetNames_Call struct {
-	*mock.Call
-}
-
-// NotificationAssetNames is a helper method to define mock.On call
-//   - ctx context.Context
-//   - ids []int64
-func (_e *MockNotificationDeliveryStore_Expecter) NotificationAssetNames(ctx any, ids any) *MockNotificationDeliveryStore_NotificationAssetNames_Call {
-	return &MockNotificationDeliveryStore_NotificationAssetNames_Call{Call: _e.mock.On("NotificationAssetNames", ctx, ids)}
-}
-
-func (_c *MockNotificationDeliveryStore_NotificationAssetNames_Call) Run(run func(ctx context.Context, ids []int64)) *MockNotificationDeliveryStore_NotificationAssetNames_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 []int64
-		if args[1] != nil {
-			arg1 = args[1].([]int64)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockNotificationDeliveryStore_NotificationAssetNames_Call) Return(strings []string, err error) *MockNotificationDeliveryStore_NotificationAssetNames_Call {
-	_c.Call.Return(strings, err)
-	return _c
-}
-
-func (_c *MockNotificationDeliveryStore_NotificationAssetNames_Call) RunAndReturn(run func(ctx context.Context, ids []int64) ([]string, error)) *MockNotificationDeliveryStore_NotificationAssetNames_Call {
 	_c.Call.Return(run)
 	return _c
 }

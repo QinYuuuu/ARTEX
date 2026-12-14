@@ -9,20 +9,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/builder/notify"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/notify"
 )
 
-type service struct{ store db.NotificationStore }
+type service struct {
+	store    db.NotificationStore
+	settings db.SettingsStore
+}
 
 var _ component.Notify = (*service)(nil)
 
 func New(cfg *config.Config) (component.Notify, error) {
-	return &service{store: db.NewNotificationStore()}, nil
+	return &service{store: db.NewNotificationStore(), settings: db.NewSettingsStore()}, nil
 }
 
 func (s *service) Ready(context.Context) error {
@@ -57,13 +60,20 @@ func (s *service) Meta(ctx context.Context) (dto.NotifyMeta, error) {
 		ch, _ := notify.Get(k)
 		kinds = append(kinds, dto.NotifyKind{Kind: k, DefaultRatePerMin: ch.DefaultRatePerMin(), SecretKeys: ch.SecretKeys()})
 	}
-	baseURL, _, _ := s.store.GetSetting("notify_public_base_url")
-	digest, _, _ := s.store.GetSetting("notify_digest_interval_min")
+	baseURL, _, _ := s.settings.GetSetting(settingNotifyPublicBaseURL)
+	digest, _, _ := s.settings.GetSetting(settingNotifyDigestMinutes)
 	stats, err := s.store.Stats(ctx)
 	if err != nil {
 		return dto.NotifyMeta{}, err
 	}
-	return dto.NotifyMeta{Kinds: kinds, Enabled: s.store.GetBool("notify_enabled", true), PublicBaseURL: baseURL, DigestIntervalMin: digest, Defaults: dto.NotifyDefaults{DigestIntervalMin: 30}, Stats: dto.NotifyStats(*stats)}, nil
+	return dto.NotifyMeta{
+		Kinds:             kinds,
+		Enabled:           s.settings.GetBool(settingNotifyEnabled, true),
+		PublicBaseURL:     baseURL,
+		DigestIntervalMin: digest,
+		Defaults:          dto.NotifyDefaults{DigestIntervalMin: notifyDefaultDigestMinutes},
+		Stats:             *stats,
+	}, nil
 }
 
 func (s *service) ListChannels(ctx context.Context) ([]dto.NotifyChannel, error) {
@@ -79,6 +89,32 @@ func (s *service) ListChannels(ctx context.Context) ([]dto.NotifyChannel, error)
 		out = append(out, toNotifyChannelDTO(ch))
 	}
 	return out, nil
+}
+
+func applyChannelOptions(ch *db.NotificationChannel, req dto.NotifyChannelInput) error {
+	if req.Mode != nil {
+		if *req.Mode != db.NotifyModeRealtime && *req.Mode != db.NotifyModeDigest {
+			return apperrors.New(apperrors.Invalid, "推送模式无效，可选：realtime / digest")
+		}
+		ch.Mode = *req.Mode
+	}
+	if req.RatePerMin != nil {
+		// 显式给值就照用——包括 0，它表示「不限流」，是合法配置。
+		if *req.RatePerMin < 0 {
+			return apperrors.New(apperrors.Invalid, "限流值不能为负")
+		}
+		ch.RatePerMin = *req.RatePerMin
+	}
+	if req.Filter != nil {
+		// 写入时校验取值受限的过滤字段（如 min_severity）。
+		// 门槛打错字会让过滤器静默失效变成全推，必须在入口拦掉。
+		if err := validateFilter(*req.Filter); err != nil {
+			return apperrors.New(apperrors.Invalid, err.Error())
+		}
+		raw, _ := json.Marshal(req.Filter)
+		ch.Filter = raw
+	}
+	return nil
 }
 
 func (s *service) CreateChannel(ctx context.Context, req dto.NotifyChannelInput) (int64, error) {
@@ -106,33 +142,8 @@ func (s *service) CreateChannel(ctx context.Context, req dto.NotifyChannelInput)
 		Mode:       db.NotifyModeRealtime,
 		RatePerMin: channel.DefaultRatePerMin(),
 	}
-	if req.Mode != nil {
-		if !db.ValidNotifyMode(*req.Mode) {
-			return 0, apperrors.New(apperrors.Invalid, "推送模式无效，可选：realtime / digest")
-		}
-		ch.Mode = *req.Mode
-	}
-	if req.RatePerMin != nil {
-		// 显式给值就照用——包括 0，它表示「不限流」，是合法配置。
-		if *req.RatePerMin < 0 {
-			return 0, apperrors.New(apperrors.Invalid, "限流值不能为负")
-		}
-		ch.RatePerMin = *req.RatePerMin
-	}
-	// 只有「字段缺省」才套用渠道默认值。默认值必须在这里决定而不是在 db 层：
-	// 只有请求体能区分「没传这个字段」与「显式传了 0」，而两者的含义完全不同
-	// （前者=用默认，后者=不限流）。db 层把 0 也当未指定，会让不限流配置不可达。
-	if req.RatePerMin == nil {
-		ch.RatePerMin = channel.DefaultRatePerMin()
-	}
-	if req.Filter != nil {
-		// 写入时校验取值受限的过滤字段（如 min_severity）。详见 notify.Filter.Validate：
-		// 门槛打错字会让过滤器静默失效变成全推，必须在入口拦掉。
-		if err := notify.Filter(*req.Filter).Validate(); err != nil {
-			return 0, apperrors.New(apperrors.Invalid, err.Error())
-		}
-		raw, _ := json.Marshal(req.Filter)
-		ch.Filter = raw
+	if err := applyChannelOptions(ch, req); err != nil {
+		return 0, err
 	}
 	rawCfg, _ := json.Marshal(req.Config)
 	ch.Config = rawCfg
@@ -197,48 +208,23 @@ func (s *service) UpdateChannel(ctx context.Context, id int64, req dto.NotifyCha
 			return 0, apperrors.New(apperrors.Invalid, "渠道名称不能为空")
 		}
 	}
-	if req.Enabled != nil {
-		ch.Enabled = req.Enabled
-	}
-	if req.Mode != nil {
-		if !db.ValidNotifyMode(*req.Mode) {
-			return 0, apperrors.New(apperrors.Invalid, "推送模式无效，可选：realtime / digest")
-		}
-		ch.Mode = *req.Mode
-	}
-	if req.RatePerMin != nil {
-		if *req.RatePerMin < 0 {
-			return 0, apperrors.New(apperrors.Invalid, "限流值不能为负")
-		}
-		ch.RatePerMin = *req.RatePerMin
-	}
-	if req.Filter != nil {
-		if err := notify.Filter(*req.Filter).Validate(); err != nil {
-			return 0, apperrors.New(apperrors.Invalid, err.Error())
-		}
-		raw, _ := json.Marshal(req.Filter)
-		ch.Filter = raw
+
+	if err := applyChannelOptions(ch, req); err != nil {
+		return 0, err
 	}
 
-	// 走 SetNotificationChannelEnabled 而非 SaveNotificationChannel 的路径，
-	// 是为了让「停用」同时把存量待发投递标记为 skipped，避免重新启用时收到
-	// 一批已过时的积压消息。
-	enabledChanged := ch.Enabled != nil && current.Enabled != nil && *ch.Enabled != *current.Enabled
-	if enabledChanged {
-		// 先把配置更新落库（此时 enabled 用旧值，避免提前触发跳过逻辑），
-		// 再单独切开关，保留已有提交顺序与失败语义。
-		prev := ch.Enabled
-		ch.Enabled = current.Enabled
-		if _, err := s.store.SaveChannel(ctx, ch); err != nil {
-			return 0, err
-		}
-		if err := s.store.SetChannelEnabled(ctx, id, *prev); err != nil {
-			return 0, err
-		}
-		return id, nil
+	// 先按旧开关保存配置，再单独切换。停用和跳过积压投递由 Store 一起提交。
+	switchEnabled := req.Enabled != nil && current.Enabled != nil && *req.Enabled != *current.Enabled
+	if req.Enabled != nil && !switchEnabled {
+		ch.Enabled = req.Enabled
 	}
 	if _, err := s.store.SaveChannel(ctx, ch); err != nil {
 		return 0, err
+	}
+	if switchEnabled {
+		if err := s.store.SetChannelEnabled(ctx, id, *req.Enabled); err != nil {
+			return 0, err
+		}
 	}
 	return id, nil
 }
@@ -269,7 +255,7 @@ func (s *service) TestChannel(ctx context.Context, id int64) (dto.NotifyTestResu
 	if err := channel.Validate(cfg); err != nil {
 		return dto.NotifyTestResult{}, apperrors.New(apperrors.Invalid, err.Error())
 	}
-	base, _, _ := s.store.GetSetting("notify_public_base_url")
+	base, _, _ := s.settings.GetSetting(settingNotifyPublicBaseURL)
 	msg := testMessage(strings.TrimRight(base, "/"))
 	start := time.Now()
 	if _, err := channel.Send(ctx, cfg, msg); err != nil {
@@ -282,7 +268,7 @@ func (s *service) ListDeliveries(ctx context.Context, q dto.NotifyDeliveryQuery)
 	if err := s.Ready(ctx); err != nil {
 		return dto.NotifyDeliveryPage{}, err
 	}
-	items, total, err := s.store.Deliveries(ctx, db.NotificationDeliveryFilter{ChannelID: q.ChannelID, State: q.State, EventKind: q.EventKind}, q.Page, q.PageSize)
+	items, total, err := s.store.Deliveries(ctx, q)
 	if err != nil {
 		return dto.NotifyDeliveryPage{}, err
 	}
@@ -337,7 +323,7 @@ func toNotifyChannelDTO(ch *db.NotificationChannel) dto.NotifyChannel {
 		Enabled:    ch.IsEnabled(),
 		Mode:       ch.Mode,
 		Config:     notify.MaskConfig(ch.Kind, cfg),
-		Filter:     dto.NotifyFilter(notify.ParseFilter(ch.Filter)),
+		Filter:     parseFilter(ch.Filter),
 		RatePerMin: ch.RatePerMin,
 		CreatedAt:  ch.CreatedAt,
 		UpdatedAt:  ch.UpdatedAt,
@@ -346,7 +332,7 @@ func toNotifyChannelDTO(ch *db.NotificationChannel) dto.NotifyChannel {
 }
 
 func toNotifyDeliveryDTO(dl *db.NotificationDelivery) dto.NotifyDelivery {
-	var snap notify.Snapshot
+	var snap dto.NotifySnapshot
 	_ = json.Unmarshal(dl.Snapshot, &snap)
 	out := dto.NotifyDelivery{
 		ID:          dl.ID,

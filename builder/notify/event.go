@@ -1,27 +1,5 @@
 package notify
 
-// Snapshot 是 notification_events.snapshot 这一 JSONB 列的契约。写方是 db 层的
-// 漏洞落库事务，读方是 server 层的投递引擎与过滤匹配。定义放在本包是因为它是
-// 「通知领域」的载荷：db 只负责序列化，不理解字段含义。
-//
-// 为什么冗余存漏洞字段而不在渲染时回查：漏洞事后会被改名、改级别、改状态，
-// 而推送内容应当反映**事发当时**的结论——回查会得到「事后被改成 low」的
-// 危险误导。另外 fan-out 与渲染因此不必 JOIN findings/tasks/assets 三张表。
-type Snapshot struct {
-	// 事件类型：finding_created / finding_status_changed
-	Kind      string  `json:"kind"`
-	FindingID int64   `json:"finding_id"`
-	TaskID    int64   `json:"task_id"`
-	VulnClass string  `json:"vulnclass"`
-	Name      string  `json:"name"`
-	Severity  string  `json:"severity"`
-	Summary   string  `json:"summary"`
-	AssetIDs  []int64 `json:"asset_ids"`
-	// 仅 kind=finding_status_changed 时非空。
-	FromStatus string `json:"from_status,omitempty"`
-	ToStatus   string `json:"to_status,omitempty"`
-}
-
 // Item 是一条待推送的漏洞，供渠道渲染。
 type Item struct {
 	FindingID int64
@@ -29,7 +7,7 @@ type Item struct {
 	VulnClass string
 	Severity  string
 	Summary   string
-	// Assets 是解析后的资产展示名（如域名/IP）。由 server 层填充——
+	// Assets 是解析后的资产展示名（如域名/IP）。由通知组件填充——
 	// 本包不碰数据库，拿不到名字。
 	Assets []string
 	// DetailURL 是漏洞详情回链；为空表示未配 public_base_url，渲染时省略。

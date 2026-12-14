@@ -7,6 +7,7 @@ package mock_db
 import (
 	"context"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -235,8 +236,8 @@ func (_c *MockNotificationStore_DeleteChannel_Call) RunAndReturn(run func(contex
 }
 
 // Deliveries provides a mock function for the type MockNotificationStore
-func (_mock *MockNotificationStore) Deliveries(context1 context.Context, notificationDeliveryFilter db.NotificationDeliveryFilter, n int, n1 int) ([]*db.NotificationDelivery, int, error) {
-	ret := _mock.Called(context1, notificationDeliveryFilter, n, n1)
+func (_mock *MockNotificationStore) Deliveries(context1 context.Context, notifyDeliveryQuery dto.NotifyDeliveryQuery) ([]*db.NotificationDelivery, int, error) {
+	ret := _mock.Called(context1, notifyDeliveryQuery)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Deliveries")
@@ -245,23 +246,23 @@ func (_mock *MockNotificationStore) Deliveries(context1 context.Context, notific
 	var r0 []*db.NotificationDelivery
 	var r1 int
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, db.NotificationDeliveryFilter, int, int) ([]*db.NotificationDelivery, int, error)); ok {
-		return returnFunc(context1, notificationDeliveryFilter, n, n1)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.NotifyDeliveryQuery) ([]*db.NotificationDelivery, int, error)); ok {
+		return returnFunc(context1, notifyDeliveryQuery)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, db.NotificationDeliveryFilter, int, int) []*db.NotificationDelivery); ok {
-		r0 = returnFunc(context1, notificationDeliveryFilter, n, n1)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.NotifyDeliveryQuery) []*db.NotificationDelivery); ok {
+		r0 = returnFunc(context1, notifyDeliveryQuery)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*db.NotificationDelivery)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, db.NotificationDeliveryFilter, int, int) int); ok {
-		r1 = returnFunc(context1, notificationDeliveryFilter, n, n1)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.NotifyDeliveryQuery) int); ok {
+		r1 = returnFunc(context1, notifyDeliveryQuery)
 	} else {
 		r1 = ret.Get(1).(int)
 	}
-	if returnFunc, ok := ret.Get(2).(func(context.Context, db.NotificationDeliveryFilter, int, int) error); ok {
-		r2 = returnFunc(context1, notificationDeliveryFilter, n, n1)
+	if returnFunc, ok := ret.Get(2).(func(context.Context, dto.NotifyDeliveryQuery) error); ok {
+		r2 = returnFunc(context1, notifyDeliveryQuery)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -275,89 +276,20 @@ type MockNotificationStore_Deliveries_Call struct {
 
 // Deliveries is a helper method to define mock.On call
 //   - context1 context.Context
-//   - notificationDeliveryFilter db.NotificationDeliveryFilter
-//   - n int
-//   - n1 int
-func (_e *MockNotificationStore_Expecter) Deliveries(context1 any, notificationDeliveryFilter any, n any, n1 any) *MockNotificationStore_Deliveries_Call {
-	return &MockNotificationStore_Deliveries_Call{Call: _e.mock.On("Deliveries", context1, notificationDeliveryFilter, n, n1)}
+//   - notifyDeliveryQuery dto.NotifyDeliveryQuery
+func (_e *MockNotificationStore_Expecter) Deliveries(context1 any, notifyDeliveryQuery any) *MockNotificationStore_Deliveries_Call {
+	return &MockNotificationStore_Deliveries_Call{Call: _e.mock.On("Deliveries", context1, notifyDeliveryQuery)}
 }
 
-func (_c *MockNotificationStore_Deliveries_Call) Run(run func(context1 context.Context, notificationDeliveryFilter db.NotificationDeliveryFilter, n int, n1 int)) *MockNotificationStore_Deliveries_Call {
+func (_c *MockNotificationStore_Deliveries_Call) Run(run func(context1 context.Context, notifyDeliveryQuery dto.NotifyDeliveryQuery)) *MockNotificationStore_Deliveries_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 db.NotificationDeliveryFilter
+		var arg1 dto.NotifyDeliveryQuery
 		if args[1] != nil {
-			arg1 = args[1].(db.NotificationDeliveryFilter)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		var arg3 int
-		if args[3] != nil {
-			arg3 = args[3].(int)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-		)
-	})
-	return _c
-}
-
-func (_c *MockNotificationStore_Deliveries_Call) Return(notificationDeliverys []*db.NotificationDelivery, n2 int, err error) *MockNotificationStore_Deliveries_Call {
-	_c.Call.Return(notificationDeliverys, n2, err)
-	return _c
-}
-
-func (_c *MockNotificationStore_Deliveries_Call) RunAndReturn(run func(context1 context.Context, notificationDeliveryFilter db.NotificationDeliveryFilter, n int, n1 int) ([]*db.NotificationDelivery, int, error)) *MockNotificationStore_Deliveries_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// GetBool provides a mock function for the type MockNotificationStore
-func (_mock *MockNotificationStore) GetBool(s string, b bool) bool {
-	ret := _mock.Called(s, b)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetBool")
-	}
-
-	var r0 bool
-	if returnFunc, ok := ret.Get(0).(func(string, bool) bool); ok {
-		r0 = returnFunc(s, b)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	return r0
-}
-
-// MockNotificationStore_GetBool_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetBool'
-type MockNotificationStore_GetBool_Call struct {
-	*mock.Call
-}
-
-// GetBool is a helper method to define mock.On call
-//   - s string
-//   - b bool
-func (_e *MockNotificationStore_Expecter) GetBool(s any, b any) *MockNotificationStore_GetBool_Call {
-	return &MockNotificationStore_GetBool_Call{Call: _e.mock.On("GetBool", s, b)}
-}
-
-func (_c *MockNotificationStore_GetBool_Call) Run(run func(s string, b bool)) *MockNotificationStore_GetBool_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 bool
-		if args[1] != nil {
-			arg1 = args[1].(bool)
+			arg1 = args[1].(dto.NotifyDeliveryQuery)
 		}
 		run(
 			arg0,
@@ -367,78 +299,12 @@ func (_c *MockNotificationStore_GetBool_Call) Run(run func(s string, b bool)) *M
 	return _c
 }
 
-func (_c *MockNotificationStore_GetBool_Call) Return(b1 bool) *MockNotificationStore_GetBool_Call {
-	_c.Call.Return(b1)
+func (_c *MockNotificationStore_Deliveries_Call) Return(notificationDeliverys []*db.NotificationDelivery, n int, err error) *MockNotificationStore_Deliveries_Call {
+	_c.Call.Return(notificationDeliverys, n, err)
 	return _c
 }
 
-func (_c *MockNotificationStore_GetBool_Call) RunAndReturn(run func(s string, b bool) bool) *MockNotificationStore_GetBool_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// GetSetting provides a mock function for the type MockNotificationStore
-func (_mock *MockNotificationStore) GetSetting(s string) (string, bool, error) {
-	ret := _mock.Called(s)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetSetting")
-	}
-
-	var r0 string
-	var r1 bool
-	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(string) (string, bool, error)); ok {
-		return returnFunc(s)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string) string); ok {
-		r0 = returnFunc(s)
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-	if returnFunc, ok := ret.Get(1).(func(string) bool); ok {
-		r1 = returnFunc(s)
-	} else {
-		r1 = ret.Get(1).(bool)
-	}
-	if returnFunc, ok := ret.Get(2).(func(string) error); ok {
-		r2 = returnFunc(s)
-	} else {
-		r2 = ret.Error(2)
-	}
-	return r0, r1, r2
-}
-
-// MockNotificationStore_GetSetting_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetSetting'
-type MockNotificationStore_GetSetting_Call struct {
-	*mock.Call
-}
-
-// GetSetting is a helper method to define mock.On call
-//   - s string
-func (_e *MockNotificationStore_Expecter) GetSetting(s any) *MockNotificationStore_GetSetting_Call {
-	return &MockNotificationStore_GetSetting_Call{Call: _e.mock.On("GetSetting", s)}
-}
-
-func (_c *MockNotificationStore_GetSetting_Call) Run(run func(s string)) *MockNotificationStore_GetSetting_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockNotificationStore_GetSetting_Call) Return(s1 string, b bool, err error) *MockNotificationStore_GetSetting_Call {
-	_c.Call.Return(s1, b, err)
-	return _c
-}
-
-func (_c *MockNotificationStore_GetSetting_Call) RunAndReturn(run func(s string) (string, bool, error)) *MockNotificationStore_GetSetting_Call {
+func (_c *MockNotificationStore_Deliveries_Call) RunAndReturn(run func(context1 context.Context, notifyDeliveryQuery dto.NotifyDeliveryQuery) ([]*db.NotificationDelivery, int, error)) *MockNotificationStore_Deliveries_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -630,23 +496,23 @@ func (_c *MockNotificationStore_SetChannelEnabled_Call) RunAndReturn(run func(co
 }
 
 // Stats provides a mock function for the type MockNotificationStore
-func (_mock *MockNotificationStore) Stats(context1 context.Context) (*db.NotificationStats, error) {
+func (_mock *MockNotificationStore) Stats(context1 context.Context) (*dto.NotifyStats, error) {
 	ret := _mock.Called(context1)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Stats")
 	}
 
-	var r0 *db.NotificationStats
+	var r0 *dto.NotifyStats
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context) (*db.NotificationStats, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context) (*dto.NotifyStats, error)); ok {
 		return returnFunc(context1)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context) *db.NotificationStats); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context) *dto.NotifyStats); ok {
 		r0 = returnFunc(context1)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.NotificationStats)
+			r0 = ret.Get(0).(*dto.NotifyStats)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context) error); ok {
@@ -681,12 +547,12 @@ func (_c *MockNotificationStore_Stats_Call) Run(run func(context1 context.Contex
 	return _c
 }
 
-func (_c *MockNotificationStore_Stats_Call) Return(notificationStats *db.NotificationStats, err error) *MockNotificationStore_Stats_Call {
-	_c.Call.Return(notificationStats, err)
+func (_c *MockNotificationStore_Stats_Call) Return(notifyStats *dto.NotifyStats, err error) *MockNotificationStore_Stats_Call {
+	_c.Call.Return(notifyStats, err)
 	return _c
 }
 
-func (_c *MockNotificationStore_Stats_Call) RunAndReturn(run func(context1 context.Context) (*db.NotificationStats, error)) *MockNotificationStore_Stats_Call {
+func (_c *MockNotificationStore_Stats_Call) RunAndReturn(run func(context1 context.Context) (*dto.NotifyStats, error)) *MockNotificationStore_Stats_Call {
 	_c.Call.Return(run)
 	return _c
 }

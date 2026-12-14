@@ -10,10 +10,10 @@ import (
 	"testing"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	transport "github.com/Autumn-27/artex/builder/notify"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	transport "github.com/Autumn-27/artex/notify"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -148,7 +148,8 @@ func TestUpdateDisableOrderingAndFailures(t *testing.T) {
 
 func TestReadModelsAndMeta(t *testing.T) {
 	store := mocks.NewMockNotificationStore(t)
-	s := &service{store: store}
+	settings := mocks.NewMockSettingsStore(t)
+	s := &service{store: store, settings: settings}
 	store.EXPECT().Channels(mock.Anything).Return([]*db.NotificationChannel{storedChannel()}, nil).Once()
 	channels, err := s.ListChannels(t.Context())
 	require.NoError(t, err)
@@ -163,10 +164,10 @@ func TestReadModelsAndMeta(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, channels)
 	require.Empty(t, channels)
-	store.EXPECT().GetSetting("notify_public_base_url").Return("https://example.com/", true, nil).Once()
-	store.EXPECT().GetSetting("notify_digest_interval_min").Return("15", true, nil).Once()
-	store.EXPECT().Stats(mock.Anything).Return(&db.NotificationStats{Pending: 3}, nil).Once()
-	store.EXPECT().GetBool("notify_enabled", true).Return(false).Once()
+	settings.EXPECT().GetSetting("notify_public_base_url").Return("https://example.com/", true, nil).Once()
+	settings.EXPECT().GetSetting("notify_digest_interval_min").Return("15", true, nil).Once()
+	store.EXPECT().Stats(mock.Anything).Return(&dto.NotifyStats{Pending: 3}, nil).Once()
+	settings.EXPECT().GetBool("notify_enabled", true).Return(false).Once()
 	meta, err := s.Meta(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "15", meta.DigestIntervalMin)
@@ -175,7 +176,7 @@ func TestReadModelsAndMeta(t *testing.T) {
 	require.False(t, meta.Enabled)
 	require.Len(t, meta.Kinds, len(transport.Kinds()))
 	q := dto.NotifyDeliveryQuery{ChannelID: 7, Page: 2, PageSize: 999}
-	store.EXPECT().Deliveries(mock.Anything, db.NotificationDeliveryFilter{ChannelID: 7}, 2, 999).Return([]*db.NotificationDelivery{
+	store.EXPECT().Deliveries(mock.Anything, q).Return([]*db.NotificationDelivery{
 		{FindingID: 123, Snapshot: json.RawMessage(`{"name":"name","vulnclass":"fallback","severity":"high"}`)},
 		{Snapshot: json.RawMessage(`{"vulnclass":"fallback"}`)},
 		{Snapshot: json.RawMessage(`{`)},
@@ -217,12 +218,13 @@ func TestTestChannelUsesLocalTransport(t *testing.T) {
 		}))
 		t.Cleanup(hook.Close)
 		store := mocks.NewMockNotificationStore(t)
-		s := &service{store: store}
+		settings := mocks.NewMockSettingsStore(t)
+		s := &service{store: store, settings: settings}
 		ch := storedChannel()
 		ch.Config, _ = json.Marshal(map[string]any{"webhook": hook.URL})
 		ch.Enabled = ptr(false)
 		store.EXPECT().Channel(mock.Anything, int64(7)).Return(ch, nil).Once()
-		store.EXPECT().GetSetting("notify_public_base_url").Return("https://example.com///", true, nil).Once()
+		settings.EXPECT().GetSetting("notify_public_base_url").Return("https://example.com///", true, nil).Once()
 		result, err := s.TestChannel(t.Context(), 7)
 		if success {
 			require.NoError(t, err)

@@ -12,10 +12,11 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Autumn-27/artex/builder/notify"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	notifycomponent "github.com/Autumn-27/artex/component/notify"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/notify"
 )
 
 // These integration tests use an isolated PostgreSQL container and local HTTP
@@ -114,7 +115,7 @@ func (f *notifyFixture) record(t *testing.T, vulnclass, severity string) int64 {
 // channel reads the persisted channel for API assertions.
 func (f *notifyFixture) channel(t *testing.T, id int64) *db.NotificationChannel {
 	t.Helper()
-	ch, err := f.pg.NotificationChannelByID(context.Background(), id)
+	ch, err := db.NewNotificationStore().Channel(t.Context(), id)
 	if err != nil {
 		t.Fatalf("读渠道失败: %v", err)
 	}
@@ -125,9 +126,6 @@ func (f *notifyFixture) channel(t *testing.T, id int64) *db.NotificationChannel 
 func (f *notifyFixture) deliver(t *testing.T, chID int64, baseURL string) {
 	t.Helper()
 	ctx := context.Background()
-	if _, _, err := f.pg.FanOutPendingEvents(ctx, 500); err != nil {
-		t.Fatalf("分派失败: %v", err)
-	}
 	if err := f.pg.SetSetting("notify_public_base_url", baseURL); err != nil {
 		t.Fatal(err)
 	}
@@ -382,9 +380,7 @@ func TestNotifyFilterBlocksBelowThreshold(t *testing.T) {
 		"filter": map[string]any{"min_severity": "critical"},
 	})
 	f.record(t, "低危问题", "low")
-	if _, _, err := f.pg.FanOutPendingEvents(context.Background(), 500); err != nil {
-		t.Fatal(err)
-	}
+	f.n.DeliverPending(t.Context())
 	var n int
 	if err := f.pg.QueryRow(`SELECT count(*) FROM notification_deliveries WHERE channel_id=$1`, chID).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -392,7 +388,6 @@ func TestNotifyFilterBlocksBelowThreshold(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("低于阈值的漏洞不该产生投递，得到 %d 条", n)
 	}
-	f.n.DeliverPending(context.Background())
 	if hook.count() != 0 {
 		t.Fatal("被过滤的漏洞不应发出消息")
 	}
@@ -411,9 +406,6 @@ func TestNotifyDigestBatchesMultipleFindingsIntoOneMessage(t *testing.T) {
 		f.record(t, fmt.Sprintf("汇总漏洞%d", i+1), "high")
 	}
 	ctx := context.Background()
-	if _, _, err := f.pg.FanOutPendingEvents(ctx, 500); err != nil {
-		t.Fatal(err)
-	}
 
 	// 未到期：不发。
 	f.n.DeliverPending(ctx)
@@ -456,9 +448,7 @@ func TestNotifyDisabledChannelDoesNotSend(t *testing.T) {
 		"config":  map[string]any{"webhook": hook.URL},
 	})
 	f.record(t, "停用期间的漏洞", "critical")
-	if _, _, err := f.pg.FanOutPendingEvents(context.Background(), 500); err != nil {
-		t.Fatal(err)
-	}
+	f.n.DeliverPending(t.Context())
 	var n int
 	if err := f.pg.QueryRow(`SELECT count(*) FROM notification_deliveries WHERE channel_id=$1`, chID).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -510,13 +500,11 @@ func TestNotifyStatusChangeSuppressedByDefault(t *testing.T) {
 	if r := f.request("PATCH", fmt.Sprintf("/api/exploration/findings/%d", finding), `{"status":"false_positive"}`); r.Code != 200 {
 		t.Fatalf("改状态失败 %d: %s", r.Code, r.Body)
 	}
-	if _, _, err := f.pg.FanOutPendingEvents(context.Background(), 500); err != nil {
-		t.Fatal(err)
-	}
+	f.n.DeliverPending(t.Context())
 	var n int
 	if err := f.pg.QueryRow(`SELECT count(*) FROM notification_deliveries d
 JOIN notification_events e ON e.id = d.event_id
-WHERE d.channel_id=$1 AND e.kind=$2`, chID, notify.EventFindingStatusChanged).Scan(&n); err != nil {
+WHERE d.channel_id=$1 AND e.kind=$2`, chID, dto.NotifyEventFindingStatusChanged).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 0 {
@@ -563,11 +551,8 @@ func TestNotifyDeliveriesHistoryAndRetry(t *testing.T) {
 	})
 	f.record(t, "会失败的推送", "high")
 	ctx := context.Background()
-	if _, _, err := f.pg.FanOutPendingEvents(ctx, 500); err != nil {
-		t.Fatal(err)
-	}
 	// 连投到耗尽重试预算。
-	for i := 0; i < db.MaxNotifyAttempts; i++ {
+	for i := 0; i < notifycomponent.MaxNotifyAttempts; i++ {
 		f.n.DeliverPending(ctx)
 		if _, err := f.pg.Exec(`UPDATE notification_deliveries SET next_attempt_at = now() - interval '1 minute' WHERE channel_id=$1`, chID); err != nil {
 			t.Fatal(err)
@@ -604,7 +589,7 @@ func TestNotifyDeliveriesHistoryAndRetry(t *testing.T) {
 	if hist.Deliveries[0].LastError == "" {
 		t.Fatal("历史里应带上失败原因，否则用户无法排查")
 	}
-	if hist.Deliveries[0].Attempts < db.MaxNotifyAttempts {
+	if hist.Deliveries[0].Attempts < notifycomponent.MaxNotifyAttempts {
 		t.Fatalf("尝试次数应被记录，得到 %d", hist.Deliveries[0].Attempts)
 	}
 	if hist.Deliveries[0].Title != "会失败的推送" {
@@ -758,9 +743,7 @@ func TestNotifyDigestSegmentsAndDefersRemainder(t *testing.T) {
 		f.record(t, longName+strconv.Itoa(i+1), "high")
 	}
 	ctx := context.Background()
-	if _, _, err := f.pg.FanOutPendingEvents(ctx, 500); err != nil {
-		t.Fatal(err)
-	}
+	f.n.DeliverPending(ctx) // 首轮分派，汇总尚未到期。
 	f.agePendingBatch(t, chID)
 
 	f.n.DeliverPending(ctx)

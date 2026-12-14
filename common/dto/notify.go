@@ -2,6 +2,28 @@ package dto
 
 import "time"
 
+// 事件类型，对应 notification_events.kind。
+const (
+	NotifyEventFindingCreated       = "finding_created"
+	NotifyEventFindingStatusChanged = "finding_status_changed"
+)
+
+// NotifySnapshot 保留事件发生时的字段，与 notification_events.snapshot 的 JSONB 格式一致。
+type NotifySnapshot struct {
+	// 事件类型：finding_created / finding_status_changed
+	Kind      string  `json:"kind"`
+	FindingID int64   `json:"finding_id"`
+	TaskID    int64   `json:"task_id"`
+	VulnClass string  `json:"vulnclass"`
+	Name      string  `json:"name"`
+	Severity  string  `json:"severity"`
+	Summary   string  `json:"summary"`
+	AssetIDs  []int64 `json:"asset_ids"`
+	// 仅 kind=finding_status_changed 时非空。
+	FromStatus string `json:"from_status,omitempty"`
+	ToStatus   string `json:"to_status,omitempty"`
+}
+
 type NotifyFilter struct {
 	// MinSeverity 是最低级别门槛（low/medium/high/critical），空=不设门槛。
 	MinSeverity string `json:"min_severity"`

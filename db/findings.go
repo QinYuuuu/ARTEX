@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/notify"
 )
 
 type RecordFindingInput = dto.RecordFindingInput
@@ -895,8 +894,8 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 	if assets == nil {
 		assets = []int64{}
 	}
-	RecordNotificationEventTx(ctx, tx, notify.EventFindingCreated, out.FindingID, notify.Snapshot{
-		Kind: notify.EventFindingCreated, FindingID: out.FindingID, TaskID: in.TaskID,
+	recordNotificationEventTx(ctx, tx, dto.NotifySnapshot{
+		Kind: dto.NotifyEventFindingCreated, FindingID: out.FindingID, TaskID: in.TaskID,
 		VulnClass: in.VulnClass, Name: in.Name, Severity: in.Severity, Summary: in.Summary, AssetIDs: assets,
 	})
 	if err := AddFindingTrafficTx(tx, out.FindingID, prepared); err != nil {
@@ -1692,6 +1691,57 @@ func (d *DB) BuildFindingAssetTree(f FindingFilter) (*FindingAssetTree, error) {
 	return NewFindingStoreWithDB(d).BuildFindingAssetTree(f)
 }
 
+// setFindingStatusTx 在**调用方的事务**内更新漏洞状态并登记状态变更推送事件。
+//
+// 抽成事务级函数是为了让所有改状态的路径共用同一套语义——此前只有
+// patchFinding 走带通知的版本，而**复测结论为「已修复」时**（finding_retests
+// 里那条 `UPDATE findings SET status=...`）是直接写库的，于是配了
+// `on_status_change` 的渠道对这类状态流转完全收不到推送：界面上状态悄悄变了，
+// 运维要到打开平台才发现。
+//
+// 返回 from=变更前状态、found=漏洞是否存在、changed=状态是否真的变了、
+// notified=事件是否登记成功（登记失败不影响状态更新，见 recordNotificationEventTx）。
+func setFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string) (from string, found bool, changed bool, notified bool, err error) {
+	var (
+		vulnclass, name, severity, summary string
+		taskID                             sql.NullInt64
+		assetIDs                           []byte
+	)
+	scanErr := tx.QueryRowContext(ctx, `SELECT vulnclass, name, severity, summary, task_id, asset_ids, status
+FROM findings WHERE id=$1 FOR UPDATE`, id).
+		Scan(&vulnclass, &name, &severity, &summary, &taskID, &assetIDs, &from)
+	if scanErr == sql.ErrNoRows {
+		return "", false, false, false, nil
+	}
+	if scanErr != nil {
+		return "", false, false, false, scanErr
+	}
+	found = true
+	if from == status {
+		// 状态没有真的变化就不登记事件：重复提交同一个值、幂等重放都不该
+		// 产生推送噪音。
+		return from, true, false, false, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE findings SET status=$2 WHERE id=$1`, id, status); err != nil {
+		return from, true, false, false, err
+	}
+	var assets []int64
+	_ = json.Unmarshal(assetIDs, &assets)
+	notified = recordNotificationEventTx(ctx, tx, dto.NotifySnapshot{
+		Kind:       dto.NotifyEventFindingStatusChanged,
+		FindingID:  id,
+		TaskID:     taskID.Int64,
+		VulnClass:  vulnclass,
+		Name:       name,
+		Severity:   severity,
+		Summary:    summary,
+		AssetIDs:   assets,
+		FromStatus: from,
+		ToStatus:   status,
+	})
+	return from, true, true, notified, nil
+}
+
 // SetFindingStatusWithNotify 更新漏洞处置状态，并在同一事务里登记一条状态变更
 // 推送事件。
 //
@@ -1701,17 +1751,13 @@ func (d *DB) BuildFindingAssetTree(f FindingFilter) (*FindingAssetTree, error) {
 //   - 状态未实际变化时不登记事件。前端抽屉重复提交同一个值、或自动化脚本
 //     幂等重放，都不该产出推送噪音。
 //   - 漏洞不存在时返回 found=false 且不做任何写入，由调用方翻译成 404。
-//   - 事件登记失败不影响状态更新（见 RecordNotificationEventTx 的保存点说明），
+//   - 事件登记失败不影响状态更新（见 recordNotificationEventTx 的保存点说明），
 //     所以 notified=false 时状态已经改成功了，调用方不应因此报错。
 func (d *findingStore) SetFindingStatusWithNotify(ctx context.Context, id int64, status string) (from string, found bool, notified bool, err error) {
 	err = d.db.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
 		var txErr error
-		from, found, _, notified, txErr = SetFindingStatusTx(ctx, tx, id, status)
+		from, found, _, notified, txErr = setFindingStatusTx(ctx, tx, id, status)
 		return txErr
 	})
 	return from, found, notified, err
-}
-
-func (d *DB) SetFindingStatusWithNotify(ctx context.Context, id int64, status string) (string, bool, bool, error) {
-	return NewFindingStoreWithDB(d).SetFindingStatusWithNotify(ctx, id, status)
 }
