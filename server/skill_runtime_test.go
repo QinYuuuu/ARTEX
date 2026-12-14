@@ -2,14 +2,20 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/agent"
 	skillhandler "github.com/Autumn-27/artex/api/handler/skill"
 	"github.com/Autumn-27/artex/component/skillsync"
 	appconfig "github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
+	actool "github.com/Autumn-27/norma/tool"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,4 +51,30 @@ func TestSkillSourceSharesServiceUntilLifetimeShutdown(t *testing.T) {
 	_, err = skillsyncruntime.Get(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	require.ErrorIs(t, syncer.Start(t.Context()), context.Canceled, "cron must stop the same service exposed to HTTP")
+}
+
+func TestMeterSkillUsage(t *testing.T) {
+	store := mockdb.NewMockUsageStore(t)
+	store.EXPECT().InsertSkillUsage(&db.SkillUsage{
+		Skill: "missing", AgentKey: "demo", TaskID: 12, ExplorationID: 3, IntentID: 4,
+		SessionID: "session", ArgsLen: 5, Found: false,
+	}).Return(errors.New("ledger unavailable")).Once()
+
+	calls := 0
+	base := actool.Build(actool.Spec{
+		Name: "demo",
+		Run: func(context.Context, json.RawMessage, *actool.ToolContext) (actool.Result, error) {
+			calls++
+			return actool.Result{}, nil
+		},
+	})
+	ri := agent.RunInfo{TaskID: 12, ExplorationID: 3, IntentID: 4, SessionID: "session"}
+	require.Same(t, base, meterSkillTool(base, nil, nil, "demo", ri))
+	require.Same(t, base, meterTool(base, nil, "demo", "demo", ri))
+	wrapped := meterSkillTool(base, store, nil, "demo", ri)
+	for _, raw := range []string{`{"name":" missing ","args":"hello"}`, `{"name":" "}`, `{`} {
+		_, err := wrapped.Call(t.Context(), json.RawMessage(raw), nil)
+		require.NoError(t, err)
+	}
+	require.Equal(t, 3, calls)
 }

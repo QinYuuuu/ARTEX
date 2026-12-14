@@ -124,7 +124,7 @@ func (s *service) DeleteGoal(ctx context.Context, id string, gid int64) error {
 	return nil
 }
 
-func (s *service) goalForMutation(expID, gid int64) (db.ExplorationStore, string, error) {
+func (s *service) goalForMutation(expID, gid int64) (db.ExplorationNodeStore, string, error) {
 	store, err := s.explorationStore(expID)
 	if err != nil {
 		return nil, "", err

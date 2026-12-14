@@ -74,7 +74,7 @@ func (s *service) findingDTOs(rows []*db.DBFinding) []dto.Finding {
 	return out
 }
 
-func (s *service) ownerFindings(owner dto.ExplorationTask, store db.ExplorationStore, inherited bool) ([]dto.Finding, error) {
+func (s *service) ownerFindings(owner dto.ExplorationTask, store db.ExplorationNodeStore, inherited bool) ([]dto.Finding, error) {
 	nodes, err := store.ListByKind(db.KindFinding, 200)
 	if err != nil {
 		return nil, err

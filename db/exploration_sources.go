@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"sort"
 )
@@ -10,40 +11,29 @@ import (
 // a source task is deleted, and inherited context must not retain stale rows.
 // Sources of a source are never expanded.
 func (s *explorationStore) DirectSources() ([]TaskSource, error) {
-	rows, err := s.db.Query(`
-SELECT source.id, source.exploration_id, source.description, source.goal, source.status
-FROM tasks owner
-JOIN task_relations relation ON relation.task_id=owner.id
-JOIN tasks source ON source.id=relation.source_task_id AND source.deleted_at IS NULL
-WHERE owner.exploration_id=$1 AND owner.deleted_at IS NULL
-ORDER BY relation.created_at, source.id`, s.expID)
+	out := []TaskSource{}
+	err := s.db.Core.NewSelect().TableExpr("tasks AS owner").
+		ColumnExpr("source.id AS task_id").Column("source.exploration_id", "source.description", "source.goal", "source.status").
+		Join("JOIN task_relations AS relation ON relation.task_id = owner.id").
+		Join("JOIN tasks AS source ON source.id = relation.source_task_id AND source.deleted_at IS NULL").
+		Where("owner.exploration_id = ?", s.expID).Where("owner.deleted_at IS NULL").
+		Order("relation.created_at", "source.id").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []TaskSource{}
-	for rows.Next() {
-		var source TaskSource
-		if err := rows.Scan(&source.TaskID, &source.ExplorationID, &source.Description, &source.Goal, &source.Status); err != nil {
-			return nil, err
-		}
-		out = append(out, source)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // TaskID returns the live task bound to this exploration. Explorations created
 // directly in tests or maintenance code have no task and return zero.
 func (s *explorationStore) TaskID() (int64, error) {
 	var id int64
-	err := s.db.QueryRow(`SELECT id FROM tasks WHERE exploration_id=$1 AND deleted_at IS NULL`, s.expID).Scan(&id)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return 0, nil
-		}
-		return 0, err
+	err := s.db.Core.NewSelect().Table("tasks").Column("id").Where("exploration_id = ?", s.expID).
+		Where("deleted_at IS NULL").Scan(context.Background(), &id)
+	if err == sql.ErrNoRows {
+		return 0, nil
 	}
-	return id, nil
+	return id, err
 }
 
 func markInheritedNode(n *Node, taskID int64) *Node {

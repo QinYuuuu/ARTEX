@@ -3,9 +3,13 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // InterceptRule is one row of intercept_rules.
@@ -481,4 +485,193 @@ func (s *interceptStore) ActiveInterceptProfileID() (int64, error) {
 		return 0, err
 	}
 	return p.ID, nil
+}
+
+// InterceptContextEntry is a bounded, recorded session event, not model reasoning.
+type InterceptContextEntry = dto.InterceptContextEntry
+
+// InterceptAudit is captured at review time. It is deliberately excluded from
+// polling/list responses; old rows have no audit instead of reconstructed data.
+type InterceptAudit = dto.InterceptAudit
+
+type InterceptDetail struct {
+	InterceptApprovalRow
+	Audit *InterceptAudit `json:"audit"`
+}
+
+func (d *DB) GetInterceptDetail(id int64) (*InterceptDetail, error) {
+	var out InterceptDetail
+	var raw []byte
+	err := d.QueryRow(approvalRowSelectWithAudit+` WHERE ip.id=$1`, id).Scan(
+		&out.ID, &out.RuleID, &out.ConversationID, &out.TaskID, &out.AgentName,
+		&out.ToolName, &out.ToolInput, &out.Status, &out.Reason, &out.DecidedAt, &out.CreatedAt,
+		&out.DecisionSource, &out.ConvTitle, &out.ConvAgentKey, &out.RuleName, &raw,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out.Audit); err != nil {
+			return nil, err
+		}
+	}
+	return &out, nil
+}
+
+// ResolveIntercept atomically settles a pending request. A timeout cannot
+// overwrite a human decision and repeat decisions cannot rewrite history.
+func (d *DB) ResolveIntercept(id int64, status, action, reason string) (bool, error) {
+	execution := "not_executed"
+	if action == "allow" {
+		execution = "awaiting_result"
+	}
+	patch, err := json.Marshal(map[string]any{
+		"effective_action": action, "decision_reason": reason, "execution_status": execution,
+	})
+	if err != nil {
+		return false, err
+	}
+	r, err := d.Exec(`UPDATE intercept_pending SET status=$2, decided_at=NOW(),
+		audit=CASE WHEN audit IS NULL THEN NULL ELSE audit || $3::jsonb ||
+        CASE WHEN $4='allow' AND audit->>'correlation' IS DISTINCT FROM 'exact'
+        THEN '{"execution_status":"unknown"}'::jsonb ELSE '{}'::jsonb END END
+        WHERE id=$1 AND status='pending'`, id, status, patch, action)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
+}
+
+// CompleteIntercept only updates the exact recorded call after it was allowed.
+// A blocked tool_result must never be presented as a failed execution.
+func (d *DB) CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error {
+	patch, err := json.Marshal(map[string]any{
+		"execution_status": status, "output": output, "output_truncated": truncated,
+		"execution_ended_at": time.Now().UTC(),
+	})
+	if err != nil {
+		return err
+	}
+	_, err = d.Exec(`UPDATE intercept_pending SET audit=audit || $4::jsonb
+		WHERE id=$1 AND audit->>'run_id'=$2 AND audit->>'tool_use_id'=$3
+		AND audit->>'effective_action'='allow' AND audit->>'execution_status'='awaiting_result'`,
+		id, runID, toolUseID, patch)
+	return err
+}
+
+var ErrInterceptTaskDeleted = errors.New("任务已被删除或归档")
+var ErrInterceptSessionDeleted = errors.New("对应会话或执行记录已被删除或不存在")
+
+var ErrInterceptExecutionUnavailable = errors.New("未找到可唯一关联的原始工具调用；记录可能已删除，或旧审批没有保存关联 ID")
+
+// InterceptExecution is a navigation target read from original activity rows.
+// It is not model context and never falls back to matching command text.
+type InterceptExecution struct {
+	ConversationID *int64     `json:"conversation_id,omitempty"`
+	TaskID         *string    `json:"task_id,omitempty"`
+	Session        string     `json:"session"`
+	Seq            int64      `json:"seq"`
+	Items          []Activity `json:"-"`
+}
+
+func (d *DB) GetInterceptExecution(id int64) (*InterceptExecution, error) {
+	approval, err := d.GetInterceptDetail(id)
+	if err != nil || approval == nil {
+		return nil, err
+	}
+	audit := approval.Audit
+	if audit == nil || audit.Correlation != "exact" || audit.ToolUseID == "" {
+		return nil, ErrInterceptExecutionUnavailable
+	}
+	var query string
+	var scope any
+	if approval.ConversationID != nil {
+		scope = *approval.ConversationID
+		query = `SELECT id, NULL::bigint, COALESCE(worker,''), kind, COALESCE(tool,''), tool_use_id, is_error, COALESCE(summary,''), created_at, NULL::integer FROM conversation_activities WHERE conversation_id=$1`
+	} else if approval.TaskID != nil {
+		taskID, parseErr := strconv.ParseInt(*approval.TaskID, 10, 64)
+		if parseErr != nil || taskID <= 0 {
+			return nil, ErrInterceptExecutionUnavailable
+		}
+		var exists bool
+		if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND archived_at IS NULL AND deleted_at IS NULL)`, taskID).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, ErrInterceptTaskDeleted
+		}
+		scope = taskID
+		query = `SELECT id, node_id, COALESCE(worker,''), kind, COALESCE(tool,''), tool_use_id, is_error, COALESCE(summary,''), created_at, main_seg FROM activity WHERE exploration_id=(SELECT exploration_id FROM tasks WHERE id=$1 AND archived_at IS NULL AND deleted_at IS NULL)`
+	} else {
+		return nil, ErrInterceptExecutionUnavailable
+	}
+	// Three matches suffice to detect duplicate IDs without loading a transcript.
+	rows, err := d.Query(query+` AND tool_use_id=$2 AND kind IN ('tool_use','tool_result') ORDER BY id LIMIT 3`, scope, audit.ToolUseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := &InterceptExecution{ConversationID: approval.ConversationID, TaskID: approval.TaskID}
+	for rows.Next() {
+		var a Activity
+		if err := rows.Scan(&a.ID, &a.NodeID, &a.Worker, &a.Kind, &a.Tool, &a.ToolUseID, &a.IsError, &a.Summary, &a.CreatedAt, &a.MainSeg); err != nil {
+			return nil, err
+		}
+		out.Items = append(out.Items, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out.Items) == 0 {
+		return nil, ErrInterceptSessionDeleted
+	}
+	if len(out.Items) > 2 {
+		return nil, ErrInterceptExecutionUnavailable
+	}
+	call := out.Items[0]
+	if call.Kind != "tool_use" || call.Tool != approval.ToolName {
+		return nil, ErrInterceptExecutionUnavailable
+	}
+	if len(out.Items) == 2 {
+		result := out.Items[1]
+		if result.Kind != "tool_result" || result.Worker != call.Worker || (result.Tool != "" && result.Tool != call.Tool) || !sameOptionalInt64(call.NodeID, result.NodeID) || !sameMainSegment(call.MainSeg, result.MainSeg) {
+			return nil, ErrInterceptExecutionUnavailable
+		}
+	}
+	out.Seq = call.ID
+	if approval.ConversationID == nil {
+		switch {
+		case call.Worker == "mainagent":
+			seg := 0
+			if call.MainSeg != nil {
+				seg = *call.MainSeg
+			}
+			out.Session = fmt.Sprintf("main:%d", seg)
+		case call.Worker == "planner":
+			out.Session = "plan"
+		case call.NodeID != nil:
+			out.Session = fmt.Sprintf("intent:%d", *call.NodeID)
+		default:
+			return nil, ErrInterceptExecutionUnavailable
+		}
+	}
+	return out, nil
+}
+
+func sameOptionalInt64(a, b *int64) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+func sameMainSegment(a, b *int) bool {
+	av, bv := 0, 0
+	if a != nil {
+		av = *a
+	}
+	if b != nil {
+		bv = *b
+	}
+	return av == bv
 }

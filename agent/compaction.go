@@ -1,7 +1,7 @@
 package agent
 
 // cold-digest §4/§5/§7: the Compactor ties the pure algorithms (coldgraph.go)
-// to the store (db/digest.go) and the LLM. It runs in two modes:
+// to the store (db.ExplorationStore) and the LLM. It runs in two modes:
 //
 //	maintain — cheap, synchronous, once per planner round: bump round_no,
 //	           recompute hot/cold, stamp/clear cold_since_round (§2.3). This is

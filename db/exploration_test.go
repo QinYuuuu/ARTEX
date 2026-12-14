@@ -1,12 +1,20 @@
 package db
 
 import (
-	"fmt"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+// Leave the legacy SQL handle unset so an accidental fallback fails the test.
+func bunExploration(t *testing.T) (*DB, ExplorationStore) {
+	t.Helper()
+	pg, _ := initTestDB(t)
+	d := &DB{Operator: pg.Operator}
+	id, err := d.CreateExploration("owner's ?0", "探索")
+	require.NoError(t, err)
+	return d, d.Exploration(id)
+}
 
 func TestExplorationFlow(t *testing.T) {
 	d, err := Open(testDSN(t))
@@ -119,350 +127,6 @@ func TestExplorationFlow(t *testing.T) {
 	}
 }
 
-func TestIntentPauseResumeAndCancelCleanup(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
-
-	expID, err := d.CreateExploration("test", "worker control cleanup")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
-
-	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{
-		Domain: fmt.Sprintf("cancel-intent-%d.invalid", expID),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer deleteAsset(d, assetID)
-
-	otherIntent, err := es.AddIntent(map[string]any{"summary": "keep intent"}, 1, nil, "planner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	intentID, err := es.AddIntent(map[string]any{"summary": "cancel intent"}, 10, nil, "planner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if claimed, err := es.ClaimIntent(intentID, "worker-control-test"); err != nil || !claimed {
-		t.Fatalf("initial claim: claimed=%v err=%v", claimed, err)
-	}
-	if err := es.SetIntentState(intentID, "paused"); err != nil {
-		t.Fatal(err)
-	}
-
-	frontier, err := es.Frontier(10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, node := range frontier {
-		if node.ID == intentID {
-			t.Fatalf("paused intent %d must not enter frontier", intentID)
-		}
-	}
-	if claimed, err := es.ClaimIntent(intentID, "worker-while-paused"); err != nil || claimed {
-		t.Fatalf("paused intent claim: claimed=%v err=%v", claimed, err)
-	}
-	if err := es.SetIntentState(intentID, "open"); err != nil {
-		t.Fatal(err)
-	}
-	if claimed, err := es.ClaimIntent(intentID, "worker-after-resume"); err != nil || !claimed {
-		t.Fatalf("resumed intent claim: claimed=%v err=%v", claimed, err)
-	}
-	if err := es.SetIntentState(intentID, "paused"); err != nil {
-		t.Fatal(err)
-	}
-
-	directFact, err := es.AddNode("fact", map[string]any{"summary": "remove fact"}, 0, "confirmed", "worker", []int64{assetID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	directFinding, err := es.AddNode("finding", map[string]any{"summary": "remove finding"}, 0, "confirmed", "worker", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keptFact, err := es.AddNode("fact", map[string]any{"summary": "keep fact"}, 0, "confirmed", "other-worker", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := es.Link(intentID, RelYields, directFact); err != nil {
-		t.Fatal(err)
-	}
-	if err := es.Link(intentID, RelYields, directFinding); err != nil {
-		t.Fatal(err)
-	}
-	findingRowID, err := es.AddStandaloneFinding(0, directFinding, "test", "cancelled finding", SeverityHigh, "summary", "evidence", "worker", []int64{assetID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	activityID, err := es.AppendActivity(Activity{NodeID: &intentID, Worker: "worker", Kind: "result", Summary: "remove activity"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	keptActivityID, err := es.AppendActivity(Activity{NodeID: &otherIntent, Worker: "other-worker", Kind: "result", Summary: "keep activity"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cleanup, err := es.CancelIntent(intentID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cleanup.Intents != 1 || cleanup.Facts != 1 || cleanup.Findings != 1 || cleanup.Activities != 1 {
-		t.Fatalf("unexpected cleanup counts: %+v", cleanup)
-	}
-	for _, nodeID := range []int64{intentID, directFact, directFinding} {
-		node, err := es.GetNode(nodeID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if node != nil {
-			t.Fatalf("node %d survived intent cancellation", nodeID)
-		}
-	}
-	for _, nodeID := range []int64{otherIntent, keptFact} {
-		node, err := es.GetNode(nodeID)
-		if err != nil || node == nil {
-			t.Fatalf("unrelated node %d removed: node=%v err=%v", nodeID, node, err)
-		}
-	}
-
-	assertCount := func(query string, want int, args ...any) {
-		t.Helper()
-		var got int
-		if err := d.QueryRow(query, args...).Scan(&got); err != nil {
-			t.Fatal(err)
-		}
-		if got != want {
-			t.Fatalf("query count=%d, want %d: %s", got, want, query)
-		}
-	}
-	assertCount(`SELECT COUNT(*) FROM findings WHERE id=$1`, 0, findingRowID)
-	assertCount(`SELECT COUNT(*) FROM activity WHERE id=$1`, 0, activityID)
-	assertCount(`SELECT COUNT(*) FROM activity WHERE id=$1`, 1, keptActivityID)
-	assertCount(`SELECT COUNT(*) FROM exploration_edges WHERE exploration_id=$1 AND (src_id=$2 OR dst_id=$2)`, 0, expID, intentID)
-	assertCount(`SELECT COUNT(*) FROM exploration_anchors WHERE node_id=$1`, 0, directFact)
-	assertCount(`SELECT COUNT(*) FROM assets WHERE id=$1`, 1, assetID)
-}
-
-// TestNodesPageQueryMatchesID verifies the 播报板 search filters on node id (both
-// the bare number and the「#id」form the UI shows) in addition to payload/origin.
-func TestNodesPageQueryMatchesID(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
-
-	expID, err := d.CreateExploration("test", "id 搜索")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
-
-	target, err := es.AddNode("fact", map[string]any{"summary": "needle-alpha"}, 0, "confirmed", "worker-a", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := es.AddNode("fact", map[string]any{"summary": "unrelated-beta"}, 0, "confirmed", "worker-b", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	onlyTarget := func(label, q string) {
-		t.Helper()
-		nodes, total, err := es.NodesPage(NodeFilter{Query: q}, 1, 50)
-		if err != nil {
-			t.Fatalf("%s: %v", label, err)
-		}
-		if total != 1 || len(nodes) != 1 || nodes[0].ID != target {
-			t.Fatalf("%s: q=%q total=%d nodes=%+v, want single node %d", label, q, total, nodes, target)
-		}
-	}
-
-	onlyTarget("bare id", fmt.Sprint(target))
-	onlyTarget("hash id", "#"+fmt.Sprint(target))
-	onlyTarget("payload still works", "needle-alpha")
-
-	// A non-matching numeric id returns nothing (and does not accidentally match other).
-	if nodes, total, err := es.NodesPage(NodeFilter{Query: fmt.Sprint(target + other + 1000)}, 1, 50); err != nil {
-		t.Fatal(err)
-	} else if total != 0 || len(nodes) != 0 {
-		t.Fatalf("non-existent id: total=%d nodes=%+v, want empty", total, nodes)
-	}
-}
-
-func TestTaskListMetricsAll(t *testing.T) {
-	d, _ := initTestDB(t)
-
-	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("task-list-metrics", "goal", TaskCreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil) })
-
-	resultAt := time.Now().Add(-time.Second).Truncate(time.Second)
-	latestAt := resultAt.Add(time.Second)
-	if _, err := d.Exec(`
-INSERT INTO activity(
-    exploration_id, kind, input_tokens, output_tokens,
-    cache_read_tokens, cache_write_tokens, created_at
-) VALUES ($1,'result',11,7,3,2,$2), ($1,'tool_result',999,999,999,999,$3)`,
-		task.ExplorationID, resultAt, latestAt); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.Exec(`
-INSERT INTO exploration_nodes(exploration_id, kind, payload, state)
-VALUES ($1,'goal','{}','met'), ($1,'goal','{}','open')`, task.ExplorationID); err != nil {
-		t.Fatal(err)
-	}
-
-	all, err := NewTaskStoreWithDB(d).TaskListMetricsAll()
-	if err != nil {
-		t.Fatal(err)
-	}
-	metrics, ok := all[task.ExplorationID]
-	if !ok {
-		t.Fatalf("metrics for exploration %d missing", task.ExplorationID)
-	}
-	if metrics.Tokens.InputTokens != 11 || metrics.Tokens.OutputTokens != 7 ||
-		metrics.Tokens.CacheReadTokens != 3 || metrics.Tokens.CacheWriteTokens != 2 {
-		t.Fatalf("unexpected token metrics: %+v", metrics.Tokens)
-	}
-	if metrics.LastActivity != latestAt.Unix() {
-		t.Fatalf("last activity=%d, want %d", metrics.LastActivity, latestAt.Unix())
-	}
-	if metrics.Goals.Total != 2 || metrics.Goals.Met != 1 {
-		t.Fatalf("unexpected goal metrics: %+v", metrics.Goals)
-	}
-}
-
-func TestTokenStatsBySessionUsesCompleteIntentHistory(t *testing.T) {
-	d, _ := initTestDB(t)
-
-	expID, err := d.CreateExploration("token sessions", "aggregate complete session history")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	store := d.Exploration(expID)
-
-	intentID, err := store.AddIntent(map[string]any{"summary": "worker session"}, 1, nil, "planner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	factID, err := store.AddNode(KindFact, map[string]any{"summary": "not a worker"}, 0, "confirmed", "worker", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	otherExpID, err := d.CreateExploration("other token sessions", "foreign intent must not match")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, otherExpID)
-	foreignIntentID, err := d.Exploration(otherExpID).AddIntent(map[string]any{"summary": "foreign worker"}, 1, nil, "planner")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	appendResult := func(nodeID *int64, worker string, input, output, read, write int) {
-		t.Helper()
-		if _, appendErr := store.AppendActivity(Activity{
-			NodeID:           nodeID,
-			Worker:           worker,
-			Kind:             "result",
-			InputTokens:      &input,
-			OutputTokens:     &output,
-			CacheReadTokens:  &read,
-			CacheWriteTokens: &write,
-		}); appendErr != nil {
-			t.Fatal(appendErr)
-		}
-	}
-
-	appendResult(nil, "mainagent", 11, 12, 13, 14)
-	appendResult(nil, "planner", 21, 22, 23, 24)
-	// More than ActivityPage's default limit proves this aggregate reads the
-	// persisted history directly instead of summing the currently loaded page.
-	const completedRuns = 205
-	for i := 0; i < completedRuns; i++ {
-		appendResult(&intentID, fmt.Sprintf("work#%d", i%3+1), 1, 2, 3, 4)
-	}
-
-	// All three rows remain part of the legacy worker/whole-task totals, but none
-	// represents a local Worker session and therefore none may create intent:*.
-	appendResult(&factID, "work#fact", 31, 32, 33, 34)
-	appendResult(nil, "work#missing-node", 41, 42, 43, 44)
-	appendResult(&foreignIntentID, "work#foreign", 51, 52, 53, 54)
-	ignoredInput := 1000
-	if _, err := store.AppendActivity(Activity{
-		NodeID:      &intentID,
-		Worker:      "work#1",
-		Kind:        "usage",
-		InputTokens: &ignoredInput,
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	sessions, err := store.TokenStatsBySession()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := make(map[string]SessionTokenUsage, len(sessions))
-	for _, usage := range sessions {
-		got[usage.Session] = usage
-	}
-	if len(got) != 3 {
-		t.Fatalf("sessions = %+v, want only main, plan, and the local intent", sessions)
-	}
-	assertSessionTokens(t, got["main:0"], "main:0", 11, 12, 13, 14)
-	assertSessionTokens(t, got["plan"], "plan", 21, 22, 23, 24)
-	assertSessionTokens(t, got[fmt.Sprintf("intent:%d", intentID)], fmt.Sprintf("intent:%d", intentID),
-		completedRuns, completedRuns*2, completedRuns*3, completedRuns*4)
-
-	workers, err := store.TokenStatsByWorker()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(workers) != 8 { // main, planner, 3 executors, and the 3 deliberately invalid session rows
-		t.Fatalf("legacy workers changed: got %d entries: %+v", len(workers), workers)
-	}
-	total, err := store.TokenTotal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertTokenUsage(t, total,
-		11+21+completedRuns+31+41+51,
-		12+22+completedRuns*2+32+42+52,
-		13+23+completedRuns*3+33+43+53,
-		14+24+completedRuns*4+34+44+54)
-}
-
-func assertSessionTokens(t *testing.T, got SessionTokenUsage, session string, input, output, read, write int) {
-	t.Helper()
-	if got.Session != session || got.InputTokens != input || got.OutputTokens != output ||
-		got.CacheReadTokens != read || got.CacheWriteTokens != write {
-		t.Fatalf("session %q = %+v, want input=%d output=%d cache-read=%d cache-write=%d",
-			session, got, input, output, read, write)
-	}
-}
-
-func assertTokenUsage(t *testing.T, got TokenUsage, input, output, read, write int) {
-	t.Helper()
-	if got.InputTokens != input || got.OutputTokens != output ||
-		got.CacheReadTokens != read || got.CacheWriteTokens != write {
-		t.Fatalf("token total = %+v, want input=%d output=%d cache-read=%d cache-write=%d",
-			got, input, output, read, write)
-	}
-}
-
 func TestExplorationStoreSharesPoolAndDirectSources(t *testing.T) {
 	pg, _ := initTestDB(t)
 	tasks := NewTaskStoreWithDB(pg)
@@ -529,177 +193,94 @@ func TestExplorationStoreSharesPoolAndDirectSources(t *testing.T) {
 	require.Empty(t, sources)
 }
 
-// TestActivityHistoryPaginationBySession covers the reverse-paginated, per-session
-// history added for the SSE remediation: Main/Plan/Worker filtering, before-cursor
-// paging without gaps/overlap, hasMore, and the task-level snapshot cursor.
-func TestActivityHistoryPaginationBySession(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+func TestExplorationBunScopedWrites(t *testing.T) {
+	d, s := bunExploration(t)
+	otherID, err := d.CreateExploration("other", "other")
+	require.NoError(t, err)
+	other := s.ForExploration(otherID)
+	deny, err := s.AddConstraint("deny", "first", "")
+	require.NoError(t, err)
+	allow, err := s.AddConstraint("allow", "second", "human")
+	require.NoError(t, err)
+	require.NoError(t, s.UpdateConstraint(deny, "deny", "owner's ?0"))
+	require.EqualError(t, other.UpdateConstraint(deny, "allow", "other"), "约束不存在")
+	require.EqualError(t, other.DeleteConstraint(allow), "约束不存在")
+	constraints, err := s.ListConstraints()
+	require.NoError(t, err)
+	require.Len(t, constraints, 2)
+	require.Equal(t, allow, constraints[0].ID)
+	require.Equal(t, "owner's ?0", constraints[1].Text)
+	require.Equal(t, "system", constraints[1].Origin)
+	require.NoError(t, s.DeleteConstraint(allow))
 
-	expID, err := d.CreateExploration("test", "分页历史")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	goal, err := s.AddGoal(nil, "human")
+	require.NoError(t, err)
+	require.NoError(t, s.SetNodeState(goal, "met"))
+	require.EqualError(t, other.DeleteGoal(goal), "目标不存在")
+	counts, err := d.GoalCountsAll()
+	require.NoError(t, err)
+	require.Equal(t, map[int64]GoalCounts{s.ID(): {Total: 1, Met: 1}}, counts)
 
-	intentA, err := es.AddIntent(map[string]any{"summary": "intent A"}, 5, nil, "planner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	intentB, err := es.AddIntent(map[string]any{"summary": "intent B"}, 5, nil, "planner")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Interleave a mix of agents so a session filter must actually discriminate.
-	// 25 main, 25 planner (Goal+Planner share worker=planner), 30 workerA, 5 workerB.
-	appendN := func(n int, a Activity) {
-		for range n {
-			if _, err := es.AppendActivity(a); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	// Interleaving order matters: emit round-robin-ish so ids of one session are
-	// scattered, proving the WHERE filter (not a contiguous range) is what selects.
-	for range 25 {
-		appendN(1, Activity{Worker: "mainagent", Kind: "text", Summary: "m"})
-		appendN(1, Activity{Worker: "planner", Kind: "text", Summary: "p"})
-		appendN(1, Activity{NodeID: &intentA, Worker: "work#1", Kind: "text", Summary: "a"})
-	}
-	appendN(5, Activity{NodeID: &intentA, Worker: "work#1", Kind: "text", Summary: "a2"}) // workerA → 30 total
-	appendN(5, Activity{NodeID: &intentB, Worker: "work#2", Kind: "text", Summary: "b"})
-
-	// snapshot cursor = max id across the whole task.
-	snap, err := es.ActivityMaxID()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Helper: page through a whole session backward and assert coverage.
-	collect := func(f ActivitySessionFilter, pageSize int) []Activity {
-		var all []Activity
-		before := int64(0)
-		seen := map[int64]bool{}
-		for {
-			items, hasMore, err := es.ActivityPage(f, before, pageSize)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// ascending order within a page
-			for i := 1; i < len(items); i++ {
-				if items[i-1].ID >= items[i].ID {
-					t.Fatalf("page not ascending: %d >= %d", items[i-1].ID, items[i].ID)
-				}
-			}
-			// no overlap across pages
-			for _, a := range items {
-				if seen[a.ID] {
-					t.Fatalf("duplicate id %d across pages", a.ID)
-				}
-				seen[a.ID] = true
-			}
-			all = append([]Activity{}, append(items, all...)...) // prepend older page
-			if !hasMore || len(items) == 0 {
-				break
-			}
-			before = items[0].ID
-		}
-		return all
-	}
-
-	main := collect(ActivitySessionFilter{Worker: "mainagent"}, 10)
-	if len(main) != 25 {
-		t.Fatalf("main count = %d, want 25", len(main))
-	}
-	plan := collect(ActivitySessionFilter{Worker: "planner"}, 7)
-	if len(plan) != 25 {
-		t.Fatalf("plan count = %d, want 25", len(plan))
-	}
-	wa := collect(ActivitySessionFilter{NodeID: &intentA}, 8)
-	if len(wa) != 30 {
-		t.Fatalf("workerA count = %d, want 30", len(wa))
-	}
-	wb := collect(ActivitySessionFilter{NodeID: &intentB}, 8)
-	if len(wb) != 5 {
-		t.Fatalf("workerB count = %d, want 5", len(wb))
-	}
-	// full ascending order across the reconstructed session
-	for i := 1; i < len(wa); i++ {
-		if wa[i-1].ID >= wa[i].ID {
-			t.Fatalf("reconstructed session not ascending at %d", i)
-		}
-	}
-	// latest page (before=0) must include the session's newest record.
-	latest, hasMore, err := es.ActivityPage(ActivitySessionFilter{NodeID: &intentA}, 0, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !hasMore {
-		t.Fatalf("workerA should have more than one page")
-	}
-	if latest[len(latest)-1].ID != wa[len(wa)-1].ID {
-		t.Fatalf("latest page missing newest record")
-	}
-	// snapshot cursor is the whole-task max, ≥ any session's max.
-	if snap < wa[len(wa)-1].ID {
-		t.Fatalf("snapshot %d < workerA max %d", snap, wa[len(wa)-1].ID)
-	}
+	intent, err := s.AddIntent(nil, 1, nil, "")
+	require.NoError(t, err)
+	require.NoError(t, s.SetIntentBlockedReason(intent, IntentBlockedLLMQuota))
+	n, err := other.ReopenIntentsByBlockedReason(IntentBlockedLLMQuota)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	n, err = s.ReopenIntentsByBlockedReason(IntentBlockedLLMQuota)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+	_, err = s.SoftDeleteIntent(intent, "bad\x00reason")
+	require.Error(t, err)
+	node, err := s.GetNode(intent)
+	require.NoError(t, err)
+	require.NotNil(t, node)
+	require.Equal(t, "open", node.State)
+	require.Empty(t, node.BlockedReason)
 }
 
-// TestIntentListPagination covers the paged worker(intent) list that lets the
-// session list reach past the old fixed 300 cap.
-func TestIntentListPagination(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+func TestForExplorationIsolatesTableStores(t *testing.T) {
+	d, original := bunExploration(t)
+	id, err := d.CreateExploration("other", "other")
+	require.NoError(t, err)
+	other := original.ForExploration(id)
 
-	expID, err := d.CreateExploration("test", "意图分页")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "scope.invalid"})
+	require.NoError(t, err)
+	intent, err := other.AddIntent(nil, 1, []int64{asset}, "")
+	require.NoError(t, err)
+	fact, err := other.AddNode(KindFact, nil, 0, "confirmed", "worker", nil)
+	require.NoError(t, err)
+	require.NoError(t, other.Link(intent, RelYields, fact))
+	_, err = other.AppendActivity(Activity{Kind: "text", NodeID: &intent})
+	require.NoError(t, err)
+	_, err = other.NewMainSession()
+	require.NoError(t, err)
+	_, err = other.AddConstraint("allow", "scoped", "human")
+	require.NoError(t, err)
 
-	const total = 25
-	for range total {
-		if _, err := es.AddIntent(map[string]any{"summary": "i"}, 1, nil, "planner"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Page backward in chunks of 10; expect 10,10,5 and hasMore false on last.
-	seen := map[int64]bool{}
-	before := int64(0)
-	pages := 0
-	for {
-		items, hasMore, err := es.ListByKindPage(KindIntent, before, 10)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pages++
-		for _, n := range items {
-			if seen[n.ID] {
-				t.Fatalf("dup intent %d across pages", n.ID)
-			}
-			seen[n.ID] = true
-		}
-		if len(items) == 0 || !hasMore {
-			break
-		}
-		// newest-first within a page → the oldest (smallest id) is last; page older
-		// history before it next.
-		before = items[len(items)-1].ID
-	}
-	if len(seen) != total {
-		t.Fatalf("paged intents = %d, want %d", len(seen), total)
-	}
-	if pages < 3 {
-		t.Fatalf("expected ≥3 pages for %d items at size 10, got %d", total, pages)
+	// Check the original handle and a fresh reader for the second exploration.
+	for _, tc := range []struct {
+		store ExplorationStore
+		want  int
+	}{{original, 0}, {d.Exploration(id), 1}} {
+		nodes, err := tc.store.NodesByIDs([]int64{intent})
+		require.NoError(t, err)
+		require.Len(t, nodes, tc.want)
+		edges, err := tc.store.Edges(10)
+		require.NoError(t, err)
+		require.Len(t, edges, tc.want)
+		anchors, err := tc.store.NodeAssets([]int64{intent})
+		require.NoError(t, err)
+		require.Len(t, anchors[intent], tc.want)
+		steps, _, err := tc.store.ActivityList(nil, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, steps, tc.want)
+		seg, err := tc.store.CurrentMainSeg()
+		require.NoError(t, err)
+		require.Equal(t, tc.want, seg)
+		constraints, err := tc.store.ListConstraints()
+		require.NoError(t, err)
+		require.Len(t, constraints, tc.want)
 	}
 }

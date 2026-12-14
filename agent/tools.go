@@ -626,7 +626,7 @@ func (b *overviewTextBudget) take(value any, fieldLimit int) string {
 	return text
 }
 
-func recentTerminalIntents(store db.ExplorationStore, limit int) []*db.Node {
+func recentTerminalIntents(store db.ExplorationNodeStore, limit int) []*db.Node {
 	if limit <= 0 {
 		return []*db.Node{}
 	}
