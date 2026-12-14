@@ -46,8 +46,8 @@ func (_m *MockExplorationNodeStore) EXPECT() *MockExplorationNodeStore_Expecter 
 }
 
 // ActiveDigests provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ActiveDigests() ([]*db.Node, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationNodeStore) ActiveDigests(expID int64) ([]*db.Node, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActiveDigests")
@@ -55,18 +55,18 @@ func (_mock *MockExplorationNodeStore) ActiveDigests() ([]*db.Node, error) {
 
 	var r0 []*db.Node
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() ([]*db.Node, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) ([]*db.Node, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() []*db.Node); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) []*db.Node); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*db.Node)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -79,13 +79,20 @@ type MockExplorationNodeStore_ActiveDigests_Call struct {
 }
 
 // ActiveDigests is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) ActiveDigests() *MockExplorationNodeStore_ActiveDigests_Call {
-	return &MockExplorationNodeStore_ActiveDigests_Call{Call: _e.mock.On("ActiveDigests")}
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) ActiveDigests(expID any) *MockExplorationNodeStore_ActiveDigests_Call {
+	return &MockExplorationNodeStore_ActiveDigests_Call{Call: _e.mock.On("ActiveDigests", expID)}
 }
 
-func (_c *MockExplorationNodeStore_ActiveDigests_Call) Run(run func()) *MockExplorationNodeStore_ActiveDigests_Call {
+func (_c *MockExplorationNodeStore_ActiveDigests_Call) Run(run func(expID int64)) *MockExplorationNodeStore_ActiveDigests_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -95,14 +102,14 @@ func (_c *MockExplorationNodeStore_ActiveDigests_Call) Return(nodes []*db.Node, 
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_ActiveDigests_Call) RunAndReturn(run func() ([]*db.Node, error)) *MockExplorationNodeStore_ActiveDigests_Call {
+func (_c *MockExplorationNodeStore_ActiveDigests_Call) RunAndReturn(run func(expID int64) ([]*db.Node, error)) *MockExplorationNodeStore_ActiveDigests_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // AddDigest provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) AddDigest(payload map[string]any, memberIDs []int64) (int64, error) {
-	ret := _mock.Called(payload, memberIDs)
+func (_mock *MockExplorationNodeStore) AddDigest(expID int64, payload map[string]any, memberIDs []int64) (int64, error) {
+	ret := _mock.Called(expID, payload, memberIDs)
 
 	if len(ret) == 0 {
 		panic("no return value specified for AddDigest")
@@ -110,16 +117,16 @@ func (_mock *MockExplorationNodeStore) AddDigest(payload map[string]any, memberI
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(map[string]any, []int64) (int64, error)); ok {
-		return returnFunc(payload, memberIDs)
+	if returnFunc, ok := ret.Get(0).(func(int64, map[string]any, []int64) (int64, error)); ok {
+		return returnFunc(expID, payload, memberIDs)
 	}
-	if returnFunc, ok := ret.Get(0).(func(map[string]any, []int64) int64); ok {
-		r0 = returnFunc(payload, memberIDs)
+	if returnFunc, ok := ret.Get(0).(func(int64, map[string]any, []int64) int64); ok {
+		r0 = returnFunc(expID, payload, memberIDs)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func(map[string]any, []int64) error); ok {
-		r1 = returnFunc(payload, memberIDs)
+	if returnFunc, ok := ret.Get(1).(func(int64, map[string]any, []int64) error); ok {
+		r1 = returnFunc(expID, payload, memberIDs)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -132,17 +139,1698 @@ type MockExplorationNodeStore_AddDigest_Call struct {
 }
 
 // AddDigest is a helper method to define mock.On call
+//   - expID int64
 //   - payload map[string]any
 //   - memberIDs []int64
-func (_e *MockExplorationNodeStore_Expecter) AddDigest(payload any, memberIDs any) *MockExplorationNodeStore_AddDigest_Call {
-	return &MockExplorationNodeStore_AddDigest_Call{Call: _e.mock.On("AddDigest", payload, memberIDs)}
+func (_e *MockExplorationNodeStore_Expecter) AddDigest(expID any, payload any, memberIDs any) *MockExplorationNodeStore_AddDigest_Call {
+	return &MockExplorationNodeStore_AddDigest_Call{Call: _e.mock.On("AddDigest", expID, payload, memberIDs)}
 }
 
-func (_c *MockExplorationNodeStore_AddDigest_Call) Run(run func(payload map[string]any, memberIDs []int64)) *MockExplorationNodeStore_AddDigest_Call {
+func (_c *MockExplorationNodeStore_AddDigest_Call) Run(run func(expID int64, payload map[string]any, memberIDs []int64)) *MockExplorationNodeStore_AddDigest_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 map[string]any
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(map[string]any)
+			arg0 = args[0].(int64)
+		}
+		var arg1 map[string]any
+		if args[1] != nil {
+			arg1 = args[1].(map[string]any)
+		}
+		var arg2 []int64
+		if args[2] != nil {
+			arg2 = args[2].([]int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_AddDigest_Call) Return(n int64, err error) *MockExplorationNodeStore_AddDigest_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_AddDigest_Call) RunAndReturn(run func(expID int64, payload map[string]any, memberIDs []int64) (int64, error)) *MockExplorationNodeStore_AddDigest_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// AddGoal provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) AddGoal(expID int64, payload map[string]any, origin string) (int64, error) {
+	ret := _mock.Called(expID, payload, origin)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AddGoal")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, map[string]any, string) (int64, error)); ok {
+		return returnFunc(expID, payload, origin)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, map[string]any, string) int64); ok {
+		r0 = returnFunc(expID, payload, origin)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, map[string]any, string) error); ok {
+		r1 = returnFunc(expID, payload, origin)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_AddGoal_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddGoal'
+type MockExplorationNodeStore_AddGoal_Call struct {
+	*mock.Call
+}
+
+// AddGoal is a helper method to define mock.On call
+//   - expID int64
+//   - payload map[string]any
+//   - origin string
+func (_e *MockExplorationNodeStore_Expecter) AddGoal(expID any, payload any, origin any) *MockExplorationNodeStore_AddGoal_Call {
+	return &MockExplorationNodeStore_AddGoal_Call{Call: _e.mock.On("AddGoal", expID, payload, origin)}
+}
+
+func (_c *MockExplorationNodeStore_AddGoal_Call) Run(run func(expID int64, payload map[string]any, origin string)) *MockExplorationNodeStore_AddGoal_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 map[string]any
+		if args[1] != nil {
+			arg1 = args[1].(map[string]any)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_AddGoal_Call) Return(n int64, err error) *MockExplorationNodeStore_AddGoal_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_AddGoal_Call) RunAndReturn(run func(expID int64, payload map[string]any, origin string) (int64, error)) *MockExplorationNodeStore_AddGoal_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// AddIntent provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) AddIntent(expID int64, payload map[string]any, priority int, anchors []int64, origin string) (int64, error) {
+	ret := _mock.Called(expID, payload, priority, anchors, origin)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AddIntent")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, map[string]any, int, []int64, string) (int64, error)); ok {
+		return returnFunc(expID, payload, priority, anchors, origin)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, map[string]any, int, []int64, string) int64); ok {
+		r0 = returnFunc(expID, payload, priority, anchors, origin)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, map[string]any, int, []int64, string) error); ok {
+		r1 = returnFunc(expID, payload, priority, anchors, origin)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_AddIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddIntent'
+type MockExplorationNodeStore_AddIntent_Call struct {
+	*mock.Call
+}
+
+// AddIntent is a helper method to define mock.On call
+//   - expID int64
+//   - payload map[string]any
+//   - priority int
+//   - anchors []int64
+//   - origin string
+func (_e *MockExplorationNodeStore_Expecter) AddIntent(expID any, payload any, priority any, anchors any, origin any) *MockExplorationNodeStore_AddIntent_Call {
+	return &MockExplorationNodeStore_AddIntent_Call{Call: _e.mock.On("AddIntent", expID, payload, priority, anchors, origin)}
+}
+
+func (_c *MockExplorationNodeStore_AddIntent_Call) Run(run func(expID int64, payload map[string]any, priority int, anchors []int64, origin string)) *MockExplorationNodeStore_AddIntent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 map[string]any
+		if args[1] != nil {
+			arg1 = args[1].(map[string]any)
+		}
+		var arg2 int
+		if args[2] != nil {
+			arg2 = args[2].(int)
+		}
+		var arg3 []int64
+		if args[3] != nil {
+			arg3 = args[3].([]int64)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_AddIntent_Call) Return(n int64, err error) *MockExplorationNodeStore_AddIntent_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_AddIntent_Call) RunAndReturn(run func(expID int64, payload map[string]any, priority int, anchors []int64, origin string) (int64, error)) *MockExplorationNodeStore_AddIntent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// AddNode provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) AddNode(expID int64, kind string, payload map[string]any, priority int, state string, origin string, anchors []int64) (int64, error) {
+	ret := _mock.Called(expID, kind, payload, priority, state, origin, anchors)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AddNode")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string, map[string]any, int, string, string, []int64) (int64, error)); ok {
+		return returnFunc(expID, kind, payload, priority, state, origin, anchors)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, string, map[string]any, int, string, string, []int64) int64); ok {
+		r0 = returnFunc(expID, kind, payload, priority, state, origin, anchors)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, string, map[string]any, int, string, string, []int64) error); ok {
+		r1 = returnFunc(expID, kind, payload, priority, state, origin, anchors)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_AddNode_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddNode'
+type MockExplorationNodeStore_AddNode_Call struct {
+	*mock.Call
+}
+
+// AddNode is a helper method to define mock.On call
+//   - expID int64
+//   - kind string
+//   - payload map[string]any
+//   - priority int
+//   - state string
+//   - origin string
+//   - anchors []int64
+func (_e *MockExplorationNodeStore_Expecter) AddNode(expID any, kind any, payload any, priority any, state any, origin any, anchors any) *MockExplorationNodeStore_AddNode_Call {
+	return &MockExplorationNodeStore_AddNode_Call{Call: _e.mock.On("AddNode", expID, kind, payload, priority, state, origin, anchors)}
+}
+
+func (_c *MockExplorationNodeStore_AddNode_Call) Run(run func(expID int64, kind string, payload map[string]any, priority int, state string, origin string, anchors []int64)) *MockExplorationNodeStore_AddNode_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 map[string]any
+		if args[2] != nil {
+			arg2 = args[2].(map[string]any)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		var arg5 string
+		if args[5] != nil {
+			arg5 = args[5].(string)
+		}
+		var arg6 []int64
+		if args[6] != nil {
+			arg6 = args[6].([]int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+			arg5,
+			arg6,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_AddNode_Call) Return(n int64, err error) *MockExplorationNodeStore_AddNode_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_AddNode_Call) RunAndReturn(run func(expID int64, kind string, payload map[string]any, priority int, state string, origin string, anchors []int64) (int64, error)) *MockExplorationNodeStore_AddNode_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ApplyStampOps provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) ApplyStampOps(expID int64, ops []db.StampOp) error {
+	ret := _mock.Called(expID, ops)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ApplyStampOps")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, []db.StampOp) error); ok {
+		r0 = returnFunc(expID, ops)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockExplorationNodeStore_ApplyStampOps_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ApplyStampOps'
+type MockExplorationNodeStore_ApplyStampOps_Call struct {
+	*mock.Call
+}
+
+// ApplyStampOps is a helper method to define mock.On call
+//   - expID int64
+//   - ops []db.StampOp
+func (_e *MockExplorationNodeStore_Expecter) ApplyStampOps(expID any, ops any) *MockExplorationNodeStore_ApplyStampOps_Call {
+	return &MockExplorationNodeStore_ApplyStampOps_Call{Call: _e.mock.On("ApplyStampOps", expID, ops)}
+}
+
+func (_c *MockExplorationNodeStore_ApplyStampOps_Call) Run(run func(expID int64, ops []db.StampOp)) *MockExplorationNodeStore_ApplyStampOps_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 []db.StampOp
+		if args[1] != nil {
+			arg1 = args[1].([]db.StampOp)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ApplyStampOps_Call) Return(err error) *MockExplorationNodeStore_ApplyStampOps_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ApplyStampOps_Call) RunAndReturn(run func(expID int64, ops []db.StampOp) error) *MockExplorationNodeStore_ApplyStampOps_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CancelIntent provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) CancelIntent(expID int64, id int64) (db.IntentCleanup, error) {
+	ret := _mock.Called(expID, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CancelIntent")
+	}
+
+	var r0 db.IntentCleanup
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) (db.IntentCleanup, error)); ok {
+		return returnFunc(expID, id)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) db.IntentCleanup); ok {
+		r0 = returnFunc(expID, id)
+	} else {
+		r0 = ret.Get(0).(db.IntentCleanup)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, id)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_CancelIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CancelIntent'
+type MockExplorationNodeStore_CancelIntent_Call struct {
+	*mock.Call
+}
+
+// CancelIntent is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+func (_e *MockExplorationNodeStore_Expecter) CancelIntent(expID any, id any) *MockExplorationNodeStore_CancelIntent_Call {
+	return &MockExplorationNodeStore_CancelIntent_Call{Call: _e.mock.On("CancelIntent", expID, id)}
+}
+
+func (_c *MockExplorationNodeStore_CancelIntent_Call) Run(run func(expID int64, id int64)) *MockExplorationNodeStore_CancelIntent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_CancelIntent_Call) Return(intentCleanup db.IntentCleanup, err error) *MockExplorationNodeStore_CancelIntent_Call {
+	_c.Call.Return(intentCleanup, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_CancelIntent_Call) RunAndReturn(run func(expID int64, id int64) (db.IntentCleanup, error)) *MockExplorationNodeStore_CancelIntent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ClaimIntent provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) ClaimIntent(expID int64, id int64, owner string) (bool, error) {
+	ret := _mock.Called(expID, id, owner)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ClaimIntent")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string) (bool, error)); ok {
+		return returnFunc(expID, id, owner)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string) bool); ok {
+		r0 = returnFunc(expID, id, owner)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, string) error); ok {
+		r1 = returnFunc(expID, id, owner)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_ClaimIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ClaimIntent'
+type MockExplorationNodeStore_ClaimIntent_Call struct {
+	*mock.Call
+}
+
+// ClaimIntent is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+//   - owner string
+func (_e *MockExplorationNodeStore_Expecter) ClaimIntent(expID any, id any, owner any) *MockExplorationNodeStore_ClaimIntent_Call {
+	return &MockExplorationNodeStore_ClaimIntent_Call{Call: _e.mock.On("ClaimIntent", expID, id, owner)}
+}
+
+func (_c *MockExplorationNodeStore_ClaimIntent_Call) Run(run func(expID int64, id int64, owner string)) *MockExplorationNodeStore_ClaimIntent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ClaimIntent_Call) Return(b bool, err error) *MockExplorationNodeStore_ClaimIntent_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ClaimIntent_Call) RunAndReturn(run func(expID int64, id int64, owner string) (bool, error)) *MockExplorationNodeStore_ClaimIntent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ColdStamps provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) ColdStamps(expID int64) (map[int64]*int64, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ColdStamps")
+	}
+
+	var r0 map[int64]*int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (map[int64]*int64, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) map[int64]*int64); ok {
+		r0 = returnFunc(expID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[int64]*int64)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_ColdStamps_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ColdStamps'
+type MockExplorationNodeStore_ColdStamps_Call struct {
+	*mock.Call
+}
+
+// ColdStamps is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) ColdStamps(expID any) *MockExplorationNodeStore_ColdStamps_Call {
+	return &MockExplorationNodeStore_ColdStamps_Call{Call: _e.mock.On("ColdStamps", expID)}
+}
+
+func (_c *MockExplorationNodeStore_ColdStamps_Call) Run(run func(expID int64)) *MockExplorationNodeStore_ColdStamps_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ColdStamps_Call) Return(int64ToN map[int64]*int64, err error) *MockExplorationNodeStore_ColdStamps_Call {
+	_c.Call.Return(int64ToN, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ColdStamps_Call) RunAndReturn(run func(expID int64) (map[int64]*int64, error)) *MockExplorationNodeStore_ColdStamps_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CompareAndSetIntentState provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) CompareAndSetIntentState(expID int64, id int64, expected string, state string) (bool, error) {
+	ret := _mock.Called(expID, id, expected, state)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CompareAndSetIntentState")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, string) (bool, error)); ok {
+		return returnFunc(expID, id, expected, state)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, string) bool); ok {
+		r0 = returnFunc(expID, id, expected, state)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, string, string) error); ok {
+		r1 = returnFunc(expID, id, expected, state)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_CompareAndSetIntentState_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CompareAndSetIntentState'
+type MockExplorationNodeStore_CompareAndSetIntentState_Call struct {
+	*mock.Call
+}
+
+// CompareAndSetIntentState is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+//   - expected string
+//   - state string
+func (_e *MockExplorationNodeStore_Expecter) CompareAndSetIntentState(expID any, id any, expected any, state any) *MockExplorationNodeStore_CompareAndSetIntentState_Call {
+	return &MockExplorationNodeStore_CompareAndSetIntentState_Call{Call: _e.mock.On("CompareAndSetIntentState", expID, id, expected, state)}
+}
+
+func (_c *MockExplorationNodeStore_CompareAndSetIntentState_Call) Run(run func(expID int64, id int64, expected string, state string)) *MockExplorationNodeStore_CompareAndSetIntentState_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_CompareAndSetIntentState_Call) Return(b bool, err error) *MockExplorationNodeStore_CompareAndSetIntentState_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_CompareAndSetIntentState_Call) RunAndReturn(run func(expID int64, id int64, expected string, state string) (bool, error)) *MockExplorationNodeStore_CompareAndSetIntentState_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ContentVersions provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) ContentVersions(expID int64) (map[int64]int, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ContentVersions")
+	}
+
+	var r0 map[int64]int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (map[int64]int, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) map[int64]int); ok {
+		r0 = returnFunc(expID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[int64]int)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_ContentVersions_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ContentVersions'
+type MockExplorationNodeStore_ContentVersions_Call struct {
+	*mock.Call
+}
+
+// ContentVersions is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) ContentVersions(expID any) *MockExplorationNodeStore_ContentVersions_Call {
+	return &MockExplorationNodeStore_ContentVersions_Call{Call: _e.mock.On("ContentVersions", expID)}
+}
+
+func (_c *MockExplorationNodeStore_ContentVersions_Call) Run(run func(expID int64)) *MockExplorationNodeStore_ContentVersions_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ContentVersions_Call) Return(int64ToInt map[int64]int, err error) *MockExplorationNodeStore_ContentVersions_Call {
+	_c.Call.Return(int64ToInt, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ContentVersions_Call) RunAndReturn(run func(expID int64) (map[int64]int, error)) *MockExplorationNodeStore_ContentVersions_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CountFinishedIntents provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) CountFinishedIntents(expID int64) (int, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CountFinishedIntents")
+	}
+
+	var r0 int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (int, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) int); ok {
+		r0 = returnFunc(expID)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_CountFinishedIntents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountFinishedIntents'
+type MockExplorationNodeStore_CountFinishedIntents_Call struct {
+	*mock.Call
+}
+
+// CountFinishedIntents is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) CountFinishedIntents(expID any) *MockExplorationNodeStore_CountFinishedIntents_Call {
+	return &MockExplorationNodeStore_CountFinishedIntents_Call{Call: _e.mock.On("CountFinishedIntents", expID)}
+}
+
+func (_c *MockExplorationNodeStore_CountFinishedIntents_Call) Run(run func(expID int64)) *MockExplorationNodeStore_CountFinishedIntents_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_CountFinishedIntents_Call) Return(n int, err error) *MockExplorationNodeStore_CountFinishedIntents_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_CountFinishedIntents_Call) RunAndReturn(run func(expID int64) (int, error)) *MockExplorationNodeStore_CountFinishedIntents_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CountOpenIntents provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) CountOpenIntents(expID int64) (int, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CountOpenIntents")
+	}
+
+	var r0 int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (int, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) int); ok {
+		r0 = returnFunc(expID)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_CountOpenIntents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountOpenIntents'
+type MockExplorationNodeStore_CountOpenIntents_Call struct {
+	*mock.Call
+}
+
+// CountOpenIntents is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) CountOpenIntents(expID any) *MockExplorationNodeStore_CountOpenIntents_Call {
+	return &MockExplorationNodeStore_CountOpenIntents_Call{Call: _e.mock.On("CountOpenIntents", expID)}
+}
+
+func (_c *MockExplorationNodeStore_CountOpenIntents_Call) Run(run func(expID int64)) *MockExplorationNodeStore_CountOpenIntents_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_CountOpenIntents_Call) Return(n int, err error) *MockExplorationNodeStore_CountOpenIntents_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_CountOpenIntents_Call) RunAndReturn(run func(expID int64) (int, error)) *MockExplorationNodeStore_CountOpenIntents_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteGoal provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) DeleteGoal(expID int64, id int64) error {
+	ret := _mock.Called(expID, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteGoal")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) error); ok {
+		r0 = returnFunc(expID, id)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockExplorationNodeStore_DeleteGoal_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteGoal'
+type MockExplorationNodeStore_DeleteGoal_Call struct {
+	*mock.Call
+}
+
+// DeleteGoal is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+func (_e *MockExplorationNodeStore_Expecter) DeleteGoal(expID any, id any) *MockExplorationNodeStore_DeleteGoal_Call {
+	return &MockExplorationNodeStore_DeleteGoal_Call{Call: _e.mock.On("DeleteGoal", expID, id)}
+}
+
+func (_c *MockExplorationNodeStore_DeleteGoal_Call) Run(run func(expID int64, id int64)) *MockExplorationNodeStore_DeleteGoal_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_DeleteGoal_Call) Return(err error) *MockExplorationNodeStore_DeleteGoal_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_DeleteGoal_Call) RunAndReturn(run func(expID int64, id int64) error) *MockExplorationNodeStore_DeleteGoal_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DiscardOpenIntent provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) DiscardOpenIntent(expID int64, id int64) error {
+	ret := _mock.Called(expID, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DiscardOpenIntent")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) error); ok {
+		r0 = returnFunc(expID, id)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockExplorationNodeStore_DiscardOpenIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DiscardOpenIntent'
+type MockExplorationNodeStore_DiscardOpenIntent_Call struct {
+	*mock.Call
+}
+
+// DiscardOpenIntent is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+func (_e *MockExplorationNodeStore_Expecter) DiscardOpenIntent(expID any, id any) *MockExplorationNodeStore_DiscardOpenIntent_Call {
+	return &MockExplorationNodeStore_DiscardOpenIntent_Call{Call: _e.mock.On("DiscardOpenIntent", expID, id)}
+}
+
+func (_c *MockExplorationNodeStore_DiscardOpenIntent_Call) Run(run func(expID int64, id int64)) *MockExplorationNodeStore_DiscardOpenIntent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_DiscardOpenIntent_Call) Return(err error) *MockExplorationNodeStore_DiscardOpenIntent_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_DiscardOpenIntent_Call) RunAndReturn(run func(expID int64, id int64) error) *MockExplorationNodeStore_DiscardOpenIntent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Frontier provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) Frontier(expID int64, limit int) ([]*db.Node, error) {
+	ret := _mock.Called(expID, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Frontier")
+	}
+
+	var r0 []*db.Node
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int) ([]*db.Node, error)); ok {
+		return returnFunc(expID, limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int) []*db.Node); ok {
+		r0 = returnFunc(expID, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int) error); ok {
+		r1 = returnFunc(expID, limit)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_Frontier_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Frontier'
+type MockExplorationNodeStore_Frontier_Call struct {
+	*mock.Call
+}
+
+// Frontier is a helper method to define mock.On call
+//   - expID int64
+//   - limit int
+func (_e *MockExplorationNodeStore_Expecter) Frontier(expID any, limit any) *MockExplorationNodeStore_Frontier_Call {
+	return &MockExplorationNodeStore_Frontier_Call{Call: _e.mock.On("Frontier", expID, limit)}
+}
+
+func (_c *MockExplorationNodeStore_Frontier_Call) Run(run func(expID int64, limit int)) *MockExplorationNodeStore_Frontier_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int
+		if args[1] != nil {
+			arg1 = args[1].(int)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_Frontier_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_Frontier_Call {
+	_c.Call.Return(nodes, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_Frontier_Call) RunAndReturn(run func(expID int64, limit int) ([]*db.Node, error)) *MockExplorationNodeStore_Frontier_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetNode provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) GetNode(expID int64, id int64) (*db.Node, error) {
+	ret := _mock.Called(expID, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetNode")
+	}
+
+	var r0 *db.Node
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) (*db.Node, error)); ok {
+		return returnFunc(expID, id)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) *db.Node); ok {
+		r0 = returnFunc(expID, id)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, id)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_GetNode_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetNode'
+type MockExplorationNodeStore_GetNode_Call struct {
+	*mock.Call
+}
+
+// GetNode is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+func (_e *MockExplorationNodeStore_Expecter) GetNode(expID any, id any) *MockExplorationNodeStore_GetNode_Call {
+	return &MockExplorationNodeStore_GetNode_Call{Call: _e.mock.On("GetNode", expID, id)}
+}
+
+func (_c *MockExplorationNodeStore_GetNode_Call) Run(run func(expID int64, id int64)) *MockExplorationNodeStore_GetNode_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_GetNode_Call) Return(node *db.Node, err error) *MockExplorationNodeStore_GetNode_Call {
+	_c.Call.Return(node, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_GetNode_Call) RunAndReturn(run func(expID int64, id int64) (*db.Node, error)) *MockExplorationNodeStore_GetNode_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetNodeWithSources provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) GetNodeWithSources(expID int64, id int64) (*db.Node, error) {
+	ret := _mock.Called(expID, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetNodeWithSources")
+	}
+
+	var r0 *db.Node
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) (*db.Node, error)); ok {
+		return returnFunc(expID, id)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) *db.Node); ok {
+		r0 = returnFunc(expID, id)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, id)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_GetNodeWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetNodeWithSources'
+type MockExplorationNodeStore_GetNodeWithSources_Call struct {
+	*mock.Call
+}
+
+// GetNodeWithSources is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+func (_e *MockExplorationNodeStore_Expecter) GetNodeWithSources(expID any, id any) *MockExplorationNodeStore_GetNodeWithSources_Call {
+	return &MockExplorationNodeStore_GetNodeWithSources_Call{Call: _e.mock.On("GetNodeWithSources", expID, id)}
+}
+
+func (_c *MockExplorationNodeStore_GetNodeWithSources_Call) Run(run func(expID int64, id int64)) *MockExplorationNodeStore_GetNodeWithSources_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_GetNodeWithSources_Call) Return(node *db.Node, err error) *MockExplorationNodeStore_GetNodeWithSources_Call {
+	_c.Call.Return(node, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_GetNodeWithSources_Call) RunAndReturn(run func(expID int64, id int64) (*db.Node, error)) *MockExplorationNodeStore_GetNodeWithSources_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// HasActiveIntent provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) HasActiveIntent(expID int64) (bool, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for HasActiveIntent")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (bool, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) bool); ok {
+		r0 = returnFunc(expID)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_HasActiveIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'HasActiveIntent'
+type MockExplorationNodeStore_HasActiveIntent_Call struct {
+	*mock.Call
+}
+
+// HasActiveIntent is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) HasActiveIntent(expID any) *MockExplorationNodeStore_HasActiveIntent_Call {
+	return &MockExplorationNodeStore_HasActiveIntent_Call{Call: _e.mock.On("HasActiveIntent", expID)}
+}
+
+func (_c *MockExplorationNodeStore_HasActiveIntent_Call) Run(run func(expID int64)) *MockExplorationNodeStore_HasActiveIntent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_HasActiveIntent_Call) Return(b bool, err error) *MockExplorationNodeStore_HasActiveIntent_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_HasActiveIntent_Call) RunAndReturn(run func(expID int64) (bool, error)) *MockExplorationNodeStore_HasActiveIntent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// HasOpenGoal provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) HasOpenGoal(expID int64) (bool, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for HasOpenGoal")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (bool, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) bool); ok {
+		r0 = returnFunc(expID)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_HasOpenGoal_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'HasOpenGoal'
+type MockExplorationNodeStore_HasOpenGoal_Call struct {
+	*mock.Call
+}
+
+// HasOpenGoal is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) HasOpenGoal(expID any) *MockExplorationNodeStore_HasOpenGoal_Call {
+	return &MockExplorationNodeStore_HasOpenGoal_Call{Call: _e.mock.On("HasOpenGoal", expID)}
+}
+
+func (_c *MockExplorationNodeStore_HasOpenGoal_Call) Run(run func(expID int64)) *MockExplorationNodeStore_HasOpenGoal_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_HasOpenGoal_Call) Return(b bool, err error) *MockExplorationNodeStore_HasOpenGoal_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_HasOpenGoal_Call) RunAndReturn(run func(expID int64) (bool, error)) *MockExplorationNodeStore_HasOpenGoal_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListByKind provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) ListByKind(expID int64, kind string, limit int) ([]*db.Node, error) {
+	ret := _mock.Called(expID, kind, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByKind")
+	}
+
+	var r0 []*db.Node
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int) ([]*db.Node, error)); ok {
+		return returnFunc(expID, kind, limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int) []*db.Node); ok {
+		r0 = returnFunc(expID, kind, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, string, int) error); ok {
+		r1 = returnFunc(expID, kind, limit)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_ListByKind_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKind'
+type MockExplorationNodeStore_ListByKind_Call struct {
+	*mock.Call
+}
+
+// ListByKind is a helper method to define mock.On call
+//   - expID int64
+//   - kind string
+//   - limit int
+func (_e *MockExplorationNodeStore_Expecter) ListByKind(expID any, kind any, limit any) *MockExplorationNodeStore_ListByKind_Call {
+	return &MockExplorationNodeStore_ListByKind_Call{Call: _e.mock.On("ListByKind", expID, kind, limit)}
+}
+
+func (_c *MockExplorationNodeStore_ListByKind_Call) Run(run func(expID int64, kind string, limit int)) *MockExplorationNodeStore_ListByKind_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int
+		if args[2] != nil {
+			arg2 = args[2].(int)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ListByKind_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_ListByKind_Call {
+	_c.Call.Return(nodes, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ListByKind_Call) RunAndReturn(run func(expID int64, kind string, limit int) ([]*db.Node, error)) *MockExplorationNodeStore_ListByKind_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListByKindPage provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) ListByKindPage(expID int64, kind string, before int64, limit int) ([]*db.Node, bool, error) {
+	ret := _mock.Called(expID, kind, before, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByKindPage")
+	}
+
+	var r0 []*db.Node
+	var r1 bool
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int64, int) ([]*db.Node, bool, error)); ok {
+		return returnFunc(expID, kind, before, limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int64, int) []*db.Node); ok {
+		r0 = returnFunc(expID, kind, before, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, string, int64, int) bool); ok {
+		r1 = returnFunc(expID, kind, before, limit)
+	} else {
+		r1 = ret.Get(1).(bool)
+	}
+	if returnFunc, ok := ret.Get(2).(func(int64, string, int64, int) error); ok {
+		r2 = returnFunc(expID, kind, before, limit)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// MockExplorationNodeStore_ListByKindPage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKindPage'
+type MockExplorationNodeStore_ListByKindPage_Call struct {
+	*mock.Call
+}
+
+// ListByKindPage is a helper method to define mock.On call
+//   - expID int64
+//   - kind string
+//   - before int64
+//   - limit int
+func (_e *MockExplorationNodeStore_Expecter) ListByKindPage(expID any, kind any, before any, limit any) *MockExplorationNodeStore_ListByKindPage_Call {
+	return &MockExplorationNodeStore_ListByKindPage_Call{Call: _e.mock.On("ListByKindPage", expID, kind, before, limit)}
+}
+
+func (_c *MockExplorationNodeStore_ListByKindPage_Call) Run(run func(expID int64, kind string, before int64, limit int)) *MockExplorationNodeStore_ListByKindPage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ListByKindPage_Call) Return(nodes []*db.Node, b bool, err error) *MockExplorationNodeStore_ListByKindPage_Call {
+	_c.Call.Return(nodes, b, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ListByKindPage_Call) RunAndReturn(run func(expID int64, kind string, before int64, limit int) ([]*db.Node, bool, error)) *MockExplorationNodeStore_ListByKindPage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListByKindPageWithSources provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) ListByKindPageWithSources(expID int64, kind string, before int64, limit int, q string) ([]*db.Node, bool, int, error) {
+	ret := _mock.Called(expID, kind, before, limit, q)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByKindPageWithSources")
+	}
+
+	var r0 []*db.Node
+	var r1 bool
+	var r2 int
+	var r3 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int64, int, string) ([]*db.Node, bool, int, error)); ok {
+		return returnFunc(expID, kind, before, limit, q)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int64, int, string) []*db.Node); ok {
+		r0 = returnFunc(expID, kind, before, limit, q)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, string, int64, int, string) bool); ok {
+		r1 = returnFunc(expID, kind, before, limit, q)
+	} else {
+		r1 = ret.Get(1).(bool)
+	}
+	if returnFunc, ok := ret.Get(2).(func(int64, string, int64, int, string) int); ok {
+		r2 = returnFunc(expID, kind, before, limit, q)
+	} else {
+		r2 = ret.Get(2).(int)
+	}
+	if returnFunc, ok := ret.Get(3).(func(int64, string, int64, int, string) error); ok {
+		r3 = returnFunc(expID, kind, before, limit, q)
+	} else {
+		r3 = ret.Error(3)
+	}
+	return r0, r1, r2, r3
+}
+
+// MockExplorationNodeStore_ListByKindPageWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKindPageWithSources'
+type MockExplorationNodeStore_ListByKindPageWithSources_Call struct {
+	*mock.Call
+}
+
+// ListByKindPageWithSources is a helper method to define mock.On call
+//   - expID int64
+//   - kind string
+//   - before int64
+//   - limit int
+//   - q string
+func (_e *MockExplorationNodeStore_Expecter) ListByKindPageWithSources(expID any, kind any, before any, limit any, q any) *MockExplorationNodeStore_ListByKindPageWithSources_Call {
+	return &MockExplorationNodeStore_ListByKindPageWithSources_Call{Call: _e.mock.On("ListByKindPageWithSources", expID, kind, before, limit, q)}
+}
+
+func (_c *MockExplorationNodeStore_ListByKindPageWithSources_Call) Run(run func(expID int64, kind string, before int64, limit int, q string)) *MockExplorationNodeStore_ListByKindPageWithSources_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ListByKindPageWithSources_Call) Return(nodes []*db.Node, hasMore bool, total int, err error) *MockExplorationNodeStore_ListByKindPageWithSources_Call {
+	_c.Call.Return(nodes, hasMore, total, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ListByKindPageWithSources_Call) RunAndReturn(run func(expID int64, kind string, before int64, limit int, q string) ([]*db.Node, bool, int, error)) *MockExplorationNodeStore_ListByKindPageWithSources_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListByKindWithSources provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) ListByKindWithSources(expID int64, kind string, limit int) ([]*db.Node, error) {
+	ret := _mock.Called(expID, kind, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListByKindWithSources")
+	}
+
+	var r0 []*db.Node
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int) ([]*db.Node, error)); ok {
+		return returnFunc(expID, kind, limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int) []*db.Node); ok {
+		r0 = returnFunc(expID, kind, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, string, int) error); ok {
+		r1 = returnFunc(expID, kind, limit)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_ListByKindWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKindWithSources'
+type MockExplorationNodeStore_ListByKindWithSources_Call struct {
+	*mock.Call
+}
+
+// ListByKindWithSources is a helper method to define mock.On call
+//   - expID int64
+//   - kind string
+//   - limit int
+func (_e *MockExplorationNodeStore_Expecter) ListByKindWithSources(expID any, kind any, limit any) *MockExplorationNodeStore_ListByKindWithSources_Call {
+	return &MockExplorationNodeStore_ListByKindWithSources_Call{Call: _e.mock.On("ListByKindWithSources", expID, kind, limit)}
+}
+
+func (_c *MockExplorationNodeStore_ListByKindWithSources_Call) Run(run func(expID int64, kind string, limit int)) *MockExplorationNodeStore_ListByKindWithSources_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int
+		if args[2] != nil {
+			arg2 = args[2].(int)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ListByKindWithSources_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_ListByKindWithSources_Call {
+	_c.Call.Return(nodes, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_ListByKindWithSources_Call) RunAndReturn(run func(expID int64, kind string, limit int) ([]*db.Node, error)) *MockExplorationNodeStore_ListByKindWithSources_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Nodes provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) Nodes(expID int64, limit int) ([]*db.Node, error) {
+	ret := _mock.Called(expID, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Nodes")
+	}
+
+	var r0 []*db.Node
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int) ([]*db.Node, error)); ok {
+		return returnFunc(expID, limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int) []*db.Node); ok {
+		r0 = returnFunc(expID, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int) error); ok {
+		r1 = returnFunc(expID, limit)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_Nodes_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Nodes'
+type MockExplorationNodeStore_Nodes_Call struct {
+	*mock.Call
+}
+
+// Nodes is a helper method to define mock.On call
+//   - expID int64
+//   - limit int
+func (_e *MockExplorationNodeStore_Expecter) Nodes(expID any, limit any) *MockExplorationNodeStore_Nodes_Call {
+	return &MockExplorationNodeStore_Nodes_Call{Call: _e.mock.On("Nodes", expID, limit)}
+}
+
+func (_c *MockExplorationNodeStore_Nodes_Call) Run(run func(expID int64, limit int)) *MockExplorationNodeStore_Nodes_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int
+		if args[1] != nil {
+			arg1 = args[1].(int)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_Nodes_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_Nodes_Call {
+	_c.Call.Return(nodes, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_Nodes_Call) RunAndReturn(run func(expID int64, limit int) ([]*db.Node, error)) *MockExplorationNodeStore_Nodes_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// NodesByIDs provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) NodesByIDs(expID int64, ids []int64) ([]*db.Node, error) {
+	ret := _mock.Called(expID, ids)
+
+	if len(ret) == 0 {
+		panic("no return value specified for NodesByIDs")
+	}
+
+	var r0 []*db.Node
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) ([]*db.Node, error)); ok {
+		return returnFunc(expID, ids)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) []*db.Node); ok {
+		r0 = returnFunc(expID, ids)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Node)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, []int64) error); ok {
+		r1 = returnFunc(expID, ids)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_NodesByIDs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NodesByIDs'
+type MockExplorationNodeStore_NodesByIDs_Call struct {
+	*mock.Call
+}
+
+// NodesByIDs is a helper method to define mock.On call
+//   - expID int64
+//   - ids []int64
+func (_e *MockExplorationNodeStore_Expecter) NodesByIDs(expID any, ids any) *MockExplorationNodeStore_NodesByIDs_Call {
+	return &MockExplorationNodeStore_NodesByIDs_Call{Call: _e.mock.On("NodesByIDs", expID, ids)}
+}
+
+func (_c *MockExplorationNodeStore_NodesByIDs_Call) Run(run func(expID int64, ids []int64)) *MockExplorationNodeStore_NodesByIDs_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
 		}
 		var arg1 []int64
 		if args[1] != nil {
@@ -156,1544 +1844,19 @@ func (_c *MockExplorationNodeStore_AddDigest_Call) Run(run func(payload map[stri
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_AddDigest_Call) Return(n int64, err error) *MockExplorationNodeStore_AddDigest_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_AddDigest_Call) RunAndReturn(run func(payload map[string]any, memberIDs []int64) (int64, error)) *MockExplorationNodeStore_AddDigest_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// AddGoal provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) AddGoal(payload map[string]any, origin string) (int64, error) {
-	ret := _mock.Called(payload, origin)
-
-	if len(ret) == 0 {
-		panic("no return value specified for AddGoal")
-	}
-
-	var r0 int64
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(map[string]any, string) (int64, error)); ok {
-		return returnFunc(payload, origin)
-	}
-	if returnFunc, ok := ret.Get(0).(func(map[string]any, string) int64); ok {
-		r0 = returnFunc(payload, origin)
-	} else {
-		r0 = ret.Get(0).(int64)
-	}
-	if returnFunc, ok := ret.Get(1).(func(map[string]any, string) error); ok {
-		r1 = returnFunc(payload, origin)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_AddGoal_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddGoal'
-type MockExplorationNodeStore_AddGoal_Call struct {
-	*mock.Call
-}
-
-// AddGoal is a helper method to define mock.On call
-//   - payload map[string]any
-//   - origin string
-func (_e *MockExplorationNodeStore_Expecter) AddGoal(payload any, origin any) *MockExplorationNodeStore_AddGoal_Call {
-	return &MockExplorationNodeStore_AddGoal_Call{Call: _e.mock.On("AddGoal", payload, origin)}
-}
-
-func (_c *MockExplorationNodeStore_AddGoal_Call) Run(run func(payload map[string]any, origin string)) *MockExplorationNodeStore_AddGoal_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 map[string]any
-		if args[0] != nil {
-			arg0 = args[0].(map[string]any)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_AddGoal_Call) Return(n int64, err error) *MockExplorationNodeStore_AddGoal_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_AddGoal_Call) RunAndReturn(run func(payload map[string]any, origin string) (int64, error)) *MockExplorationNodeStore_AddGoal_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// AddIntent provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) AddIntent(payload map[string]any, priority int, anchors []int64, origin string) (int64, error) {
-	ret := _mock.Called(payload, priority, anchors, origin)
-
-	if len(ret) == 0 {
-		panic("no return value specified for AddIntent")
-	}
-
-	var r0 int64
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(map[string]any, int, []int64, string) (int64, error)); ok {
-		return returnFunc(payload, priority, anchors, origin)
-	}
-	if returnFunc, ok := ret.Get(0).(func(map[string]any, int, []int64, string) int64); ok {
-		r0 = returnFunc(payload, priority, anchors, origin)
-	} else {
-		r0 = ret.Get(0).(int64)
-	}
-	if returnFunc, ok := ret.Get(1).(func(map[string]any, int, []int64, string) error); ok {
-		r1 = returnFunc(payload, priority, anchors, origin)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_AddIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddIntent'
-type MockExplorationNodeStore_AddIntent_Call struct {
-	*mock.Call
-}
-
-// AddIntent is a helper method to define mock.On call
-//   - payload map[string]any
-//   - priority int
-//   - anchors []int64
-//   - origin string
-func (_e *MockExplorationNodeStore_Expecter) AddIntent(payload any, priority any, anchors any, origin any) *MockExplorationNodeStore_AddIntent_Call {
-	return &MockExplorationNodeStore_AddIntent_Call{Call: _e.mock.On("AddIntent", payload, priority, anchors, origin)}
-}
-
-func (_c *MockExplorationNodeStore_AddIntent_Call) Run(run func(payload map[string]any, priority int, anchors []int64, origin string)) *MockExplorationNodeStore_AddIntent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 map[string]any
-		if args[0] != nil {
-			arg0 = args[0].(map[string]any)
-		}
-		var arg1 int
-		if args[1] != nil {
-			arg1 = args[1].(int)
-		}
-		var arg2 []int64
-		if args[2] != nil {
-			arg2 = args[2].([]int64)
-		}
-		var arg3 string
-		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_AddIntent_Call) Return(n int64, err error) *MockExplorationNodeStore_AddIntent_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_AddIntent_Call) RunAndReturn(run func(payload map[string]any, priority int, anchors []int64, origin string) (int64, error)) *MockExplorationNodeStore_AddIntent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// AddNode provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) AddNode(kind string, payload map[string]any, priority int, state string, origin string, anchors []int64) (int64, error) {
-	ret := _mock.Called(kind, payload, priority, state, origin, anchors)
-
-	if len(ret) == 0 {
-		panic("no return value specified for AddNode")
-	}
-
-	var r0 int64
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, map[string]any, int, string, string, []int64) (int64, error)); ok {
-		return returnFunc(kind, payload, priority, state, origin, anchors)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, map[string]any, int, string, string, []int64) int64); ok {
-		r0 = returnFunc(kind, payload, priority, state, origin, anchors)
-	} else {
-		r0 = ret.Get(0).(int64)
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, map[string]any, int, string, string, []int64) error); ok {
-		r1 = returnFunc(kind, payload, priority, state, origin, anchors)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_AddNode_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddNode'
-type MockExplorationNodeStore_AddNode_Call struct {
-	*mock.Call
-}
-
-// AddNode is a helper method to define mock.On call
-//   - kind string
-//   - payload map[string]any
-//   - priority int
-//   - state string
-//   - origin string
-//   - anchors []int64
-func (_e *MockExplorationNodeStore_Expecter) AddNode(kind any, payload any, priority any, state any, origin any, anchors any) *MockExplorationNodeStore_AddNode_Call {
-	return &MockExplorationNodeStore_AddNode_Call{Call: _e.mock.On("AddNode", kind, payload, priority, state, origin, anchors)}
-}
-
-func (_c *MockExplorationNodeStore_AddNode_Call) Run(run func(kind string, payload map[string]any, priority int, state string, origin string, anchors []int64)) *MockExplorationNodeStore_AddNode_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 map[string]any
-		if args[1] != nil {
-			arg1 = args[1].(map[string]any)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		var arg3 string
-		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		var arg4 string
-		if args[4] != nil {
-			arg4 = args[4].(string)
-		}
-		var arg5 []int64
-		if args[5] != nil {
-			arg5 = args[5].([]int64)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-			arg4,
-			arg5,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_AddNode_Call) Return(n int64, err error) *MockExplorationNodeStore_AddNode_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_AddNode_Call) RunAndReturn(run func(kind string, payload map[string]any, priority int, state string, origin string, anchors []int64) (int64, error)) *MockExplorationNodeStore_AddNode_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ApplyStampOps provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ApplyStampOps(ops []db.StampOp) error {
-	ret := _mock.Called(ops)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ApplyStampOps")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func([]db.StampOp) error); ok {
-		r0 = returnFunc(ops)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockExplorationNodeStore_ApplyStampOps_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ApplyStampOps'
-type MockExplorationNodeStore_ApplyStampOps_Call struct {
-	*mock.Call
-}
-
-// ApplyStampOps is a helper method to define mock.On call
-//   - ops []db.StampOp
-func (_e *MockExplorationNodeStore_Expecter) ApplyStampOps(ops any) *MockExplorationNodeStore_ApplyStampOps_Call {
-	return &MockExplorationNodeStore_ApplyStampOps_Call{Call: _e.mock.On("ApplyStampOps", ops)}
-}
-
-func (_c *MockExplorationNodeStore_ApplyStampOps_Call) Run(run func(ops []db.StampOp)) *MockExplorationNodeStore_ApplyStampOps_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 []db.StampOp
-		if args[0] != nil {
-			arg0 = args[0].([]db.StampOp)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ApplyStampOps_Call) Return(err error) *MockExplorationNodeStore_ApplyStampOps_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ApplyStampOps_Call) RunAndReturn(run func(ops []db.StampOp) error) *MockExplorationNodeStore_ApplyStampOps_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// CancelIntent provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) CancelIntent(id int64) (db.IntentCleanup, error) {
-	ret := _mock.Called(id)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CancelIntent")
-	}
-
-	var r0 db.IntentCleanup
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (db.IntentCleanup, error)); ok {
-		return returnFunc(id)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64) db.IntentCleanup); ok {
-		r0 = returnFunc(id)
-	} else {
-		r0 = ret.Get(0).(db.IntentCleanup)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(id)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_CancelIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CancelIntent'
-type MockExplorationNodeStore_CancelIntent_Call struct {
-	*mock.Call
-}
-
-// CancelIntent is a helper method to define mock.On call
-//   - id int64
-func (_e *MockExplorationNodeStore_Expecter) CancelIntent(id any) *MockExplorationNodeStore_CancelIntent_Call {
-	return &MockExplorationNodeStore_CancelIntent_Call{Call: _e.mock.On("CancelIntent", id)}
-}
-
-func (_c *MockExplorationNodeStore_CancelIntent_Call) Run(run func(id int64)) *MockExplorationNodeStore_CancelIntent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_CancelIntent_Call) Return(intentCleanup db.IntentCleanup, err error) *MockExplorationNodeStore_CancelIntent_Call {
-	_c.Call.Return(intentCleanup, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_CancelIntent_Call) RunAndReturn(run func(id int64) (db.IntentCleanup, error)) *MockExplorationNodeStore_CancelIntent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ClaimIntent provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ClaimIntent(id int64, owner string) (bool, error) {
-	ret := _mock.Called(id, owner)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ClaimIntent")
-	}
-
-	var r0 bool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string) (bool, error)); ok {
-		return returnFunc(id, owner)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, string) bool); ok {
-		r0 = returnFunc(id, owner)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
-		r1 = returnFunc(id, owner)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_ClaimIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ClaimIntent'
-type MockExplorationNodeStore_ClaimIntent_Call struct {
-	*mock.Call
-}
-
-// ClaimIntent is a helper method to define mock.On call
-//   - id int64
-//   - owner string
-func (_e *MockExplorationNodeStore_Expecter) ClaimIntent(id any, owner any) *MockExplorationNodeStore_ClaimIntent_Call {
-	return &MockExplorationNodeStore_ClaimIntent_Call{Call: _e.mock.On("ClaimIntent", id, owner)}
-}
-
-func (_c *MockExplorationNodeStore_ClaimIntent_Call) Run(run func(id int64, owner string)) *MockExplorationNodeStore_ClaimIntent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ClaimIntent_Call) Return(b bool, err error) *MockExplorationNodeStore_ClaimIntent_Call {
-	_c.Call.Return(b, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ClaimIntent_Call) RunAndReturn(run func(id int64, owner string) (bool, error)) *MockExplorationNodeStore_ClaimIntent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ColdStamps provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ColdStamps() (map[int64]*int64, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for ColdStamps")
-	}
-
-	var r0 map[int64]*int64
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (map[int64]*int64, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() map[int64]*int64); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(map[int64]*int64)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_ColdStamps_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ColdStamps'
-type MockExplorationNodeStore_ColdStamps_Call struct {
-	*mock.Call
-}
-
-// ColdStamps is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) ColdStamps() *MockExplorationNodeStore_ColdStamps_Call {
-	return &MockExplorationNodeStore_ColdStamps_Call{Call: _e.mock.On("ColdStamps")}
-}
-
-func (_c *MockExplorationNodeStore_ColdStamps_Call) Run(run func()) *MockExplorationNodeStore_ColdStamps_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ColdStamps_Call) Return(int64ToN map[int64]*int64, err error) *MockExplorationNodeStore_ColdStamps_Call {
-	_c.Call.Return(int64ToN, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ColdStamps_Call) RunAndReturn(run func() (map[int64]*int64, error)) *MockExplorationNodeStore_ColdStamps_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// CompareAndSetIntentState provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) CompareAndSetIntentState(id int64, expected string, state string) (bool, error) {
-	ret := _mock.Called(id, expected, state)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CompareAndSetIntentState")
-	}
-
-	var r0 bool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, string) (bool, error)); ok {
-		return returnFunc(id, expected, state)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, string, string) bool); ok {
-		r0 = returnFunc(id, expected, state)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string, string) error); ok {
-		r1 = returnFunc(id, expected, state)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_CompareAndSetIntentState_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CompareAndSetIntentState'
-type MockExplorationNodeStore_CompareAndSetIntentState_Call struct {
-	*mock.Call
-}
-
-// CompareAndSetIntentState is a helper method to define mock.On call
-//   - id int64
-//   - expected string
-//   - state string
-func (_e *MockExplorationNodeStore_Expecter) CompareAndSetIntentState(id any, expected any, state any) *MockExplorationNodeStore_CompareAndSetIntentState_Call {
-	return &MockExplorationNodeStore_CompareAndSetIntentState_Call{Call: _e.mock.On("CompareAndSetIntentState", id, expected, state)}
-}
-
-func (_c *MockExplorationNodeStore_CompareAndSetIntentState_Call) Run(run func(id int64, expected string, state string)) *MockExplorationNodeStore_CompareAndSetIntentState_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_CompareAndSetIntentState_Call) Return(b bool, err error) *MockExplorationNodeStore_CompareAndSetIntentState_Call {
-	_c.Call.Return(b, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_CompareAndSetIntentState_Call) RunAndReturn(run func(id int64, expected string, state string) (bool, error)) *MockExplorationNodeStore_CompareAndSetIntentState_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ContentVersions provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ContentVersions() (map[int64]int, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for ContentVersions")
-	}
-
-	var r0 map[int64]int
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (map[int64]int, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() map[int64]int); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(map[int64]int)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_ContentVersions_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ContentVersions'
-type MockExplorationNodeStore_ContentVersions_Call struct {
-	*mock.Call
-}
-
-// ContentVersions is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) ContentVersions() *MockExplorationNodeStore_ContentVersions_Call {
-	return &MockExplorationNodeStore_ContentVersions_Call{Call: _e.mock.On("ContentVersions")}
-}
-
-func (_c *MockExplorationNodeStore_ContentVersions_Call) Run(run func()) *MockExplorationNodeStore_ContentVersions_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ContentVersions_Call) Return(int64ToInt map[int64]int, err error) *MockExplorationNodeStore_ContentVersions_Call {
-	_c.Call.Return(int64ToInt, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ContentVersions_Call) RunAndReturn(run func() (map[int64]int, error)) *MockExplorationNodeStore_ContentVersions_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// CountFinishedIntents provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) CountFinishedIntents() (int, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for CountFinishedIntents")
-	}
-
-	var r0 int
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (int, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() int); ok {
-		r0 = returnFunc()
-	} else {
-		r0 = ret.Get(0).(int)
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_CountFinishedIntents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountFinishedIntents'
-type MockExplorationNodeStore_CountFinishedIntents_Call struct {
-	*mock.Call
-}
-
-// CountFinishedIntents is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) CountFinishedIntents() *MockExplorationNodeStore_CountFinishedIntents_Call {
-	return &MockExplorationNodeStore_CountFinishedIntents_Call{Call: _e.mock.On("CountFinishedIntents")}
-}
-
-func (_c *MockExplorationNodeStore_CountFinishedIntents_Call) Run(run func()) *MockExplorationNodeStore_CountFinishedIntents_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_CountFinishedIntents_Call) Return(n int, err error) *MockExplorationNodeStore_CountFinishedIntents_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_CountFinishedIntents_Call) RunAndReturn(run func() (int, error)) *MockExplorationNodeStore_CountFinishedIntents_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// CountOpenIntents provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) CountOpenIntents() (int, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for CountOpenIntents")
-	}
-
-	var r0 int
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (int, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() int); ok {
-		r0 = returnFunc()
-	} else {
-		r0 = ret.Get(0).(int)
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_CountOpenIntents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountOpenIntents'
-type MockExplorationNodeStore_CountOpenIntents_Call struct {
-	*mock.Call
-}
-
-// CountOpenIntents is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) CountOpenIntents() *MockExplorationNodeStore_CountOpenIntents_Call {
-	return &MockExplorationNodeStore_CountOpenIntents_Call{Call: _e.mock.On("CountOpenIntents")}
-}
-
-func (_c *MockExplorationNodeStore_CountOpenIntents_Call) Run(run func()) *MockExplorationNodeStore_CountOpenIntents_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_CountOpenIntents_Call) Return(n int, err error) *MockExplorationNodeStore_CountOpenIntents_Call {
-	_c.Call.Return(n, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_CountOpenIntents_Call) RunAndReturn(run func() (int, error)) *MockExplorationNodeStore_CountOpenIntents_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// DeleteGoal provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) DeleteGoal(id int64) error {
-	ret := _mock.Called(id)
-
-	if len(ret) == 0 {
-		panic("no return value specified for DeleteGoal")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64) error); ok {
-		r0 = returnFunc(id)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockExplorationNodeStore_DeleteGoal_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteGoal'
-type MockExplorationNodeStore_DeleteGoal_Call struct {
-	*mock.Call
-}
-
-// DeleteGoal is a helper method to define mock.On call
-//   - id int64
-func (_e *MockExplorationNodeStore_Expecter) DeleteGoal(id any) *MockExplorationNodeStore_DeleteGoal_Call {
-	return &MockExplorationNodeStore_DeleteGoal_Call{Call: _e.mock.On("DeleteGoal", id)}
-}
-
-func (_c *MockExplorationNodeStore_DeleteGoal_Call) Run(run func(id int64)) *MockExplorationNodeStore_DeleteGoal_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_DeleteGoal_Call) Return(err error) *MockExplorationNodeStore_DeleteGoal_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_DeleteGoal_Call) RunAndReturn(run func(id int64) error) *MockExplorationNodeStore_DeleteGoal_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// DiscardOpenIntent provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) DiscardOpenIntent(id int64) error {
-	ret := _mock.Called(id)
-
-	if len(ret) == 0 {
-		panic("no return value specified for DiscardOpenIntent")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64) error); ok {
-		r0 = returnFunc(id)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockExplorationNodeStore_DiscardOpenIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DiscardOpenIntent'
-type MockExplorationNodeStore_DiscardOpenIntent_Call struct {
-	*mock.Call
-}
-
-// DiscardOpenIntent is a helper method to define mock.On call
-//   - id int64
-func (_e *MockExplorationNodeStore_Expecter) DiscardOpenIntent(id any) *MockExplorationNodeStore_DiscardOpenIntent_Call {
-	return &MockExplorationNodeStore_DiscardOpenIntent_Call{Call: _e.mock.On("DiscardOpenIntent", id)}
-}
-
-func (_c *MockExplorationNodeStore_DiscardOpenIntent_Call) Run(run func(id int64)) *MockExplorationNodeStore_DiscardOpenIntent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_DiscardOpenIntent_Call) Return(err error) *MockExplorationNodeStore_DiscardOpenIntent_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_DiscardOpenIntent_Call) RunAndReturn(run func(id int64) error) *MockExplorationNodeStore_DiscardOpenIntent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// Frontier provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) Frontier(limit int) ([]*db.Node, error) {
-	ret := _mock.Called(limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Frontier")
-	}
-
-	var r0 []*db.Node
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int) ([]*db.Node, error)); ok {
-		return returnFunc(limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int) []*db.Node); ok {
-		r0 = returnFunc(limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int) error); ok {
-		r1 = returnFunc(limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_Frontier_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Frontier'
-type MockExplorationNodeStore_Frontier_Call struct {
-	*mock.Call
-}
-
-// Frontier is a helper method to define mock.On call
-//   - limit int
-func (_e *MockExplorationNodeStore_Expecter) Frontier(limit any) *MockExplorationNodeStore_Frontier_Call {
-	return &MockExplorationNodeStore_Frontier_Call{Call: _e.mock.On("Frontier", limit)}
-}
-
-func (_c *MockExplorationNodeStore_Frontier_Call) Run(run func(limit int)) *MockExplorationNodeStore_Frontier_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int
-		if args[0] != nil {
-			arg0 = args[0].(int)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_Frontier_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_Frontier_Call {
-	_c.Call.Return(nodes, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_Frontier_Call) RunAndReturn(run func(limit int) ([]*db.Node, error)) *MockExplorationNodeStore_Frontier_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// GetNode provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) GetNode(id int64) (*db.Node, error) {
-	ret := _mock.Called(id)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetNode")
-	}
-
-	var r0 *db.Node
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (*db.Node, error)); ok {
-		return returnFunc(id)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64) *db.Node); ok {
-		r0 = returnFunc(id)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(id)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_GetNode_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetNode'
-type MockExplorationNodeStore_GetNode_Call struct {
-	*mock.Call
-}
-
-// GetNode is a helper method to define mock.On call
-//   - id int64
-func (_e *MockExplorationNodeStore_Expecter) GetNode(id any) *MockExplorationNodeStore_GetNode_Call {
-	return &MockExplorationNodeStore_GetNode_Call{Call: _e.mock.On("GetNode", id)}
-}
-
-func (_c *MockExplorationNodeStore_GetNode_Call) Run(run func(id int64)) *MockExplorationNodeStore_GetNode_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_GetNode_Call) Return(node *db.Node, err error) *MockExplorationNodeStore_GetNode_Call {
-	_c.Call.Return(node, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_GetNode_Call) RunAndReturn(run func(id int64) (*db.Node, error)) *MockExplorationNodeStore_GetNode_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// GetNodeWithSources provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) GetNodeWithSources(id int64) (*db.Node, error) {
-	ret := _mock.Called(id)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetNodeWithSources")
-	}
-
-	var r0 *db.Node
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (*db.Node, error)); ok {
-		return returnFunc(id)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64) *db.Node); ok {
-		r0 = returnFunc(id)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(id)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_GetNodeWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetNodeWithSources'
-type MockExplorationNodeStore_GetNodeWithSources_Call struct {
-	*mock.Call
-}
-
-// GetNodeWithSources is a helper method to define mock.On call
-//   - id int64
-func (_e *MockExplorationNodeStore_Expecter) GetNodeWithSources(id any) *MockExplorationNodeStore_GetNodeWithSources_Call {
-	return &MockExplorationNodeStore_GetNodeWithSources_Call{Call: _e.mock.On("GetNodeWithSources", id)}
-}
-
-func (_c *MockExplorationNodeStore_GetNodeWithSources_Call) Run(run func(id int64)) *MockExplorationNodeStore_GetNodeWithSources_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_GetNodeWithSources_Call) Return(node *db.Node, err error) *MockExplorationNodeStore_GetNodeWithSources_Call {
-	_c.Call.Return(node, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_GetNodeWithSources_Call) RunAndReturn(run func(id int64) (*db.Node, error)) *MockExplorationNodeStore_GetNodeWithSources_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// HasActiveIntent provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) HasActiveIntent() (bool, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for HasActiveIntent")
-	}
-
-	var r0 bool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (bool, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() bool); ok {
-		r0 = returnFunc()
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_HasActiveIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'HasActiveIntent'
-type MockExplorationNodeStore_HasActiveIntent_Call struct {
-	*mock.Call
-}
-
-// HasActiveIntent is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) HasActiveIntent() *MockExplorationNodeStore_HasActiveIntent_Call {
-	return &MockExplorationNodeStore_HasActiveIntent_Call{Call: _e.mock.On("HasActiveIntent")}
-}
-
-func (_c *MockExplorationNodeStore_HasActiveIntent_Call) Run(run func()) *MockExplorationNodeStore_HasActiveIntent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_HasActiveIntent_Call) Return(b bool, err error) *MockExplorationNodeStore_HasActiveIntent_Call {
-	_c.Call.Return(b, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_HasActiveIntent_Call) RunAndReturn(run func() (bool, error)) *MockExplorationNodeStore_HasActiveIntent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// HasOpenGoal provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) HasOpenGoal() (bool, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for HasOpenGoal")
-	}
-
-	var r0 bool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (bool, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() bool); ok {
-		r0 = returnFunc()
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_HasOpenGoal_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'HasOpenGoal'
-type MockExplorationNodeStore_HasOpenGoal_Call struct {
-	*mock.Call
-}
-
-// HasOpenGoal is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) HasOpenGoal() *MockExplorationNodeStore_HasOpenGoal_Call {
-	return &MockExplorationNodeStore_HasOpenGoal_Call{Call: _e.mock.On("HasOpenGoal")}
-}
-
-func (_c *MockExplorationNodeStore_HasOpenGoal_Call) Run(run func()) *MockExplorationNodeStore_HasOpenGoal_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_HasOpenGoal_Call) Return(b bool, err error) *MockExplorationNodeStore_HasOpenGoal_Call {
-	_c.Call.Return(b, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_HasOpenGoal_Call) RunAndReturn(run func() (bool, error)) *MockExplorationNodeStore_HasOpenGoal_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListByKind provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ListByKind(kind string, limit int) ([]*db.Node, error) {
-	ret := _mock.Called(kind, limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListByKind")
-	}
-
-	var r0 []*db.Node
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, int) ([]*db.Node, error)); ok {
-		return returnFunc(kind, limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, int) []*db.Node); ok {
-		r0 = returnFunc(kind, limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, int) error); ok {
-		r1 = returnFunc(kind, limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_ListByKind_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKind'
-type MockExplorationNodeStore_ListByKind_Call struct {
-	*mock.Call
-}
-
-// ListByKind is a helper method to define mock.On call
-//   - kind string
-//   - limit int
-func (_e *MockExplorationNodeStore_Expecter) ListByKind(kind any, limit any) *MockExplorationNodeStore_ListByKind_Call {
-	return &MockExplorationNodeStore_ListByKind_Call{Call: _e.mock.On("ListByKind", kind, limit)}
-}
-
-func (_c *MockExplorationNodeStore_ListByKind_Call) Run(run func(kind string, limit int)) *MockExplorationNodeStore_ListByKind_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 int
-		if args[1] != nil {
-			arg1 = args[1].(int)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ListByKind_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_ListByKind_Call {
-	_c.Call.Return(nodes, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ListByKind_Call) RunAndReturn(run func(kind string, limit int) ([]*db.Node, error)) *MockExplorationNodeStore_ListByKind_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListByKindPage provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ListByKindPage(kind string, before int64, limit int) ([]*db.Node, bool, error) {
-	ret := _mock.Called(kind, before, limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListByKindPage")
-	}
-
-	var r0 []*db.Node
-	var r1 bool
-	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(string, int64, int) ([]*db.Node, bool, error)); ok {
-		return returnFunc(kind, before, limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, int64, int) []*db.Node); ok {
-		r0 = returnFunc(kind, before, limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, int64, int) bool); ok {
-		r1 = returnFunc(kind, before, limit)
-	} else {
-		r1 = ret.Get(1).(bool)
-	}
-	if returnFunc, ok := ret.Get(2).(func(string, int64, int) error); ok {
-		r2 = returnFunc(kind, before, limit)
-	} else {
-		r2 = ret.Error(2)
-	}
-	return r0, r1, r2
-}
-
-// MockExplorationNodeStore_ListByKindPage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKindPage'
-type MockExplorationNodeStore_ListByKindPage_Call struct {
-	*mock.Call
-}
-
-// ListByKindPage is a helper method to define mock.On call
-//   - kind string
-//   - before int64
-//   - limit int
-func (_e *MockExplorationNodeStore_Expecter) ListByKindPage(kind any, before any, limit any) *MockExplorationNodeStore_ListByKindPage_Call {
-	return &MockExplorationNodeStore_ListByKindPage_Call{Call: _e.mock.On("ListByKindPage", kind, before, limit)}
-}
-
-func (_c *MockExplorationNodeStore_ListByKindPage_Call) Run(run func(kind string, before int64, limit int)) *MockExplorationNodeStore_ListByKindPage_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 int64
-		if args[1] != nil {
-			arg1 = args[1].(int64)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ListByKindPage_Call) Return(nodes []*db.Node, b bool, err error) *MockExplorationNodeStore_ListByKindPage_Call {
-	_c.Call.Return(nodes, b, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ListByKindPage_Call) RunAndReturn(run func(kind string, before int64, limit int) ([]*db.Node, bool, error)) *MockExplorationNodeStore_ListByKindPage_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListByKindPageWithSources provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ListByKindPageWithSources(kind string, before int64, limit int, q string) ([]*db.Node, bool, int, error) {
-	ret := _mock.Called(kind, before, limit, q)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListByKindPageWithSources")
-	}
-
-	var r0 []*db.Node
-	var r1 bool
-	var r2 int
-	var r3 error
-	if returnFunc, ok := ret.Get(0).(func(string, int64, int, string) ([]*db.Node, bool, int, error)); ok {
-		return returnFunc(kind, before, limit, q)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, int64, int, string) []*db.Node); ok {
-		r0 = returnFunc(kind, before, limit, q)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, int64, int, string) bool); ok {
-		r1 = returnFunc(kind, before, limit, q)
-	} else {
-		r1 = ret.Get(1).(bool)
-	}
-	if returnFunc, ok := ret.Get(2).(func(string, int64, int, string) int); ok {
-		r2 = returnFunc(kind, before, limit, q)
-	} else {
-		r2 = ret.Get(2).(int)
-	}
-	if returnFunc, ok := ret.Get(3).(func(string, int64, int, string) error); ok {
-		r3 = returnFunc(kind, before, limit, q)
-	} else {
-		r3 = ret.Error(3)
-	}
-	return r0, r1, r2, r3
-}
-
-// MockExplorationNodeStore_ListByKindPageWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKindPageWithSources'
-type MockExplorationNodeStore_ListByKindPageWithSources_Call struct {
-	*mock.Call
-}
-
-// ListByKindPageWithSources is a helper method to define mock.On call
-//   - kind string
-//   - before int64
-//   - limit int
-//   - q string
-func (_e *MockExplorationNodeStore_Expecter) ListByKindPageWithSources(kind any, before any, limit any, q any) *MockExplorationNodeStore_ListByKindPageWithSources_Call {
-	return &MockExplorationNodeStore_ListByKindPageWithSources_Call{Call: _e.mock.On("ListByKindPageWithSources", kind, before, limit, q)}
-}
-
-func (_c *MockExplorationNodeStore_ListByKindPageWithSources_Call) Run(run func(kind string, before int64, limit int, q string)) *MockExplorationNodeStore_ListByKindPageWithSources_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 int64
-		if args[1] != nil {
-			arg1 = args[1].(int64)
-		}
-		var arg2 int
-		if args[2] != nil {
-			arg2 = args[2].(int)
-		}
-		var arg3 string
-		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ListByKindPageWithSources_Call) Return(nodes []*db.Node, hasMore bool, total int, err error) *MockExplorationNodeStore_ListByKindPageWithSources_Call {
-	_c.Call.Return(nodes, hasMore, total, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ListByKindPageWithSources_Call) RunAndReturn(run func(kind string, before int64, limit int, q string) ([]*db.Node, bool, int, error)) *MockExplorationNodeStore_ListByKindPageWithSources_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListByKindWithSources provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ListByKindWithSources(kind string, limit int) ([]*db.Node, error) {
-	ret := _mock.Called(kind, limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListByKindWithSources")
-	}
-
-	var r0 []*db.Node
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, int) ([]*db.Node, error)); ok {
-		return returnFunc(kind, limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, int) []*db.Node); ok {
-		r0 = returnFunc(kind, limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, int) error); ok {
-		r1 = returnFunc(kind, limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_ListByKindWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListByKindWithSources'
-type MockExplorationNodeStore_ListByKindWithSources_Call struct {
-	*mock.Call
-}
-
-// ListByKindWithSources is a helper method to define mock.On call
-//   - kind string
-//   - limit int
-func (_e *MockExplorationNodeStore_Expecter) ListByKindWithSources(kind any, limit any) *MockExplorationNodeStore_ListByKindWithSources_Call {
-	return &MockExplorationNodeStore_ListByKindWithSources_Call{Call: _e.mock.On("ListByKindWithSources", kind, limit)}
-}
-
-func (_c *MockExplorationNodeStore_ListByKindWithSources_Call) Run(run func(kind string, limit int)) *MockExplorationNodeStore_ListByKindWithSources_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 int
-		if args[1] != nil {
-			arg1 = args[1].(int)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ListByKindWithSources_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_ListByKindWithSources_Call {
-	_c.Call.Return(nodes, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_ListByKindWithSources_Call) RunAndReturn(run func(kind string, limit int) ([]*db.Node, error)) *MockExplorationNodeStore_ListByKindWithSources_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// Nodes provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) Nodes(limit int) ([]*db.Node, error) {
-	ret := _mock.Called(limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Nodes")
-	}
-
-	var r0 []*db.Node
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int) ([]*db.Node, error)); ok {
-		return returnFunc(limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int) []*db.Node); ok {
-		r0 = returnFunc(limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int) error); ok {
-		r1 = returnFunc(limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_Nodes_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Nodes'
-type MockExplorationNodeStore_Nodes_Call struct {
-	*mock.Call
-}
-
-// Nodes is a helper method to define mock.On call
-//   - limit int
-func (_e *MockExplorationNodeStore_Expecter) Nodes(limit any) *MockExplorationNodeStore_Nodes_Call {
-	return &MockExplorationNodeStore_Nodes_Call{Call: _e.mock.On("Nodes", limit)}
-}
-
-func (_c *MockExplorationNodeStore_Nodes_Call) Run(run func(limit int)) *MockExplorationNodeStore_Nodes_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int
-		if args[0] != nil {
-			arg0 = args[0].(int)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_Nodes_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_Nodes_Call {
-	_c.Call.Return(nodes, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_Nodes_Call) RunAndReturn(run func(limit int) ([]*db.Node, error)) *MockExplorationNodeStore_Nodes_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// NodesByIDs provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) NodesByIDs(ids []int64) ([]*db.Node, error) {
-	ret := _mock.Called(ids)
-
-	if len(ret) == 0 {
-		panic("no return value specified for NodesByIDs")
-	}
-
-	var r0 []*db.Node
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func([]int64) ([]*db.Node, error)); ok {
-		return returnFunc(ids)
-	}
-	if returnFunc, ok := ret.Get(0).(func([]int64) []*db.Node); ok {
-		r0 = returnFunc(ids)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]*db.Node)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func([]int64) error); ok {
-		r1 = returnFunc(ids)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_NodesByIDs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NodesByIDs'
-type MockExplorationNodeStore_NodesByIDs_Call struct {
-	*mock.Call
-}
-
-// NodesByIDs is a helper method to define mock.On call
-//   - ids []int64
-func (_e *MockExplorationNodeStore_Expecter) NodesByIDs(ids any) *MockExplorationNodeStore_NodesByIDs_Call {
-	return &MockExplorationNodeStore_NodesByIDs_Call{Call: _e.mock.On("NodesByIDs", ids)}
-}
-
-func (_c *MockExplorationNodeStore_NodesByIDs_Call) Run(run func(ids []int64)) *MockExplorationNodeStore_NodesByIDs_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 []int64
-		if args[0] != nil {
-			arg0 = args[0].([]int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
 func (_c *MockExplorationNodeStore_NodesByIDs_Call) Return(nodes []*db.Node, err error) *MockExplorationNodeStore_NodesByIDs_Call {
 	_c.Call.Return(nodes, err)
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_NodesByIDs_Call) RunAndReturn(run func(ids []int64) ([]*db.Node, error)) *MockExplorationNodeStore_NodesByIDs_Call {
+func (_c *MockExplorationNodeStore_NodesByIDs_Call) RunAndReturn(run func(expID int64, ids []int64) ([]*db.Node, error)) *MockExplorationNodeStore_NodesByIDs_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // NodesPage provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) NodesPage(f db.NodeFilter, page int, size int) ([]*db.Node, int, error) {
-	ret := _mock.Called(f, page, size)
+func (_mock *MockExplorationNodeStore) NodesPage(expID int64, f db.NodeFilter, page int, size int) ([]*db.Node, int, error) {
+	ret := _mock.Called(expID, f, page, size)
 
 	if len(ret) == 0 {
 		panic("no return value specified for NodesPage")
@@ -1702,23 +1865,23 @@ func (_mock *MockExplorationNodeStore) NodesPage(f db.NodeFilter, page int, size
 	var r0 []*db.Node
 	var r1 int
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(db.NodeFilter, int, int) ([]*db.Node, int, error)); ok {
-		return returnFunc(f, page, size)
+	if returnFunc, ok := ret.Get(0).(func(int64, db.NodeFilter, int, int) ([]*db.Node, int, error)); ok {
+		return returnFunc(expID, f, page, size)
 	}
-	if returnFunc, ok := ret.Get(0).(func(db.NodeFilter, int, int) []*db.Node); ok {
-		r0 = returnFunc(f, page, size)
+	if returnFunc, ok := ret.Get(0).(func(int64, db.NodeFilter, int, int) []*db.Node); ok {
+		r0 = returnFunc(expID, f, page, size)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*db.Node)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(db.NodeFilter, int, int) int); ok {
-		r1 = returnFunc(f, page, size)
+	if returnFunc, ok := ret.Get(1).(func(int64, db.NodeFilter, int, int) int); ok {
+		r1 = returnFunc(expID, f, page, size)
 	} else {
 		r1 = ret.Get(1).(int)
 	}
-	if returnFunc, ok := ret.Get(2).(func(db.NodeFilter, int, int) error); ok {
-		r2 = returnFunc(f, page, size)
+	if returnFunc, ok := ret.Get(2).(func(int64, db.NodeFilter, int, int) error); ok {
+		r2 = returnFunc(expID, f, page, size)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -1731,31 +1894,37 @@ type MockExplorationNodeStore_NodesPage_Call struct {
 }
 
 // NodesPage is a helper method to define mock.On call
+//   - expID int64
 //   - f db.NodeFilter
 //   - page int
 //   - size int
-func (_e *MockExplorationNodeStore_Expecter) NodesPage(f any, page any, size any) *MockExplorationNodeStore_NodesPage_Call {
-	return &MockExplorationNodeStore_NodesPage_Call{Call: _e.mock.On("NodesPage", f, page, size)}
+func (_e *MockExplorationNodeStore_Expecter) NodesPage(expID any, f any, page any, size any) *MockExplorationNodeStore_NodesPage_Call {
+	return &MockExplorationNodeStore_NodesPage_Call{Call: _e.mock.On("NodesPage", expID, f, page, size)}
 }
 
-func (_c *MockExplorationNodeStore_NodesPage_Call) Run(run func(f db.NodeFilter, page int, size int)) *MockExplorationNodeStore_NodesPage_Call {
+func (_c *MockExplorationNodeStore_NodesPage_Call) Run(run func(expID int64, f db.NodeFilter, page int, size int)) *MockExplorationNodeStore_NodesPage_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 db.NodeFilter
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(db.NodeFilter)
+			arg0 = args[0].(int64)
 		}
-		var arg1 int
+		var arg1 db.NodeFilter
 		if args[1] != nil {
-			arg1 = args[1].(int)
+			arg1 = args[1].(db.NodeFilter)
 		}
 		var arg2 int
 		if args[2] != nil {
 			arg2 = args[2].(int)
 		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -1766,14 +1935,14 @@ func (_c *MockExplorationNodeStore_NodesPage_Call) Return(nodes []*db.Node, n in
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_NodesPage_Call) RunAndReturn(run func(f db.NodeFilter, page int, size int) ([]*db.Node, int, error)) *MockExplorationNodeStore_NodesPage_Call {
+func (_c *MockExplorationNodeStore_NodesPage_Call) RunAndReturn(run func(expID int64, f db.NodeFilter, page int, size int) ([]*db.Node, int, error)) *MockExplorationNodeStore_NodesPage_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // OriginFactID provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) OriginFactID() (int64, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationNodeStore) OriginFactID(expID int64) (int64, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for OriginFactID")
@@ -1781,16 +1950,16 @@ func (_mock *MockExplorationNodeStore) OriginFactID() (int64, error) {
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (int64, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (int64, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() int64); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) int64); ok {
+		r0 = returnFunc(expID)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1803,13 +1972,20 @@ type MockExplorationNodeStore_OriginFactID_Call struct {
 }
 
 // OriginFactID is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) OriginFactID() *MockExplorationNodeStore_OriginFactID_Call {
-	return &MockExplorationNodeStore_OriginFactID_Call{Call: _e.mock.On("OriginFactID")}
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) OriginFactID(expID any) *MockExplorationNodeStore_OriginFactID_Call {
+	return &MockExplorationNodeStore_OriginFactID_Call{Call: _e.mock.On("OriginFactID", expID)}
 }
 
-func (_c *MockExplorationNodeStore_OriginFactID_Call) Run(run func()) *MockExplorationNodeStore_OriginFactID_Call {
+func (_c *MockExplorationNodeStore_OriginFactID_Call) Run(run func(expID int64)) *MockExplorationNodeStore_OriginFactID_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -1819,14 +1995,14 @@ func (_c *MockExplorationNodeStore_OriginFactID_Call) Return(n int64, err error)
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_OriginFactID_Call) RunAndReturn(run func() (int64, error)) *MockExplorationNodeStore_OriginFactID_Call {
+func (_c *MockExplorationNodeStore_OriginFactID_Call) RunAndReturn(run func(expID int64) (int64, error)) *MockExplorationNodeStore_OriginFactID_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ReopenBlockedIntents provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ReopenBlockedIntents() (int64, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationNodeStore) ReopenBlockedIntents(expID int64) (int64, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ReopenBlockedIntents")
@@ -1834,16 +2010,16 @@ func (_mock *MockExplorationNodeStore) ReopenBlockedIntents() (int64, error) {
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (int64, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (int64, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() int64); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) int64); ok {
+		r0 = returnFunc(expID)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1856,13 +2032,20 @@ type MockExplorationNodeStore_ReopenBlockedIntents_Call struct {
 }
 
 // ReopenBlockedIntents is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) ReopenBlockedIntents() *MockExplorationNodeStore_ReopenBlockedIntents_Call {
-	return &MockExplorationNodeStore_ReopenBlockedIntents_Call{Call: _e.mock.On("ReopenBlockedIntents")}
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) ReopenBlockedIntents(expID any) *MockExplorationNodeStore_ReopenBlockedIntents_Call {
+	return &MockExplorationNodeStore_ReopenBlockedIntents_Call{Call: _e.mock.On("ReopenBlockedIntents", expID)}
 }
 
-func (_c *MockExplorationNodeStore_ReopenBlockedIntents_Call) Run(run func()) *MockExplorationNodeStore_ReopenBlockedIntents_Call {
+func (_c *MockExplorationNodeStore_ReopenBlockedIntents_Call) Run(run func(expID int64)) *MockExplorationNodeStore_ReopenBlockedIntents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -1872,14 +2055,14 @@ func (_c *MockExplorationNodeStore_ReopenBlockedIntents_Call) Return(n int64, er
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_ReopenBlockedIntents_Call) RunAndReturn(run func() (int64, error)) *MockExplorationNodeStore_ReopenBlockedIntents_Call {
+func (_c *MockExplorationNodeStore_ReopenBlockedIntents_Call) RunAndReturn(run func(expID int64) (int64, error)) *MockExplorationNodeStore_ReopenBlockedIntents_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ReopenIntent provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ReopenIntent(id int64) (bool, error) {
-	ret := _mock.Called(id)
+func (_mock *MockExplorationNodeStore) ReopenIntent(expID int64, id int64) (bool, error) {
+	ret := _mock.Called(expID, id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ReopenIntent")
@@ -1887,16 +2070,16 @@ func (_mock *MockExplorationNodeStore) ReopenIntent(id int64) (bool, error) {
 
 	var r0 bool
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (bool, error)); ok {
-		return returnFunc(id)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) (bool, error)); ok {
+		return returnFunc(expID, id)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) bool); ok {
-		r0 = returnFunc(id)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) bool); ok {
+		r0 = returnFunc(expID, id)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(id)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, id)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1909,19 +2092,25 @@ type MockExplorationNodeStore_ReopenIntent_Call struct {
 }
 
 // ReopenIntent is a helper method to define mock.On call
+//   - expID int64
 //   - id int64
-func (_e *MockExplorationNodeStore_Expecter) ReopenIntent(id any) *MockExplorationNodeStore_ReopenIntent_Call {
-	return &MockExplorationNodeStore_ReopenIntent_Call{Call: _e.mock.On("ReopenIntent", id)}
+func (_e *MockExplorationNodeStore_Expecter) ReopenIntent(expID any, id any) *MockExplorationNodeStore_ReopenIntent_Call {
+	return &MockExplorationNodeStore_ReopenIntent_Call{Call: _e.mock.On("ReopenIntent", expID, id)}
 }
 
-func (_c *MockExplorationNodeStore_ReopenIntent_Call) Run(run func(id int64)) *MockExplorationNodeStore_ReopenIntent_Call {
+func (_c *MockExplorationNodeStore_ReopenIntent_Call) Run(run func(expID int64, id int64)) *MockExplorationNodeStore_ReopenIntent_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -1932,14 +2121,14 @@ func (_c *MockExplorationNodeStore_ReopenIntent_Call) Return(b bool, err error) 
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_ReopenIntent_Call) RunAndReturn(run func(id int64) (bool, error)) *MockExplorationNodeStore_ReopenIntent_Call {
+func (_c *MockExplorationNodeStore_ReopenIntent_Call) RunAndReturn(run func(expID int64, id int64) (bool, error)) *MockExplorationNodeStore_ReopenIntent_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ReopenIntentsByBlockedReason provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ReopenIntentsByBlockedReason(reason string) (int64, error) {
-	ret := _mock.Called(reason)
+func (_mock *MockExplorationNodeStore) ReopenIntentsByBlockedReason(expID int64, reason string) (int64, error) {
+	ret := _mock.Called(expID, reason)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ReopenIntentsByBlockedReason")
@@ -1947,16 +2136,16 @@ func (_mock *MockExplorationNodeStore) ReopenIntentsByBlockedReason(reason strin
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string) (int64, error)); ok {
-		return returnFunc(reason)
+	if returnFunc, ok := ret.Get(0).(func(int64, string) (int64, error)); ok {
+		return returnFunc(expID, reason)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string) int64); ok {
-		r0 = returnFunc(reason)
+	if returnFunc, ok := ret.Get(0).(func(int64, string) int64); ok {
+		r0 = returnFunc(expID, reason)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func(string) error); ok {
-		r1 = returnFunc(reason)
+	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
+		r1 = returnFunc(expID, reason)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1969,19 +2158,25 @@ type MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call struct {
 }
 
 // ReopenIntentsByBlockedReason is a helper method to define mock.On call
+//   - expID int64
 //   - reason string
-func (_e *MockExplorationNodeStore_Expecter) ReopenIntentsByBlockedReason(reason any) *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call {
-	return &MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call{Call: _e.mock.On("ReopenIntentsByBlockedReason", reason)}
+func (_e *MockExplorationNodeStore_Expecter) ReopenIntentsByBlockedReason(expID any, reason any) *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call {
+	return &MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call{Call: _e.mock.On("ReopenIntentsByBlockedReason", expID, reason)}
 }
 
-func (_c *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call) Run(run func(reason string)) *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call {
+func (_c *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call) Run(run func(expID int64, reason string)) *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(string)
+			arg0 = args[0].(int64)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -1992,14 +2187,14 @@ func (_c *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call) Return(n i
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call) RunAndReturn(run func(reason string) (int64, error)) *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call {
+func (_c *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call) RunAndReturn(run func(expID int64, reason string) (int64, error)) *MockExplorationNodeStore_ReopenIntentsByBlockedReason_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ResetRunningIntents provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) ResetRunningIntents() (int64, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationNodeStore) ResetRunningIntents(expID int64) (int64, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ResetRunningIntents")
@@ -2007,16 +2202,16 @@ func (_mock *MockExplorationNodeStore) ResetRunningIntents() (int64, error) {
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (int64, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (int64, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() int64); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) int64); ok {
+		r0 = returnFunc(expID)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -2029,13 +2224,20 @@ type MockExplorationNodeStore_ResetRunningIntents_Call struct {
 }
 
 // ResetRunningIntents is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) ResetRunningIntents() *MockExplorationNodeStore_ResetRunningIntents_Call {
-	return &MockExplorationNodeStore_ResetRunningIntents_Call{Call: _e.mock.On("ResetRunningIntents")}
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) ResetRunningIntents(expID any) *MockExplorationNodeStore_ResetRunningIntents_Call {
+	return &MockExplorationNodeStore_ResetRunningIntents_Call{Call: _e.mock.On("ResetRunningIntents", expID)}
 }
 
-func (_c *MockExplorationNodeStore_ResetRunningIntents_Call) Run(run func()) *MockExplorationNodeStore_ResetRunningIntents_Call {
+func (_c *MockExplorationNodeStore_ResetRunningIntents_Call) Run(run func(expID int64)) *MockExplorationNodeStore_ResetRunningIntents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -2045,22 +2247,22 @@ func (_c *MockExplorationNodeStore_ResetRunningIntents_Call) Return(n int64, err
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_ResetRunningIntents_Call) RunAndReturn(run func() (int64, error)) *MockExplorationNodeStore_ResetRunningIntents_Call {
+func (_c *MockExplorationNodeStore_ResetRunningIntents_Call) RunAndReturn(run func(expID int64) (int64, error)) *MockExplorationNodeStore_ResetRunningIntents_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // SetIntentBlockedReason provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) SetIntentBlockedReason(id int64, reason string) error {
-	ret := _mock.Called(id, reason)
+func (_mock *MockExplorationNodeStore) SetIntentBlockedReason(expID int64, id int64, reason string) error {
+	ret := _mock.Called(expID, id, reason)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SetIntentBlockedReason")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string) error); ok {
-		r0 = returnFunc(id, reason)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string) error); ok {
+		r0 = returnFunc(expID, id, reason)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -2073,365 +2275,22 @@ type MockExplorationNodeStore_SetIntentBlockedReason_Call struct {
 }
 
 // SetIntentBlockedReason is a helper method to define mock.On call
+//   - expID int64
 //   - id int64
 //   - reason string
-func (_e *MockExplorationNodeStore_Expecter) SetIntentBlockedReason(id any, reason any) *MockExplorationNodeStore_SetIntentBlockedReason_Call {
-	return &MockExplorationNodeStore_SetIntentBlockedReason_Call{Call: _e.mock.On("SetIntentBlockedReason", id, reason)}
+func (_e *MockExplorationNodeStore_Expecter) SetIntentBlockedReason(expID any, id any, reason any) *MockExplorationNodeStore_SetIntentBlockedReason_Call {
+	return &MockExplorationNodeStore_SetIntentBlockedReason_Call{Call: _e.mock.On("SetIntentBlockedReason", expID, id, reason)}
 }
 
-func (_c *MockExplorationNodeStore_SetIntentBlockedReason_Call) Run(run func(id int64, reason string)) *MockExplorationNodeStore_SetIntentBlockedReason_Call {
+func (_c *MockExplorationNodeStore_SetIntentBlockedReason_Call) Run(run func(expID int64, id int64, reason string)) *MockExplorationNodeStore_SetIntentBlockedReason_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 string
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SetIntentBlockedReason_Call) Return(err error) *MockExplorationNodeStore_SetIntentBlockedReason_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SetIntentBlockedReason_Call) RunAndReturn(run func(id int64, reason string) error) *MockExplorationNodeStore_SetIntentBlockedReason_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// SetIntentState provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) SetIntentState(id int64, state string) error {
-	ret := _mock.Called(id, state)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SetIntentState")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string) error); ok {
-		r0 = returnFunc(id, state)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockExplorationNodeStore_SetIntentState_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetIntentState'
-type MockExplorationNodeStore_SetIntentState_Call struct {
-	*mock.Call
-}
-
-// SetIntentState is a helper method to define mock.On call
-//   - id int64
-//   - state string
-func (_e *MockExplorationNodeStore_Expecter) SetIntentState(id any, state any) *MockExplorationNodeStore_SetIntentState_Call {
-	return &MockExplorationNodeStore_SetIntentState_Call{Call: _e.mock.On("SetIntentState", id, state)}
-}
-
-func (_c *MockExplorationNodeStore_SetIntentState_Call) Run(run func(id int64, state string)) *MockExplorationNodeStore_SetIntentState_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SetIntentState_Call) Return(err error) *MockExplorationNodeStore_SetIntentState_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SetIntentState_Call) RunAndReturn(run func(id int64, state string) error) *MockExplorationNodeStore_SetIntentState_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// SetNodeState provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) SetNodeState(id int64, state string) error {
-	ret := _mock.Called(id, state)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SetNodeState")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string) error); ok {
-		r0 = returnFunc(id, state)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockExplorationNodeStore_SetNodeState_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetNodeState'
-type MockExplorationNodeStore_SetNodeState_Call struct {
-	*mock.Call
-}
-
-// SetNodeState is a helper method to define mock.On call
-//   - id int64
-//   - state string
-func (_e *MockExplorationNodeStore_Expecter) SetNodeState(id any, state any) *MockExplorationNodeStore_SetNodeState_Call {
-	return &MockExplorationNodeStore_SetNodeState_Call{Call: _e.mock.On("SetNodeState", id, state)}
-}
-
-func (_c *MockExplorationNodeStore_SetNodeState_Call) Run(run func(id int64, state string)) *MockExplorationNodeStore_SetNodeState_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SetNodeState_Call) Return(err error) *MockExplorationNodeStore_SetNodeState_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SetNodeState_Call) RunAndReturn(run func(id int64, state string) error) *MockExplorationNodeStore_SetNodeState_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// SoftDeleteIntent provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) SoftDeleteIntent(id int64, reason string) (string, error) {
-	ret := _mock.Called(id, reason)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SoftDeleteIntent")
-	}
-
-	var r0 string
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string) (string, error)); ok {
-		return returnFunc(id, reason)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, string) string); ok {
-		r0 = returnFunc(id, reason)
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
-		r1 = returnFunc(id, reason)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_SoftDeleteIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SoftDeleteIntent'
-type MockExplorationNodeStore_SoftDeleteIntent_Call struct {
-	*mock.Call
-}
-
-// SoftDeleteIntent is a helper method to define mock.On call
-//   - id int64
-//   - reason string
-func (_e *MockExplorationNodeStore_Expecter) SoftDeleteIntent(id any, reason any) *MockExplorationNodeStore_SoftDeleteIntent_Call {
-	return &MockExplorationNodeStore_SoftDeleteIntent_Call{Call: _e.mock.On("SoftDeleteIntent", id, reason)}
-}
-
-func (_c *MockExplorationNodeStore_SoftDeleteIntent_Call) Run(run func(id int64, reason string)) *MockExplorationNodeStore_SoftDeleteIntent_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SoftDeleteIntent_Call) Return(s string, err error) *MockExplorationNodeStore_SoftDeleteIntent_Call {
-	_c.Call.Return(s, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SoftDeleteIntent_Call) RunAndReturn(run func(id int64, reason string) (string, error)) *MockExplorationNodeStore_SoftDeleteIntent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// Stats provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) Stats() (map[string]int, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for Stats")
-	}
-
-	var r0 map[string]int
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (map[string]int, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() map[string]int); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(map[string]int)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationNodeStore_Stats_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Stats'
-type MockExplorationNodeStore_Stats_Call struct {
-	*mock.Call
-}
-
-// Stats is a helper method to define mock.On call
-func (_e *MockExplorationNodeStore_Expecter) Stats() *MockExplorationNodeStore_Stats_Call {
-	return &MockExplorationNodeStore_Stats_Call{Call: _e.mock.On("Stats")}
-}
-
-func (_c *MockExplorationNodeStore_Stats_Call) Run(run func()) *MockExplorationNodeStore_Stats_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_Stats_Call) Return(stringToInt map[string]int, err error) *MockExplorationNodeStore_Stats_Call {
-	_c.Call.Return(stringToInt, err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_Stats_Call) RunAndReturn(run func() (map[string]int, error)) *MockExplorationNodeStore_Stats_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// SupersedeDigests provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) SupersedeDigests(ids []int64) error {
-	ret := _mock.Called(ids)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SupersedeDigests")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func([]int64) error); ok {
-		r0 = returnFunc(ids)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockExplorationNodeStore_SupersedeDigests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SupersedeDigests'
-type MockExplorationNodeStore_SupersedeDigests_Call struct {
-	*mock.Call
-}
-
-// SupersedeDigests is a helper method to define mock.On call
-//   - ids []int64
-func (_e *MockExplorationNodeStore_Expecter) SupersedeDigests(ids any) *MockExplorationNodeStore_SupersedeDigests_Call {
-	return &MockExplorationNodeStore_SupersedeDigests_Call{Call: _e.mock.On("SupersedeDigests", ids)}
-}
-
-func (_c *MockExplorationNodeStore_SupersedeDigests_Call) Run(run func(ids []int64)) *MockExplorationNodeStore_SupersedeDigests_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 []int64
-		if args[0] != nil {
-			arg0 = args[0].([]int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SupersedeDigests_Call) Return(err error) *MockExplorationNodeStore_SupersedeDigests_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockExplorationNodeStore_SupersedeDigests_Call) RunAndReturn(run func(ids []int64) error) *MockExplorationNodeStore_SupersedeDigests_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// UpdateGoalPayload provides a mock function for the type MockExplorationNodeStore
-func (_mock *MockExplorationNodeStore) UpdateGoalPayload(id int64, text string, vulnclass string) error {
-	ret := _mock.Called(id, text, vulnclass)
-
-	if len(ret) == 0 {
-		panic("no return value specified for UpdateGoalPayload")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, string) error); ok {
-		r0 = returnFunc(id, text, vulnclass)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockExplorationNodeStore_UpdateGoalPayload_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateGoalPayload'
-type MockExplorationNodeStore_UpdateGoalPayload_Call struct {
-	*mock.Call
-}
-
-// UpdateGoalPayload is a helper method to define mock.On call
-//   - id int64
-//   - text string
-//   - vulnclass string
-func (_e *MockExplorationNodeStore_Expecter) UpdateGoalPayload(id any, text any, vulnclass any) *MockExplorationNodeStore_UpdateGoalPayload_Call {
-	return &MockExplorationNodeStore_UpdateGoalPayload_Call{Call: _e.mock.On("UpdateGoalPayload", id, text, vulnclass)}
-}
-
-func (_c *MockExplorationNodeStore_UpdateGoalPayload_Call) Run(run func(id int64, text string, vulnclass string)) *MockExplorationNodeStore_UpdateGoalPayload_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(int64)
 		}
 		var arg2 string
 		if args[2] != nil {
@@ -2446,12 +2305,398 @@ func (_c *MockExplorationNodeStore_UpdateGoalPayload_Call) Run(run func(id int64
 	return _c
 }
 
+func (_c *MockExplorationNodeStore_SetIntentBlockedReason_Call) Return(err error) *MockExplorationNodeStore_SetIntentBlockedReason_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SetIntentBlockedReason_Call) RunAndReturn(run func(expID int64, id int64, reason string) error) *MockExplorationNodeStore_SetIntentBlockedReason_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetIntentState provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) SetIntentState(expID int64, id int64, state string) error {
+	ret := _mock.Called(expID, id, state)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetIntentState")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string) error); ok {
+		r0 = returnFunc(expID, id, state)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockExplorationNodeStore_SetIntentState_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetIntentState'
+type MockExplorationNodeStore_SetIntentState_Call struct {
+	*mock.Call
+}
+
+// SetIntentState is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+//   - state string
+func (_e *MockExplorationNodeStore_Expecter) SetIntentState(expID any, id any, state any) *MockExplorationNodeStore_SetIntentState_Call {
+	return &MockExplorationNodeStore_SetIntentState_Call{Call: _e.mock.On("SetIntentState", expID, id, state)}
+}
+
+func (_c *MockExplorationNodeStore_SetIntentState_Call) Run(run func(expID int64, id int64, state string)) *MockExplorationNodeStore_SetIntentState_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SetIntentState_Call) Return(err error) *MockExplorationNodeStore_SetIntentState_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SetIntentState_Call) RunAndReturn(run func(expID int64, id int64, state string) error) *MockExplorationNodeStore_SetIntentState_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetNodeState provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) SetNodeState(expID int64, id int64, state string) error {
+	ret := _mock.Called(expID, id, state)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetNodeState")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string) error); ok {
+		r0 = returnFunc(expID, id, state)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockExplorationNodeStore_SetNodeState_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetNodeState'
+type MockExplorationNodeStore_SetNodeState_Call struct {
+	*mock.Call
+}
+
+// SetNodeState is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+//   - state string
+func (_e *MockExplorationNodeStore_Expecter) SetNodeState(expID any, id any, state any) *MockExplorationNodeStore_SetNodeState_Call {
+	return &MockExplorationNodeStore_SetNodeState_Call{Call: _e.mock.On("SetNodeState", expID, id, state)}
+}
+
+func (_c *MockExplorationNodeStore_SetNodeState_Call) Run(run func(expID int64, id int64, state string)) *MockExplorationNodeStore_SetNodeState_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SetNodeState_Call) Return(err error) *MockExplorationNodeStore_SetNodeState_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SetNodeState_Call) RunAndReturn(run func(expID int64, id int64, state string) error) *MockExplorationNodeStore_SetNodeState_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SoftDeleteIntent provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) SoftDeleteIntent(expID int64, id int64, reason string) (string, error) {
+	ret := _mock.Called(expID, id, reason)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SoftDeleteIntent")
+	}
+
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string) (string, error)); ok {
+		return returnFunc(expID, id, reason)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string) string); ok {
+		r0 = returnFunc(expID, id, reason)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, string) error); ok {
+		r1 = returnFunc(expID, id, reason)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_SoftDeleteIntent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SoftDeleteIntent'
+type MockExplorationNodeStore_SoftDeleteIntent_Call struct {
+	*mock.Call
+}
+
+// SoftDeleteIntent is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+//   - reason string
+func (_e *MockExplorationNodeStore_Expecter) SoftDeleteIntent(expID any, id any, reason any) *MockExplorationNodeStore_SoftDeleteIntent_Call {
+	return &MockExplorationNodeStore_SoftDeleteIntent_Call{Call: _e.mock.On("SoftDeleteIntent", expID, id, reason)}
+}
+
+func (_c *MockExplorationNodeStore_SoftDeleteIntent_Call) Run(run func(expID int64, id int64, reason string)) *MockExplorationNodeStore_SoftDeleteIntent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SoftDeleteIntent_Call) Return(s string, err error) *MockExplorationNodeStore_SoftDeleteIntent_Call {
+	_c.Call.Return(s, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SoftDeleteIntent_Call) RunAndReturn(run func(expID int64, id int64, reason string) (string, error)) *MockExplorationNodeStore_SoftDeleteIntent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Stats provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) Stats(expID int64) (map[string]int, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Stats")
+	}
+
+	var r0 map[string]int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (map[string]int, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) map[string]int); ok {
+		r0 = returnFunc(expID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[string]int)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_Stats_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Stats'
+type MockExplorationNodeStore_Stats_Call struct {
+	*mock.Call
+}
+
+// Stats is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockExplorationNodeStore_Expecter) Stats(expID any) *MockExplorationNodeStore_Stats_Call {
+	return &MockExplorationNodeStore_Stats_Call{Call: _e.mock.On("Stats", expID)}
+}
+
+func (_c *MockExplorationNodeStore_Stats_Call) Run(run func(expID int64)) *MockExplorationNodeStore_Stats_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_Stats_Call) Return(stringToInt map[string]int, err error) *MockExplorationNodeStore_Stats_Call {
+	_c.Call.Return(stringToInt, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_Stats_Call) RunAndReturn(run func(expID int64) (map[string]int, error)) *MockExplorationNodeStore_Stats_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SupersedeDigests provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) SupersedeDigests(expID int64, ids []int64) error {
+	ret := _mock.Called(expID, ids)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SupersedeDigests")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) error); ok {
+		r0 = returnFunc(expID, ids)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockExplorationNodeStore_SupersedeDigests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SupersedeDigests'
+type MockExplorationNodeStore_SupersedeDigests_Call struct {
+	*mock.Call
+}
+
+// SupersedeDigests is a helper method to define mock.On call
+//   - expID int64
+//   - ids []int64
+func (_e *MockExplorationNodeStore_Expecter) SupersedeDigests(expID any, ids any) *MockExplorationNodeStore_SupersedeDigests_Call {
+	return &MockExplorationNodeStore_SupersedeDigests_Call{Call: _e.mock.On("SupersedeDigests", expID, ids)}
+}
+
+func (_c *MockExplorationNodeStore_SupersedeDigests_Call) Run(run func(expID int64, ids []int64)) *MockExplorationNodeStore_SupersedeDigests_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 []int64
+		if args[1] != nil {
+			arg1 = args[1].([]int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SupersedeDigests_Call) Return(err error) *MockExplorationNodeStore_SupersedeDigests_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_SupersedeDigests_Call) RunAndReturn(run func(expID int64, ids []int64) error) *MockExplorationNodeStore_SupersedeDigests_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateGoalPayload provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) UpdateGoalPayload(expID int64, id int64, text string, vulnclass string) error {
+	ret := _mock.Called(expID, id, text, vulnclass)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateGoalPayload")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, string) error); ok {
+		r0 = returnFunc(expID, id, text, vulnclass)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockExplorationNodeStore_UpdateGoalPayload_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateGoalPayload'
+type MockExplorationNodeStore_UpdateGoalPayload_Call struct {
+	*mock.Call
+}
+
+// UpdateGoalPayload is a helper method to define mock.On call
+//   - expID int64
+//   - id int64
+//   - text string
+//   - vulnclass string
+func (_e *MockExplorationNodeStore_Expecter) UpdateGoalPayload(expID any, id any, text any, vulnclass any) *MockExplorationNodeStore_UpdateGoalPayload_Call {
+	return &MockExplorationNodeStore_UpdateGoalPayload_Call{Call: _e.mock.On("UpdateGoalPayload", expID, id, text, vulnclass)}
+}
+
+func (_c *MockExplorationNodeStore_UpdateGoalPayload_Call) Run(run func(expID int64, id int64, text string, vulnclass string)) *MockExplorationNodeStore_UpdateGoalPayload_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
 func (_c *MockExplorationNodeStore_UpdateGoalPayload_Call) Return(err error) *MockExplorationNodeStore_UpdateGoalPayload_Call {
 	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *MockExplorationNodeStore_UpdateGoalPayload_Call) RunAndReturn(run func(id int64, text string, vulnclass string) error) *MockExplorationNodeStore_UpdateGoalPayload_Call {
+func (_c *MockExplorationNodeStore_UpdateGoalPayload_Call) RunAndReturn(run func(expID int64, id int64, text string, vulnclass string) error) *MockExplorationNodeStore_UpdateGoalPayload_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -16,13 +16,12 @@ func (s *service) Activity(ctx context.Context, in dto.ExplorationActivityQuery)
 	if !ok {
 		return out, nil
 	}
-	store := s.activity(expID)
 	var rows []db.Activity
 	var err error
 	if in.Intent != nil {
-		rows, out.Cursor, err = store.ActivityListWithSources(*in.Intent, in.Since, in.Limit)
+		rows, out.Cursor, err = s.activity.ActivityListWithSources(expID, *in.Intent, in.Since, in.Limit)
 	} else {
-		rows, out.Cursor, err = store.ActivityList(nil, in.Since, in.Limit)
+		rows, out.Cursor, err = s.activity.ActivityList(expID, nil, in.Since, in.Limit)
 	}
 	if err != nil {
 		return out, err
@@ -42,37 +41,38 @@ func (s *service) History(ctx context.Context, in dto.ExplorationHistoryQuery) (
 		return out, apperrors.New(apperrors.Invalid, "bad session")
 	}
 	if filter.Main && filter.MainSeg == nil {
-		seg, err := s.sessions(expID).CurrentMainSeg()
+		seg, err := s.sessions.CurrentMainSeg(expID)
 		if err != nil {
 			return out, err
 		}
 		filter.MainSeg = &seg
 	}
-	store, sourceID, err := s.activitySessionStore(expID, filter)
+	sessionExpID, sourceTaskID, err := s.activitySessionIDs(expID, filter)
 	if err != nil {
 		return out, err
 	}
-	if store == nil {
+	if sessionExpID == 0 || s.activity == nil {
 		return out, apperrors.New(apperrors.NotFound, "session not found")
 	}
-	snapshot, err := s.activity(expID).ActivityMaxID()
+	// The stream resumes from the current task even for inherited sessions.
+	snapshot, err := s.activity.ActivityMaxID(expID)
 	if err != nil {
 		return out, err
 	}
 	var rows []db.Activity
 	var more bool
 	limit := min(in.Limit, 500)
-	if sourceID > 0 {
-		rows, more, err = store.ActivityPageForTerminalIntent(*filter.NodeID, in.Before, limit)
+	if sourceTaskID > 0 {
+		rows, more, err = s.activity.ActivityPageForTerminalIntent(sessionExpID, *filter.NodeID, in.Before, limit)
 	} else {
-		rows, more, err = store.ActivityPage(filter, in.Before, limit)
+		rows, more, err = s.activity.ActivityPage(sessionExpID, filter, in.Before, limit)
 	}
 	if err != nil {
 		return out, err
 	}
-	if sourceID > 0 {
+	if sourceTaskID > 0 {
 		for i := range rows {
-			rows[i].SourceTaskID = sourceID
+			rows[i].SourceTaskID = sourceTaskID
 			rows[i].Inherited = true
 		}
 	}
@@ -89,7 +89,7 @@ func (s *service) Detail(ctx context.Context, task string, seq int64) (string, e
 	if !ok {
 		return "", apperrors.New(apperrors.NotFound, "no task")
 	}
-	return s.activity(expID).ActivityDetailWithSources(seq)
+	return s.activity.ActivityDetailWithSources(expID, seq)
 }
 
 func (s *service) PrepareStream(ctx context.Context, id string) (dto.ExplorationTask, error) {
@@ -107,14 +107,13 @@ func (s *service) Stream(ctx context.Context, task dto.ExplorationTask, in dto.E
 	}
 	ch, unsub := s.activities.Subscribe(task.ID)
 	defer unsub()
-	store := s.activity(task.ExplorationID)
 	since := in.Since
 	const batch = 500
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		rows, cursor, err := store.ActivityList(in.Intent, since, batch)
+		rows, cursor, err := s.activity.ActivityList(task.ExplorationID, in.Intent, since, batch)
 		if err != nil {
 			return err
 		}

@@ -139,8 +139,8 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := s.pg.ExplorationNodes(task.Info().ExplorationID)
-	findingNodeID, err := store.AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
+	store := db.NewExplorationNodeStoreWithDB(s.pg)
+	findingNodeID, err := store.AddNode(task.Info().ExplorationID, db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if err != nil || intentID <= 0 || response.TaskID != task.TaskID() || response.State != "open" || response.Queued {
 		t.Fatalf("unexpected response: %+v", response)
 	}
-	intent, err := store.GetNode(intentID)
+	intent, err := store.GetNode(task.Info().ExplorationID, intentID)
 	if err != nil || intent == nil {
 		t.Fatalf("intent=%+v err=%v", intent, err)
 	}
@@ -194,7 +194,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if state.Status != "running" || state.Paused || state.Queued {
 		t.Fatalf("task was not revived through admission: %+v", task)
 	}
-	activity, _, err := s.pg.ExplorationActivities(task.Info().ExplorationID).ActivityList(&intentID, 0, 50)
+	activity, _, err := db.NewExplorationActivityStoreWithDB(s.pg).ActivityList(task.Info().ExplorationID, &intentID, 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,8 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 		_, _ = s.pg.Exec(`UPDATE tasks SET deleted_at=NULL WHERE id=$1`, taskID)
 		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 	}()
-	findingNodeID, err := s.pg.ExplorationNodes(task.Info().ExplorationID).AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
+	nodeStore := db.NewExplorationNodeStoreWithDB(s.pg)
+	findingNodeID, err := nodeStore.AddNode(task.Info().ExplorationID, db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +258,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := s.pg.ExplorationNodes(task.Info().ExplorationID).ListByKind(db.KindIntent, 1000)
+	before, err := nodeStore.ListByKind(task.Info().ExplorationID, db.KindIntent, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	after, err := s.pg.ExplorationNodes(task.Info().ExplorationID).ListByKind(db.KindIntent, 1000)
+	after, err := nodeStore.ListByKind(task.Info().ExplorationID, db.KindIntent, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,60 +15,63 @@ import (
 
 // ExplorationNodeStore manages exploration_nodes and atomic changes to their dependent records.
 type ExplorationNodeStore interface {
-	ListByKindWithSources(kind string, limit int) ([]*Node, error)
-	ListByKindPageWithSources(kind string, before int64, limit int, q string) (nodes []*Node, hasMore bool, total int, err error)
-	GetNodeWithSources(id int64) (*Node, error)
+	ListByKindWithSources(expID int64, kind string, limit int) ([]*Node, error)
+	ListByKindPageWithSources(expID int64, kind string, before int64, limit int, q string) (nodes []*Node, hasMore bool, total int, err error)
+	GetNodeWithSources(expID, id int64) (*Node, error)
 
-	AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error)
-	AddGoal(payload map[string]any, origin string) (int64, error)
-	OriginFactID() (int64, error)
-	SetNodeState(id int64, state string) error
-	UpdateGoalPayload(id int64, text, vulnclass string) error
-	DeleteGoal(id int64) error
-	GetNode(id int64) (*Node, error)
-	Nodes(limit int) ([]*Node, error)
-	NodesPage(f NodeFilter, page, size int) ([]*Node, int, error)
-	NodesByIDs(ids []int64) ([]*Node, error)
-	ListByKind(kind string, limit int) ([]*Node, error)
-	ListByKindPage(kind string, before int64, limit int) ([]*Node, bool, error)
-	Stats() (map[string]int, error)
-	HasOpenGoal() (bool, error)
+	AddNode(expID int64, kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error)
+	AddGoal(expID int64, payload map[string]any, origin string) (int64, error)
+	OriginFactID(expID int64) (int64, error)
+	SetNodeState(expID, id int64, state string) error
+	UpdateGoalPayload(expID, id int64, text, vulnclass string) error
+	DeleteGoal(expID, id int64) error
+	GetNode(expID, id int64) (*Node, error)
+	Nodes(expID int64, limit int) ([]*Node, error)
+	NodesPage(expID int64, f NodeFilter, page, size int) ([]*Node, int, error)
+	NodesByIDs(expID int64, ids []int64) ([]*Node, error)
+	ListByKind(expID int64, kind string, limit int) ([]*Node, error)
+	ListByKindPage(expID int64, kind string, before int64, limit int) ([]*Node, bool, error)
+	Stats(expID int64) (map[string]int, error)
+	HasOpenGoal(expID int64) (bool, error)
 
-	AddIntent(payload map[string]any, priority int, anchors []int64, origin string) (int64, error)
-	ClaimIntent(id int64, owner string) (bool, error)
-	ResetRunningIntents() (int64, error)
-	ReopenIntent(id int64) (bool, error)
-	ReopenBlockedIntents() (int64, error)
-	SetIntentState(id int64, state string) error
-	CompareAndSetIntentState(id int64, expected, state string) (bool, error)
-	SetIntentBlockedReason(id int64, reason string) error
-	ReopenIntentsByBlockedReason(reason string) (int64, error)
-	DiscardOpenIntent(id int64) error
-	SoftDeleteIntent(id int64, reason string) (string, error)
-	CancelIntent(id int64) (IntentCleanup, error)
-	CountFinishedIntents() (int, error)
-	CountOpenIntents() (int, error)
-	Frontier(limit int) ([]*Node, error)
-	HasActiveIntent() (bool, error)
+	AddIntent(expID int64, payload map[string]any, priority int, anchors []int64, origin string) (int64, error)
+	ClaimIntent(expID, id int64, owner string) (bool, error)
+	ResetRunningIntents(expID int64) (int64, error)
+	ReopenIntent(expID, id int64) (bool, error)
+	ReopenBlockedIntents(expID int64) (int64, error)
+	SetIntentState(expID, id int64, state string) error
+	CompareAndSetIntentState(expID, id int64, expected, state string) (bool, error)
+	SetIntentBlockedReason(expID, id int64, reason string) error
+	ReopenIntentsByBlockedReason(expID int64, reason string) (int64, error)
+	DiscardOpenIntent(expID, id int64) error
+	SoftDeleteIntent(expID, id int64, reason string) (string, error)
+	CancelIntent(expID, id int64) (IntentCleanup, error)
+	CountFinishedIntents(expID int64) (int, error)
+	CountOpenIntents(expID int64) (int, error)
+	Frontier(expID int64, limit int) ([]*Node, error)
+	HasActiveIntent(expID int64) (bool, error)
 
-	ColdStamps() (map[int64]*int64, error)
-	ApplyStampOps(ops []StampOp) error
-	ContentVersions() (map[int64]int, error)
-	ActiveDigests() ([]*Node, error)
-	AddDigest(payload map[string]any, memberIDs []int64) (int64, error)
-	SupersedeDigests(ids []int64) error
+	ColdStamps(expID int64) (map[int64]*int64, error)
+	ApplyStampOps(expID int64, ops []StampOp) error
+	ContentVersions(expID int64) (map[int64]int, error)
+	ActiveDigests(expID int64) ([]*Node, error)
+	AddDigest(expID int64, payload map[string]any, memberIDs []int64) (int64, error)
+	SupersedeDigests(expID int64, ids []int64) error
 }
 
-type explorationNodeStore struct{ explorationScope }
+type explorationNodeStore struct{ explorationSourceStore }
 
 // NewExplorationNodeStore uses the initialized shared pool.
-func NewExplorationNodeStore(id int64) ExplorationNodeStore { return GetDB().ExplorationNodes(id) }
+func NewExplorationNodeStore() ExplorationNodeStore {
+	return NewExplorationNodeStoreWithDB(GetDB())
+}
 
-func (d *DB) ExplorationNodes(id int64) ExplorationNodeStore {
+// NewExplorationNodeStoreWithDB borrows the caller's database.
+func NewExplorationNodeStoreWithDB(d *DB) ExplorationNodeStore {
 	if d == nil {
 		return nil
 	}
-	return &explorationNodeStore{explorationScope{db: d, expID: id}}
+	return &explorationNodeStore{explorationSourceStore{db: d}}
 }
 
 // Exploration node kinds (exploration_nodes.kind).
@@ -139,10 +142,10 @@ func insertExplorationNode(ctx context.Context, q *bun.InsertQuery, expID int64,
 }
 
 // AddNode writes a typed reasoning node with optional anchors to asset ids.
-func (s *explorationNodeStore) AddNode(kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error) {
+func (s *explorationNodeStore) AddNode(expID int64, kind string, payload map[string]any, priority int, state, origin string, anchors []int64) (int64, error) {
 	var id int64
 	err := s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
-		nodeID, err := insertExplorationNode(ctx, tx.Core.NewInsert(), s.expID, kind, payload, priority, state, origin)
+		nodeID, err := insertExplorationNode(ctx, tx.Core.NewInsert(), expID, kind, payload, priority, state, origin)
 		if err != nil {
 			return err
 		}
@@ -158,42 +161,42 @@ func (s *explorationNodeStore) AddNode(kind string, payload map[string]any, prio
 }
 
 // AddIntent is a convenience: an open intent.
-func (s *explorationNodeStore) AddIntent(payload map[string]any, priority int, anchors []int64, origin string) (int64, error) {
+func (s *explorationNodeStore) AddIntent(expID int64, payload map[string]any, priority int, anchors []int64, origin string) (int64, error) {
 	if origin == "" {
 		origin = "planner"
 	}
-	return s.AddNode("intent", payload, priority, "open", origin, anchors)
+	return s.AddNode(expID, "intent", payload, priority, "open", origin, anchors)
 }
 
 // AddGoal writes a goal node (state open).
-func (s *explorationNodeStore) AddGoal(payload map[string]any, origin string) (int64, error) {
-	return s.AddNode("goal", payload, 0, "open", origin, nil)
+func (s *explorationNodeStore) AddGoal(expID int64, payload map[string]any, origin string) (int64, error) {
+	return s.AddNode(expID, "goal", payload, 0, "open", origin, nil)
 }
 
 // OriginFactID returns this exploration's root fact id — the KindFact node with
 // state='origin' seeded at task creation (the task root). Every intent traces
 // back to it. Returns 0 (no error) when none exists (legacy explorations created
 // under the old 'begin' root, or none yet).
-func (s *explorationNodeStore) OriginFactID() (int64, error) {
+func (s *explorationNodeStore) OriginFactID(expID int64) (int64, error) {
 	var id int64
-	err := s.nodesByKind(KindFact, "").Column("id").Where("state = ?", StateOrigin).Order("id").Limit(1).Scan(context.Background(), &id)
+	err := s.nodesByKind(expID, KindFact, "").Column("id").Where("state = ?", StateOrigin).Order("id").Limit(1).Scan(context.Background(), &id)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
 	return id, err
 }
 
-func (s *explorationNodeStore) updateNode(id int64) *bun.UpdateQuery {
-	return s.db.Core.NewUpdate().Table("exploration_nodes").Where("exploration_id = ?", s.expID).Where("id = ?", id)
+func (s *explorationNodeStore) updateNode(expID, id int64) *bun.UpdateQuery {
+	return s.db.Core.NewUpdate().Table("exploration_nodes").Where("exploration_id = ?", expID).Where("id = ?", id)
 }
 
 // SetNodeState updates any node's state (never deletes). content_version bumps
 // so a folded member's state flip invalidates its digest's cached body (§5.3).
-func (s *explorationNodeStore) SetNodeState(id int64, state string) error {
+func (s *explorationNodeStore) SetNodeState(expID, id int64, state string) error {
 	if err := postgresTextError(state); err != nil {
 		return err
 	}
-	_, err := s.updateNode(id).Set("state = ?", state).Set("blocked_reason = NULL").
+	_, err := s.updateNode(expID, id).Set("state = ?", state).Set("blocked_reason = NULL").
 		Set("content_version = content_version + 1").Exec(context.Background())
 	return err
 }
@@ -201,13 +204,13 @@ func (s *explorationNodeStore) SetNodeState(id int64, state string) error {
 // UpdateGoalPayload rewrites a goal node's payload text (and optional vulnclass);
 // scoped to kind='goal' so it can never mutate an intent/fact by id. Returns an
 // error if no such goal exists in this exploration.
-func (s *explorationNodeStore) UpdateGoalPayload(id int64, text, vulnclass string) error {
+func (s *explorationNodeStore) UpdateGoalPayload(expID, id int64, text, vulnclass string) error {
 	payload := map[string]any{"text": text}
 	if vulnclass != "" {
 		payload["vulnclass"] = vulnclass
 	}
 	raw, _ := json.Marshal(payload)
-	res, err := s.updateNode(id).Set("payload = ?", string(raw)).Where("kind = 'goal'").Exec(context.Background())
+	res, err := s.updateNode(expID, id).Set("payload = ?", string(raw)).Where("kind = 'goal'").Exec(context.Background())
 	if err != nil {
 		return err
 	}
@@ -221,9 +224,9 @@ func (s *explorationNodeStore) UpdateGoalPayload(id int64, text, vulnclass strin
 // an intent/fact by id. The edges (spawns) and anchors reference it with ON DELETE
 // CASCADE, so they go with it; activity.node_id is ON DELETE SET NULL. Returns an
 // error if no such goal exists in this exploration.
-func (s *explorationNodeStore) DeleteGoal(id int64) error {
+func (s *explorationNodeStore) DeleteGoal(expID, id int64) error {
 	res, err := s.db.Core.NewDelete().Table("exploration_nodes").Where("id = ?", id).
-		Where("exploration_id = ?", s.expID).Where("kind = 'goal'").Exec(context.Background())
+		Where("exploration_id = ?", expID).Where("kind = 'goal'").Exec(context.Background())
 	if err != nil {
 		return err
 	}
@@ -233,8 +236,8 @@ func (s *explorationNodeStore) DeleteGoal(id int64) error {
 	return nil
 }
 
-func (s *explorationNodeStore) selectNodes() *bun.SelectQuery {
-	return s.db.Core.NewSelect().Table("exploration_nodes").Where("exploration_id = ?", s.expID)
+func (s *explorationNodeStore) selectNodes(expID int64) *bun.SelectQuery {
+	return s.db.Core.NewSelect().Table("exploration_nodes").Where("exploration_id = ?", expID)
 }
 
 // Keep the graph projection separate from the columns used for counts and locks.
@@ -251,8 +254,8 @@ func readNodes(q *bun.SelectQuery) ([]*Node, error) {
 	return nodes, nil
 }
 
-func (s *explorationNodeStore) nodesByKind(kind, summary string) *bun.SelectQuery {
-	q := s.selectNodes().Where("kind = ?", kind)
+func (s *explorationNodeStore) nodesByKind(expID int64, kind, summary string) *bun.SelectQuery {
+	q := s.selectNodes(expID).Where("kind = ?", kind)
 	if err := postgresTextError(kind, summary); err != nil {
 		return q.Err(err)
 	}
@@ -263,22 +266,22 @@ func (s *explorationNodeStore) nodesByKind(kind, summary string) *bun.SelectQuer
 }
 
 // ListByKind lists nodes of a kind (newest first).
-func (s *explorationNodeStore) ListByKind(kind string, limit int) ([]*Node, error) {
+func (s *explorationNodeStore) ListByKind(expID int64, kind string, limit int) ([]*Node, error) {
 	if limit <= 0 {
 		limit = 500
 	}
-	return readNodes(s.nodesByKind(kind, "").Order("id DESC").Limit(limit))
+	return readNodes(s.nodesByKind(expID, kind, "").Order("id DESC").Limit(limit))
 }
 
 // ListByKindPage returns one newest-first page of nodes of a kind for reverse
 // pagination: up to `limit` nodes with id < `before` (before<=0 = the newest page).
 // hasMore reports whether still-older nodes exist, so a client (e.g. the worker
 // session list) can page past the old fixed cap instead of losing older intents.
-func (s *explorationNodeStore) ListByKindPage(kind string, before int64, limit int) ([]*Node, bool, error) {
+func (s *explorationNodeStore) ListByKindPage(expID int64, kind string, before int64, limit int) ([]*Node, bool, error) {
 	if limit <= 0 {
 		limit = 300
 	}
-	nodes, err := s.listByKindPageFiltered(kind, before, limit, "")
+	nodes, err := s.listByKindPageFiltered(expID, kind, before, limit, "")
 	if err != nil {
 		return nil, false, err
 	}
@@ -292,8 +295,8 @@ func (s *explorationNodeStore) ListByKindPage(kind string, before int64, limit i
 // listByKindPageFiltered is ListByKindPage with an optional summary keyword
 // filter (payload->>'summary' ILIKE %q%). Fetches one extra row so the caller can
 // probe hasMore. Empty q = no filter. Newest-first by id.
-func (s *explorationNodeStore) listByKindPageFiltered(kind string, before int64, limit int, q string) ([]*Node, error) {
-	query := s.nodesByKind(kind, q)
+func (s *explorationNodeStore) listByKindPageFiltered(expID int64, kind string, before int64, limit int, q string) ([]*Node, error) {
+	query := s.nodesByKind(expID, kind, q)
 	if before > 0 {
 		query.Where("id < ?", before)
 	}
@@ -302,8 +305,8 @@ func (s *explorationNodeStore) listByKindPageFiltered(kind string, before int64,
 
 // countByKindFiltered counts nodes of a kind under the same summary filter, for a
 // page's total. Empty q = count all of that kind.
-func (s *explorationNodeStore) countByKindFiltered(kind, q string) (int, error) {
-	return s.nodesByKind(kind, q).Count(context.Background())
+func (s *explorationNodeStore) countByKindFiltered(expID int64, kind, q string) (int, error) {
+	return s.nodesByKind(expID, kind, q).Count(context.Background())
 }
 
 // CountFinishedIntents counts this exploration's intents in a terminal explored
@@ -311,21 +314,21 @@ func (s *explorationNodeStore) countByKindFiltered(kind, q string) (int, error) 
 // knows recent_done_intents (capped at a recent window) is a truncated view and
 // stays cautious about "already tried" dedup. Excludes 'stopped' (killed/deleted),
 // matching exactly what recent_done_intents surfaces.
-func (s *explorationNodeStore) CountFinishedIntents() (int, error) {
-	return s.nodesByKind(KindIntent, "").Where("state IN ('done','blocked','exhausted')").Count(context.Background())
+func (s *explorationNodeStore) CountFinishedIntents(expID int64) (int, error) {
+	return s.nodesByKind(expID, KindIntent, "").Where("state IN ('done','blocked','exhausted')").Count(context.Background())
 }
 
 // CountOpenIntents counts this exploration's open intents — graph_overview's
 // frontier_open, so the planner knows open_intents (capped at the top-N by
 // priority) is a truncated view and there may be more claimable work.
-func (s *explorationNodeStore) CountOpenIntents() (int, error) {
-	return s.nodesByKind(KindIntent, "").Where("state = 'open'").Count(context.Background())
+func (s *explorationNodeStore) CountOpenIntents(expID int64) (int, error) {
+	return s.nodesByKind(expID, KindIntent, "").Where("state = 'open'").Count(context.Background())
 }
 
 // GetNode returns one node of this exploration by id (nil, nil if not found).
-func (s *explorationNodeStore) GetNode(id int64) (*Node, error) {
+func (s *explorationNodeStore) GetNode(expID, id int64) (*Node, error) {
 	var n Node
-	err := graphColumns(s.selectNodes()).Where("id = ?", id).Scan(context.Background(), &n)
+	err := graphColumns(s.selectNodes(expID)).Where("id = ?", id).Scan(context.Background(), &n)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -336,11 +339,11 @@ func (s *explorationNodeStore) GetNode(id int64) (*Node, error) {
 }
 
 // Nodes lists all nodes (for graph viz).
-func (s *explorationNodeStore) Nodes(limit int) ([]*Node, error) {
+func (s *explorationNodeStore) Nodes(expID int64, limit int) ([]*Node, error) {
 	if limit <= 0 {
 		limit = 2000
 	}
-	return readNodes(s.selectNodes().Order("id").Limit(limit))
+	return readNodes(s.selectNodes(expID).Order("id").Limit(limit))
 }
 
 // NodeFilter narrows a NodesPage query. Empty fields include every value.
@@ -356,7 +359,7 @@ type NodeFilter struct {
 // rather than pulling the whole graph like Nodes does. Ordering is by id, which
 // is BIGSERIAL and therefore creation order — stable when several nodes share a
 // created_at second.
-func (s *explorationNodeStore) NodesPage(f NodeFilter, page, size int) ([]*Node, int, error) {
+func (s *explorationNodeStore) NodesPage(expID int64, f NodeFilter, page, size int) ([]*Node, int, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -366,7 +369,7 @@ func (s *explorationNodeStore) NodesPage(f NodeFilter, page, size int) ([]*Node,
 	if size > 200 {
 		size = 200
 	}
-	q := s.selectNodes()
+	q := s.selectNodes(expID)
 	if len(f.Kinds) > 0 {
 		if err := postgresTextError(f.Kinds...); err != nil {
 			return nil, 0, err
@@ -415,19 +418,19 @@ func (s *explorationNodeStore) NodesPage(f NodeFilter, page, size int) ([]*Node,
 
 // NodesByIDs loads the given nodes of this exploration in id order. Used to
 // resolve the neighbours of a 播报板 page without fetching the whole graph.
-func (s *explorationNodeStore) NodesByIDs(ids []int64) ([]*Node, error) {
+func (s *explorationNodeStore) NodesByIDs(expID int64, ids []int64) ([]*Node, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	return readNodes(s.selectNodes().Where("id IN (?)", bun.In(ids)).Order("id"))
+	return readNodes(s.selectNodes(expID).Where("id IN (?)", bun.In(ids)).Order("id"))
 }
 
 // Frontier returns open intents ordered by priority desc then id (FIFO tiebreak).
-func (s *explorationNodeStore) Frontier(limit int) ([]*Node, error) {
+func (s *explorationNodeStore) Frontier(expID int64, limit int) ([]*Node, error) {
 	if limit <= 0 {
 		limit = 50
 	}
-	return readNodes(s.nodesByKind(KindIntent, "").Where("state = 'open'").Order("priority DESC", "id ASC").Limit(limit))
+	return readNodes(s.nodesByKind(expID, KindIntent, "").Where("state = 'open'").Order("priority DESC", "id ASC").Limit(limit))
 }
 
 // HasActiveIntent reports whether this exploration has any intent still in play
@@ -435,24 +438,24 @@ func (s *explorationNodeStore) Frontier(limit int) ([]*Node, error) {
 // a seeded task's intent may already have been claimed (open→running) by a worker
 // before the check, so counting only 'open' (Frontier) races with worker claim and
 // wrongly kicks a redundant first round. Counting open+running is race-proof.
-func (s *explorationNodeStore) HasActiveIntent() (bool, error) {
-	return s.nodesByKind(KindIntent, "").Where("state IN ('open','running')").Exists(context.Background())
+func (s *explorationNodeStore) HasActiveIntent(expID int64) (bool, error) {
+	return s.nodesByKind(expID, KindIntent, "").Where("state IN ('open','running')").Exists(context.Background())
 }
 
 // HasOpenGoal reports whether this exploration still has any goal in state 'open'.
 // false ⇒ 所有目标已 met/abandoned（或本任务无目标）⇒ 进入 goalless（人工直投）分支：
 // planner 停跑，任务是否结束改由 frontier 是否抽干决定。met 与 abandoned 都算"已了结"。
-func (s *explorationNodeStore) HasOpenGoal() (bool, error) {
-	return s.nodesByKind(KindGoal, "").Where("state = 'open'").Exists(context.Background())
+func (s *explorationNodeStore) HasOpenGoal(expID int64) (bool, error) {
+	return s.nodesByKind(expID, KindGoal, "").Where("state = 'open'").Exists(context.Background())
 }
 
 // Stats returns node counts grouped by kind (for dashboard).
-func (s *explorationNodeStore) Stats() (map[string]int, error) {
+func (s *explorationNodeStore) Stats(expID int64) (map[string]int, error) {
 	var rows []struct {
 		Kind  string
 		Total int
 	}
-	err := s.selectNodes().Column("kind").ColumnExpr("count(*) AS total").Group("kind").Scan(context.Background(), &rows)
+	err := s.selectNodes(expID).Column("kind").ColumnExpr("count(*) AS total").Group("kind").Scan(context.Background(), &rows)
 	if err != nil {
 		return nil, err
 	}
@@ -463,7 +466,7 @@ func (s *explorationNodeStore) Stats() (map[string]int, error) {
 	return out, nil
 }
 
-// GoalCounts is the goal summary for one exploration.
+// GoalCounts is the goal summary.
 type GoalCounts struct{ Total, Met int }
 
 // GoalCountsAll returns goal totals (total / met) per exploration id, one query
@@ -490,8 +493,8 @@ func (d *DB) GoalCountsAll() (map[int64]GoalCounts, error) {
 // it to distinguish an expected control race (HTTP 409) from a storage failure.
 var ErrIntentStateConflict = errors.New("intent state changed concurrently")
 
-func (s *explorationNodeStore) reopenIntents() *bun.UpdateQuery {
-	return s.db.Core.NewUpdate().Table("exploration_nodes").Where("exploration_id = ?", s.expID).
+func (s *explorationNodeStore) reopenIntents(expID int64) *bun.UpdateQuery {
+	return s.db.Core.NewUpdate().Table("exploration_nodes").Where("exploration_id = ?", expID).
 		Where("kind = 'intent'").Set("state = 'open'").Set("completed_at = NULL").Set("blocked_reason = NULL")
 }
 
@@ -504,11 +507,11 @@ func updateIntentRows(q *bun.UpdateQuery) (int64, error) {
 }
 
 // ClaimIntent atomically moves an open intent to running. Returns true if claimed.
-func (s *explorationNodeStore) ClaimIntent(id int64, owner string) (bool, error) {
+func (s *explorationNodeStore) ClaimIntent(expID, id int64, owner string) (bool, error) {
 	if err := postgresTextError(owner); err != nil {
 		return false, err
 	}
-	n, err := updateIntentRows(s.updateNode(id).Where("kind = 'intent'").Where("state = 'open'").
+	n, err := updateIntentRows(s.updateNode(expID, id).Where("kind = 'intent'").Where("state = 'open'").
 		Set("state = 'running'").Set("owner = ?", owner))
 	return n == 1, err
 }
@@ -517,28 +520,28 @@ func (s *explorationNodeStore) ClaimIntent(id int64, owner string) (bool, error)
 // is re-claimed. Called on startup: a 'running' intent with no live worker (a
 // backend restart or crashed worker goroutine left it stuck) would otherwise spin
 // forever in the UI. Workers resume from their transcript, so reopening is safe.
-func (s *explorationNodeStore) ResetRunningIntents() (int64, error) {
-	return updateIntentRows(s.reopenIntents().Where("state = 'running'"))
+func (s *explorationNodeStore) ResetRunningIntents(expID int64) (int64, error) {
+	return updateIntentRows(s.reopenIntents(expID).Where("state = 'running'"))
 }
 
 // ReopenIntent flips ONE not-successfully-finished intent (blocked/exhausted/stopped)
 // back to 'open' so a worker re-claims it (graph writes it already produced stay).
 // The worker resumes from its prior LLM transcript instead of restarting from scratch.
 // done/open/running are left untouched. Returns whether a row changed. Used by "重跑".
-func (s *explorationNodeStore) ReopenIntent(id int64) (bool, error) {
-	n, err := updateIntentRows(s.reopenIntents().Where("id = ?", id).Where("state IN ('blocked','exhausted','stopped')"))
+func (s *explorationNodeStore) ReopenIntent(expID, id int64) (bool, error) {
+	n, err := updateIntentRows(s.reopenIntents(expID).Where("id = ?", id).Where("state IN ('blocked','exhausted','stopped')"))
 	return n > 0, err
 }
 
 // ReopenBlockedIntents flips EVERY 'blocked' intent in this exploration back to 'open'
 // (batch rerun after e.g. an LLM/network outage that blocked many at once). Returns the
 // number reopened. Workers resume from their transcripts; kept graph writes remain.
-func (s *explorationNodeStore) ReopenBlockedIntents() (int64, error) {
-	return updateIntentRows(s.reopenIntents().Where("state = 'blocked'"))
+func (s *explorationNodeStore) ReopenBlockedIntents(expID int64) (int64, error) {
+	return updateIntentRows(s.reopenIntents(expID).Where("state = 'blocked'"))
 }
 
-func (s *explorationNodeStore) intentTransition(id int64, state string) *bun.UpdateQuery {
-	q := s.updateNode(id).Where("kind = 'intent'")
+func (s *explorationNodeStore) intentTransition(expID, id int64, state string) *bun.UpdateQuery {
+	q := s.updateNode(expID, id).Where("kind = 'intent'")
 	if err := postgresTextError(state); err != nil {
 		return q.Err(err)
 	}
@@ -551,49 +554,49 @@ func (s *explorationNodeStore) intentTransition(id int64, state string) *bun.Upd
 	}
 }
 
-func (s *explorationNodeStore) SetIntentState(id int64, state string) error {
-	_, err := s.intentTransition(id, state).Exec(context.Background())
+func (s *explorationNodeStore) SetIntentState(expID, id int64, state string) error {
+	_, err := s.intentTransition(expID, id, state).Exec(context.Background())
 	return err
 }
 
 // CompareAndSetIntentState transitions one local intent only when its current
 // state still matches expected. It is the state boundary used by pause/resume and
 // worker settlement, so a stale API read cannot overwrite a concurrent finish.
-func (s *explorationNodeStore) CompareAndSetIntentState(id int64, expected, state string) (bool, error) {
+func (s *explorationNodeStore) CompareAndSetIntentState(expID, id int64, expected, state string) (bool, error) {
 	if err := postgresTextError(expected); err != nil {
 		return false, err
 	}
-	n, err := updateIntentRows(s.intentTransition(id, state).Where("state = ?", expected))
+	n, err := updateIntentRows(s.intentTransition(expID, id, state).Where("state = ?", expected))
 	return n == 1, err
 }
 
-func (s *explorationNodeStore) SetIntentBlockedReason(id int64, reason string) error {
+func (s *explorationNodeStore) SetIntentBlockedReason(expID, id int64, reason string) error {
 	if err := postgresTextError(reason); err != nil {
 		return err
 	}
-	_, err := s.updateNode(id).Where("kind = 'intent'").Set("state = 'blocked'").
+	_, err := s.updateNode(expID, id).Where("kind = 'intent'").Set("state = 'blocked'").
 		Set("blocked_reason = NULLIF(?, '')", reason).Set("completed_at = now()").Exec(context.Background())
 	return err
 }
 
-func (s *explorationNodeStore) ReopenIntentsByBlockedReason(reason string) (int64, error) {
+func (s *explorationNodeStore) ReopenIntentsByBlockedReason(expID int64, reason string) (int64, error) {
 	if err := postgresTextError(reason); err != nil {
 		return 0, err
 	}
-	return updateIntentRows(s.reopenIntents().Where("state = 'blocked'").Where("blocked_reason = ?", reason))
+	return updateIntentRows(s.reopenIntents(expID).Where("state = 'blocked'").Where("blocked_reason = ?", reason))
 }
 
 // DiscardOpenIntent compensates a follow-up creation when task admission fails.
 // The task execution gate must still be held by the caller, so the intent cannot
 // be claimed between this check and deletion. Edges and anchors cascade with the
 // node; activity is deleted explicitly because its node FK otherwise becomes NULL.
-func (s *explorationNodeStore) DiscardOpenIntent(id int64) error {
+func (s *explorationNodeStore) DiscardOpenIntent(expID, id int64) error {
 	return s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
-		if _, err := deleteIntentActivity(ctx, tx.Core, s.expID, id); err != nil {
+		if _, err := deleteIntentActivity(ctx, tx.Core, expID, id); err != nil {
 			return err
 		}
 		res, err := tx.Core.NewDelete().Table("exploration_nodes").Where("id = ?", id).
-			Where("exploration_id = ?", s.expID).Where("kind = 'intent'").Where("state = 'open'").Exec(ctx)
+			Where("exploration_id = ?", expID).Where("kind = 'intent'").Where("state = 'open'").Exec(ctx)
 		if err != nil {
 			return err
 		}
@@ -627,7 +630,7 @@ func lockedIntent(core bun.IDB, expID, id int64) *bun.SelectQuery {
 // 删除原因记入 delete_reason 字段,保留意图节点及其全部产出/血缘(不再像旧实现那样在图上
 // 另挂一条 fact)。返回删除前意图的 summary,供 planner 通知使用。副会话随删除态一并清理。
 // 调用方须先停掉运行中的 worker,避免其后续写入。
-func (s *explorationNodeStore) SoftDeleteIntent(id int64, reason string) (string, error) {
+func (s *explorationNodeStore) SoftDeleteIntent(expID, id int64, reason string) (string, error) {
 	ctx := context.Background()
 	tx, err := s.db.Core.BeginTx(ctx, nil)
 	if err != nil {
@@ -637,7 +640,7 @@ func (s *explorationNodeStore) SoftDeleteIntent(id int64, reason string) (string
 
 	var state string
 	var rawPayload []byte
-	if err := lockedIntent(tx, s.expID, id).Column("state", "payload").Scan(ctx, &state, &rawPayload); err != nil {
+	if err := lockedIntent(tx, expID, id).Column("state", "payload").Scan(ctx, &state, &rawPayload); err != nil {
 		if err == sql.ErrNoRows {
 			return "", fmt.Errorf("intent not found")
 		}
@@ -652,7 +655,7 @@ func (s *explorationNodeStore) SoftDeleteIntent(id int64, reason string) (string
 	if _, err := tx.NewUpdate().Table("exploration_nodes").Set("state = 'deleted'").
 		Set("delete_reason = ?", reason).Set("blocked_reason = NULL").
 		Set("content_version = content_version + 1").Set("completed_at = now()").
-		Where("id = ?", id).Where("exploration_id = ?", s.expID).Exec(ctx); err != nil {
+		Where("id = ?", id).Where("exploration_id = ?", expID).Exec(ctx); err != nil {
 		return "", err
 	}
 	// 主意图审计轨迹保留,但副问答会话随删除态原子清理(延迟快照会拒绝它)。
@@ -675,7 +678,7 @@ func (s *explorationNodeStore) SoftDeleteIntent(id int64, reason string) (string
 // 其它分支、产生断链。被删的每个 intent 先做 token rollup(保留不可逆计量)并清理其 activity
 // 与副会话;被删的 finding 先删 findings 表行(node_id FK 为 ON DELETE SET NULL,否则留孤儿)。
 // 边随节点 CASCADE 清理,整个清理保持在一个事务内。调用方须先停掉运行中的 worker 防止其后续写入。
-func (s *explorationNodeStore) CancelIntent(id int64) (IntentCleanup, error) {
+func (s *explorationNodeStore) CancelIntent(expID, id int64) (IntentCleanup, error) {
 	var out IntentCleanup
 	ctx := context.Background()
 	tx, err := s.db.Core.BeginTx(ctx, nil)
@@ -686,7 +689,7 @@ func (s *explorationNodeStore) CancelIntent(id int64) (IntentCleanup, error) {
 
 	// 锁定意图行确认存在(幂等:已删则 not found)。状态不校验——真删除对任何状态成立,
 	// running 的 worker 由调用方先停。
-	if err := lockedIntent(tx, s.expID, id).Column("id").Scan(ctx, new(int64)); err != nil {
+	if err := lockedIntent(tx, expID, id).Column("id").Scan(ctx, new(int64)); err != nil {
 		if err == sql.ErrNoRows {
 			return out, fmt.Errorf("intent not found")
 		}
@@ -701,7 +704,7 @@ func (s *explorationNodeStore) CancelIntent(id int64) (IntentCleanup, error) {
 		Kind, State string
 	}
 	if err := tx.NewSelect().Table("exploration_nodes").Column("id", "kind", "state").
-		Where("exploration_id = ?", s.expID).Scan(ctx, &nodes); err != nil {
+		Where("exploration_id = ?", expID).Scan(ctx, &nodes); err != nil {
 		return out, err
 	}
 	for _, node := range nodes {
@@ -714,7 +717,7 @@ func (s *explorationNodeStore) CancelIntent(id int64) (IntentCleanup, error) {
 	// All incoming relations protect shared nodes, including digest coverage.
 	parentsOf := map[int64][]int64{}
 	downOf := map[int64][]int64{}
-	edges, err := readEdges(ctx, explorationEdges(tx, s.expID))
+	edges, err := readEdges(ctx, explorationEdges(tx, expID))
 	if err != nil {
 		return out, err
 	}
@@ -769,11 +772,11 @@ func (s *explorationNodeStore) CancelIntent(id int64) (IntentCleanup, error) {
 	// 每个被删意图:token rollup(保留不可逆计量)后清 activity。rollup 行 node_id 为 NULL,
 	// 不会被下面按 node_id 的删除命中。
 	for _, iid := range intentIDs {
-		tokenBuckets, err := intentTokenRollup(ctx, tx, s.expID, iid)
+		tokenBuckets, err := intentTokenRollup(ctx, tx, expID, iid)
 		if err != nil {
 			return out, err
 		}
-		removed, err := deleteIntentActivity(ctx, tx, s.expID, iid)
+		removed, err := deleteIntentActivity(ctx, tx, expID, iid)
 		if err != nil {
 			return out, err
 		}
@@ -785,7 +788,7 @@ func (s *explorationNodeStore) CancelIntent(id int64) (IntentCleanup, error) {
 				"token_rollup":        true,
 			})
 			values := map[string]any{
-				"exploration_id": s.expID, "worker": "token-ledger", "kind": "result",
+				"exploration_id": expID, "worker": "token-ledger", "kind": "result",
 				"summary": fmt.Sprintf("已取消意图 #%d 的 Token 计量", iid), "metadata": string(metadata),
 				"input_tokens": bucket.Usage.InputTokens, "output_tokens": bucket.Usage.OutputTokens,
 				"cache_read_tokens": bucket.Usage.CacheReadTokens, "cache_write_tokens": bucket.Usage.CacheWriteTokens,
@@ -810,7 +813,7 @@ func (s *explorationNodeStore) CancelIntent(id int64) (IntentCleanup, error) {
 	// 删节点(边随 CASCADE 清理)。逐个删并核对行数,防并发改动。
 	var removed int64
 	for _, nid := range ids {
-		res, err := tx.NewDelete().Table("exploration_nodes").Where("id = ?", nid).Where("exploration_id = ?", s.expID).Exec(ctx)
+		res, err := tx.NewDelete().Table("exploration_nodes").Where("id = ?", nid).Where("exploration_id = ?", expID).Exec(ctx)
 		if err != nil {
 			return out, err
 		}
@@ -827,12 +830,12 @@ func (s *explorationNodeStore) CancelIntent(id int64) (IntentCleanup, error) {
 // ColdStamps returns cold_since_round for every foldable node (intent/fact):
 // id → *round (nil when the node is hot / unstamped). Used to compute the ≥R
 // debounce and to know which stamps to set/clear this round.
-func (s *explorationNodeStore) ColdStamps() (map[int64]*int64, error) {
+func (s *explorationNodeStore) ColdStamps(expID int64) (map[int64]*int64, error) {
 	var rows []struct {
 		ID             int64
 		ColdSinceRound *int64
 	}
-	err := s.selectNodes().Column("id", "cold_since_round").Where("kind IN ('intent','fact')").Scan(context.Background(), &rows)
+	err := s.selectNodes(expID).Column("id", "cold_since_round").Where("kind IN ('intent','fact')").Scan(context.Background(), &rows)
 	if err != nil {
 		return nil, err
 	}
@@ -851,7 +854,7 @@ type StampOp struct {
 }
 
 // ApplyStampOps writes a batch of cold_since_round changes in one transaction.
-func (s *explorationNodeStore) ApplyStampOps(ops []StampOp) error {
+func (s *explorationNodeStore) ApplyStampOps(expID int64, ops []StampOp) error {
 	if len(ops) == 0 {
 		return nil
 	}
@@ -862,7 +865,7 @@ func (s *explorationNodeStore) ApplyStampOps(ops []StampOp) error {
 				round = &op.Round
 			}
 			_, err := tx.Core.NewUpdate().Table("exploration_nodes").Set("cold_since_round = ?", round).
-				Where("id = ?", op.ID).Where("exploration_id = ?", s.expID).Exec(ctx)
+				Where("id = ?", op.ID).Where("exploration_id = ?", expID).Exec(ctx)
 			if err != nil {
 				return err
 			}
@@ -872,12 +875,12 @@ func (s *explorationNodeStore) ApplyStampOps(ops []StampOp) error {
 }
 
 // ContentVersions returns id → content_version for all nodes (§5.3 signature).
-func (s *explorationNodeStore) ContentVersions() (map[int64]int, error) {
+func (s *explorationNodeStore) ContentVersions(expID int64) (map[int64]int, error) {
 	var rows []struct {
 		ID             int64
 		ContentVersion int
 	}
-	if err := s.selectNodes().Column("id", "content_version").Scan(context.Background(), &rows); err != nil {
+	if err := s.selectNodes(expID).Column("id", "content_version").Scan(context.Background(), &rows); err != nil {
 		return nil, err
 	}
 	out := make(map[int64]int, len(rows))
@@ -889,17 +892,17 @@ func (s *explorationNodeStore) ContentVersions() (map[int64]int, error) {
 
 // ActiveDigests returns the exploration's live digest nodes (state='active'),
 // oldest first.
-func (s *explorationNodeStore) ActiveDigests() ([]*Node, error) {
-	return readNodes(s.nodesByKind(KindDigest, "").Where("state = ?", StateDigestActive).Order("id"))
+func (s *explorationNodeStore) ActiveDigests(expID int64) ([]*Node, error) {
+	return readNodes(s.nodesByKind(expID, KindDigest, "").Where("state = ?", StateDigestActive).Order("id"))
 }
 
 // AddDigest writes one digest node and its covers edges (digest→member) in a
 // single transaction. payload is the digest body + member_ids + generation +
 // signature (see cold-digest §1). Returns the new digest id.
-func (s *explorationNodeStore) AddDigest(payload map[string]any, memberIDs []int64) (int64, error) {
+func (s *explorationNodeStore) AddDigest(expID int64, payload map[string]any, memberIDs []int64) (int64, error) {
 	var id int64
 	err := s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
-		nodeID, err := insertExplorationNode(ctx, tx.Core.NewInsert(), s.expID, KindDigest, payload, 0, StateDigestActive, "compactor")
+		nodeID, err := insertExplorationNode(ctx, tx.Core.NewInsert(), expID, KindDigest, payload, 0, StateDigestActive, "compactor")
 		if err != nil {
 			return err
 		}
@@ -908,7 +911,7 @@ func (s *explorationNodeStore) AddDigest(payload map[string]any, memberIDs []int
 				continue
 			}
 			q := tx.Core.NewInsert().On("CONFLICT (exploration_id, src_id, rel, dst_id) DO NOTHING")
-			if err := insertExplorationEdge(ctx, q, s.expID, nodeID, RelCovers, member); err != nil {
+			if err := insertExplorationEdge(ctx, q, expID, nodeID, RelCovers, member); err != nil {
 				return err
 			}
 		}
@@ -922,19 +925,19 @@ func (s *explorationNodeStore) AddDigest(payload map[string]any, memberIDs []int
 // covers edges, atomically, so the active-coverage set (CoveredMembers) never
 // double-counts a member during a major recompaction (§5.1). The digest node
 // itself is kept (node_detail can still resolve it).
-func (s *explorationNodeStore) SupersedeDigests(ids []int64) error {
+func (s *explorationNodeStore) SupersedeDigests(expID int64, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	return s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
 		for _, id := range ids {
-			_, err := tx.Core.NewDelete().Table("exploration_edges").Where("exploration_id = ?", s.expID).
+			_, err := tx.Core.NewDelete().Table("exploration_edges").Where("exploration_id = ?", expID).
 				Where("src_id = ?", id).Where("rel = ?", RelCovers).Exec(ctx)
 			if err != nil {
 				return err
 			}
 			_, err = tx.Core.NewUpdate().Table("exploration_nodes").Set("state = ?", StateDigestSuperseded).
-				Where("id = ?", id).Where("exploration_id = ?", s.expID).Where("kind = ?", KindDigest).Exec(ctx)
+				Where("id = ?", id).Where("exploration_id = ?", expID).Where("kind = ?", KindDigest).Exec(ctx)
 			if err != nil {
 				return err
 			}

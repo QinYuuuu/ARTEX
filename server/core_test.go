@@ -65,7 +65,7 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 	var goals []*db.Node
 	var err error
 	for i := 0; i < 30; i++ {
-		goals, err = s.pg.ExplorationNodes(expID).ListByKind("goal", 10)
+		goals, err = db.NewExplorationNodeStoreWithDB(s.pg).ListByKind(expID, "goal", 10)
 		if err != nil || len(goals) > 0 {
 			break
 		}

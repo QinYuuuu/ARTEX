@@ -33,24 +33,23 @@ func constraintActionVerb(action string) string {
 	}
 }
 
-func (s *service) taskConstraints(id string) (db.TaskConstraintStore, error) {
+func (s *service) constraintExplorationID(id string) (int64, error) {
 	expID, ok := s.registry.ExplorationID(id)
 	if !ok {
-		return nil, apperrors.New(apperrors.NotFound, "task not found")
+		return 0, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	store := s.constraints(expID)
-	if store == nil {
-		return nil, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
+	if s.constraints == nil {
+		return 0, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
 	}
-	return store, nil
+	return expID, nil
 }
 
 func (s *service) ListConstraints(ctx context.Context, id string) ([]dto.Constraint, error) {
-	store, err := s.taskConstraints(id)
+	expID, err := s.constraintExplorationID(id)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := store.ListConstraints()
+	rows, err := s.constraints.ListConstraints(expID)
 	if err != nil {
 		return nil, err
 	}
@@ -62,11 +61,11 @@ func (s *service) AddConstraint(ctx context.Context, id string, in dto.Constrain
 	if err != nil {
 		return dto.Constraint{}, err
 	}
-	store, err := s.taskConstraints(id)
+	expID, err := s.constraintExplorationID(id)
 	if err != nil {
 		return dto.Constraint{}, err
 	}
-	cid, err := store.AddConstraint(kind, text, "human")
+	cid, err := s.constraints.AddConstraint(expID, kind, text, "human")
 	if err != nil {
 		return dto.Constraint{}, err
 	}
@@ -78,22 +77,22 @@ func (s *service) EditConstraint(ctx context.Context, id string, cid int64, in d
 	if err != nil {
 		return dto.Constraint{}, err
 	}
-	store, err := s.taskConstraints(id)
+	expID, err := s.constraintExplorationID(id)
 	if err != nil {
 		return dto.Constraint{}, err
 	}
-	if err := store.UpdateConstraint(cid, kind, text); err != nil {
+	if err := s.constraints.UpdateConstraint(expID, cid, kind, text); err != nil {
 		return dto.Constraint{}, err
 	}
 	return dto.Constraint{ID: strconv.FormatInt(cid, 10), Kind: kind, Text: text}, nil
 }
 
 func (s *service) DeleteConstraint(ctx context.Context, id string, cid int64) error {
-	store, err := s.taskConstraints(id)
+	expID, err := s.constraintExplorationID(id)
 	if err != nil {
 		return err
 	}
-	return store.DeleteConstraint(cid)
+	return s.constraints.DeleteConstraint(expID, cid)
 }
 
 func normalizeConstraint(in dto.ConstraintInput) (text, kind string, err error) {

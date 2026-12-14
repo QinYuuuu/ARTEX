@@ -72,7 +72,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil) })
 
-	tools := NewToolSet(&Blackboard{stores: d, id: task.ExplorationID}, "planner")
+	tools := NewToolSet(newBlackboard(d, task.ExplorationID), "planner")
 	tools.SetTaskID(task.ID)
 	tools.SetAssetStore(assets, companies)
 	linkedAssets, err := assets.QueryByTask(task.ID, "root_domain", 10, 0)
@@ -152,7 +152,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(disabledTask.ID, false, false, false, nil)
 	})
-	disabledTools := NewToolSet(&Blackboard{stores: d, id: disabledTask.ExplorationID}, "planner")
+	disabledTools := NewToolSet(newBlackboard(d, disabledTask.ExplorationID), "planner")
 	disabledTools.SetTaskID(disabledTask.ID)
 	disabledTools.SetCoverageEnabled(false)
 	disabledTools.SetAssetStore(assets, companies)
@@ -214,34 +214,33 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 		_, _ = db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(grand.ID, false, false, false, nil)
 	})
 
-	grandStore := d.ExplorationNodes(grand.ExplorationID)
-	sourceStore := d.ExplorationNodes(source.ExplorationID)
-	currentStore := &Blackboard{stores: d, id: current.ExplorationID}
-	grandFact, err := grandStore.AddNode(db.KindFact, map[string]any{"summary": "indirect-only"}, 0, "confirmed", "worker", nil)
+	nodeStore := db.NewExplorationNodeStoreWithDB(d)
+	currentStore := newBlackboard(d, current.ExplorationID)
+	grandFact, err := nodeStore.AddNode(grand.ExplorationID, db.KindFact, map[string]any{"summary": "indirect-only"}, 0, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceFact, err := sourceStore.AddNode(db.KindFact, map[string]any{"summary": "shared fact", "confidence": "verified"}, 0, "confirmed", "worker", nil)
+	sourceFact, err := nodeStore.AddNode(source.ExplorationID, db.KindFact, map[string]any{"summary": "shared fact", "confidence": "verified"}, 0, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceIntent, err := sourceStore.AddIntent(map[string]any{"summary": "shared work"}, 1, nil, "planner")
+	sourceIntent, err := nodeStore.AddIntent(source.ExplorationID, map[string]any{"summary": "shared work"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sourceStore.SetIntentState(sourceIntent, "done"); err != nil {
+	if err := nodeStore.SetIntentState(source.ExplorationID, sourceIntent, "done"); err != nil {
 		t.Fatal(err)
 	}
-	sourceFinding, err := sourceStore.AddNode(db.KindFinding, map[string]any{
+	sourceFinding, err := nodeStore.AddNode(source.ExplorationID, db.KindFinding, map[string]any{
 		"summary": "shared finding", "vulnclass": "idor", "severity": "high",
 	}, 9, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.ExplorationEdges(source.ExplorationID).Link(sourceIntent, db.RelYields, sourceFinding); err != nil {
+	if err := db.NewExplorationEdgeStoreWithDB(d).Link(source.ExplorationID, sourceIntent, db.RelYields, sourceFinding); err != nil {
 		t.Fatal(err)
 	}
-	stepID, err := d.ExplorationActivities(source.ExplorationID).AppendActivity(db.Activity{
+	stepID, err := db.NewExplorationActivityStoreWithDB(d).AppendActivity(source.ExplorationID, db.Activity{
 		NodeID: &sourceIntent, Worker: "source-worker", Kind: "result", Tool: "HTTP",
 		Summary: "shared trace marker", Detail: "shared trace full detail",
 	})
@@ -249,7 +248,7 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 301; i++ {
-		if _, err := sourceStore.AddIntent(map[string]any{"summary": fmt.Sprintf("newer live source work %d", i)}, 1, nil, "planner"); err != nil {
+		if _, err := nodeStore.AddIntent(source.ExplorationID, map[string]any{"summary": fmt.Sprintf("newer live source work %d", i)}, 1, nil, "planner"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -260,7 +259,7 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = assets.DeleteByIDs([]int64{assetID}) })
-	if _, err := sourceStore.AddNode(db.KindFact, map[string]any{"summary": "source host anchor"}, 0, "confirmed", "worker", []int64{assetID}); err != nil {
+	if _, err := nodeStore.AddNode(source.ExplorationID, db.KindFact, map[string]any{"summary": "source host anchor"}, 0, "confirmed", "worker", []int64{assetID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -274,15 +273,15 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 	if err != nil {
 		t.Fatalf("derive from inherited fact: %v", err)
 	}
-	if derived, err := d.ExplorationNodes(current.ExplorationID).GetNode(derivedID); err != nil || derived == nil {
+	if derived, err := nodeStore.GetNode(current.ExplorationID, derivedID); err != nil || derived == nil {
 		t.Fatalf("derived intent must be local: node=%+v err=%v", derived, err)
 	}
-	beforeFacts, _ := d.ExplorationNodes(current.ExplorationID).ListByKind(db.KindFact, 100)
+	beforeFacts, _ := nodeStore.ListByKind(current.ExplorationID, db.KindFact, 100)
 	sourceIntentID, _ := json.Marshal(sourceIntent)
 	if _, err := tools.recordOneFact(factItem{Summary: "must not attach to inherited intent", IntentID: json.RawMessage(sourceIntentID)}, sourceIntent); err == nil {
 		t.Fatal("record_fact must reject inherited intent")
 	}
-	afterFacts, _ := d.ExplorationNodes(current.ExplorationID).ListByKind(db.KindFact, 100)
+	afterFacts, _ := nodeStore.ListByKind(current.ExplorationID, db.KindFact, 100)
 	if len(afterFacts) != len(beforeFacts) {
 		t.Fatalf("rejected inherited write persisted a fact: before=%d after=%d", len(beforeFacts), len(afterFacts))
 	}
@@ -385,15 +384,15 @@ func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil) })
-	store := &Blackboard{stores: d, id: task.ExplorationID}
-	intent, err := d.ExplorationNodes(task.ExplorationID).AddIntent(map[string]any{"summary": "cap work"}, 1, nil, "planner")
+	store := newBlackboard(d, task.ExplorationID)
+	intent, err := store.nodes.AddIntent(task.ExplorationID, map[string]any{"summary": "cap work"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	var stepIDs []int64
 	for i := range 6 {
-		sid, err := d.ExplorationActivities(task.ExplorationID).AppendActivity(db.Activity{
+		sid, err := store.activity.AppendActivity(task.ExplorationID, db.Activity{
 			NodeID: &intent, Worker: "w", Kind: "result", Tool: "HTTP",
 			Summary: fmt.Sprintf("step %d", i), Detail: fmt.Sprintf("detail %d", i),
 		})

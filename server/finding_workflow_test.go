@@ -94,7 +94,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		}
 	}
 	for range 6 {
-		if _, err := s.pg.ExplorationNodes(task.Info().ExplorationID).AddNode(db.KindFact, map[string]any{"summary": "ID separation"}, 0, "confirmed", "test", nil); err != nil {
+		if _, err := db.NewExplorationNodeStoreWithDB(s.pg).AddNode(task.Info().ExplorationID, db.KindFact, map[string]any{"summary": "ID separation"}, 0, "confirmed", "test", nil); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -31,8 +31,8 @@ func TestDeleteFinding(t *testing.T) {
 	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(tk.ID, false, false, false, nil)
 
 	// seed a finding node in the task's exploration graph, then a findings row on it
-	es := d.ExplorationNodes(tk.ExplorationID)
-	nodeID, err := es.AddNode(KindFinding, map[string]any{"summary": "x", "severity": "high"}, 5, "confirmed", "worker", nil)
+	es := NewExplorationNodeStoreWithDB(d)
+	nodeID, err := es.AddNode(tk.ExplorationID, KindFinding, map[string]any{"summary": "x", "severity": "high"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,8 +434,9 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	}
 	defer d.Exec(`DELETE FROM assets WHERE id=$1`, assetID)
 
-	store := d.Exploration(task.ExplorationID)
-	findingNodeID, err := d.ExplorationNodes(task.ExplorationID).AddNode(KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", []int64{assetID})
+	store := NewExplorationStoreWithDB(d)
+	nodeStore := NewExplorationNodeStoreWithDB(d)
+	findingNodeID, err := nodeStore.AddNode(task.ExplorationID, KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", []int64{assetID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,11 +446,16 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	}
 
 	auditInput := Activity{Worker: "system", Kind: "text", Summary: "人工提交漏洞深入利用意图", Detail: "验证可利用性并形成证据链"}
-	intentID, audit, err := store.AddFindingFollowUpIntent(findingID, findingNodeID, "验证可利用性并形成证据链", auditInput)
+	otherID, err := store.Create("other", "other")
+	require.NoError(t, err)
+	_, _, err = store.AddFindingFollowUpIntent(otherID, findingID, findingNodeID, "wrong exploration", auditInput)
+	require.ErrorIs(t, err, ErrFindingOriginUnavailable)
+
+	intentID, audit, err := store.AddFindingFollowUpIntent(task.ExplorationID, findingID, findingNodeID, "验证可利用性并形成证据链", auditInput)
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondID, _, err := store.AddFindingFollowUpIntent(findingID, findingNodeID, "从另一条路径深入", Activity{
+	secondID, _, err := store.AddFindingFollowUpIntent(task.ExplorationID, findingID, findingNodeID, "从另一条路径深入", Activity{
 		Worker: "system", Kind: "text", Summary: "人工提交漏洞深入利用意图", Detail: "从另一条路径深入",
 	})
 	if err != nil {
@@ -462,7 +468,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	if audit.ID <= 0 || audit.NodeID == nil || *audit.NodeID != intentID || audit.CreatedAt.IsZero() || audit.Summary != expectedAuditSummary {
 		t.Fatalf("persisted audit mismatch: %+v", audit)
 	}
-	node, err := d.ExplorationNodes(task.ExplorationID).GetNode(intentID)
+	node, err := nodeStore.GetNode(task.ExplorationID, intentID)
 	if err != nil || node == nil {
 		t.Fatalf("GetNode: node=%+v err=%v", node, err)
 	}
@@ -498,7 +504,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	if err := d.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.ExplorationID).Scan(&activitiesBefore); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.AddFindingFollowUpIntent(findingID, findingNodeID, "must roll back", Activity{
+	if _, _, err := store.AddFindingFollowUpIntent(task.ExplorationID, findingID, findingNodeID, "must roll back", Activity{
 		Worker: "system", Kind: "text", Summary: "invalid audit", Metadata: json.RawMessage(`{`),
 	}); err == nil {
 		t.Fatal("invalid activity metadata should fail the transaction")
@@ -518,7 +524,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	if _, err := d.Exec(`DELETE FROM exploration_nodes WHERE id=$1`, findingNodeID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.AddFindingFollowUpIntent(findingID, findingNodeID, "should fail", auditInput); !errors.Is(err, ErrFindingOriginUnavailable) {
+	if _, _, err := store.AddFindingFollowUpIntent(task.ExplorationID, findingID, findingNodeID, "should fail", auditInput); !errors.Is(err, ErrFindingOriginUnavailable) {
 		t.Fatalf("missing source node: want ErrFindingOriginUnavailable, got %v", err)
 	}
 }
@@ -754,8 +760,8 @@ func TestFindingStoreMirrorsEditsAndDeletesOriginAtomically(t *testing.T) {
 	tasks := NewTaskStoreWithDB(pg)
 	task, err := tasks.CreateTaskWithOptions("fixture", "stored record", TaskCreateOptions{})
 	require.NoError(t, err)
-	exploration := pg.ExplorationNodes(task.ExplorationID)
-	node, err := exploration.AddNode(KindFinding, map[string]any{"severity": "low", "summary": "fixture"}, 0, "confirmed", "fixture", nil)
+	exploration := NewExplorationNodeStoreWithDB(pg)
+	node, err := exploration.AddNode(task.ExplorationID, KindFinding, map[string]any{"severity": "low", "summary": "fixture"}, 0, "confirmed", "fixture", nil)
 	require.NoError(t, err)
 	id, err := pg.AddFinding(task.ID, node, "fixture", "name", "low", "summary", "evidence", "fixture", nil)
 	require.NoError(t, err)
@@ -775,7 +781,7 @@ func TestFindingStoreMirrorsEditsAndDeletesOriginAtomically(t *testing.T) {
 	require.Equal(t, "confirmed", row.Status)
 	require.Equal(t, "high", row.Severity)
 	require.Equal(t, "edited", row.Name)
-	origin, err := exploration.GetNode(node)
+	origin, err := exploration.GetNode(task.ExplorationID, node)
 	require.NoError(t, err)
 	var payload map[string]any
 	require.NoError(t, json.Unmarshal(origin.Payload, &payload))
@@ -791,7 +797,7 @@ func TestFindingStoreMirrorsEditsAndDeletesOriginAtomically(t *testing.T) {
 	row, err = store.GetFinding(id)
 	require.NoError(t, err)
 	require.Nil(t, row)
-	origin, err = exploration.GetNode(node)
+	origin, err = exploration.GetNode(task.ExplorationID, node)
 	require.NoError(t, err)
 	require.Nil(t, origin)
 }
@@ -809,13 +815,15 @@ func TestFindingBunFiltersAndExport(t *testing.T) {
 	require.Equal(t, []string{}, empty.VulnClasses)
 	require.Equal(t, []FindingTaskOption{}, empty.Tasks)
 
-	exp, err := d.CreateExploration("fixture", "fixture")
+	explorations := NewExplorationStoreWithDB(d)
+	exp, err := explorations.Create("fixture", "fixture")
 	require.NoError(t, err)
 	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "finding.invalid"})
 	require.NoError(t, err)
 	marker := "Owner's ?0 %_\\ 中文"
-	result, err := d.Exploration(exp).RecordFinding(t.Context(), RecordFindingInput{
-		VulnClass: "fixture", Severity: SeverityHigh, AssetIDs: []int64{asset}, Summary: "summary",
+	result, err := explorations.RecordFinding(t.Context(), RecordFindingInput{
+		ExplorationID: exp,
+		VulnClass:     "fixture", Severity: SeverityHigh, AssetIDs: []int64{asset}, Summary: "summary",
 	})
 	require.NoError(t, err)
 	_, err = store.SetFindingReportByNodeID(result.NodeID, marker)
@@ -867,7 +875,8 @@ func TestFindingBunEvidenceBorrowsCallerTransaction(t *testing.T) {
 	ctx := t.Context()
 	task, err := NewTaskStoreWithDB(pg).CreateTaskWithOptions("transaction", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
-	intent, err := pg.ExplorationNodes(task.ExplorationID).AddIntent(nil, 1, nil, "")
+	nodeStore := NewExplorationNodeStoreWithDB(pg)
+	intent, err := nodeStore.AddIntent(task.ExplorationID, nil, 1, nil, "")
 	require.NoError(t, err)
 	in := RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, IntentID: intent,
 		Name: "owner's ?0", VulnClass: "fixture", Summary: "fixture", Severity: SeverityMedium}
@@ -927,7 +936,7 @@ func TestFindingBunEvidenceBorrowsCallerTransaction(t *testing.T) {
 		row, err := pg.GetFinding(recorded.FindingID)
 		require.NoError(t, err)
 		require.Nil(t, row)
-		node, err := pg.ExplorationNodes(task.ExplorationID).GetNode(recorded.NodeID)
+		node, err := nodeStore.GetNode(task.ExplorationID, recorded.NodeID)
 		require.NoError(t, err)
 		require.Nil(t, node)
 		for _, table := range []string{"notification_events", "traffic_evidence_snapshots", "finding_traffic_bindings"} {

@@ -80,16 +80,16 @@ func TestTaskEngineModes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := mockdb.NewMockExplorationNodeStore(t)
-			store.EXPECT().Stats().Return(map[string]int{"goal": 2}, nil).Once()
-			store.EXPECT().ListByKind(db.KindIntent, 100000).Return([]*db.Node{{State: tc.intentState}}, nil).Once()
-			store.EXPECT().ListByKind(db.KindGoal, 10000).Return([]*db.Node{{State: "met"}, {State: "open"}}, nil).Once()
+			store.EXPECT().Stats(int64(17)).Return(map[string]int{"goal": 2}, nil).Once()
+			store.EXPECT().ListByKind(int64(17), db.KindIntent, 100000).Return([]*db.Node{{State: tc.intentState}}, nil).Once()
+			store.EXPECT().ListByKind(int64(17), db.KindGoal, 10000).Return([]*db.Node{{State: "met"}, {State: "open"}}, nil).Once()
 			reader := mockruntime.NewMockTaskReader(t)
 			reader.EXPECT().Ready().Return(true).Once()
 			reader.EXPECT().ResolveTask("42").Return(testTask{
 				info: dto.TaskInfo{ID: "42", Description: "task", Goal: "goal", ExplorationID: 17}, state: tc.state,
 			}, true).Once()
 			s := &service{
-				store:   func(id int64) db.ExplorationNodeStore { require.EqualValues(t, 17, id); return store },
+				store:   store,
 				runtime: reader,
 			}
 			out, err := s.Stats(context.Background(), "42")
@@ -121,13 +121,13 @@ func TestStatsQueryFailuresPreserveNullAndOmission(t *testing.T) {
 	assets := mockdb.NewMockAssetStore(t)
 	assets.EXPECT().CountsByType().Return(nil, failure).Once()
 	store := mockdb.NewMockExplorationNodeStore(t)
-	store.EXPECT().Stats().Return(nil, failure).Once()
-	store.EXPECT().ListByKind(db.KindIntent, 100000).Return(nil, failure).Once()
-	store.EXPECT().ListByKind(db.KindGoal, 10000).Return(nil, failure).Once()
+	store.EXPECT().Stats(int64(0)).Return(nil, failure).Once()
+	store.EXPECT().ListByKind(int64(0), db.KindIntent, 100000).Return(nil, failure).Once()
+	store.EXPECT().ListByKind(int64(0), db.KindGoal, 10000).Return(nil, failure).Once()
 	reader := mockruntime.NewMockTaskReader(t)
 	reader.EXPECT().Ready().Return(false).Once()
 	reader.EXPECT().ResolveTask("42").Return(testTask{info: dto.TaskInfo{ID: "42"}}, true).Once()
-	s := &service{assets: assets, store: func(int64) db.ExplorationNodeStore { return store }, runtime: reader}
+	s := &service{assets: assets, store: store, runtime: reader}
 	out, err := s.Stats(context.Background(), "42")
 	require.NoError(t, err)
 	body, err := json.Marshal(out)

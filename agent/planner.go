@@ -174,17 +174,17 @@ func renderTriggers(ts *Blackboard, evs []dto.TaskTriggerEvent) string {
 		case "goal_edited":
 			b.WriteString(fmt.Sprintf("\n- 人修改了目标，由「%s」变为「%s」—— 请据新目标调整探索方向（原方向若已不适用请停派）。", ev.OldGoal, ev.NewGoal))
 		case "finding":
-			b.WriteString(fmt.Sprintf("\n- 意图 #%d（%s）的 worker 报告了一个 finding：%s", ev.IntentID, intentSummary(ts.nodes(), ev.IntentID), ev.Detail))
+			b.WriteString(fmt.Sprintf("\n- 意图 #%d（%s）的 worker 报告了一个 finding：%s", ev.IntentID, intentSummary(ts.nodes, ts.id, ev.IntentID), ev.Detail))
 		case "cancelled":
 			// 意图内容优先用删除时捕获的 Summary（真删除后节点已不存在，intentSummary 查不到）。
 			sm := ev.Summary
 			if sm == "" {
-				sm = intentSummary(ts.nodes(), ev.IntentID)
+				sm = intentSummary(ts.nodes, ts.id, ev.IntentID)
 			}
 			b.WriteString(fmt.Sprintf("\n- 意图 #%d 由用户删除，意图内容是：%s、删除原因是：%s。该意图已删除（不再执行）；请据此重新规划。", ev.IntentID, sm, ev.Detail))
 		default: // "done"
-			b.WriteString(fmt.Sprintf("\n- 意图 #%d（%s）的 worker 结束，输出结论：%s", ev.IntentID, intentSummary(ts.nodes(), ev.IntentID), workerOutput(ts.activity(), ev.IntentID)))
-			if fids := factIDsYielded(ts.edges(), ev.IntentID); fids != "" {
+			b.WriteString(fmt.Sprintf("\n- 意图 #%d（%s）的 worker 结束，输出结论：%s", ev.IntentID, intentSummary(ts.nodes, ts.id, ev.IntentID), workerOutput(ts.activity, ts.id, ev.IntentID)))
+			if fids := factIDsYielded(ts.edges, ts.id, ev.IntentID); fids != "" {
 				b.WriteString(fmt.Sprintf("；本意图新产生的事实 id：%s ", fids))
 			}
 		}
@@ -196,8 +196,8 @@ func renderTriggers(ts *Blackboard, evs []dto.TaskTriggerEvent) string {
 // factIDsYielded lists the fact ids an intent produced this run as "#12、#15", so the
 // planner can jump straight to the round's incremental facts. Empty (best-effort) when
 // the intent yielded no facts or the lookup fails.
-func factIDsYielded(ts db.ExplorationEdgeStore, id int64) string {
-	ids, err := ts.FactsYielded(id)
+func factIDsYielded(ts db.ExplorationEdgeStore, expID, id int64) string {
+	ids, err := ts.FactsYielded(expID, id)
 	if err != nil || len(ids) == 0 {
 		return ""
 	}
@@ -209,8 +209,8 @@ func factIDsYielded(ts db.ExplorationEdgeStore, id int64) string {
 }
 
 // intentSummary reads an intent node's one-line summary (best-effort, "?" on miss).
-func intentSummary(ts db.ExplorationNodeStore, id int64) string {
-	n, err := ts.GetNode(id)
+func intentSummary(ts db.ExplorationNodeStore, expID, id int64) string {
+	n, err := ts.GetNode(expID, id)
 	if err != nil || n == nil {
 		return "?"
 	}
@@ -225,8 +225,8 @@ func intentSummary(ts db.ExplorationNodeStore, id int64) string {
 
 // workerOutput returns the finished worker's conclusion for an intent — the last
 // 'result' (else 'text') activity's full detail, truncated. Same source get_worker_output uses.
-func workerOutput(ts db.ExplorationActivityStore, id int64) string {
-	acts, _, err := ts.ActivityList(&id, 0, 1000)
+func workerOutput(ts db.ExplorationActivityStore, expID, id int64) string {
+	acts, _, err := ts.ActivityList(expID, &id, 0, 1000)
 	if err != nil {
 		return "(取输出失败)"
 	}
@@ -241,7 +241,7 @@ func workerOutput(ts db.ExplorationActivityStore, id int64) string {
 	if pick == nil {
 		return "(该 work 尚无输出记录)"
 	}
-	out, _ := ts.ActivityDetail(pick.ID)
+	out, _ := ts.ActivityDetail(expID, pick.ID)
 	if out == "" {
 		out = pick.Summary
 	}
@@ -346,7 +346,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as db.AssetStore, ts *
 	tsx.SetCoverageEnabled(as == nil || as.CoverageEnabled(taskID))
 	tsx.killWork = p.killWork   // enable kill_work tool (nil = unavailable)
 	tsx.steerWork = p.steerWork // enable steer_work tool (nil = unavailable)
-	if origin, _ := ts.nodes().OriginFactID(); origin > 0 {
+	if origin, _ := ts.nodes.OriginFactID(ts.id); origin > 0 {
 		tsx.SetOwnerNode(origin) // planner-side anchors default to the task root (origin fact)
 	}
 	// 领域工具 + 基础默认工具集（Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash）
@@ -372,7 +372,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as db.AssetStore, ts *
 	ctx = interceptruntime.WithReviewContext(ctx, taskDir, dto.InterceptReviewBackground{})
 	sysBody := prompts.plannerSystem(goal, p.workDir, taskDir)
 	if p.wantConstraints() {
-		sysBody += constraintBlock(ts.constraints()) // 操作约束(若有)注入系统提示,框定探索边界
+		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,框定探索边界
 	}
 	system, boundary := deferredSystem(sysBody, def)
 	// planner 无自身墙钟预算;有 deadline 时把 MaxDuration 夹逼到剩余,让在跑的规划轮在
@@ -431,7 +431,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as db.AssetStore, ts *
 		lead = "本轮是**定时巡检（心跳到点）/无具体变动信号**的唤醒——图不一定有新变动。顺带复查在跑意图：长时间无进展或跑偏的用 steer_work 纠偏、方向整个错的用 kill_work 止损；再判定目标、决定是否补方向："
 		// 心跳/无变动唤醒时,若全图已无任何 open 或 running 意图 → 探索已停摆(没 worker 在跑、
 		// 也没排队方向)。明确告知 planner 并强制其本轮补出新方向,别只复查在跑意图后空转一轮。
-		if active, err := ts.nodes().HasActiveIntent(); err == nil && !active {
+		if active, err := ts.nodes.HasActiveIntent(ts.id); err == nil && !active {
 			lead = "本轮是**定时巡检（心跳到点）**的唤醒,且当前**已没有任何 open 或 running 的意图**——没有 worker 在跑、也没有排队中的方向,探索已停摆。你**必须**在本轮产出一个或多个向目标推进、且与图中既有意图**互不重复**的新意图(不得产出 0 意图);先据下面的态势判定目标是否已达成,未达成则立即补方向："
 		}
 	}

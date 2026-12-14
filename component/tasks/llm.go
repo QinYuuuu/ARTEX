@@ -104,11 +104,10 @@ func (s *service) reopenQuotaBlockedIntents(id string) (int64, error) {
 	if !ok {
 		return 0, nil
 	}
-	store, err := s.nodeStore(expID)
-	if err != nil {
+	if err := s.requireNodes(); err != nil {
 		return 0, err
 	}
-	return store.ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota)
+	return s.nodes.ReopenIntentsByBlockedReason(expID, db.IntentBlockedLLMQuota)
 }
 
 func sameOptionalID(a, b *int64) bool {

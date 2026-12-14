@@ -31,7 +31,7 @@ func (s *TaskCoordinator) resumeAdmissionMode(t taskruntime.Handle) string {
 		return "bootstrap"
 	}
 	if lifecycle.FirstRunAt == 0 {
-		goals, err := s.pg.ExplorationNodes(t.Info().ExplorationID).ListByKind(db.KindGoal, 1)
+		goals, err := db.NewExplorationNodeStoreWithDB(s.pg).ListByKind(t.Info().ExplorationID, db.KindGoal, 1)
 		if err == nil && len(goals) == 0 {
 			return "bootstrap"
 		}
@@ -388,7 +388,7 @@ func (s *TaskCoordinator) createGoals(ctx context.Context, t taskruntime.Handle,
 	// splitter (which shredded URLs / made meaningless 2-way splits).
 	var specs []goalSpec
 	info := t.Info()
-	store := s.pg.ExplorationNodes(info.ExplorationID)
+	store := db.NewExplorationNodeStoreWithDB(s.pg)
 	taskID, _ := strconv.ParseInt(info.ID, 10, 64)
 	s.engine.BeginLLMCall(info.ID)
 	goalRuntime := s.agents.AgentsForTask(info.ID).Goals
@@ -405,10 +405,10 @@ func (s *TaskCoordinator) createGoals(ctx context.Context, t taskruntime.Handle,
 		// only path that writes here — decomposed goals are already persisted by the tool.
 		if g := strings.TrimSpace(info.Goal); g != "" {
 			log.Printf("[goals] task %s: LLM 目标拆解无产出，回退为「原始目标作为单目标」", info.ID)
-			origin, _ := store.OriginFactID()
-			id, _ := store.AddNode(db.KindGoal, map[string]any{"text": g}, 0, "open", "system", nil)
+			origin, _ := store.OriginFactID(info.ExplorationID)
+			id, _ := store.AddNode(info.ExplorationID, db.KindGoal, map[string]any{"text": g}, 0, "open", "system", nil)
 			if origin > 0 && id > 0 {
-				_ = s.pg.ExplorationEdges(info.ExplorationID).Link(origin, db.RelSpawns, id) // goal descends from the task root (origin fact)
+				_ = db.NewExplorationEdgeStoreWithDB(s.pg).Link(info.ExplorationID, origin, db.RelSpawns, id) // goal descends from the task root (origin fact)
 			}
 			specs = []goalSpec{{Text: g}}
 		}

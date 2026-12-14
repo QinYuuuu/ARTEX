@@ -36,11 +36,11 @@ func goalActionVerb(action string) string {
 }
 
 func (s *service) ListGoals(ctx context.Context, id string) ([]dto.Goal, error) {
-	store, err := s.taskNodes(id)
+	expID, err := s.nodeExplorationID(id)
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := store.ListByKind(db.KindGoal, 10000)
+	nodes, err := s.nodes.ListByKind(expID, db.KindGoal, 10000)
 	if err != nil {
 		return nil, err
 	}
@@ -60,24 +60,23 @@ func (s *service) AddGoal(ctx context.Context, id string, in dto.GoalInput) (dto
 	if !ok {
 		return dto.Goal{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	store, err := s.nodeStore(expID)
-	if err != nil {
+	if err := s.requireNodes(); err != nil {
 		return dto.Goal{}, err
 	}
 	payload := map[string]any{"text": text}
 	if class := strings.TrimSpace(in.VulnClass); class != "" {
 		payload["vulnclass"] = class
 	}
-	gid, err := store.AddGoal(payload, "human")
+	gid, err := s.nodes.AddGoal(expID, payload, "human")
 	if err != nil {
 		return dto.Goal{}, err
 	}
 	// Linking is best effort. Legacy explorations may have no origin fact.
-	if origin, _ := store.OriginFactID(); origin > 0 && gid > 0 {
-		_ = s.edges(expID).Link(origin, db.RelSpawns, gid)
+	if origin, _ := s.nodes.OriginFactID(expID); origin > 0 && gid > 0 {
+		_ = s.edges.Link(expID, origin, db.RelSpawns, gid)
 	}
 	publish(text)
-	node, _ := store.GetNode(gid)
+	node, _ := s.nodes.GetNode(expID, gid)
 	if node == nil {
 		return dto.Goal{}, errors.New("目标写入后读取失败")
 	}
@@ -93,15 +92,15 @@ func (s *service) EditGoal(ctx context.Context, id string, gid int64, in dto.Goa
 	if !ok {
 		return dto.Goal{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	store, oldText, err := s.goalForMutation(expID, gid)
+	oldText, err := s.goalForMutation(expID, gid)
 	if err != nil {
 		return dto.Goal{}, err
 	}
-	if err := store.UpdateGoalPayload(gid, text, strings.TrimSpace(in.VulnClass)); err != nil {
+	if err := s.nodes.UpdateGoalPayload(expID, gid, text, strings.TrimSpace(in.VulnClass)); err != nil {
 		return dto.Goal{}, err
 	}
 	publish(oldText, text)
-	updated, _ := store.GetNode(gid)
+	updated, _ := s.nodes.GetNode(expID, gid)
 	if updated == nil {
 		return dto.Goal{}, errors.New("目标更新后读取失败")
 	}
@@ -113,30 +112,29 @@ func (s *service) DeleteGoal(ctx context.Context, id string, gid int64) error {
 	if !ok {
 		return apperrors.New(apperrors.NotFound, "task not found")
 	}
-	store, text, err := s.goalForMutation(expID, gid)
+	text, err := s.goalForMutation(expID, gid)
 	if err != nil {
 		return err
 	}
-	if err := store.DeleteGoal(gid); err != nil {
+	if err := s.nodes.DeleteGoal(expID, gid); err != nil {
 		return err
 	}
 	notify(text)
 	return nil
 }
 
-func (s *service) goalForMutation(expID, gid int64) (db.ExplorationNodeStore, string, error) {
-	store, err := s.nodeStore(expID)
-	if err != nil {
-		return nil, "", err
+func (s *service) goalForMutation(expID, gid int64) (string, error) {
+	if err := s.requireNodes(); err != nil {
+		return "", err
 	}
-	node, err := store.GetNode(gid)
+	node, err := s.nodes.GetNode(expID, gid)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
 	if node == nil || node.Kind != db.KindGoal {
-		return nil, "", apperrors.New(apperrors.NotFound, "目标不存在")
+		return "", apperrors.New(apperrors.NotFound, "目标不存在")
 	}
-	return store, goalDTO(node).Text, nil
+	return goalDTO(node).Text, nil
 }
 
 func goalDTO(n *db.Node) dto.Goal {

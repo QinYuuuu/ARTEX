@@ -10,6 +10,7 @@ import (
 
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/enrich"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -132,6 +133,8 @@ func (s *Runtime) buildEngine() *Engine {
 	e.enrich = s.enrich
 	if s.pg != nil {
 		e.pg = s.pg
+		e.nodes = db.NewExplorationNodeStoreWithDB(s.pg)
+		e.activity = db.NewExplorationActivityStoreWithDB(s.pg)
 	}
 	e.registry = s.taskRegistry()
 	e.tasks = s.taskStorage()

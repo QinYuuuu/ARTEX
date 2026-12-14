@@ -103,8 +103,8 @@ func (_c *MockExplorationAnchorStore_Anchor_Call) RunAndReturn(run func(nodeID i
 }
 
 // AssetRefs provides a mock function for the type MockExplorationAnchorStore
-func (_mock *MockExplorationAnchorStore) AssetRefs(assetID int64) ([]db.AssetRef, error) {
-	ret := _mock.Called(assetID)
+func (_mock *MockExplorationAnchorStore) AssetRefs(expID int64, assetID int64) ([]db.AssetRef, error) {
+	ret := _mock.Called(expID, assetID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for AssetRefs")
@@ -112,18 +112,18 @@ func (_mock *MockExplorationAnchorStore) AssetRefs(assetID int64) ([]db.AssetRef
 
 	var r0 []db.AssetRef
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.AssetRef, error)); ok {
-		return returnFunc(assetID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) ([]db.AssetRef, error)); ok {
+		return returnFunc(expID, assetID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) []db.AssetRef); ok {
-		r0 = returnFunc(assetID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) []db.AssetRef); ok {
+		r0 = returnFunc(expID, assetID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.AssetRef)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(assetID)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, assetID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -136,19 +136,25 @@ type MockExplorationAnchorStore_AssetRefs_Call struct {
 }
 
 // AssetRefs is a helper method to define mock.On call
+//   - expID int64
 //   - assetID int64
-func (_e *MockExplorationAnchorStore_Expecter) AssetRefs(assetID any) *MockExplorationAnchorStore_AssetRefs_Call {
-	return &MockExplorationAnchorStore_AssetRefs_Call{Call: _e.mock.On("AssetRefs", assetID)}
+func (_e *MockExplorationAnchorStore_Expecter) AssetRefs(expID any, assetID any) *MockExplorationAnchorStore_AssetRefs_Call {
+	return &MockExplorationAnchorStore_AssetRefs_Call{Call: _e.mock.On("AssetRefs", expID, assetID)}
 }
 
-func (_c *MockExplorationAnchorStore_AssetRefs_Call) Run(run func(assetID int64)) *MockExplorationAnchorStore_AssetRefs_Call {
+func (_c *MockExplorationAnchorStore_AssetRefs_Call) Run(run func(expID int64, assetID int64)) *MockExplorationAnchorStore_AssetRefs_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -159,14 +165,14 @@ func (_c *MockExplorationAnchorStore_AssetRefs_Call) Return(assetRefs []db.Asset
 	return _c
 }
 
-func (_c *MockExplorationAnchorStore_AssetRefs_Call) RunAndReturn(run func(assetID int64) ([]db.AssetRef, error)) *MockExplorationAnchorStore_AssetRefs_Call {
+func (_c *MockExplorationAnchorStore_AssetRefs_Call) RunAndReturn(run func(expID int64, assetID int64) ([]db.AssetRef, error)) *MockExplorationAnchorStore_AssetRefs_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // AssetRefsWithSources provides a mock function for the type MockExplorationAnchorStore
-func (_mock *MockExplorationAnchorStore) AssetRefsWithSources(assetID int64) ([]db.AssetRef, error) {
-	ret := _mock.Called(assetID)
+func (_mock *MockExplorationAnchorStore) AssetRefsWithSources(expID int64, assetID int64) ([]db.AssetRef, error) {
+	ret := _mock.Called(expID, assetID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for AssetRefsWithSources")
@@ -174,18 +180,18 @@ func (_mock *MockExplorationAnchorStore) AssetRefsWithSources(assetID int64) ([]
 
 	var r0 []db.AssetRef
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.AssetRef, error)); ok {
-		return returnFunc(assetID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) ([]db.AssetRef, error)); ok {
+		return returnFunc(expID, assetID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) []db.AssetRef); ok {
-		r0 = returnFunc(assetID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) []db.AssetRef); ok {
+		r0 = returnFunc(expID, assetID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.AssetRef)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(assetID)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, assetID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -198,19 +204,25 @@ type MockExplorationAnchorStore_AssetRefsWithSources_Call struct {
 }
 
 // AssetRefsWithSources is a helper method to define mock.On call
+//   - expID int64
 //   - assetID int64
-func (_e *MockExplorationAnchorStore_Expecter) AssetRefsWithSources(assetID any) *MockExplorationAnchorStore_AssetRefsWithSources_Call {
-	return &MockExplorationAnchorStore_AssetRefsWithSources_Call{Call: _e.mock.On("AssetRefsWithSources", assetID)}
+func (_e *MockExplorationAnchorStore_Expecter) AssetRefsWithSources(expID any, assetID any) *MockExplorationAnchorStore_AssetRefsWithSources_Call {
+	return &MockExplorationAnchorStore_AssetRefsWithSources_Call{Call: _e.mock.On("AssetRefsWithSources", expID, assetID)}
 }
 
-func (_c *MockExplorationAnchorStore_AssetRefsWithSources_Call) Run(run func(assetID int64)) *MockExplorationAnchorStore_AssetRefsWithSources_Call {
+func (_c *MockExplorationAnchorStore_AssetRefsWithSources_Call) Run(run func(expID int64, assetID int64)) *MockExplorationAnchorStore_AssetRefsWithSources_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -221,14 +233,14 @@ func (_c *MockExplorationAnchorStore_AssetRefsWithSources_Call) Return(assetRefs
 	return _c
 }
 
-func (_c *MockExplorationAnchorStore_AssetRefsWithSources_Call) RunAndReturn(run func(assetID int64) ([]db.AssetRef, error)) *MockExplorationAnchorStore_AssetRefsWithSources_Call {
+func (_c *MockExplorationAnchorStore_AssetRefsWithSources_Call) RunAndReturn(run func(expID int64, assetID int64) ([]db.AssetRef, error)) *MockExplorationAnchorStore_AssetRefsWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // NodeAssets provides a mock function for the type MockExplorationAnchorStore
-func (_mock *MockExplorationAnchorStore) NodeAssets(ids []int64) (map[int64][]int64, error) {
-	ret := _mock.Called(ids)
+func (_mock *MockExplorationAnchorStore) NodeAssets(expID int64, ids []int64) (map[int64][]int64, error) {
+	ret := _mock.Called(expID, ids)
 
 	if len(ret) == 0 {
 		panic("no return value specified for NodeAssets")
@@ -236,18 +248,18 @@ func (_mock *MockExplorationAnchorStore) NodeAssets(ids []int64) (map[int64][]in
 
 	var r0 map[int64][]int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func([]int64) (map[int64][]int64, error)); ok {
-		return returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) (map[int64][]int64, error)); ok {
+		return returnFunc(expID, ids)
 	}
-	if returnFunc, ok := ret.Get(0).(func([]int64) map[int64][]int64); ok {
-		r0 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) map[int64][]int64); ok {
+		r0 = returnFunc(expID, ids)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(map[int64][]int64)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func([]int64) error); ok {
-		r1 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(1).(func(int64, []int64) error); ok {
+		r1 = returnFunc(expID, ids)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -260,19 +272,25 @@ type MockExplorationAnchorStore_NodeAssets_Call struct {
 }
 
 // NodeAssets is a helper method to define mock.On call
+//   - expID int64
 //   - ids []int64
-func (_e *MockExplorationAnchorStore_Expecter) NodeAssets(ids any) *MockExplorationAnchorStore_NodeAssets_Call {
-	return &MockExplorationAnchorStore_NodeAssets_Call{Call: _e.mock.On("NodeAssets", ids)}
+func (_e *MockExplorationAnchorStore_Expecter) NodeAssets(expID any, ids any) *MockExplorationAnchorStore_NodeAssets_Call {
+	return &MockExplorationAnchorStore_NodeAssets_Call{Call: _e.mock.On("NodeAssets", expID, ids)}
 }
 
-func (_c *MockExplorationAnchorStore_NodeAssets_Call) Run(run func(ids []int64)) *MockExplorationAnchorStore_NodeAssets_Call {
+func (_c *MockExplorationAnchorStore_NodeAssets_Call) Run(run func(expID int64, ids []int64)) *MockExplorationAnchorStore_NodeAssets_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 []int64
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].([]int64)
+			arg0 = args[0].(int64)
+		}
+		var arg1 []int64
+		if args[1] != nil {
+			arg1 = args[1].([]int64)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -283,7 +301,7 @@ func (_c *MockExplorationAnchorStore_NodeAssets_Call) Return(int64ToInt64s map[i
 	return _c
 }
 
-func (_c *MockExplorationAnchorStore_NodeAssets_Call) RunAndReturn(run func(ids []int64) (map[int64][]int64, error)) *MockExplorationAnchorStore_NodeAssets_Call {
+func (_c *MockExplorationAnchorStore_NodeAssets_Call) RunAndReturn(run func(expID int64, ids []int64) (map[int64][]int64, error)) *MockExplorationAnchorStore_NodeAssets_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -106,7 +106,7 @@ func (c *Compactor) OnPlannerRound(ctx context.Context, ts *Blackboard) {
 // counts that drive the trigger: how many eligible-cold nodes are not yet covered
 // (minor) and how many active digests exist (major).
 func (c *Compactor) maintain(ts *Blackboard) (round int64, uncompressed, activeDigests int, err error) {
-	round, err = ts.root().BumpRound()
+	round, err = ts.explorations.BumpRound(ts.id)
 	if err != nil {
 		return
 	}
@@ -114,19 +114,19 @@ func (c *Compactor) maintain(ts *Blackboard) (round int64, uncompressed, activeD
 	if err != nil {
 		return
 	}
-	stamps, err := ts.nodes().ColdStamps()
+	stamps, err := ts.nodes.ColdStamps(ts.id)
 	if err != nil {
 		return
 	}
 	hot := g.hotSet()
 	structCold := g.structuralCold(hot)
 	ops := computeStampOps(structCold, stamps, round)
-	if err = ts.nodes().ApplyStampOps(toDBStampOps(ops)); err != nil {
+	if err = ts.nodes.ApplyStampOps(ts.id, toDBStampOps(ops)); err != nil {
 		return
 	}
 	applyStampsInPlace(stamps, ops)
 	elig := g.eligibleCold(structCold, stamps, round, c.params)
-	covered, err := ts.edges().CoveredMembers()
+	covered, err := ts.edges.CoveredMembers(ts.id)
 	if err != nil {
 		return
 	}
@@ -135,7 +135,7 @@ func (c *Compactor) maintain(ts *Blackboard) (round int64, uncompressed, activeD
 			uncompressed++
 		}
 	}
-	ad, err := ts.nodes().ActiveDigests()
+	ad, err := ts.nodes.ActiveDigests(ts.id)
 	if err != nil {
 		return
 	}
@@ -146,7 +146,7 @@ func (c *Compactor) maintain(ts *Blackboard) (round int64, uncompressed, activeD
 // minor folds the not-yet-covered eligible-cold set into new digest segments
 // (tiered append, §5). Existing digests are untouched.
 func (c *Compactor) minor(ctx context.Context, ts *Blackboard) {
-	round, err := ts.root().RoundNo()
+	round, err := ts.explorations.RoundNo(ts.id)
 	if err != nil {
 		return
 	}
@@ -154,15 +154,15 @@ func (c *Compactor) minor(ctx context.Context, ts *Blackboard) {
 	if err != nil {
 		return
 	}
-	stamps, err := ts.nodes().ColdStamps()
+	stamps, err := ts.nodes.ColdStamps(ts.id)
 	if err != nil {
 		return
 	}
-	cvers, err := ts.nodes().ContentVersions()
+	cvers, err := ts.nodes.ContentVersions(ts.id)
 	if err != nil {
 		return
 	}
-	covered, err := ts.edges().CoveredMembers()
+	covered, err := ts.edges.CoveredMembers(ts.id)
 	if err != nil {
 		return
 	}
@@ -182,7 +182,7 @@ func (c *Compactor) minor(ctx context.Context, ts *Blackboard) {
 		c.foldBlock(ctx, ts, g, b, nodeByID, cvers, c.generationFor(b, nil))
 	}
 	// A minor may have pushed the segment count over M → merge in the same run.
-	if ad, e := ts.nodes().ActiveDigests(); e == nil && len(ad) >= c.m {
+	if ad, e := ts.nodes.ActiveDigests(ts.id); e == nil && len(ad) >= c.m {
 		c.major(ctx, ts)
 	}
 }
@@ -193,7 +193,7 @@ func (c *Compactor) minor(ctx context.Context, ts *Blackboard) {
 // new/changed blocks are compressed afresh. This is where tiered fragments of one
 // direction merge and where "later became connected" blocks unify (§5.2).
 func (c *Compactor) major(ctx context.Context, ts *Blackboard) {
-	round, err := ts.root().RoundNo()
+	round, err := ts.explorations.RoundNo(ts.id)
 	if err != nil {
 		return
 	}
@@ -201,15 +201,15 @@ func (c *Compactor) major(ctx context.Context, ts *Blackboard) {
 	if err != nil {
 		return
 	}
-	stamps, err := ts.nodes().ColdStamps()
+	stamps, err := ts.nodes.ColdStamps(ts.id)
 	if err != nil {
 		return
 	}
-	cvers, err := ts.nodes().ContentVersions()
+	cvers, err := ts.nodes.ContentVersions(ts.id)
 	if err != nil {
 		return
 	}
-	active, err := ts.nodes().ActiveDigests()
+	active, err := ts.nodes.ActiveDigests(ts.id)
 	if err != nil {
 		return
 	}
@@ -241,7 +241,7 @@ func (c *Compactor) major(ctx context.Context, ts *Blackboard) {
 			stale = append(stale, d.ID)
 		}
 	}
-	if err := ts.nodes().SupersedeDigests(stale); err != nil {
+	if err := ts.nodes.SupersedeDigests(ts.id, stale); err != nil {
 		log.Printf("[compaction] supersede exp=%d: %v", ts.id, err)
 	}
 	for _, b := range toCreate {
@@ -276,7 +276,7 @@ func (c *Compactor) foldBlock(ctx context.Context, ts *Blackboard, g *coldGraph,
 	}
 	final := block{Members: members, Anchors: b.Anchors}
 	payload := digestPayload(body, final, nodeByID, generation, blockSignature(final, cvers))
-	if _, err := ts.nodes().AddDigest(payload, members); err != nil {
+	if _, err := ts.nodes.AddDigest(ts.id, payload, members); err != nil {
 		log.Printf("[compaction] add digest exp=%d: %v", ts.id, err)
 	}
 }
@@ -336,11 +336,11 @@ func loadColdGraph(ts *Blackboard) (*coldGraph, map[int64]*db.Node, error) {
 	// Compaction must see the WHOLE graph, not the default row caps — pass a very
 	// high limit so the LIMIT clause is effectively unbounded for real task sizes.
 	const allRows = 1 << 30
-	nodes, err := ts.nodes().Nodes(allRows)
+	nodes, err := ts.nodes.Nodes(ts.id, allRows)
 	if err != nil {
 		return nil, nil, err
 	}
-	edges, err := ts.edges().Edges(allRows)
+	edges, err := ts.edges.Edges(ts.id, allRows)
 	if err != nil {
 		return nil, nil, err
 	}

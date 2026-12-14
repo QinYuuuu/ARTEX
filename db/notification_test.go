@@ -466,9 +466,9 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(tk.ID, false, false, false, nil)
-	es := d.Exploration(tk.ExplorationID)
+	es := NewExplorationStoreWithDB(d)
 	f, err := es.RecordFinding(ctx, RecordFindingInput{
-		TaskID: tk.ID, Worker: "test", VulnClass: "SQL注入", Name: "状态变更用例",
+		TaskID: tk.ID, ExplorationID: tk.ExplorationID, Worker: "test", VulnClass: "SQL注入", Name: "状态变更用例",
 		Severity: "high", Summary: "摘要",
 	})
 	if err != nil {
@@ -745,9 +745,9 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(tk.ID, false, false, false, nil)
-	es := d.Exploration(tk.ExplorationID)
+	es := NewExplorationStoreWithDB(d)
 	f, err := es.RecordFinding(ctx, RecordFindingInput{
-		TaskID: tk.ID, Worker: "test", VulnClass: "SQL注入", Name: "复测目标",
+		TaskID: tk.ID, ExplorationID: tk.ExplorationID, Worker: "test", VulnClass: "SQL注入", Name: "复测目标",
 		Severity: "high", Summary: "摘要",
 	})
 	if err != nil {

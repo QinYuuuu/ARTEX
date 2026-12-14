@@ -378,8 +378,8 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 			_, _ = d.Exec(`DELETE FROM tasks WHERE id=$1`, task.ID)
 			_, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, exp)
 		})
-		es := d.ExplorationActivities(exp)
-		intent, err := d.ExplorationNodes(exp).AddIntent(map[string]any{"summary": "do not parse agent label"}, 1, nil, "planner")
+		es := NewExplorationActivityStoreWithDB(d)
+		intent, err := NewExplorationNodeStoreWithDB(d).AddIntent(exp, map[string]any{"summary": "do not parse agent label"}, 1, nil, "planner")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -391,12 +391,12 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		}{{"work#7", fmt.Sprintf("intent:%d", intent), &intent, nil}, {"planner", "plan", nil, nil}, {"mainagent", "main:3", nil, &seg}, {"mainagent", "main:0", nil, nil}} {
 			callID := "call-" + tc.key
 			a := Activity{Worker: tc.worker, NodeID: tc.node, MainSeg: tc.segment, Kind: "tool_use", Tool: "Bash", ToolUseID: callID, Summary: "pwd"}
-			seq, err := es.AppendActivity(a)
+			seq, err := es.AppendActivity(exp, a)
 			if err != nil {
 				t.Fatal(err)
 			}
 			a.Kind = "tool_result"
-			if _, err := es.AppendActivity(a); err != nil {
+			if _, err := es.AppendActivity(exp, a); err != nil {
 				t.Fatal(err)
 			}
 			got, err := d.GetInterceptExecution(approval(0, fmt.Sprint(task.ID), callID, true))
@@ -405,7 +405,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 			}
 		}
 		deletedCall := "deleted-session-call"
-		deletedSeq, err := es.AppendActivity(Activity{Worker: "work#9", NodeID: &intent, Kind: "tool_use", Tool: "Bash", ToolUseID: deletedCall})
+		deletedSeq, err := es.AppendActivity(exp, Activity{Worker: "work#9", NodeID: &intent, Kind: "tool_use", Tool: "Bash", ToolUseID: deletedCall})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -426,7 +426,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 			t.Fatal(err)
 		}
 		a := Activity{Worker: "work#7", NodeID: &intent, Kind: "tool_use", Tool: "Bash", ToolUseID: "unpaired", Summary: "pwd"}
-		if _, err := es.AppendActivity(a); err != nil {
+		if _, err := es.AppendActivity(exp, a); err != nil {
 			t.Fatal(err)
 		}
 		id := approval(0, fmt.Sprint(task.ID), "unpaired", true)
@@ -436,7 +436,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		}
 		a.Kind = "tool_result"
 		a.Worker = "different-worker"
-		if _, err := es.AppendActivity(a); err != nil {
+		if _, err := es.AppendActivity(exp, a); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := d.GetInterceptExecution(id); !errors.Is(err, ErrInterceptExecutionUnavailable) {

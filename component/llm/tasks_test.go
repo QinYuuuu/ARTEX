@@ -47,11 +47,8 @@ func TestProfileRecoverySkipsMissingTerminalAndUnavailableTasks(t *testing.T) {
 		store.EXPECT().GetTask(id).Return(&db.Task{ID: id, LLMChainRevision: id, LLMFailoverState: "default"}, nil).Once()
 	}
 	exploration := mockdb.NewMockExplorationNodeStore(t)
-	exploration.EXPECT().ReopenIntentsByBlockedReason(db.IntentBlockedLLMQuota).Return(int64(0), errors.New("best effort")).Once()
-	tasks := profileTasks{registry: registry, store: store, nodes: func(id int64) db.ExplorationNodeStore {
-		require.EqualValues(t, 50, id)
-		return exploration
-	}}
+	exploration.EXPECT().ReopenIntentsByBlockedReason(int64(50), db.IntentBlockedLLMQuota).Return(int64(0), errors.New("best effort")).Once()
+	tasks := profileTasks{registry: registry, store: store, nodes: exploration}
 	tasks.restoreAfterDelete(recoveryModels{})
 	require.Equal(t, []string{"3", "4", "5"}, registry.notified)
 	require.Len(t, registry.published, 3)

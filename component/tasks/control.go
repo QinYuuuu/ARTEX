@@ -103,16 +103,15 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 	if !ok {
 		return out, fmt.Errorf("task not found")
 	}
-	store, err := s.nodeStore(expID)
-	if err != nil {
+	if err := s.requireNodes(); err != nil {
 		return out, err
 	}
-	node, err := store.GetNode(iid)
+	node, err := s.nodes.GetNode(expID, iid)
 	if err != nil {
 		return out, err
 	}
 	if node == nil {
-		if inherited, sourceErr := store.GetNodeWithSources(iid); sourceErr == nil && inherited != nil && inherited.Inherited {
+		if inherited, sourceErr := s.nodes.GetNodeWithSources(expID, iid); sourceErr == nil && inherited != nil && inherited.Inherited {
 			return out, fmt.Errorf("继承意图为只读，不能控制")
 		}
 		return out, fmt.Errorf("intent not found")
@@ -133,7 +132,7 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 		if node.State != "paused" {
 			return out, fmt.Errorf("仅已暂停的意图可以恢复")
 		}
-		changed, err := store.CompareAndSetIntentState(iid, "paused", "open")
+		changed, err := s.nodes.CompareAndSetIntentState(expID, iid, "paused", "open")
 		if err != nil {
 			return out, err
 		}
@@ -163,7 +162,7 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 		}
 		summary := intentSummaryOf(node)
 		if mode == "hard" {
-			cleanup, err := store.CancelIntent(iid)
+			cleanup, err := s.nodes.CancelIntent(expID, iid)
 			if err != nil {
 				return out, err
 			}
@@ -175,7 +174,7 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 			}
 			out.State = "" // 节点已删除,前端据 Deleted 从列表移除
 		} else {
-			if _, err := store.SoftDeleteIntent(iid, reason); err != nil {
+			if _, err := s.nodes.SoftDeleteIntent(expID, iid, reason); err != nil {
 				return out, err
 			}
 			s.registry.CancelWorkerSide(id, expID, iid)
@@ -218,15 +217,15 @@ func (s *service) RerunIntent(ctx context.Context, id, iidRaw string) (dto.Inten
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
 	defer release()
-	store, err := s.taskNodes(id)
+	expID, err := s.nodeExplorationID(id)
 	if err != nil {
 		return dto.IntentRerunResult{}, err
 	}
-	before, err := store.GetNode(iid)
+	before, err := s.nodes.GetNode(expID, iid)
 	if err != nil {
 		return dto.IntentRerunResult{}, err
 	}
-	reopened, err := store.ReopenIntent(iid)
+	reopened, err := s.nodes.ReopenIntent(expID, iid)
 	if err != nil {
 		return dto.IntentRerunResult{}, err
 	}
@@ -235,7 +234,7 @@ func (s *service) RerunIntent(ctx context.Context, id, iidRaw string) (dto.Inten
 	}
 	queued, err := s.registry.Admit(id, "resume")
 	if err != nil {
-		if rollbackErr := restoreRerunIntent(store, before); rollbackErr != nil {
+		if rollbackErr := restoreRerunIntent(s.nodes, expID, before); rollbackErr != nil {
 			err = fmt.Errorf("%w; restore intent %d after admission failure: %v", err, iid, rollbackErr)
 		}
 		return dto.IntentRerunResult{}, err
@@ -254,11 +253,11 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
 	defer release()
-	store, err := s.taskNodes(id)
+	expID, err := s.nodeExplorationID(id)
 	if err != nil {
 		return dto.IntentRerunResult{}, err
 	}
-	intents, err := store.ListByKind(db.KindIntent, 1000000)
+	intents, err := s.nodes.ListByKind(expID, db.KindIntent, 1000000)
 	if err != nil {
 		return dto.IntentRerunResult{}, err
 	}
@@ -269,7 +268,7 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 			before = append(before, &copy)
 		}
 	}
-	n, err := store.ReopenBlockedIntents()
+	n, err := s.nodes.ReopenBlockedIntents(expID)
 	if err != nil {
 		return dto.IntentRerunResult{}, err
 	}
@@ -279,7 +278,7 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 		if err != nil {
 			rollbackErrors := make([]string, 0)
 			for _, intent := range before {
-				if rollbackErr := restoreRerunIntent(store, intent); rollbackErr != nil {
+				if rollbackErr := restoreRerunIntent(s.nodes, expID, intent); rollbackErr != nil {
 					rollbackErrors = append(rollbackErrors, fmt.Sprintf("intent %d: %v", intent.ID, rollbackErr))
 				}
 			}
@@ -295,14 +294,14 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 
 // restoreRerunIntent rewinds one intent after admission fails so a rejected
 // rerun keeps its persisted state and blocked reason.
-func restoreRerunIntent(store db.ExplorationNodeStore, before *db.Node) error {
+func restoreRerunIntent(store db.ExplorationNodeStore, expID int64, before *db.Node) error {
 	if store == nil || before == nil {
 		return fmt.Errorf("missing intent rollback snapshot")
 	}
 	if before.State == "blocked" && before.BlockedReason != "" {
-		return store.SetIntentBlockedReason(before.ID, before.BlockedReason)
+		return store.SetIntentBlockedReason(expID, before.ID, before.BlockedReason)
 	}
-	return store.SetIntentState(before.ID, before.State)
+	return store.SetIntentState(expID, before.ID, before.State)
 }
 
 // SendWorkerMessage validates the human message, checks the task lifecycle and
@@ -329,16 +328,15 @@ func (s *service) SendWorkerMessage(ctx context.Context, id string, iid int64, i
 	if !ok {
 		return dto.WorkerMessageResult{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	store, err := s.nodeStore(expID)
-	if err != nil {
+	if err := s.requireNodes(); err != nil {
 		return dto.WorkerMessageResult{}, err
 	}
-	node, err := store.GetNode(iid)
+	node, err := s.nodes.GetNode(expID, iid)
 	if err != nil {
 		return dto.WorkerMessageResult{}, err
 	}
 	if node == nil {
-		if inherited, sourceErr := store.GetNodeWithSources(iid); sourceErr == nil && inherited != nil && inherited.Inherited {
+		if inherited, sourceErr := s.nodes.GetNodeWithSources(expID, iid); sourceErr == nil && inherited != nil && inherited.Inherited {
 			return dto.WorkerMessageResult{}, apperrors.New(apperrors.Conflict, "继承意图为只读，不能发送 Worker 消息")
 		}
 		return dto.WorkerMessageResult{}, apperrors.New(apperrors.NotFound, "intent not found")

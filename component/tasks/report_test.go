@@ -33,7 +33,7 @@ func TestReportContentAndBestEffort(t *testing.T) {
 					{Kind: db.KindFinding, Payload: json.RawMessage(`{"name":"高危发现","severity":"high","summary":"高危摘要","evidence":{"poc":"已记录的示例证据"}}`)},
 				}
 			}
-			store.EXPECT().ListByKind(db.KindFinding, 1000).Return(findings, tc.err).Once()
+			store.EXPECT().ListByKind(int64(70), db.KindFinding, 1000).Return(findings, tc.err).Once()
 			for _, typ := range []string{"root_domain", "ip", "subdomain", "app", "service", "endpoint"} {
 				var rows []*db.Asset
 				if !tc.empty && (typ == "root_domain" || typ == "ip") {
@@ -45,11 +45,8 @@ func TestReportContentAndBestEffort(t *testing.T) {
 			registry.EXPECT().ReportSource("active").Return(dto.TaskReportSource{Description: "任务标题", Goal: "任务目标", ExplorationID: 70}, true).Once()
 			s := &service{
 				registry: registry,
-				nodes: func(id int64) db.ExplorationNodeStore {
-					require.EqualValues(t, 70, id)
-					return store
-				},
-				assets: assets,
+				nodes:    store,
+				assets:   assets,
 			}
 			markdown, err := s.Report(t.Context(), "active")
 			require.NoError(t, err)

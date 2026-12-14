@@ -179,13 +179,14 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 // Restored deadline and worker loops must inherit the same context as new tasks,
 // including the side-question checkpoint publisher installed during startup.
 func (s *TaskCoordinator) restoreTaskRuntimes() {
+	nodes := db.NewExplorationNodeStoreWithDB(s.pg)
 	// reload tasks persisted on disk so the task list survives a restart, and
 	// restore persisted paused state (so a task paused before restart stays paused).
 	for _, t := range s.taskStorage().loadExisting(s.taskRegistry()) {
 		lifecycle := t.LifecycleState()
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
-		if n, _ := s.pg.ExplorationNodes(t.Info().ExplorationID).ResetRunningIntents(); n > 0 {
+		if n, _ := nodes.ResetRunningIntents(t.Info().ExplorationID); n > 0 {
 			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.TaskID(), n)
 		}
 		if lifecycle.Paused {
@@ -308,9 +309,9 @@ func (s *TaskCoordinator) seed(t dto.TaskInfo, text string) {
 	// anchor the seeded assets to this task's begin root as lineage/provenance
 	// (the asset graph is global and shared; anchoring no longer gates reads).
 	if rootID > 0 {
-		store := s.pg.ExplorationNodes(t.ExplorationID)
-		if begin, _ := store.OriginFactID(); begin > 0 {
-			_ = s.pg.ExplorationAnchors(t.ExplorationID).Anchor(begin, rootID)
+		store := db.NewExplorationNodeStoreWithDB(s.pg)
+		if begin, _ := store.OriginFactID(t.ExplorationID); begin > 0 {
+			_ = db.NewExplorationAnchorStoreWithDB(s.pg).Anchor(begin, rootID)
 		}
 	}
 	log.Printf("[seed] task %s: 目标站点 %s", t.ID, u)
@@ -326,31 +327,31 @@ func (s *TaskCoordinator) seed(t dto.TaskInfo, text string) {
 // a failure just falls back to the normal planner-driven flow.
 func (s *TaskCoordinator) seedFirstIntent(t dto.TaskInfo) {
 	summary := fmt.Sprintf("完成任务目标：%s（任务：%s）", t.Goal, t.Description)
-	store := s.pg.ExplorationNodes(t.ExplorationID)
-	id, err := store.AddIntent(map[string]any{"summary": summary}, 8, nil, "seed")
+	store := db.NewExplorationNodeStoreWithDB(s.pg)
+	id, err := store.AddIntent(t.ExplorationID, map[string]any{"summary": summary}, 8, nil, "seed")
 	if err != nil {
 		log.Printf("[seed] task %s: 下发种子意图失败: %v", t.ID, err)
 		return
 	}
-	if origin, _ := store.OriginFactID(); origin > 0 {
-		_ = s.pg.ExplorationEdges(t.ExplorationID).Link(origin, db.RelDerivedFrom, id)
+	if origin, _ := store.OriginFactID(t.ExplorationID); origin > 0 {
+		_ = db.NewExplorationEdgeStoreWithDB(s.pg).Link(t.ExplorationID, origin, db.RelDerivedFrom, id)
 	}
 	log.Printf("[seed] task %s: 已下发种子意图 #%d", t.ID, id)
 }
 
 // fallbackChat is the no-LLM human-steering handler: simple命令 + 态势摘要.
 func (s *TaskCoordinator) fallbackChat(t dto.TaskInfo, msg string) string {
-	store := s.pg.ExplorationNodes(t.ExplorationID)
+	store := db.NewExplorationNodeStoreWithDB(s.pg)
 	m := strings.TrimSpace(msg)
 	lower := strings.ToLower(m)
 	switch {
 	case strings.HasPrefix(m, "意图") || strings.HasPrefix(lower, "intent"):
 		text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(m, "意图"), "intent"))
-		_, _ = store.AddIntent(map[string]any{"summary": text}, 9, nil, "human")
+		_, _ = store.AddIntent(t.ExplorationID, map[string]any{"summary": text}, 9, nil, "human")
 		return "已注入一条高优先级意图：" + text
 	case strings.HasPrefix(m, "提示") || strings.HasPrefix(lower, "hint"):
 		text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(m, "提示"), "hint"))
-		_, _ = store.AddNode(db.KindHint, map[string]any{"text": text}, 0, "active", "human", nil)
+		_, _ = store.AddNode(t.ExplorationID, db.KindHint, map[string]any{"text": text}, 0, "active", "human", nil)
 		return "已记录提示，规划者下次会读到：" + text
 	default:
 		assetCounts, _ := s.assets.CountsByType()
@@ -358,8 +359,8 @@ func (s *TaskCoordinator) fallbackChat(t dto.TaskInfo, msg string) string {
 		for _, c := range assetCounts {
 			assets += c
 		}
-		fnd, _ := store.ListByKind(db.KindFinding, 1000)
-		fr, _ := store.Frontier(1000)
+		fnd, _ := store.ListByKind(t.ExplorationID, db.KindFinding, 1000)
+		fr, _ := store.Frontier(t.ExplorationID, 1000)
 		return fmt.Sprintf("（规则模式，未配置 LLM）当前态势：资产 %d，待领意图 %d，确认发现 %d。\n可用指令：以\"意图 ...\"注入意图，\"提示 ...\"给规划者提示。", assets, len(fr), len(fnd))
 	}
 }

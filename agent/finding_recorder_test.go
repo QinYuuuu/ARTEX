@@ -67,7 +67,7 @@ func TestReportFindingAtomicContract(t *testing.T) {
 	}
 	defer db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
 	ts := NewToolSet(nil, "")
-	ts.ts = &Blackboard{stores: d, id: task.ExplorationID}
+	ts.ts = newBlackboard(d, task.ExplorationID)
 	ts.taskID = task.ID
 	ts.worker = "fixture"
 	notices := 0

@@ -305,9 +305,8 @@ func (d *taskStoreImpl) CreateTaskWithOptions(description, goal string, opts Tas
 	}
 	var t *Task
 	err = d.db.RunInTx(context.Background(), func(ctx context.Context, op Operator) error {
-		var expID int64
-		if err := op.Core.NewInsert().Model(&map[string]any{"description": description, "goal": goal}).
-			Table("explorations").Returning("id").Scan(ctx, &expID); err != nil {
+		expID, err := insertExploration(ctx, op.Core.NewInsert(), description, goal)
+		if err != nil {
 			return err
 		}
 		// origin fact: the exploration graph's root, a KindFact node (state='origin')
