@@ -7,7 +7,7 @@ package mock_db
 import (
 	"context"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -120,23 +120,23 @@ func (_c *MockTaskScopeStore_Delete_Call) RunAndReturn(run func(ctx context.Cont
 }
 
 // List provides a mock function for the type MockTaskScopeStore
-func (_mock *MockTaskScopeStore) List(ctx context.Context, taskID int64) ([]db.TaskScope, error) {
+func (_mock *MockTaskScopeStore) List(ctx context.Context, taskID int64) ([]dto.TaskScope, error) {
 	ret := _mock.Called(ctx, taskID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for List")
 	}
 
-	var r0 []db.TaskScope
+	var r0 []dto.TaskScope
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) ([]db.TaskScope, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) ([]dto.TaskScope, error)); ok {
 		return returnFunc(ctx, taskID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) []db.TaskScope); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) []dto.TaskScope); ok {
 		r0 = returnFunc(ctx, taskID)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.TaskScope)
+			r0 = ret.Get(0).([]dto.TaskScope)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
@@ -177,34 +177,34 @@ func (_c *MockTaskScopeStore_List_Call) Run(run func(ctx context.Context, taskID
 	return _c
 }
 
-func (_c *MockTaskScopeStore_List_Call) Return(taskScopes []db.TaskScope, err error) *MockTaskScopeStore_List_Call {
+func (_c *MockTaskScopeStore_List_Call) Return(taskScopes []dto.TaskScope, err error) *MockTaskScopeStore_List_Call {
 	_c.Call.Return(taskScopes, err)
 	return _c
 }
 
-func (_c *MockTaskScopeStore_List_Call) RunAndReturn(run func(ctx context.Context, taskID int64) ([]db.TaskScope, error)) *MockTaskScopeStore_List_Call {
+func (_c *MockTaskScopeStore_List_Call) RunAndReturn(run func(ctx context.Context, taskID int64) ([]dto.TaskScope, error)) *MockTaskScopeStore_List_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ListWithSources provides a mock function for the type MockTaskScopeStore
-func (_mock *MockTaskScopeStore) ListWithSources(ctx context.Context, taskID int64) ([]db.TaskScope, error) {
+func (_mock *MockTaskScopeStore) ListWithSources(ctx context.Context, taskID int64) ([]dto.TaskScope, error) {
 	ret := _mock.Called(ctx, taskID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListWithSources")
 	}
 
-	var r0 []db.TaskScope
+	var r0 []dto.TaskScope
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) ([]db.TaskScope, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) ([]dto.TaskScope, error)); ok {
 		return returnFunc(ctx, taskID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) []db.TaskScope); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) []dto.TaskScope); ok {
 		r0 = returnFunc(ctx, taskID)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.TaskScope)
+			r0 = ret.Get(0).([]dto.TaskScope)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
@@ -245,18 +245,18 @@ func (_c *MockTaskScopeStore_ListWithSources_Call) Run(run func(ctx context.Cont
 	return _c
 }
 
-func (_c *MockTaskScopeStore_ListWithSources_Call) Return(taskScopes []db.TaskScope, err error) *MockTaskScopeStore_ListWithSources_Call {
+func (_c *MockTaskScopeStore_ListWithSources_Call) Return(taskScopes []dto.TaskScope, err error) *MockTaskScopeStore_ListWithSources_Call {
 	_c.Call.Return(taskScopes, err)
 	return _c
 }
 
-func (_c *MockTaskScopeStore_ListWithSources_Call) RunAndReturn(run func(ctx context.Context, taskID int64) ([]db.TaskScope, error)) *MockTaskScopeStore_ListWithSources_Call {
+func (_c *MockTaskScopeStore_ListWithSources_Call) RunAndReturn(run func(ctx context.Context, taskID int64) ([]dto.TaskScope, error)) *MockTaskScopeStore_ListWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Upsert provides a mock function for the type MockTaskScopeStore
-func (_mock *MockTaskScopeStore) Upsert(ctx context.Context, scope db.TaskScope) (bool, error) {
+func (_mock *MockTaskScopeStore) Upsert(ctx context.Context, scope dto.TaskScope) (bool, error) {
 	ret := _mock.Called(ctx, scope)
 
 	if len(ret) == 0 {
@@ -265,15 +265,15 @@ func (_mock *MockTaskScopeStore) Upsert(ctx context.Context, scope db.TaskScope)
 
 	var r0 bool
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, db.TaskScope) (bool, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TaskScope) (bool, error)); ok {
 		return returnFunc(ctx, scope)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, db.TaskScope) bool); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TaskScope) bool); ok {
 		r0 = returnFunc(ctx, scope)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, db.TaskScope) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.TaskScope) error); ok {
 		r1 = returnFunc(ctx, scope)
 	} else {
 		r1 = ret.Error(1)
@@ -288,20 +288,20 @@ type MockTaskScopeStore_Upsert_Call struct {
 
 // Upsert is a helper method to define mock.On call
 //   - ctx context.Context
-//   - scope db.TaskScope
+//   - scope dto.TaskScope
 func (_e *MockTaskScopeStore_Expecter) Upsert(ctx any, scope any) *MockTaskScopeStore_Upsert_Call {
 	return &MockTaskScopeStore_Upsert_Call{Call: _e.mock.On("Upsert", ctx, scope)}
 }
 
-func (_c *MockTaskScopeStore_Upsert_Call) Run(run func(ctx context.Context, scope db.TaskScope)) *MockTaskScopeStore_Upsert_Call {
+func (_c *MockTaskScopeStore_Upsert_Call) Run(run func(ctx context.Context, scope dto.TaskScope)) *MockTaskScopeStore_Upsert_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 db.TaskScope
+		var arg1 dto.TaskScope
 		if args[1] != nil {
-			arg1 = args[1].(db.TaskScope)
+			arg1 = args[1].(dto.TaskScope)
 		}
 		run(
 			arg0,
@@ -316,7 +316,7 @@ func (_c *MockTaskScopeStore_Upsert_Call) Return(b bool, err error) *MockTaskSco
 	return _c
 }
 
-func (_c *MockTaskScopeStore_Upsert_Call) RunAndReturn(run func(ctx context.Context, scope db.TaskScope) (bool, error)) *MockTaskScopeStore_Upsert_Call {
+func (_c *MockTaskScopeStore_Upsert_Call) RunAndReturn(run func(ctx context.Context, scope dto.TaskScope) (bool, error)) *MockTaskScopeStore_Upsert_Call {
 	_c.Call.Return(run)
 	return _c
 }

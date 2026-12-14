@@ -3,11 +3,13 @@ package tasks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -133,20 +135,16 @@ func (s *service) AttachAssets(ctx context.Context, id string, in dto.TaskAssetA
 		return dto.TaskAssetAttachResult{}, apperrors.New(apperrors.Invalid, "scope 与 asset_ids 不能同时提交")
 	}
 	if in.Scope != nil {
-		inputs := make([]db.ScopeInput, len(in.Scope))
-		for i, input := range in.Scope {
-			inputs[i] = db.ScopeInput(input)
+		scopes, err := assetscope.TaskAssets(work.ID, in.Scope)
+		if err != nil {
+			return dto.TaskAssetAttachResult{}, taskAssetError(fmt.Errorf("%w: %v", db.ErrTaskAssetInvalid, err))
 		}
-		mutation, err := s.assets.RegisterTaskAssetScopes(work.ID, inputs)
+		mutation, err := s.assets.RegisterTaskAssetScopes(scopes)
 		if err != nil {
 			return dto.TaskAssetAttachResult{}, taskAssetError(err)
 		}
 		s.registry.Notify(id)
-		return dto.TaskAssetAttachResult{Scope: &dto.TaskAssetScopeMutation{
-			Requested: mutation.Requested, AssetsLinked: mutation.AssetsLinked,
-			AssetsExisting: mutation.AssetsExisting, ScopesAdded: mutation.ScopesAdded,
-			ScopesExisting: mutation.ScopesExisting,
-		}}, nil
+		return dto.TaskAssetAttachResult{Scope: &mutation}, nil
 	}
 	mutation, err := s.assets.AttachAssetsToTask(work.ID, in.AssetIDs, in.SourceSummary)
 	if err != nil {
@@ -179,18 +177,7 @@ func (s *service) ListScope(ctx context.Context, id string) ([]dto.TaskScope, er
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.assets.ListTaskScopeWithSources(work.ID)
-	if err != nil {
-		return nil, err
-	}
-	if rows == nil {
-		return nil, nil
-	}
-	out := make([]dto.TaskScope, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, taskScopeDTO(row))
-	}
-	return out, nil
+	return s.assets.TaskScopes().ListWithSources(ctx, work.ID)
 }
 
 func (s *service) AddScope(ctx context.Context, id string, in dto.TaskScopeAddInput) (dto.TaskScope, error) {
@@ -198,11 +185,11 @@ func (s *service) AddScope(ctx context.Context, id string, in dto.TaskScopeAddIn
 	if err != nil {
 		return dto.TaskScope{}, err
 	}
-	row, err := s.assets.AddAgentScope(work.ID, in.Kind, in.Value, in.Reason, "manual")
+	row, err := assetscope.AddTask(ctx, s.assets, work.ID, in, "manual")
 	if err != nil {
 		return dto.TaskScope{}, apperrors.New(apperrors.Invalid, err.Error())
 	}
-	return taskScopeDTO(row), nil
+	return row, nil
 }
 
 func (s *service) DeleteScope(ctx context.Context, id string, scopeID int64) error {
@@ -210,7 +197,7 @@ func (s *service) DeleteScope(ctx context.Context, id string, scopeID int64) err
 	if err != nil {
 		return err
 	}
-	deleted, err := s.assets.DeleteTaskScope(work.ID, scopeID)
+	deleted, err := s.assets.TaskScopes().Delete(ctx, work.ID, scopeID)
 	if err != nil {
 		return err
 	}
@@ -260,8 +247,4 @@ func taskCoverageGraphDTO(in *db.CoverageGraphData) dto.TaskCoverageGraph {
 		}
 	}
 	return out
-}
-
-func taskScopeDTO(in db.TaskScope) dto.TaskScope {
-	return dto.TaskScope(in)
 }

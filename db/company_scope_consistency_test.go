@@ -3,9 +3,10 @@ package db
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 func TestAssetUpsertWaitsForCompanyScopeMutation(t *testing.T) {
@@ -25,10 +26,10 @@ func TestAssetUpsertWaitsForCompanyScopeMutation(t *testing.T) {
 		_, _ = d.Exec(`DELETE FROM assets WHERE domain = $1`, domain)
 		_, _ = d.Exec(`DELETE FROM companies WHERE id IN ($1,$2)`, oldCompany, newCompany)
 	})
-	if added, _, invalid, validationErrors, err := companies.AddScopeInputsChecked(oldCompany, []ScopeInput{
-		{Kind: "domain", Value: domain},
-	}, "test"); err != nil || added != 1 || invalid != 0 || len(validationErrors) != 0 {
-		t.Fatalf("seed old scope: added=%d invalid=%d validation=%v err=%v", added, invalid, validationErrors, err)
+	if added, _, err := companies.AddScope(oldCompany, []dto.ParsedScope{
+		{Kind: "domain", Domain: domain},
+	}, "test"); err != nil || added != 1 {
+		t.Fatalf("seed old scope: added=%d err=%v", added, err)
 	}
 
 	mutation, err := d.Begin()
@@ -42,7 +43,7 @@ func TestAssetUpsertWaitsForCompanyScopeMutation(t *testing.T) {
 	if _, err := mutation.Exec(`DELETE FROM company_scope WHERE company_id=$1 AND kind='domain' AND domain=$2`, oldCompany, domain); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := insertScopeRuleTx(mutation, newCompany, ParsedScope{
+	if _, err := insertScopeRuleTx(mutation, newCompany, dto.ParsedScope{
 		Kind: "domain", Domain: domain, Raw: domain,
 	}, "test"); err != nil {
 		t.Fatal(err)
@@ -111,14 +112,14 @@ func TestResolveAndRecomputeUseStableCompanyIDTieBreak(t *testing.T) {
 		_, _ = d.Exec(`DELETE FROM companies WHERE id IN ($1,$2)`, first, second)
 	})
 
-	rules := []ScopeInput{
-		{Kind: "domain", Value: domain},
-		{Kind: "cidr", Value: network},
-		{Kind: "icp", Value: icp},
+	rules := []dto.ParsedScope{
+		{Kind: "domain", Domain: domain},
+		{Kind: "cidr", Net: network},
+		{Kind: "icp", Value: NormalizeICP(icp), Raw: icp},
 	}
 	for _, companyID := range []int64{second, first} {
-		if added, _, invalid, validationErrors, err := companies.AddScopeInputsChecked(companyID, rules, "test"); err != nil || added != len(rules) || invalid != 0 || len(validationErrors) != 0 {
-			t.Fatalf("add company %d rules: added=%d invalid=%d validation=%v err=%v", companyID, added, invalid, validationErrors, err)
+		if added, _, err := companies.AddScope(companyID, rules, "test"); err != nil || added != len(rules) {
+			t.Fatalf("add company %d rules: added=%d err=%v", companyID, added, err)
 		}
 	}
 
@@ -170,19 +171,6 @@ func TestResolveAndRecomputeUseStableCompanyIDTieBreak(t *testing.T) {
 }
 
 func TestCompanyScopeLimitsAndCheckedErrors(t *testing.T) {
-	boundary := strings.Repeat("界", MaxCompanyScopeRawRunes)
-	if err := ValidateCompanyScopeInputBounds([]ScopeInput{{Kind: "keyword", Value: boundary}}); err != nil {
-		t.Fatalf("exact raw rune boundary rejected: %v", err)
-	}
-	var validationErr *CompanyScopeValidationError
-	if err := ValidateCompanyScopeInputBounds([]ScopeInput{{Kind: "keyword", Value: boundary + "界"}}); !errors.As(err, &validationErr) {
-		t.Fatalf("oversized raw value error=%v want CompanyScopeValidationError", err)
-	}
-	// 条数不再设上限,只校验单条长度。
-	if err := ValidateCompanyScopeInputBounds(make([]ScopeInput, 1000)); err != nil {
-		t.Fatalf("rule count should be unbounded, got %v", err)
-	}
-
 	d, _, companies := companyTestSetup(t)
 	stamp := time.Now().UnixNano()
 	companyID, _, err := companies.UpsertCompany(fmt.Sprintf("Scope Limits %d", stamp), "")
@@ -192,14 +180,14 @@ func TestCompanyScopeLimitsAndCheckedErrors(t *testing.T) {
 	defer cleanupCompany(d, companyID)
 	// 曾经封顶 256 条,逐个 IP / 域名录范围的企业很容易撞上;现在不限条数。
 	const bulk = 300
-	rules := make([]ScopeInput, bulk)
+	rules := make([]dto.ParsedScope, bulk)
 	for i := range rules {
-		rules[i] = ScopeInput{Kind: "keyword", Value: fmt.Sprintf("limit-%d-%d", stamp, i)}
+		rules[i] = dto.ParsedScope{Kind: "keyword", Value: fmt.Sprintf("limit-%d-%d", stamp, i)}
 	}
-	if added, _, _, _, err := companies.AddScopeInputsChecked(companyID, rules, "test"); err != nil || added != bulk {
+	if added, _, err := companies.AddScope(companyID, rules, "test"); err != nil || added != bulk {
 		t.Fatalf("bulk scope insert: added=%d want=%d err=%v", added, bulk, err)
 	}
-	if added, _, _, _, err := companies.AddScopeInputsChecked(companyID, []ScopeInput{
+	if added, _, err := companies.AddScope(companyID, []dto.ParsedScope{
 		{Kind: "keyword", Value: fmt.Sprintf("limit-%d-extra", stamp)},
 	}, "test"); added != 1 || err != nil {
 		t.Fatalf("append past the old cap: added=%d err=%v", added, err)
@@ -213,10 +201,10 @@ func TestCompanyScopeLimitsAndCheckedErrors(t *testing.T) {
 	}
 
 	missingID := companyID + 1_000_000_000
-	if _, _, _, _, err := companies.AddScopeInputsChecked(missingID, nil, "test"); !errors.Is(err, ErrCompanyNotFound) {
+	if _, _, err := companies.AddScope(missingID, nil, "test"); !errors.Is(err, ErrCompanyNotFound) {
 		t.Fatalf("missing add error=%v want ErrCompanyNotFound", err)
 	}
-	if _, _, _, err := companies.UpdateScopeInputsChecked(missingID, nil, "test"); !errors.Is(err, ErrCompanyNotFound) {
+	if _, err := companies.ReplaceScope(missingID, nil, "test"); !errors.Is(err, ErrCompanyNotFound) {
 		t.Fatalf("missing update error=%v want ErrCompanyNotFound", err)
 	}
 	if _, err := companies.DeleteCompanyWithAssets(missingID, true); !errors.Is(err, ErrCompanyNotFound) {
@@ -230,15 +218,11 @@ func TestCompanyScopeCheckedReturnsSystemErrorSeparately(t *testing.T) {
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}
-	_, _, _, validationErrors, err := companies.AddScopeInputsChecked(1, nil, "test")
+	_, _, err := companies.AddScope(1, nil, "test")
 	if err == nil {
 		t.Fatal("closed database did not return a system error")
 	}
-	if len(validationErrors) != 0 {
-		t.Fatalf("system error leaked into validation errors: %v", validationErrors)
-	}
-	var validationErr *CompanyScopeValidationError
-	if errors.As(err, &validationErr) || errors.Is(err, ErrCompanyNotFound) {
+	if errors.Is(err, ErrCompanyNotFound) {
 		t.Fatalf("system error misclassified: %v", err)
 	}
 }

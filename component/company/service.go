@@ -9,6 +9,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -48,22 +49,7 @@ func classify(err error) error {
 	case errors.Is(err, db.ErrCompanyNotFound):
 		return apperrors.New(apperrors.NotFound, "company not found")
 	}
-	var invalid *db.CompanyScopeValidationError
-	if errors.As(err, &invalid) {
-		return apperrors.New(apperrors.Invalid, invalid.Error())
-	}
 	return err
-}
-
-func scopeInputs(in []dto.CompanyScopeInput) []db.ScopeInput {
-	if in == nil {
-		return nil
-	}
-	out := make([]db.ScopeInput, len(in))
-	for i, v := range in {
-		out[i] = db.ScopeInput(v)
-	}
-	return out
 }
 
 func scopeRules(in []db.ScopeRule) []dto.CompanyScopeRule {
@@ -124,12 +110,12 @@ func (s *service) Create(ctx context.Context, in dto.CompanyCreate) (dto.Company
 	if name == "" {
 		return out, apperrors.New(apperrors.Invalid, "name required")
 	}
-	inputs := scopeInputs(in.Scope)
-	if err := db.ValidateCompanyScopeInputBounds(inputs); err != nil {
-		return out, classify(err)
+	rules, invalid, err := assetscope.Company(in.Scope, false)
+	if err != nil {
+		return out, apperrors.New(apperrors.Invalid, err.Error())
 	}
-	var err error
-	out.ID, out.Added, out.Skipped, out.Invalid, out.Errors, err = s.store.CreateCompanyWithScope(name, in.Logo, inputs, "api")
+	out.Invalid, out.Errors = len(invalid), invalid
+	out.ID, out.Added, out.Skipped, err = s.store.CreateCompanyWithScope(name, in.Logo, rules, "api")
 	if err != nil {
 		return dto.CompanyCreateResult{}, classify(err)
 	}
@@ -142,15 +128,15 @@ func (s *service) UpdateScope(ctx context.Context, id int64, in dto.CompanyScope
 	if err := s.Ready(ctx); err != nil {
 		return out, err
 	}
-	inputs := scopeInputs(in.Scope)
-	if err := db.ValidateCompanyScopeInputBounds(inputs); err != nil {
-		return out, classify(err)
+	rules, invalid, err := assetscope.Company(in.Scope, in.Reset)
+	if err != nil {
+		return out, apperrors.New(apperrors.Invalid, err.Error())
 	}
-	var err error
+	out.Invalid, out.Errors = len(invalid), invalid
 	if in.Reset {
-		out.Added, out.Invalid, out.Errors, err = s.store.UpdateScopeInputsChecked(id, inputs, in.Reason)
+		out.Added, err = s.store.ReplaceScope(id, rules, in.Reason)
 	} else {
-		out.Added, out.Skipped, out.Invalid, out.Errors, err = s.store.AddScopeInputsChecked(id, inputs, in.Reason)
+		out.Added, out.Skipped, err = s.store.AddScope(id, rules, in.Reason)
 	}
 	if err != nil {
 		return dto.CompanyScopeResult{}, classify(err)

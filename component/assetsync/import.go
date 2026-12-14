@@ -10,6 +10,7 @@ import (
 	"github.com/Autumn-27/artex/builder/mcpclient"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component/assetscope"
 )
 
 // Run preserves per-item writes and partial success; this is not a batch transaction.
@@ -65,7 +66,9 @@ func (s *service) Run(ctx context.Context, req dto.AssetSyncInput) (dto.AssetSyn
 						companies = append(companies, name)
 						madeCompany = true
 						if len(roots) > 0 {
-							cs.AddScope(cid, roots, "scopesentry:"+name)
+							if rules, _, err := assetscope.CompanyLines(roots); err == nil {
+								_, _, _ = cs.AddScope(cid, rules, "scopesentry:"+name)
+							}
 						}
 					}
 				}

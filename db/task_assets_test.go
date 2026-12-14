@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) {
@@ -17,15 +19,16 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 	suffix := time.Now().UnixNano()
 	domain := fmt.Sprintf("manual-scope-%d.example.test", suffix)
 	ip := fmt.Sprintf("203.0.%d.%d", (suffix/250)%250, suffix%250+1)
-	inputs := []ScopeInput{
-		{Kind: "domain", Value: domain},
-		{Kind: "ip", Value: ip},
-		{Kind: "cidr", Value: "198.51.100.0/24"},
-		{Kind: "icp", Value: " 京 ICP 备 12345678 号-1 "},
-		{Kind: "keyword", Value: " Acme   Security "},
+	const summary = "manual scope registration"
+	inputs := []dto.TaskScope{
+		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "root_domain", Domain: domain},
+		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "ip", Net: ip + "/32"},
+		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "cidr", Net: "198.51.100.0/24"},
+		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "icp", Value: "京icp备12345678号-1"},
+		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "keyword", Value: "acme security"},
 	}
 
-	first, err := d.Assets().RegisterTaskAssetScopes(task.ID, inputs)
+	first, err := d.Assets().RegisterTaskAssetScopes(inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,11 +40,11 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 		t.Fatalf("task assets=%+v err=%v", assets, err)
 	}
 	for _, asset := range assets {
-		if asset.TaskSource != "manual" || asset.TaskSourceSummary != manualTaskScopeSummary {
+		if asset.TaskSource != "manual" || asset.TaskSourceSummary != summary {
 			t.Fatalf("unexpected task asset provenance: %+v", asset)
 		}
 	}
-	scopes, err := d.Assets().ListTaskScope(task.ID)
+	scopes, err := d.Assets().TaskScopes().List(t.Context(), task.ID)
 	if err != nil || len(scopes) != 5 {
 		t.Fatalf("task scope=%+v err=%v", scopes, err)
 	}
@@ -49,11 +52,11 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 	for _, scope := range scopes {
 		values[scope.Kind] = scope.Value
 	}
-	if values["icp"] != NormalizeICP(inputs[3].Value) || values["keyword"] != normalizeKeyword(inputs[4].Value) {
+	if values["icp"] != inputs[3].Value || values["keyword"] != inputs[4].Value {
 		t.Fatalf("text scope not normalized: %+v", values)
 	}
 
-	second, err := d.Assets().RegisterTaskAssetScopes(task.ID, inputs)
+	second, err := d.Assets().RegisterTaskAssetScopes(inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,12 +65,12 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 	}
 
 	rollbackDomain := fmt.Sprintf("rollback-%d.example.test", suffix)
-	_, err = d.Assets().RegisterTaskAssetScopes(task.ID, []ScopeInput{
-		{Kind: "domain", Value: rollbackDomain},
-		{Kind: "cidr", Value: "10.0.0.0/8"},
+	_, err = d.Assets().RegisterTaskAssetScopes([]dto.TaskScope{
+		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "root_domain", Domain: rollbackDomain},
+		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "cidr", Net: "invalid"},
 	})
-	if !errors.Is(err, ErrTaskAssetInvalid) {
-		t.Fatalf("invalid CIDR error=%v", err)
+	if err == nil {
+		t.Fatal("invalid database CIDR should fail after the first asset write")
 	}
 	var rollbackAssets int
 	if err := d.QueryRow(`SELECT count(*) FROM assets WHERE type='root_domain' AND domain=$1`, rollbackDomain).Scan(&rollbackAssets); err != nil {
@@ -75,6 +78,10 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 	}
 	if rollbackAssets != 0 {
 		t.Fatalf("invalid request created %d assets", rollbackAssets)
+	}
+	remaining, err := d.Assets().TaskScopes().List(t.Context(), task.ID)
+	if err != nil || len(remaining) != len(scopes) {
+		t.Fatalf("failed registration changed task scope: %+v err=%v", remaining, err)
 	}
 }
 
@@ -164,5 +171,16 @@ func TestIntentAssetsIncludesDirectSourceProvenance(t *testing.T) {
 	}
 	if assets[0].Source != "agent" || assets[0].SourceSummary == "" || assets[0].SourceNodeID == nil || *assets[0].SourceNodeID != intentID {
 		t.Fatalf("unexpected intent provenance: %+v", assets[0])
+	}
+}
+
+func TestRegisterTaskAssetScopesRejectsMixedTasksBeforeWrite(t *testing.T) {
+	store := &assetStoreImpl{}
+	_, err := store.RegisterTaskAssetScopes([]dto.TaskScope{
+		{TaskID: 1, Kind: "keyword", Value: "one"},
+		{TaskID: 2, Kind: "keyword", Value: "two"},
+	})
+	if !errors.Is(err, ErrTaskAssetInvalid) {
+		t.Fatalf("mixed tasks: got %v, want ErrTaskAssetInvalid", err)
 	}
 }

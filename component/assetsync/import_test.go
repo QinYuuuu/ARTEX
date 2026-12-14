@@ -29,9 +29,12 @@ func TestRunMappingsAndCompanyOrdering(t *testing.T) {
 	client.EXPECT().Project(mock.Anything, "project-id").Return(dto.ScopeSentryProject{Name: "Acme", Target: " example.com\n\n 203.0.113.5 \n"}, nil).Once()
 	scoped := false
 	companies.EXPECT().UpsertByName("Acme").Return(int64(8), nil).Once()
-	companies.EXPECT().AddScope(int64(8), []string{"example.com", "203.0.113.5"}, "scopesentry:Acme").RunAndReturn(func(int64, []string, string) (int, int, int, []string) {
+	companies.EXPECT().AddScope(int64(8), []dto.ParsedScope{
+		{Kind: "domain", Domain: "example.com", Raw: "example.com"},
+		{Kind: "ip", Net: "203.0.113.5/32", Raw: "203.0.113.5"},
+	}, "scopesentry:Acme").RunAndReturn(func(int64, []dto.ParsedScope, string) (int, int, error) {
 		scoped = true
-		return 0, 0, 1, []string{"legacy ignored scope error"}
+		return 0, 0, errors.New("legacy ignored scope error")
 	}).Once()
 	filter := map[string]any{"project": []string{"project-id"}}
 	query := func(typ string) dto.ScopeSentryAssetQuery {

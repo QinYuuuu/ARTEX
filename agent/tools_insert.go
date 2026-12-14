@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -361,7 +363,9 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					if svcIP == "" {
 						svcIP = item.IP
 					}
-					_ = t.as.AddAutoScope(taskID, typ, item.Domain, item.URL, svcIP)
+					if scope := assetscope.Auto(taskID, typ, item.Domain, item.URL, svcIP); scope.Kind != "" {
+						_, _ = t.as.TaskScopes().Upsert(context.Background(), scope)
+					}
 				}
 			}
 
@@ -409,7 +413,15 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 				return actool.Errorf("创建/获取公司失败: " + err.Error()), nil
 			}
 			lines := splitLines(a.Scope)
-			added, skipped, invalid, errMsgs := t.cs.AddScope(companyID, lines, a.Reason)
+			rules, errMsgs, err := assetscope.CompanyLines(lines)
+			invalid := len(errMsgs)
+			var added, skipped int
+			if err == nil {
+				added, skipped, err = t.cs.AddScope(companyID, rules, a.Reason)
+			}
+			if err != nil {
+				errMsgs = append(errMsgs, err.Error())
+			}
 			out := map[string]any{
 				"company_id": companyID,
 				"added":      added,
@@ -466,7 +478,7 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 			var added []map[string]any
 			errs := map[string]string{}
 			for i, e := range items {
-				ts, err := t.as.AddAgentScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason, "agent")
+				ts, err := assetscope.AddTask(context.Background(), t.as, t.taskID, dto.TaskScopeAddInput{Kind: strings.TrimSpace(e.Kind), Value: e.Value, Reason: a.Reason}, "agent")
 				if err != nil {
 					errs[strconv.Itoa(i)] = err.Error()
 					continue

@@ -4,35 +4,17 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 )
 
-// TaskScope is one row of a task's test scope — the coverage denominator and the
-// per-task authorization edge. Rows come either from insertAssets (source='auto',
-// conservative, one per explicitly-inserted asset) or from the add_task_scope tool
-// (source='agent', for company / domain / network / ICP / keyword scope).
-type TaskScope struct {
-	ID        int64  `json:"id"`
-	TaskID    int64  `json:"task_id"`
-	Kind      string `json:"kind"` // company|root_domain|subdomain|ip|cidr|icp|keyword
-	CompanyID *int64 `json:"company_id,omitempty"`
-	// CompanyName is resolved for kind=company so callers can label a scope row
-	// without a second lookup. Empty when the row is not a company reference.
-	CompanyName string `json:"company_name,omitempty"`
-	Domain      string `json:"domain,omitempty"`
-	Net         string `json:"net,omitempty"`
-	Value       string `json:"value,omitempty"`
-	Source      string `json:"source"`
-	Reason      string `json:"reason,omitempty"`
-}
-
 // TaskScopeStore owns task_scope row persistence. Asset matching and coverage
 // remain AssetStore responsibilities. Stores borrow their connection or transaction.
 type TaskScopeStore interface {
-	Upsert(ctx context.Context, scope TaskScope) (bool, error)
-	List(ctx context.Context, taskID int64) ([]TaskScope, error)
-	ListWithSources(ctx context.Context, taskID int64) ([]TaskScope, error)
+	Upsert(ctx context.Context, scope dto.TaskScope) (bool, error)
+	List(ctx context.Context, taskID int64) ([]dto.TaskScope, error)
+	ListWithSources(ctx context.Context, taskID int64) ([]dto.TaskScope, error)
 	Delete(ctx context.Context, taskID, scopeID int64) (bool, error)
 }
 
@@ -82,7 +64,7 @@ func (s *taskScopeStoreImpl) selectScopes() (*bun.SelectQuery, error) {
 
 // Upsert inserts one scope row, preserving existing provenance on duplicates.
 // Invalid task IDs and empty kinds retain the historical no-op behavior.
-func (s *taskScopeStoreImpl) Upsert(ctx context.Context, ts TaskScope) (bool, error) {
+func (s *taskScopeStoreImpl) Upsert(ctx context.Context, ts dto.TaskScope) (bool, error) {
 	if ts.TaskID <= 0 || ts.Kind == "" {
 		return false, nil
 	}
@@ -149,7 +131,7 @@ func (s *taskScopeStoreImpl) Delete(ctx context.Context, taskID, scopeID int64) 
 	return n > 0, nil
 }
 
-func (s *taskScopeStoreImpl) List(ctx context.Context, taskID int64) ([]TaskScope, error) {
+func (s *taskScopeStoreImpl) List(ctx context.Context, taskID int64) ([]dto.TaskScope, error) {
 	query, err := s.selectScopes()
 	if err != nil {
 		return nil, err
@@ -158,7 +140,7 @@ func (s *taskScopeStoreImpl) List(ctx context.Context, taskID int64) ([]TaskScop
 }
 
 // ListWithSources includes only direct source tasks and keeps the owning TaskID.
-func (s *taskScopeStoreImpl) ListWithSources(ctx context.Context, taskID int64) ([]TaskScope, error) {
+func (s *taskScopeStoreImpl) ListWithSources(ctx context.Context, taskID int64) ([]dto.TaskScope, error) {
 	query, err := s.selectScopes()
 	if err != nil {
 		return nil, err
@@ -182,8 +164,8 @@ func (s *taskScopeStoreImpl) ListWithSources(ctx context.Context, taskID int64) 
 	return scanTaskScopes(ctx, query)
 }
 
-func scanTaskScopes(ctx context.Context, query *bun.SelectQuery) ([]TaskScope, error) {
-	out := []TaskScope{}
+func scanTaskScopes(ctx context.Context, query *bun.SelectQuery) ([]dto.TaskScope, error) {
+	out := []dto.TaskScope{}
 	if err := query.Scan(ctx, &out); err != nil {
 		return nil, err
 	}
@@ -236,4 +218,16 @@ func (s *taskScopeStoreImpl) insertCompanies(ctx context.Context, taskID int64, 
 	}
 
 	return nil
+}
+
+// TaskScopes preserves the transaction used by compound asset/scope mutations.
+func (s *assetStoreImpl) TaskScopes() TaskScopeStore {
+	scopes := &taskScopeStoreImpl{}
+	if s.db != nil {
+		scopes.core = s.db.Core
+	}
+	if s.tx != nil {
+		scopes.conn = s.tx
+	}
+	return scopes
 }

@@ -7,14 +7,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
-// testSetup opens a DB and returns both stores. Skips if no PG.
+// testSetup opens a DB and returns both stores. Only short mode skips the container.
 func testSetup(t *testing.T) (*DB, AssetStore, CompanyStore) {
 	t.Helper()
 	d, err := Open(testDSN(t))
 	if err != nil {
-		t.Skipf("postgres unavailable (%v)", err)
+		t.Fatalf("initialize PostgreSQL: %v", err)
 	}
 	return d, NewAssetStoreWithDB(d), d.Companies()
 }
@@ -695,7 +697,7 @@ func TestQueryByCompany(t *testing.T) {
 	}
 	defer cleanupCompany(d, companyID)
 
-	cs.AddScope(companyID, []string{"qbc-test.io"}, "test")
+	cs.AddScope(companyID, []dto.ParsedScope{{Kind: "domain", Domain: "qbc-test.io", Raw: "qbc-test.io"}}, "test")
 
 	id, err := av2.UpsertRootDomain(UpsertRootDomainReq{Domain: "qbc-test.io"})
 	if err != nil {
@@ -750,7 +752,7 @@ func TestQueryByCompanyPaging(t *testing.T) {
 	}
 	defer cleanupCompany(d, companyID)
 
-	if added, _, _, errs := cs.AddScope(companyID, []string{"qbc-paging.io"}, "test"); added != 1 {
+	if added, _, errs := cs.AddScope(companyID, []dto.ParsedScope{{Kind: "domain", Domain: "qbc-paging.io", Raw: "qbc-paging.io"}}, "test"); added != 1 {
 		t.Fatalf("AddScope: added=%d, errors=%v", added, errs)
 	}
 
@@ -826,7 +828,7 @@ func TestCompanyAttributionAtInsertTime(t *testing.T) {
 	}
 	defer cleanupCompany(d, companyID)
 
-	cs.AddScope(companyID, []string{"insertattr.com"}, "test")
+	cs.AddScope(companyID, []dto.ParsedScope{{Kind: "domain", Domain: "insertattr.com", Raw: "insertattr.com"}}, "test")
 
 	// Now insert a root domain — should be auto-attributed
 	assetID, err := av2.UpsertRootDomain(UpsertRootDomainReq{Domain: "insertattr.com"})
@@ -1045,7 +1047,7 @@ func TestQueryDSLInScopeMembership(t *testing.T) {
 		{src.ID, "root_domain", srcRoot, ""},
 		{task.ID, "ip", "", "198.51.100.0/24"},
 	} {
-		if _, err := NewTaskScopeStoreWithDB(d).Upsert(t.Context(), TaskScope{TaskID: sc.tid, Kind: sc.kind, Domain: sc.dom, Net: sc.net}); err != nil {
+		if _, err := NewTaskScopeStoreWithDB(d).Upsert(t.Context(), dto.TaskScope{TaskID: sc.tid, Kind: sc.kind, Domain: sc.dom, Net: sc.net}); err != nil {
 			t.Fatalf("seed scope: %v", err)
 		}
 	}

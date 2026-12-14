@@ -76,7 +76,9 @@ func TestAttachConflictAndBranches(t *testing.T) {
 	})
 	require.EqualError(t, err, "scope 与 asset_ids 不能同时提交")
 
-	scope := store.EXPECT().RegisterTaskAssetScopes(int64(7), []db.ScopeInput{{Value: "x"}}).Return(db.TaskAssetScopeMutation{Requested: 1, ScopesAdded: 1}, nil).Once()
+	scope := store.EXPECT().RegisterTaskAssetScopes([]dto.TaskScope{{
+		TaskID: 7, Kind: "keyword", Value: "x", Source: "manual", Reason: "用户在测试资产页手工新增",
+	}}).Return(dto.TaskAssetScopeMutation{Requested: 1, ScopesAdded: 1}, nil).Once()
 	registry.EXPECT().Notify("7").Once().NotBefore(scope)
 	out, err := s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{Scope: dto.CompanyScopeInputs{{Value: "x"}}})
 	require.NoError(t, err)
@@ -97,17 +99,18 @@ func TestDetachAndScopeErrors(t *testing.T) {
 	_, err := s.DetachAsset(t.Context(), "7", 9)
 	require.EqualError(t, err, "asset is not associated with this task")
 
-	store.EXPECT().AddAgentScope(int64(7), "bad", "v", "r", "manual").Return(db.TaskScope{}, errors.New("kind invalid")).Once()
 	_, err = s.AddScope(t.Context(), "7", dto.TaskScopeAddInput{Kind: "bad", Value: "v", Reason: "r"})
-	require.EqualError(t, err, "kind invalid")
+	require.EqualError(t, err, "不支持的 kind: bad（company/root_domain/subdomain/ip/cidr/icp/keyword）")
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Invalid, app.Kind)
 
-	store.EXPECT().DeleteTaskScope(int64(7), int64(9)).Return(false, nil).Once()
+	scopes := dbmock.NewMockTaskScopeStore(t)
+	store.EXPECT().TaskScopes().Return(scopes).Twice()
+	scopes.EXPECT().Delete(t.Context(), int64(7), int64(9)).Return(false, nil).Once()
 	require.EqualError(t, s.DeleteScope(t.Context(), "7", 9), "scope row not found")
 
-	store.EXPECT().ListTaskScopeWithSources(int64(7)).Return(nil, nil).Once()
+	scopes.EXPECT().ListWithSources(t.Context(), int64(7)).Return(nil, nil).Once()
 	rows, err := s.ListScope(t.Context(), "7")
 	require.NoError(t, err)
 	require.Nil(t, rows)
@@ -144,4 +147,29 @@ func TestAssetChangesNotifyOnlyAfterSuccessfulWrites(t *testing.T) {
 	id, err := s.DetachAsset(t.Context(), "7", 9)
 	require.NoError(t, err)
 	require.EqualValues(t, 9, id)
+}
+
+func TestAttachInvalidScopeSkipsWriteAndNotify(t *testing.T) {
+	s := &service{registry: workspaceRegistry(t, false), assets: dbmock.NewMockAssetStore(t)}
+	_, err := s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{Scope: dto.CompanyScopeInputs{}})
+	require.EqualError(t, err, "invalid task asset association: scope is required")
+	_, err = s.AttachAssets(t.Context(), "7", dto.TaskAssetAttachInput{
+		Scope: dto.CompanyScopeInputs{{Value: "example.com"}, {Kind: "ip", Value: "bad"}},
+	})
+	require.EqualError(t, err, "invalid task asset association: 第 2 条范围无效: 无法识别为有效域名/IP/CIDR: bad")
+	var app *apperrors.Error
+	require.ErrorAs(t, err, &app)
+	require.Equal(t, apperrors.Invalid, app.Kind)
+}
+
+func TestAddScopePreservesManualSource(t *testing.T) {
+	store := dbmock.NewMockAssetStore(t)
+	scopes := dbmock.NewMockTaskScopeStore(t)
+	s := &service{registry: workspaceRegistry(t, false), assets: store}
+	want := dto.TaskScope{TaskID: 7, Kind: "root_domain", Domain: "example.com", Reason: "test", Source: "manual"}
+	store.EXPECT().TaskScopes().Return(scopes).Once()
+	scopes.EXPECT().Upsert(t.Context(), want).Return(true, nil).Once()
+	got, err := s.AddScope(t.Context(), "7", dto.TaskScopeAddInput{Kind: "root_domain", Value: "API.Example.com:443", Reason: "test"})
+	require.NoError(t, err)
+	require.Equal(t, want, got)
 }

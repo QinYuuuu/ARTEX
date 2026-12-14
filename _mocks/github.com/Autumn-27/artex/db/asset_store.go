@@ -5,6 +5,7 @@
 package mock_db
 
 import (
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -43,165 +44,6 @@ type MockAssetStore_Expecter struct {
 
 func (_m *MockAssetStore) EXPECT() *MockAssetStore_Expecter {
 	return &MockAssetStore_Expecter{mock: &_m.Mock}
-}
-
-// AddAgentScope provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) AddAgentScope(taskID int64, kind string, value string, reason string, source string) (db.TaskScope, error) {
-	ret := _mock.Called(taskID, kind, value, reason, source)
-
-	if len(ret) == 0 {
-		panic("no return value specified for AddAgentScope")
-	}
-
-	var r0 db.TaskScope
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, string, string, string) (db.TaskScope, error)); ok {
-		return returnFunc(taskID, kind, value, reason, source)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, string, string, string, string) db.TaskScope); ok {
-		r0 = returnFunc(taskID, kind, value, reason, source)
-	} else {
-		r0 = ret.Get(0).(db.TaskScope)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string, string, string, string) error); ok {
-		r1 = returnFunc(taskID, kind, value, reason, source)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockAssetStore_AddAgentScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddAgentScope'
-type MockAssetStore_AddAgentScope_Call struct {
-	*mock.Call
-}
-
-// AddAgentScope is a helper method to define mock.On call
-//   - taskID int64
-//   - kind string
-//   - value string
-//   - reason string
-//   - source string
-func (_e *MockAssetStore_Expecter) AddAgentScope(taskID any, kind any, value any, reason any, source any) *MockAssetStore_AddAgentScope_Call {
-	return &MockAssetStore_AddAgentScope_Call{Call: _e.mock.On("AddAgentScope", taskID, kind, value, reason, source)}
-}
-
-func (_c *MockAssetStore_AddAgentScope_Call) Run(run func(taskID int64, kind string, value string, reason string, source string)) *MockAssetStore_AddAgentScope_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		var arg3 string
-		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		var arg4 string
-		if args[4] != nil {
-			arg4 = args[4].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-			arg4,
-		)
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_AddAgentScope_Call) Return(taskScope db.TaskScope, err error) *MockAssetStore_AddAgentScope_Call {
-	_c.Call.Return(taskScope, err)
-	return _c
-}
-
-func (_c *MockAssetStore_AddAgentScope_Call) RunAndReturn(run func(taskID int64, kind string, value string, reason string, source string) (db.TaskScope, error)) *MockAssetStore_AddAgentScope_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// AddAutoScope provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) AddAutoScope(taskID int64, assetType string, domain string, rawURL string, ip string) error {
-	ret := _mock.Called(taskID, assetType, domain, rawURL, ip)
-
-	if len(ret) == 0 {
-		panic("no return value specified for AddAutoScope")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, string, string, string) error); ok {
-		r0 = returnFunc(taskID, assetType, domain, rawURL, ip)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockAssetStore_AddAutoScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddAutoScope'
-type MockAssetStore_AddAutoScope_Call struct {
-	*mock.Call
-}
-
-// AddAutoScope is a helper method to define mock.On call
-//   - taskID int64
-//   - assetType string
-//   - domain string
-//   - rawURL string
-//   - ip string
-func (_e *MockAssetStore_Expecter) AddAutoScope(taskID any, assetType any, domain any, rawURL any, ip any) *MockAssetStore_AddAutoScope_Call {
-	return &MockAssetStore_AddAutoScope_Call{Call: _e.mock.On("AddAutoScope", taskID, assetType, domain, rawURL, ip)}
-}
-
-func (_c *MockAssetStore_AddAutoScope_Call) Run(run func(taskID int64, assetType string, domain string, rawURL string, ip string)) *MockAssetStore_AddAutoScope_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		var arg3 string
-		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		var arg4 string
-		if args[4] != nil {
-			arg4 = args[4].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-			arg4,
-		)
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_AddAutoScope_Call) Return(err error) *MockAssetStore_AddAutoScope_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockAssetStore_AddAutoScope_Call) RunAndReturn(run func(taskID int64, assetType string, domain string, rawURL string, ip string) error) *MockAssetStore_AddAutoScope_Call {
-	_c.Call.Return(run)
-	return _c
 }
 
 // AppendIPBoundDomain provides a mock function for the type MockAssetStore
@@ -1408,72 +1250,6 @@ func (_c *MockAssetStore_DeleteTaskInterceptRule_Call) RunAndReturn(run func(tas
 	return _c
 }
 
-// DeleteTaskScope provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) DeleteTaskScope(taskID int64, scopeID int64) (bool, error) {
-	ret := _mock.Called(taskID, scopeID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for DeleteTaskScope")
-	}
-
-	var r0 bool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, int64) (bool, error)); ok {
-		return returnFunc(taskID, scopeID)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, int64) bool); ok {
-		r0 = returnFunc(taskID, scopeID)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
-		r1 = returnFunc(taskID, scopeID)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockAssetStore_DeleteTaskScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteTaskScope'
-type MockAssetStore_DeleteTaskScope_Call struct {
-	*mock.Call
-}
-
-// DeleteTaskScope is a helper method to define mock.On call
-//   - taskID int64
-//   - scopeID int64
-func (_e *MockAssetStore_Expecter) DeleteTaskScope(taskID any, scopeID any) *MockAssetStore_DeleteTaskScope_Call {
-	return &MockAssetStore_DeleteTaskScope_Call{Call: _e.mock.On("DeleteTaskScope", taskID, scopeID)}
-}
-
-func (_c *MockAssetStore_DeleteTaskScope_Call) Run(run func(taskID int64, scopeID int64)) *MockAssetStore_DeleteTaskScope_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 int64
-		if args[1] != nil {
-			arg1 = args[1].(int64)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_DeleteTaskScope_Call) Return(b bool, err error) *MockAssetStore_DeleteTaskScope_Call {
-	_c.Call.Return(b, err)
-	return _c
-}
-
-func (_c *MockAssetStore_DeleteTaskScope_Call) RunAndReturn(run func(taskID int64, scopeID int64) (bool, error)) *MockAssetStore_DeleteTaskScope_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // DetachAssetFromTask provides a mock function for the type MockAssetStore
 func (_mock *MockAssetStore) DetachAssetFromTask(taskID int64, assetID int64) (bool, error) {
 	ret := _mock.Called(taskID, assetID)
@@ -2103,130 +1879,6 @@ func (_c *MockAssetStore_ListTaskInterceptRules_Call) RunAndReturn(run func(task
 	return _c
 }
 
-// ListTaskScope provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) ListTaskScope(taskID int64) ([]db.TaskScope, error) {
-	ret := _mock.Called(taskID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListTaskScope")
-	}
-
-	var r0 []db.TaskScope
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.TaskScope, error)); ok {
-		return returnFunc(taskID)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64) []db.TaskScope); ok {
-		r0 = returnFunc(taskID)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.TaskScope)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(taskID)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockAssetStore_ListTaskScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListTaskScope'
-type MockAssetStore_ListTaskScope_Call struct {
-	*mock.Call
-}
-
-// ListTaskScope is a helper method to define mock.On call
-//   - taskID int64
-func (_e *MockAssetStore_Expecter) ListTaskScope(taskID any) *MockAssetStore_ListTaskScope_Call {
-	return &MockAssetStore_ListTaskScope_Call{Call: _e.mock.On("ListTaskScope", taskID)}
-}
-
-func (_c *MockAssetStore_ListTaskScope_Call) Run(run func(taskID int64)) *MockAssetStore_ListTaskScope_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_ListTaskScope_Call) Return(taskScopes []db.TaskScope, err error) *MockAssetStore_ListTaskScope_Call {
-	_c.Call.Return(taskScopes, err)
-	return _c
-}
-
-func (_c *MockAssetStore_ListTaskScope_Call) RunAndReturn(run func(taskID int64) ([]db.TaskScope, error)) *MockAssetStore_ListTaskScope_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListTaskScopeWithSources provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) ListTaskScopeWithSources(taskID int64) ([]db.TaskScope, error) {
-	ret := _mock.Called(taskID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListTaskScopeWithSources")
-	}
-
-	var r0 []db.TaskScope
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.TaskScope, error)); ok {
-		return returnFunc(taskID)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64) []db.TaskScope); ok {
-		r0 = returnFunc(taskID)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.TaskScope)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(taskID)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockAssetStore_ListTaskScopeWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListTaskScopeWithSources'
-type MockAssetStore_ListTaskScopeWithSources_Call struct {
-	*mock.Call
-}
-
-// ListTaskScopeWithSources is a helper method to define mock.On call
-//   - taskID int64
-func (_e *MockAssetStore_Expecter) ListTaskScopeWithSources(taskID any) *MockAssetStore_ListTaskScopeWithSources_Call {
-	return &MockAssetStore_ListTaskScopeWithSources_Call{Call: _e.mock.On("ListTaskScopeWithSources", taskID)}
-}
-
-func (_c *MockAssetStore_ListTaskScopeWithSources_Call) Run(run func(taskID int64)) *MockAssetStore_ListTaskScopeWithSources_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_ListTaskScopeWithSources_Call) Return(taskScopes []db.TaskScope, err error) *MockAssetStore_ListTaskScopeWithSources_Call {
-	_c.Call.Return(taskScopes, err)
-	return _c
-}
-
-func (_c *MockAssetStore_ListTaskScopeWithSources_Call) RunAndReturn(run func(taskID int64) ([]db.TaskScope, error)) *MockAssetStore_ListTaskScopeWithSources_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // ListUntestedAssets provides a mock function for the type MockAssetStore
 func (_mock *MockAssetStore) ListUntestedAssets(taskID int64, expID int64, typ string, limit int, offset int) ([]db.CoverageAsset, int, error) {
 	ret := _mock.Called(taskID, expID, typ, limit, offset)
@@ -2812,25 +2464,25 @@ func (_c *MockAssetStore_QueryDSLInScope_Call) RunAndReturn(run func(dsl string,
 }
 
 // RegisterTaskAssetScopes provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) RegisterTaskAssetScopes(taskID int64, inputs []db.ScopeInput) (db.TaskAssetScopeMutation, error) {
-	ret := _mock.Called(taskID, inputs)
+func (_mock *MockAssetStore) RegisterTaskAssetScopes(scopes []dto.TaskScope) (dto.TaskAssetScopeMutation, error) {
+	ret := _mock.Called(scopes)
 
 	if len(ret) == 0 {
 		panic("no return value specified for RegisterTaskAssetScopes")
 	}
 
-	var r0 db.TaskAssetScopeMutation
+	var r0 dto.TaskAssetScopeMutation
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput) (db.TaskAssetScopeMutation, error)); ok {
-		return returnFunc(taskID, inputs)
+	if returnFunc, ok := ret.Get(0).(func([]dto.TaskScope) (dto.TaskAssetScopeMutation, error)); ok {
+		return returnFunc(scopes)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput) db.TaskAssetScopeMutation); ok {
-		r0 = returnFunc(taskID, inputs)
+	if returnFunc, ok := ret.Get(0).(func([]dto.TaskScope) dto.TaskAssetScopeMutation); ok {
+		r0 = returnFunc(scopes)
 	} else {
-		r0 = ret.Get(0).(db.TaskAssetScopeMutation)
+		r0 = ret.Get(0).(dto.TaskAssetScopeMutation)
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, []db.ScopeInput) error); ok {
-		r1 = returnFunc(taskID, inputs)
+	if returnFunc, ok := ret.Get(1).(func([]dto.TaskScope) error); ok {
+		r1 = returnFunc(scopes)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -2843,36 +2495,30 @@ type MockAssetStore_RegisterTaskAssetScopes_Call struct {
 }
 
 // RegisterTaskAssetScopes is a helper method to define mock.On call
-//   - taskID int64
-//   - inputs []db.ScopeInput
-func (_e *MockAssetStore_Expecter) RegisterTaskAssetScopes(taskID any, inputs any) *MockAssetStore_RegisterTaskAssetScopes_Call {
-	return &MockAssetStore_RegisterTaskAssetScopes_Call{Call: _e.mock.On("RegisterTaskAssetScopes", taskID, inputs)}
+//   - scopes []dto.TaskScope
+func (_e *MockAssetStore_Expecter) RegisterTaskAssetScopes(scopes any) *MockAssetStore_RegisterTaskAssetScopes_Call {
+	return &MockAssetStore_RegisterTaskAssetScopes_Call{Call: _e.mock.On("RegisterTaskAssetScopes", scopes)}
 }
 
-func (_c *MockAssetStore_RegisterTaskAssetScopes_Call) Run(run func(taskID int64, inputs []db.ScopeInput)) *MockAssetStore_RegisterTaskAssetScopes_Call {
+func (_c *MockAssetStore_RegisterTaskAssetScopes_Call) Run(run func(scopes []dto.TaskScope)) *MockAssetStore_RegisterTaskAssetScopes_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
+		var arg0 []dto.TaskScope
 		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 []db.ScopeInput
-		if args[1] != nil {
-			arg1 = args[1].([]db.ScopeInput)
+			arg0 = args[0].([]dto.TaskScope)
 		}
 		run(
 			arg0,
-			arg1,
 		)
 	})
 	return _c
 }
 
-func (_c *MockAssetStore_RegisterTaskAssetScopes_Call) Return(taskAssetScopeMutation db.TaskAssetScopeMutation, err error) *MockAssetStore_RegisterTaskAssetScopes_Call {
+func (_c *MockAssetStore_RegisterTaskAssetScopes_Call) Return(taskAssetScopeMutation dto.TaskAssetScopeMutation, err error) *MockAssetStore_RegisterTaskAssetScopes_Call {
 	_c.Call.Return(taskAssetScopeMutation, err)
 	return _c
 }
 
-func (_c *MockAssetStore_RegisterTaskAssetScopes_Call) RunAndReturn(run func(taskID int64, inputs []db.ScopeInput) (db.TaskAssetScopeMutation, error)) *MockAssetStore_RegisterTaskAssetScopes_Call {
+func (_c *MockAssetStore_RegisterTaskAssetScopes_Call) RunAndReturn(run func(scopes []dto.TaskScope) (dto.TaskAssetScopeMutation, error)) *MockAssetStore_RegisterTaskAssetScopes_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -3148,6 +2794,52 @@ func (_c *MockAssetStore_TaskInterceptRulesSplit_Call) Return(block []db.AssetIn
 }
 
 func (_c *MockAssetStore_TaskInterceptRulesSplit_Call) RunAndReturn(run func(taskID int64) ([]db.AssetInterceptRule, []db.AssetInterceptRule, error)) *MockAssetStore_TaskInterceptRulesSplit_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// TaskScopes provides a mock function for the type MockAssetStore
+func (_mock *MockAssetStore) TaskScopes() db.TaskScopeStore {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for TaskScopes")
+	}
+
+	var r0 db.TaskScopeStore
+	if returnFunc, ok := ret.Get(0).(func() db.TaskScopeStore); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(db.TaskScopeStore)
+		}
+	}
+	return r0
+}
+
+// MockAssetStore_TaskScopes_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'TaskScopes'
+type MockAssetStore_TaskScopes_Call struct {
+	*mock.Call
+}
+
+// TaskScopes is a helper method to define mock.On call
+func (_e *MockAssetStore_Expecter) TaskScopes() *MockAssetStore_TaskScopes_Call {
+	return &MockAssetStore_TaskScopes_Call{Call: _e.mock.On("TaskScopes")}
+}
+
+func (_c *MockAssetStore_TaskScopes_Call) Run(run func()) *MockAssetStore_TaskScopes_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockAssetStore_TaskScopes_Call) Return(taskScopeStore db.TaskScopeStore) *MockAssetStore_TaskScopes_Call {
+	_c.Call.Return(taskScopeStore)
+	return _c
+}
+
+func (_c *MockAssetStore_TaskScopes_Call) RunAndReturn(run func() db.TaskScopeStore) *MockAssetStore_TaskScopes_Call {
 	_c.Call.Return(run)
 	return _c
 }

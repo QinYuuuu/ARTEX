@@ -1,4 +1,5 @@
-package db
+// Package assetscope normalizes company and task scope rules before persistence.
+package assetscope
 
 import (
 	"fmt"
@@ -6,38 +7,14 @@ import (
 	"net/url"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 )
-
-// ParsedScope is one parsed asset-scope entry. Its kind selects Domain, Net, or Value.
-// Used internally by the company scope parsers and CompanyStore.
-type ParsedScope struct {
-	Kind   string // "domain" | "ip" | "cidr" | "icp" | "keyword"
-	Domain string // normalized registrable/root domain (kind=domain)
-	Net    string // normalized CIDR, single IP as /32 or /128 (kind=ip|cidr)
-	Value  string // normalized text (kind=icp|keyword)
-	Raw    string // original input line
-}
-
-// ScopeInput is the structured API form for a company scope rule. Empty Kind
-// uses the same automatic classification as the single-textarea UI.
-type ScopeInput struct {
-	Kind  string `json:"kind,omitempty"`
-	Value string `json:"value"`
-}
-
-// NormalizeICP removes every Unicode whitespace character and folds case. ICP
-// matching intentionally performs no fuzzy or punctuation normalization.
-func NormalizeICP(value string) string {
-	return strings.ToLower(strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return r
-	}, strings.TrimSpace(value)))
-}
 
 func normalizeKeyword(value string) string {
 	return strings.ToLower(strings.Join(strings.Fields(value), " "))
@@ -86,81 +63,81 @@ func looksLikeIPAddress(value string) bool {
 	return true
 }
 
-// ParseScopeInput validates an explicitly typed rule. Legacy callers can omit
+// parseScopeInput validates an explicitly typed rule. Legacy callers can omit
 // Kind and use the same automatic classification as the single-textarea UI.
-func ParseScopeInput(input ScopeInput) (ParsedScope, error) {
+func parseScopeInput(input dto.CompanyScopeInput) (dto.ParsedScope, error) {
 	kind := strings.ToLower(strings.TrimSpace(input.Kind))
 	raw := strings.TrimSpace(input.Value)
 	if kind == "" {
-		return ParseAutoScopeLine(raw)
+		return parseAutoScopeLine(raw)
 	}
 	switch kind {
 	case "domain", "ip", "cidr":
-		rule, err := ParseScopeLine(raw)
+		rule, err := parseScopeLine(raw)
 		if err != nil {
 			return rule, err
 		}
 		if rule.Kind != kind {
-			return ParsedScope{Kind: kind, Raw: raw}, fmt.Errorf("%q 不是有效的 %s 范围", raw, kind)
+			return dto.ParsedScope{Kind: kind, Raw: raw}, fmt.Errorf("%q 不是有效的 %s 范围", raw, kind)
 		}
 		return rule, nil
 	case "icp":
-		value := NormalizeICP(raw)
+		value := db.NormalizeICP(raw)
 		if value == "" {
-			return ParsedScope{Kind: kind, Raw: raw}, fmt.Errorf("ICP 不能为空")
+			return dto.ParsedScope{Kind: kind, Raw: raw}, fmt.Errorf("ICP 不能为空")
 		}
-		return ParsedScope{Kind: kind, Value: value, Raw: raw}, nil
+		return dto.ParsedScope{Kind: kind, Value: value, Raw: raw}, nil
 	case "keyword":
 		value := normalizeKeyword(raw)
 		if value == "" {
-			return ParsedScope{Kind: kind, Raw: raw}, fmt.Errorf("企业关键词不能为空")
+			return dto.ParsedScope{Kind: kind, Raw: raw}, fmt.Errorf("企业关键词不能为空")
 		}
-		return ParsedScope{Kind: kind, Value: value, Raw: raw}, nil
+		return dto.ParsedScope{Kind: kind, Value: value, Raw: raw}, nil
 	default:
-		return ParsedScope{Kind: kind, Raw: raw}, fmt.Errorf("不支持的范围类型: %s", kind)
+		return dto.ParsedScope{Kind: kind, Raw: raw}, fmt.Errorf("不支持的范围类型: %s", kind)
 	}
 }
 
-// ParseAutoScopeLine classifies one untyped textarea line. Network-looking and
+// parseAutoScopeLine classifies one untyped textarea line. Network-looking and
 // domain-looking values remain strict so malformed ranges do not silently become
 // Agent keywords; all other non-empty text is a keyword.
-func ParseAutoScopeLine(line string) (ParsedScope, error) {
+func parseAutoScopeLine(line string) (dto.ParsedScope, error) {
 	raw := strings.TrimSpace(line)
 	if raw == "" {
-		return ParsedScope{}, fmt.Errorf("空行")
+		return dto.ParsedScope{}, fmt.Errorf("空行")
 	}
 
 	if _, _, err := net.ParseCIDR(raw); err == nil {
-		return ParseScopeLine(raw)
+		return parseScopeLine(raw)
 	}
 	if ip := net.ParseIP(raw); ip != nil {
-		return ParseScopeLine(raw)
+		return parseScopeLine(raw)
 	}
 	if slash := strings.LastIndexByte(raw, '/'); slash > 0 {
 		address := strings.TrimSpace(raw[:slash])
 		if net.ParseIP(address) != nil || looksLikeIPAddress(address) {
-			return ParsedScope{Raw: raw}, fmt.Errorf("无效 CIDR: %s", raw)
+			return dto.ParsedScope{Raw: raw}, fmt.Errorf("无效 CIDR: %s", raw)
 		}
 	}
 
 	if looksLikeIPAddress(raw) {
-		return ParsedScope{Raw: raw}, fmt.Errorf("无效 IP: %s", raw)
+		return dto.ParsedScope{Raw: raw}, fmt.Errorf("无效 IP: %s", raw)
 	}
 
 	looksLikeDomain := strings.Contains(raw, "://") ||
 		(strings.Contains(raw, ".") && strings.IndexFunc(raw, unicode.IsSpace) < 0)
 	if looksLikeDomain {
-		return ParseScopeLine(raw)
+		return parseScopeLine(raw)
 	}
 	// 备案号本身不含点号（如 京ICP备12345678号-1）。带点的文本多半掺了域名或版本号，
 	// 按 ICP 存下来只会得到一条永远匹配不上任何资产的死规则 —— ICP 归属走的是精确
-	// 相等比较（见 companies.go 的 kind='icp' 归属查询），所以这类文本归为关键词。
+	// 相等比较，所以这类文本归为关键词。
 	lower := strings.ToLower(raw)
 	if !strings.ContainsAny(raw, ".．。") &&
 		(strings.Contains(lower, "icp") || strings.Contains(raw, "备案")) {
-		return ParseScopeInput(ScopeInput{Kind: "icp", Value: raw})
+		return parseScopeInput(dto.CompanyScopeInput{Kind: "icp", Value: raw})
 	}
-	return ParseScopeInput(ScopeInput{Kind: "keyword", Value: raw})
+	return parseScopeInput(dto.CompanyScopeInput{Kind: "keyword", Value: raw})
 }
 
 func scopeHostname(raw string) (string, error) {
@@ -212,12 +189,12 @@ func scopeHostname(raw string) (string, error) {
 	return host, nil
 }
 
-// ParseScopeLine classifies and validates one scope line (root domain / IP /
+// parseScopeLine classifies and validates one scope line (root domain / IP /
 // CIDR). Guardrails reject bare TLDs and over-broad networks so a rule can never
 // swallow the internet. IP ranges must be expressed as CIDR.
-func ParseScopeLine(line string) (ParsedScope, error) {
+func parseScopeLine(line string) (dto.ParsedScope, error) {
 	raw := strings.TrimSpace(line)
-	r := ParsedScope{Raw: raw}
+	r := dto.ParsedScope{Raw: raw}
 	if raw == "" {
 		return r, fmt.Errorf("空行")
 	}
@@ -263,10 +240,98 @@ func ParseScopeLine(line string) (ParsedScope, error) {
 		return r, fmt.Errorf("IP 段请用 CIDR 表示(如 1.2.3.0/24): %s", raw)
 	}
 	// Domain (registrable). Reject bare TLDs / public suffixes.
-	d := DomainKey(host)
+	d := db.DomainKey(host)
 	if suf, icann := publicsuffix.PublicSuffix(d); icann && suf == d {
 		return r, fmt.Errorf("不能用裸 TLD 作为范围: %s", raw)
 	}
 	r.Kind, r.Domain = "domain", d
 	return r, nil
+}
+
+// The request body bounds the number of rules. Each original and normalized
+// text field has a separate Unicode character limit.
+const MaxRuleRunes = 1024
+
+func checkInputLengths(inputs []dto.CompanyScopeInput) error {
+	for i, input := range inputs {
+		if utf8.RuneCountInString(input.Value) > MaxRuleRunes {
+			return fmt.Errorf("企业范围第 %d 条原始值过长: 最多 %d 个字符", i+1, MaxRuleRunes)
+		}
+	}
+	return nil
+}
+
+func checkNormalizedLength(i int, rule dto.ParsedScope) error {
+	if utf8.RuneCountInString(rule.Value) > MaxRuleRunes {
+		return fmt.Errorf("企业范围第 %d 条规范化值过长: 最多 %d 个字符", i+1, MaxRuleRunes)
+	}
+	return nil
+}
+
+// Company permits partial success on create and append. An invalid replacement
+// must never reach the store, even when none of the rules were valid.
+func Company(inputs []dto.CompanyScopeInput, reset bool) ([]dto.ParsedScope, []string, error) {
+	if err := checkInputLengths(inputs); err != nil {
+		return nil, nil, err
+	}
+	var rules []dto.ParsedScope
+	var invalid []string
+	for _, input := range inputs {
+		rule, err := parseScopeInput(input)
+		if err != nil {
+			invalid = append(invalid, fmt.Sprintf("%s: %v", input.Value, err))
+			continue
+		}
+		rules = append(rules, rule)
+	}
+	if reset && len(invalid) > 0 {
+		return nil, invalid, fmt.Errorf("企业范围包含 %d 条无效规则，未覆盖原有范围", len(invalid))
+	}
+	for i, rule := range rules {
+		if err := checkNormalizedLength(i, rule); err != nil {
+			return nil, invalid, err
+		}
+	}
+	return rules, invalid, nil
+}
+
+// CompanyLines accepts the legacy untyped format used by agents and sync.
+func CompanyLines(lines []string) ([]dto.ParsedScope, []string, error) {
+	inputs := make([]dto.CompanyScopeInput, len(lines))
+	for i, line := range lines {
+		inputs[i].Value = line
+	}
+	return Company(inputs, false)
+}
+
+// TaskAssets rejects the entire registration on the first invalid item.
+func TaskAssets(taskID int64, inputs []dto.CompanyScopeInput) ([]dto.TaskScope, error) {
+	if taskID <= 0 {
+		return nil, fmt.Errorf("task id must be positive")
+	}
+	if len(inputs) == 0 {
+		return nil, fmt.Errorf("scope is required")
+	}
+	if err := checkInputLengths(inputs); err != nil {
+		return nil, err
+	}
+	scopes := make([]dto.TaskScope, len(inputs))
+	for i, input := range inputs {
+		rule, err := parseScopeInput(input)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 条范围无效: %v", i+1, err)
+		}
+		if err := checkNormalizedLength(i, rule); err != nil {
+			return nil, err
+		}
+		kind := rule.Kind
+		if kind == "domain" {
+			kind = "root_domain"
+		}
+		scopes[i] = dto.TaskScope{
+			TaskID: taskID, Kind: kind, Domain: rule.Domain, Net: rule.Net, Value: rule.Value,
+			Source: "manual", Reason: "用户在测试资产页手工新增",
+		}
+	}
+	return scopes, nil
 }

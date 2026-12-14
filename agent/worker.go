@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/norma/agentcore"
@@ -409,12 +410,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as db.A
 					sysBody += "\n\n本意图 asset_ids 对应的目标资产：\n" + string(b)
 				}
 				// 意图明确针对的这些资产 → 自动纳入任务测试范围（与 insertAssets 同一套
-				// 保守粒度）。upsertTaskScope 的 ON CONFLICT DO NOTHING + uq_task_scope
+				// 保守粒度）。task_scope 的 ON CONFLICT DO NOTHING + uq_task_scope
 				// 唯一索引保证不会重复添加；重跑/重试同样是幂等 no-op。
 				// 资产覆盖度功能关闭时不再累积测试范围(分母)。
 				if coverageEnabled {
 					for _, a := range assets {
-						_ = as.AddAutoScope(taskID, a.Type, a.Domain, a.URL, a.IP)
+						if scope := assetscope.Auto(taskID, a.Type, a.Domain, a.URL, a.IP); scope.Kind != "" {
+							_, _ = as.TaskScopes().Upsert(context.Background(), scope)
+						}
 					}
 				}
 			}

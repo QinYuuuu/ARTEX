@@ -3,12 +3,14 @@ package db
 import (
 	"fmt"
 	"testing"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
+		t.Fatalf("initialize PostgreSQL: %v", err)
 	}
 	defer d.Close()
 
@@ -91,7 +93,7 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 func TestExplorationDirectSourceReadView(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
+		t.Fatalf("initialize PostgreSQL: %v", err)
 	}
 	defer d.Close()
 
@@ -313,7 +315,7 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {
-		t.Skipf("postgres unavailable (%v) - skipping", err)
+		t.Fatalf("initialize PostgreSQL: %v", err)
 	}
 	defer d.Close()
 
@@ -356,13 +358,13 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(grand.ID, false, false, false, nil)
 		_, _ = assets.DeleteByIDs([]int64{sourceTestedID, sourceUntestedID, sourceAnchoredOnlyID, grandID})
 	})
-	if _, err := assets.AddAgentScope(source.ID, "root_domain", sourceTestedDomain, "test", "agent"); err != nil {
+	if _, err := assets.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: source.ID, Kind: "root_domain", Domain: sourceTestedDomain, Reason: "test", Source: "agent"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := assets.AddAgentScope(source.ID, "root_domain", sourceUntestedDomain, "test", "agent"); err != nil {
+	if _, err := assets.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: source.ID, Kind: "root_domain", Domain: sourceUntestedDomain, Reason: "test", Source: "agent"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := assets.AddAgentScope(grand.ID, "root_domain", grandDomain, "test", "agent"); err != nil {
+	if _, err := assets.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: grand.ID, Kind: "root_domain", Domain: grandDomain, Reason: "test", Source: "agent"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exploration(source.ExplorationID).AddNode(KindFact, map[string]any{"summary": "tested source asset"}, 0, "confirmed", "worker", []int64{sourceTestedID}); err != nil {
@@ -375,7 +377,7 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	scopes, err := assets.ListTaskScopeWithSources(current.ID)
+	scopes, err := assets.TaskScopes().ListWithSources(t.Context(), current.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@
 package mock_db
 
 import (
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -46,8 +47,8 @@ func (_m *MockCompanyStore) EXPECT() *MockCompanyStore_Expecter {
 }
 
 // AddScope provides a mock function for the type MockCompanyStore
-func (_mock *MockCompanyStore) AddScope(companyID int64, lines []string, reason string) (int, int, int, []string) {
-	ret := _mock.Called(companyID, lines, reason)
+func (_mock *MockCompanyStore) AddScope(companyID int64, rules []dto.ParsedScope, reason string) (int, int, error) {
+	ret := _mock.Called(companyID, rules, reason)
 
 	if len(ret) == 0 {
 		panic("no return value specified for AddScope")
@@ -55,34 +56,26 @@ func (_mock *MockCompanyStore) AddScope(companyID int64, lines []string, reason 
 
 	var r0 int
 	var r1 int
-	var r2 int
-	var r3 []string
-	if returnFunc, ok := ret.Get(0).(func(int64, []string, string) (int, int, int, []string)); ok {
-		return returnFunc(companyID, lines, reason)
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(int64, []dto.ParsedScope, string) (int, int, error)); ok {
+		return returnFunc(companyID, rules, reason)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, []string, string) int); ok {
-		r0 = returnFunc(companyID, lines, reason)
+	if returnFunc, ok := ret.Get(0).(func(int64, []dto.ParsedScope, string) int); ok {
+		r0 = returnFunc(companyID, rules, reason)
 	} else {
 		r0 = ret.Get(0).(int)
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, []string, string) int); ok {
-		r1 = returnFunc(companyID, lines, reason)
+	if returnFunc, ok := ret.Get(1).(func(int64, []dto.ParsedScope, string) int); ok {
+		r1 = returnFunc(companyID, rules, reason)
 	} else {
 		r1 = ret.Get(1).(int)
 	}
-	if returnFunc, ok := ret.Get(2).(func(int64, []string, string) int); ok {
-		r2 = returnFunc(companyID, lines, reason)
+	if returnFunc, ok := ret.Get(2).(func(int64, []dto.ParsedScope, string) error); ok {
+		r2 = returnFunc(companyID, rules, reason)
 	} else {
-		r2 = ret.Get(2).(int)
+		r2 = ret.Error(2)
 	}
-	if returnFunc, ok := ret.Get(3).(func(int64, []string, string) []string); ok {
-		r3 = returnFunc(companyID, lines, reason)
-	} else {
-		if ret.Get(3) != nil {
-			r3 = ret.Get(3).([]string)
-		}
-	}
-	return r0, r1, r2, r3
+	return r0, r1, r2
 }
 
 // MockCompanyStore_AddScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddScope'
@@ -92,21 +85,21 @@ type MockCompanyStore_AddScope_Call struct {
 
 // AddScope is a helper method to define mock.On call
 //   - companyID int64
-//   - lines []string
+//   - rules []dto.ParsedScope
 //   - reason string
-func (_e *MockCompanyStore_Expecter) AddScope(companyID any, lines any, reason any) *MockCompanyStore_AddScope_Call {
-	return &MockCompanyStore_AddScope_Call{Call: _e.mock.On("AddScope", companyID, lines, reason)}
+func (_e *MockCompanyStore_Expecter) AddScope(companyID any, rules any, reason any) *MockCompanyStore_AddScope_Call {
+	return &MockCompanyStore_AddScope_Call{Call: _e.mock.On("AddScope", companyID, rules, reason)}
 }
 
-func (_c *MockCompanyStore_AddScope_Call) Run(run func(companyID int64, lines []string, reason string)) *MockCompanyStore_AddScope_Call {
+func (_c *MockCompanyStore_AddScope_Call) Run(run func(companyID int64, rules []dto.ParsedScope, reason string)) *MockCompanyStore_AddScope_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 []string
+		var arg1 []dto.ParsedScope
 		if args[1] != nil {
-			arg1 = args[1].([]string)
+			arg1 = args[1].([]dto.ParsedScope)
 		}
 		var arg2 string
 		if args[2] != nil {
@@ -121,197 +114,19 @@ func (_c *MockCompanyStore_AddScope_Call) Run(run func(companyID int64, lines []
 	return _c
 }
 
-func (_c *MockCompanyStore_AddScope_Call) Return(added int, skipped int, invalid int, errors []string) *MockCompanyStore_AddScope_Call {
-	_c.Call.Return(added, skipped, invalid, errors)
+func (_c *MockCompanyStore_AddScope_Call) Return(added int, skipped int, err error) *MockCompanyStore_AddScope_Call {
+	_c.Call.Return(added, skipped, err)
 	return _c
 }
 
-func (_c *MockCompanyStore_AddScope_Call) RunAndReturn(run func(companyID int64, lines []string, reason string) (int, int, int, []string)) *MockCompanyStore_AddScope_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// AddScopeInputs provides a mock function for the type MockCompanyStore
-func (_mock *MockCompanyStore) AddScopeInputs(companyID int64, inputs []db.ScopeInput, reason string) (int, int, int, []string) {
-	ret := _mock.Called(companyID, inputs, reason)
-
-	if len(ret) == 0 {
-		panic("no return value specified for AddScopeInputs")
-	}
-
-	var r0 int
-	var r1 int
-	var r2 int
-	var r3 []string
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput, string) (int, int, int, []string)); ok {
-		return returnFunc(companyID, inputs, reason)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput, string) int); ok {
-		r0 = returnFunc(companyID, inputs, reason)
-	} else {
-		r0 = ret.Get(0).(int)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, []db.ScopeInput, string) int); ok {
-		r1 = returnFunc(companyID, inputs, reason)
-	} else {
-		r1 = ret.Get(1).(int)
-	}
-	if returnFunc, ok := ret.Get(2).(func(int64, []db.ScopeInput, string) int); ok {
-		r2 = returnFunc(companyID, inputs, reason)
-	} else {
-		r2 = ret.Get(2).(int)
-	}
-	if returnFunc, ok := ret.Get(3).(func(int64, []db.ScopeInput, string) []string); ok {
-		r3 = returnFunc(companyID, inputs, reason)
-	} else {
-		if ret.Get(3) != nil {
-			r3 = ret.Get(3).([]string)
-		}
-	}
-	return r0, r1, r2, r3
-}
-
-// MockCompanyStore_AddScopeInputs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddScopeInputs'
-type MockCompanyStore_AddScopeInputs_Call struct {
-	*mock.Call
-}
-
-// AddScopeInputs is a helper method to define mock.On call
-//   - companyID int64
-//   - inputs []db.ScopeInput
-//   - reason string
-func (_e *MockCompanyStore_Expecter) AddScopeInputs(companyID any, inputs any, reason any) *MockCompanyStore_AddScopeInputs_Call {
-	return &MockCompanyStore_AddScopeInputs_Call{Call: _e.mock.On("AddScopeInputs", companyID, inputs, reason)}
-}
-
-func (_c *MockCompanyStore_AddScopeInputs_Call) Run(run func(companyID int64, inputs []db.ScopeInput, reason string)) *MockCompanyStore_AddScopeInputs_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 []db.ScopeInput
-		if args[1] != nil {
-			arg1 = args[1].([]db.ScopeInput)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockCompanyStore_AddScopeInputs_Call) Return(added int, skipped int, invalid int, errors []string) *MockCompanyStore_AddScopeInputs_Call {
-	_c.Call.Return(added, skipped, invalid, errors)
-	return _c
-}
-
-func (_c *MockCompanyStore_AddScopeInputs_Call) RunAndReturn(run func(companyID int64, inputs []db.ScopeInput, reason string) (int, int, int, []string)) *MockCompanyStore_AddScopeInputs_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// AddScopeInputsChecked provides a mock function for the type MockCompanyStore
-func (_mock *MockCompanyStore) AddScopeInputsChecked(companyID int64, inputs []db.ScopeInput, reason string) (int, int, int, []string, error) {
-	ret := _mock.Called(companyID, inputs, reason)
-
-	if len(ret) == 0 {
-		panic("no return value specified for AddScopeInputsChecked")
-	}
-
-	var r0 int
-	var r1 int
-	var r2 int
-	var r3 []string
-	var r4 error
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput, string) (int, int, int, []string, error)); ok {
-		return returnFunc(companyID, inputs, reason)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput, string) int); ok {
-		r0 = returnFunc(companyID, inputs, reason)
-	} else {
-		r0 = ret.Get(0).(int)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, []db.ScopeInput, string) int); ok {
-		r1 = returnFunc(companyID, inputs, reason)
-	} else {
-		r1 = ret.Get(1).(int)
-	}
-	if returnFunc, ok := ret.Get(2).(func(int64, []db.ScopeInput, string) int); ok {
-		r2 = returnFunc(companyID, inputs, reason)
-	} else {
-		r2 = ret.Get(2).(int)
-	}
-	if returnFunc, ok := ret.Get(3).(func(int64, []db.ScopeInput, string) []string); ok {
-		r3 = returnFunc(companyID, inputs, reason)
-	} else {
-		if ret.Get(3) != nil {
-			r3 = ret.Get(3).([]string)
-		}
-	}
-	if returnFunc, ok := ret.Get(4).(func(int64, []db.ScopeInput, string) error); ok {
-		r4 = returnFunc(companyID, inputs, reason)
-	} else {
-		r4 = ret.Error(4)
-	}
-	return r0, r1, r2, r3, r4
-}
-
-// MockCompanyStore_AddScopeInputsChecked_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AddScopeInputsChecked'
-type MockCompanyStore_AddScopeInputsChecked_Call struct {
-	*mock.Call
-}
-
-// AddScopeInputsChecked is a helper method to define mock.On call
-//   - companyID int64
-//   - inputs []db.ScopeInput
-//   - reason string
-func (_e *MockCompanyStore_Expecter) AddScopeInputsChecked(companyID any, inputs any, reason any) *MockCompanyStore_AddScopeInputsChecked_Call {
-	return &MockCompanyStore_AddScopeInputsChecked_Call{Call: _e.mock.On("AddScopeInputsChecked", companyID, inputs, reason)}
-}
-
-func (_c *MockCompanyStore_AddScopeInputsChecked_Call) Run(run func(companyID int64, inputs []db.ScopeInput, reason string)) *MockCompanyStore_AddScopeInputsChecked_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 []db.ScopeInput
-		if args[1] != nil {
-			arg1 = args[1].([]db.ScopeInput)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockCompanyStore_AddScopeInputsChecked_Call) Return(added int, skipped int, invalid int, validationErrors []string, err error) *MockCompanyStore_AddScopeInputsChecked_Call {
-	_c.Call.Return(added, skipped, invalid, validationErrors, err)
-	return _c
-}
-
-func (_c *MockCompanyStore_AddScopeInputsChecked_Call) RunAndReturn(run func(companyID int64, inputs []db.ScopeInput, reason string) (int, int, int, []string, error)) *MockCompanyStore_AddScopeInputsChecked_Call {
+func (_c *MockCompanyStore_AddScope_Call) RunAndReturn(run func(companyID int64, rules []dto.ParsedScope, reason string) (int, int, error)) *MockCompanyStore_AddScope_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // CreateCompanyWithScope provides a mock function for the type MockCompanyStore
-func (_mock *MockCompanyStore) CreateCompanyWithScope(name string, logo string, inputs []db.ScopeInput, reason string) (int64, int, int, int, []string, error) {
-	ret := _mock.Called(name, logo, inputs, reason)
+func (_mock *MockCompanyStore) CreateCompanyWithScope(name string, logo string, rules []dto.ParsedScope, reason string) (int64, int, int, error) {
+	ret := _mock.Called(name, logo, rules, reason)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CreateCompanyWithScope")
@@ -320,45 +135,31 @@ func (_mock *MockCompanyStore) CreateCompanyWithScope(name string, logo string, 
 	var r0 int64
 	var r1 int
 	var r2 int
-	var r3 int
-	var r4 []string
-	var r5 error
-	if returnFunc, ok := ret.Get(0).(func(string, string, []db.ScopeInput, string) (int64, int, int, int, []string, error)); ok {
-		return returnFunc(name, logo, inputs, reason)
+	var r3 error
+	if returnFunc, ok := ret.Get(0).(func(string, string, []dto.ParsedScope, string) (int64, int, int, error)); ok {
+		return returnFunc(name, logo, rules, reason)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string, string, []db.ScopeInput, string) int64); ok {
-		r0 = returnFunc(name, logo, inputs, reason)
+	if returnFunc, ok := ret.Get(0).(func(string, string, []dto.ParsedScope, string) int64); ok {
+		r0 = returnFunc(name, logo, rules, reason)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func(string, string, []db.ScopeInput, string) int); ok {
-		r1 = returnFunc(name, logo, inputs, reason)
+	if returnFunc, ok := ret.Get(1).(func(string, string, []dto.ParsedScope, string) int); ok {
+		r1 = returnFunc(name, logo, rules, reason)
 	} else {
 		r1 = ret.Get(1).(int)
 	}
-	if returnFunc, ok := ret.Get(2).(func(string, string, []db.ScopeInput, string) int); ok {
-		r2 = returnFunc(name, logo, inputs, reason)
+	if returnFunc, ok := ret.Get(2).(func(string, string, []dto.ParsedScope, string) int); ok {
+		r2 = returnFunc(name, logo, rules, reason)
 	} else {
 		r2 = ret.Get(2).(int)
 	}
-	if returnFunc, ok := ret.Get(3).(func(string, string, []db.ScopeInput, string) int); ok {
-		r3 = returnFunc(name, logo, inputs, reason)
+	if returnFunc, ok := ret.Get(3).(func(string, string, []dto.ParsedScope, string) error); ok {
+		r3 = returnFunc(name, logo, rules, reason)
 	} else {
-		r3 = ret.Get(3).(int)
+		r3 = ret.Error(3)
 	}
-	if returnFunc, ok := ret.Get(4).(func(string, string, []db.ScopeInput, string) []string); ok {
-		r4 = returnFunc(name, logo, inputs, reason)
-	} else {
-		if ret.Get(4) != nil {
-			r4 = ret.Get(4).([]string)
-		}
-	}
-	if returnFunc, ok := ret.Get(5).(func(string, string, []db.ScopeInput, string) error); ok {
-		r5 = returnFunc(name, logo, inputs, reason)
-	} else {
-		r5 = ret.Error(5)
-	}
-	return r0, r1, r2, r3, r4, r5
+	return r0, r1, r2, r3
 }
 
 // MockCompanyStore_CreateCompanyWithScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateCompanyWithScope'
@@ -369,13 +170,13 @@ type MockCompanyStore_CreateCompanyWithScope_Call struct {
 // CreateCompanyWithScope is a helper method to define mock.On call
 //   - name string
 //   - logo string
-//   - inputs []db.ScopeInput
+//   - rules []dto.ParsedScope
 //   - reason string
-func (_e *MockCompanyStore_Expecter) CreateCompanyWithScope(name any, logo any, inputs any, reason any) *MockCompanyStore_CreateCompanyWithScope_Call {
-	return &MockCompanyStore_CreateCompanyWithScope_Call{Call: _e.mock.On("CreateCompanyWithScope", name, logo, inputs, reason)}
+func (_e *MockCompanyStore_Expecter) CreateCompanyWithScope(name any, logo any, rules any, reason any) *MockCompanyStore_CreateCompanyWithScope_Call {
+	return &MockCompanyStore_CreateCompanyWithScope_Call{Call: _e.mock.On("CreateCompanyWithScope", name, logo, rules, reason)}
 }
 
-func (_c *MockCompanyStore_CreateCompanyWithScope_Call) Run(run func(name string, logo string, inputs []db.ScopeInput, reason string)) *MockCompanyStore_CreateCompanyWithScope_Call {
+func (_c *MockCompanyStore_CreateCompanyWithScope_Call) Run(run func(name string, logo string, rules []dto.ParsedScope, reason string)) *MockCompanyStore_CreateCompanyWithScope_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
@@ -385,9 +186,9 @@ func (_c *MockCompanyStore_CreateCompanyWithScope_Call) Run(run func(name string
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 []db.ScopeInput
+		var arg2 []dto.ParsedScope
 		if args[2] != nil {
-			arg2 = args[2].([]db.ScopeInput)
+			arg2 = args[2].([]dto.ParsedScope)
 		}
 		var arg3 string
 		if args[3] != nil {
@@ -403,12 +204,12 @@ func (_c *MockCompanyStore_CreateCompanyWithScope_Call) Run(run func(name string
 	return _c
 }
 
-func (_c *MockCompanyStore_CreateCompanyWithScope_Call) Return(id int64, added int, skipped int, invalid int, validationErrors []string, err error) *MockCompanyStore_CreateCompanyWithScope_Call {
-	_c.Call.Return(id, added, skipped, invalid, validationErrors, err)
+func (_c *MockCompanyStore_CreateCompanyWithScope_Call) Return(id int64, added int, skipped int, err error) *MockCompanyStore_CreateCompanyWithScope_Call {
+	_c.Call.Return(id, added, skipped, err)
 	return _c
 }
 
-func (_c *MockCompanyStore_CreateCompanyWithScope_Call) RunAndReturn(run func(name string, logo string, inputs []db.ScopeInput, reason string) (int64, int, int, int, []string, error)) *MockCompanyStore_CreateCompanyWithScope_Call {
+func (_c *MockCompanyStore_CreateCompanyWithScope_Call) RunAndReturn(run func(name string, logo string, rules []dto.ParsedScope, reason string) (int64, int, int, error)) *MockCompanyStore_CreateCompanyWithScope_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -868,6 +669,78 @@ func (_c *MockCompanyStore_RecomputeAttribution_Call) RunAndReturn(run func() er
 	return _c
 }
 
+// ReplaceScope provides a mock function for the type MockCompanyStore
+func (_mock *MockCompanyStore) ReplaceScope(companyID int64, rules []dto.ParsedScope, reason string) (int, error) {
+	ret := _mock.Called(companyID, rules, reason)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReplaceScope")
+	}
+
+	var r0 int
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, []dto.ParsedScope, string) (int, error)); ok {
+		return returnFunc(companyID, rules, reason)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, []dto.ParsedScope, string) int); ok {
+		r0 = returnFunc(companyID, rules, reason)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, []dto.ParsedScope, string) error); ok {
+		r1 = returnFunc(companyID, rules, reason)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockCompanyStore_ReplaceScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReplaceScope'
+type MockCompanyStore_ReplaceScope_Call struct {
+	*mock.Call
+}
+
+// ReplaceScope is a helper method to define mock.On call
+//   - companyID int64
+//   - rules []dto.ParsedScope
+//   - reason string
+func (_e *MockCompanyStore_Expecter) ReplaceScope(companyID any, rules any, reason any) *MockCompanyStore_ReplaceScope_Call {
+	return &MockCompanyStore_ReplaceScope_Call{Call: _e.mock.On("ReplaceScope", companyID, rules, reason)}
+}
+
+func (_c *MockCompanyStore_ReplaceScope_Call) Run(run func(companyID int64, rules []dto.ParsedScope, reason string)) *MockCompanyStore_ReplaceScope_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 []dto.ParsedScope
+		if args[1] != nil {
+			arg1 = args[1].([]dto.ParsedScope)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockCompanyStore_ReplaceScope_Call) Return(added int, err error) *MockCompanyStore_ReplaceScope_Call {
+	_c.Call.Return(added, err)
+	return _c
+}
+
+func (_c *MockCompanyStore_ReplaceScope_Call) RunAndReturn(run func(companyID int64, rules []dto.ParsedScope, reason string) (int, error)) *MockCompanyStore_ReplaceScope_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ResolveCompany provides a mock function for the type MockCompanyStore
 func (_mock *MockCompanyStore) ResolveCompany(rootDomain string, ipStr string) (*int64, error) {
 	ret := _mock.Called(rootDomain, ipStr)
@@ -1006,252 +879,6 @@ func (_c *MockCompanyStore_ResolveCompanyWithICP_Call) Return(n *int64, err erro
 }
 
 func (_c *MockCompanyStore_ResolveCompanyWithICP_Call) RunAndReturn(run func(rootDomain string, ipStr string, icp string) (*int64, error)) *MockCompanyStore_ResolveCompanyWithICP_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// UpdateScope provides a mock function for the type MockCompanyStore
-func (_mock *MockCompanyStore) UpdateScope(companyID int64, lines []string, reason string) (int, int, []string) {
-	ret := _mock.Called(companyID, lines, reason)
-
-	if len(ret) == 0 {
-		panic("no return value specified for UpdateScope")
-	}
-
-	var r0 int
-	var r1 int
-	var r2 []string
-	if returnFunc, ok := ret.Get(0).(func(int64, []string, string) (int, int, []string)); ok {
-		return returnFunc(companyID, lines, reason)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, []string, string) int); ok {
-		r0 = returnFunc(companyID, lines, reason)
-	} else {
-		r0 = ret.Get(0).(int)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, []string, string) int); ok {
-		r1 = returnFunc(companyID, lines, reason)
-	} else {
-		r1 = ret.Get(1).(int)
-	}
-	if returnFunc, ok := ret.Get(2).(func(int64, []string, string) []string); ok {
-		r2 = returnFunc(companyID, lines, reason)
-	} else {
-		if ret.Get(2) != nil {
-			r2 = ret.Get(2).([]string)
-		}
-	}
-	return r0, r1, r2
-}
-
-// MockCompanyStore_UpdateScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateScope'
-type MockCompanyStore_UpdateScope_Call struct {
-	*mock.Call
-}
-
-// UpdateScope is a helper method to define mock.On call
-//   - companyID int64
-//   - lines []string
-//   - reason string
-func (_e *MockCompanyStore_Expecter) UpdateScope(companyID any, lines any, reason any) *MockCompanyStore_UpdateScope_Call {
-	return &MockCompanyStore_UpdateScope_Call{Call: _e.mock.On("UpdateScope", companyID, lines, reason)}
-}
-
-func (_c *MockCompanyStore_UpdateScope_Call) Run(run func(companyID int64, lines []string, reason string)) *MockCompanyStore_UpdateScope_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 []string
-		if args[1] != nil {
-			arg1 = args[1].([]string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockCompanyStore_UpdateScope_Call) Return(added int, invalid int, errs []string) *MockCompanyStore_UpdateScope_Call {
-	_c.Call.Return(added, invalid, errs)
-	return _c
-}
-
-func (_c *MockCompanyStore_UpdateScope_Call) RunAndReturn(run func(companyID int64, lines []string, reason string) (int, int, []string)) *MockCompanyStore_UpdateScope_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// UpdateScopeInputs provides a mock function for the type MockCompanyStore
-func (_mock *MockCompanyStore) UpdateScopeInputs(companyID int64, inputs []db.ScopeInput, reason string) (int, int, []string) {
-	ret := _mock.Called(companyID, inputs, reason)
-
-	if len(ret) == 0 {
-		panic("no return value specified for UpdateScopeInputs")
-	}
-
-	var r0 int
-	var r1 int
-	var r2 []string
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput, string) (int, int, []string)); ok {
-		return returnFunc(companyID, inputs, reason)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput, string) int); ok {
-		r0 = returnFunc(companyID, inputs, reason)
-	} else {
-		r0 = ret.Get(0).(int)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, []db.ScopeInput, string) int); ok {
-		r1 = returnFunc(companyID, inputs, reason)
-	} else {
-		r1 = ret.Get(1).(int)
-	}
-	if returnFunc, ok := ret.Get(2).(func(int64, []db.ScopeInput, string) []string); ok {
-		r2 = returnFunc(companyID, inputs, reason)
-	} else {
-		if ret.Get(2) != nil {
-			r2 = ret.Get(2).([]string)
-		}
-	}
-	return r0, r1, r2
-}
-
-// MockCompanyStore_UpdateScopeInputs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateScopeInputs'
-type MockCompanyStore_UpdateScopeInputs_Call struct {
-	*mock.Call
-}
-
-// UpdateScopeInputs is a helper method to define mock.On call
-//   - companyID int64
-//   - inputs []db.ScopeInput
-//   - reason string
-func (_e *MockCompanyStore_Expecter) UpdateScopeInputs(companyID any, inputs any, reason any) *MockCompanyStore_UpdateScopeInputs_Call {
-	return &MockCompanyStore_UpdateScopeInputs_Call{Call: _e.mock.On("UpdateScopeInputs", companyID, inputs, reason)}
-}
-
-func (_c *MockCompanyStore_UpdateScopeInputs_Call) Run(run func(companyID int64, inputs []db.ScopeInput, reason string)) *MockCompanyStore_UpdateScopeInputs_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 []db.ScopeInput
-		if args[1] != nil {
-			arg1 = args[1].([]db.ScopeInput)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockCompanyStore_UpdateScopeInputs_Call) Return(added int, invalid int, errs []string) *MockCompanyStore_UpdateScopeInputs_Call {
-	_c.Call.Return(added, invalid, errs)
-	return _c
-}
-
-func (_c *MockCompanyStore_UpdateScopeInputs_Call) RunAndReturn(run func(companyID int64, inputs []db.ScopeInput, reason string) (int, int, []string)) *MockCompanyStore_UpdateScopeInputs_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// UpdateScopeInputsChecked provides a mock function for the type MockCompanyStore
-func (_mock *MockCompanyStore) UpdateScopeInputsChecked(companyID int64, inputs []db.ScopeInput, reason string) (int, int, []string, error) {
-	ret := _mock.Called(companyID, inputs, reason)
-
-	if len(ret) == 0 {
-		panic("no return value specified for UpdateScopeInputsChecked")
-	}
-
-	var r0 int
-	var r1 int
-	var r2 []string
-	var r3 error
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput, string) (int, int, []string, error)); ok {
-		return returnFunc(companyID, inputs, reason)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, []db.ScopeInput, string) int); ok {
-		r0 = returnFunc(companyID, inputs, reason)
-	} else {
-		r0 = ret.Get(0).(int)
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, []db.ScopeInput, string) int); ok {
-		r1 = returnFunc(companyID, inputs, reason)
-	} else {
-		r1 = ret.Get(1).(int)
-	}
-	if returnFunc, ok := ret.Get(2).(func(int64, []db.ScopeInput, string) []string); ok {
-		r2 = returnFunc(companyID, inputs, reason)
-	} else {
-		if ret.Get(2) != nil {
-			r2 = ret.Get(2).([]string)
-		}
-	}
-	if returnFunc, ok := ret.Get(3).(func(int64, []db.ScopeInput, string) error); ok {
-		r3 = returnFunc(companyID, inputs, reason)
-	} else {
-		r3 = ret.Error(3)
-	}
-	return r0, r1, r2, r3
-}
-
-// MockCompanyStore_UpdateScopeInputsChecked_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateScopeInputsChecked'
-type MockCompanyStore_UpdateScopeInputsChecked_Call struct {
-	*mock.Call
-}
-
-// UpdateScopeInputsChecked is a helper method to define mock.On call
-//   - companyID int64
-//   - inputs []db.ScopeInput
-//   - reason string
-func (_e *MockCompanyStore_Expecter) UpdateScopeInputsChecked(companyID any, inputs any, reason any) *MockCompanyStore_UpdateScopeInputsChecked_Call {
-	return &MockCompanyStore_UpdateScopeInputsChecked_Call{Call: _e.mock.On("UpdateScopeInputsChecked", companyID, inputs, reason)}
-}
-
-func (_c *MockCompanyStore_UpdateScopeInputsChecked_Call) Run(run func(companyID int64, inputs []db.ScopeInput, reason string)) *MockCompanyStore_UpdateScopeInputsChecked_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 []db.ScopeInput
-		if args[1] != nil {
-			arg1 = args[1].([]db.ScopeInput)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockCompanyStore_UpdateScopeInputsChecked_Call) Return(added int, invalid int, validationErrors []string, err error) *MockCompanyStore_UpdateScopeInputsChecked_Call {
-	_c.Call.Return(added, invalid, validationErrors, err)
-	return _c
-}
-
-func (_c *MockCompanyStore_UpdateScopeInputsChecked_Call) RunAndReturn(run func(companyID int64, inputs []db.ScopeInput, reason string) (int, int, []string, error)) *MockCompanyStore_UpdateScopeInputsChecked_Call {
 	_c.Call.Return(run)
 	return _c
 }

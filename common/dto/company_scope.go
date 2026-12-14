@@ -30,3 +30,12 @@ func (items *CompanyScopeInputs) UnmarshalJSON(data []byte) error {
 	*items = out
 	return nil
 }
+
+// ParsedScope is one parsed asset-scope entry. Its kind selects Domain, Net, or Value.
+type ParsedScope struct {
+	Kind   string // "domain" | "ip" | "cidr" | "icp" | "keyword"
+	Domain string // normalized domain (kind=domain)
+	Net    string // normalized CIDR, single IP as /32 or /128 (kind=ip|cidr)
+	Value  string // normalized text (kind=icp|keyword)
+	Raw    string // original input line
+}

@@ -7,7 +7,8 @@ import (
 	"log"
 	"net"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // =====================================================================
@@ -46,9 +47,7 @@ type ScopeRule struct {
 // CompanyStore operates on the companies + company_scope tables.
 type CompanyStore interface {
 	UpsertCompany(name, logo string) (id int64, created bool, err error)
-	CreateCompanyWithScope(name, logo string, inputs []ScopeInput, reason string) (
-		id int64, added, skipped, invalid int, validationErrors []string, err error,
-	)
+	CreateCompanyWithScope(name, logo string, rules []dto.ParsedScope, reason string) (id int64, added, skipped int, err error)
 	GetCompany(id int64) (*Company, error)
 	GetCompanyByName(name string) (*Company, error)
 	UpsertByName(name string) (int64, error)
@@ -56,18 +55,10 @@ type CompanyStore interface {
 	DeleteCompanyWithAssets(id int64, deleteAssets bool) (assetsDeleted int64, err error)
 	ListCompanies() ([]*CompanyWithScope, error)
 	GetScope(companyID int64) ([]ScopeRule, error)
-	AddScope(companyID int64, lines []string, reason string) (added, skipped, invalid int, errors []string)
-	AddScopeInputs(companyID int64, inputs []ScopeInput, reason string) (added, skipped, invalid int, errors []string)
-	AddScopeInputsChecked(companyID int64, inputs []ScopeInput, reason string) (
-		added, skipped, invalid int, validationErrors []string, err error,
-	)
+	AddScope(companyID int64, rules []dto.ParsedScope, reason string) (added, skipped int, err error)
+	ReplaceScope(companyID int64, rules []dto.ParsedScope, reason string) (added int, err error)
 	RecomputeAttribution() error
 	MalformedIPAssetWarning() (string, error)
-	UpdateScope(companyID int64, lines []string, reason string) (added, invalid int, errs []string)
-	UpdateScopeInputs(companyID int64, inputs []ScopeInput, reason string) (added, invalid int, errs []string)
-	UpdateScopeInputsChecked(companyID int64, inputs []ScopeInput, reason string) (
-		added, invalid int, validationErrors []string, err error,
-	)
 	ResolveCompany(rootDomain, ipStr string) (*int64, error)
 	ResolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error)
 }
@@ -91,36 +82,6 @@ var (
 	ErrCompanyNameConflict = errors.New("company name already exists")
 	ErrCompanyNotFound     = errors.New("company not found")
 )
-
-const (
-	// 企业范围不限制规则条数:逐个 IP / 域名录入的范围动辄上千条,封顶只会逼用户
-	// 拆成多个企业。请求体大小(API 侧 maxCompanyMutationBodyBytes)仍然兜底。
-	//
-	// Raw and normalized textual scope payloads are bounded by Unicode rune
-	// count so multi-byte input is treated consistently by the API and DB layer.
-	MaxCompanyScopeRawRunes   = 1024
-	MaxCompanyScopeValueRunes = 1024
-)
-
-// CompanyScopeValidationError identifies a client-correctable scope error.
-// Storage and transaction failures are returned as ordinary errors instead.
-type CompanyScopeValidationError struct{ Message string }
-
-func (e *CompanyScopeValidationError) Error() string { return e.Message }
-
-// ValidateCompanyScopeInputBounds applies request-wide limits before parsing.
-// Store methods call it again so non-HTTP callers cannot bypass the limits.
-// 只约束单条规则的长度,不限制条数。
-func ValidateCompanyScopeInputBounds(inputs []ScopeInput) error {
-	for i, input := range inputs {
-		if utf8.RuneCountInString(input.Value) > MaxCompanyScopeRawRunes {
-			return &CompanyScopeValidationError{Message: fmt.Sprintf(
-				"企业范围第 %d 条原始值过长: 最多 %d 个字符", i+1, MaxCompanyScopeRawRunes,
-			)}
-		}
-	}
-	return nil
-}
 
 // Scope writes rebuild derived asset ownership globally, so serialize them to
 // ensure the committed attribution always reflects the latest committed rules.
@@ -155,27 +116,15 @@ RETURNING id, (xmax = 0)`, name, nkey, logoVal).Scan(&id, &created)
 	return
 }
 
-// CreateCompanyWithScope creates a company without updating an existing row.
-// The company, its valid initial scope rules, and derived asset attribution are
-// committed atomically. Invalid inputs retain the legacy partial-validation
-// contract and are reported without preventing valid rules from being stored.
-func (s *companyStoreImpl) CreateCompanyWithScope(name, logo string, inputs []ScopeInput, reason string) (
-	id int64, added, skipped, invalid int, validationErrors []string, err error,
-) {
-	if err := ValidateCompanyScopeInputBounds(inputs); err != nil {
-		return 0, 0, 0, 0, nil, err
-	}
-	rules, invalid, validationErrors := parseScopeInputs(inputs)
-	if err := validateParsedScopeBounds(rules); err != nil {
-		return 0, 0, 0, invalid, validationErrors, err
-	}
+// CreateCompanyWithScope commits the new company, initial rules and attribution together.
+func (s *companyStoreImpl) CreateCompanyWithScope(name, logo string, rules []dto.ParsedScope, reason string) (id int64, added, skipped int, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, 0, 0, invalid, validationErrors, err
+		return 0, 0, 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
 	if err := lockCompanyScopeMutation(tx); err != nil {
-		return 0, 0, 0, invalid, validationErrors, err
+		return 0, 0, 0, err
 	}
 
 	nkey := companyNKey(name)
@@ -189,26 +138,26 @@ VALUES ($1, $2, $3)
 ON CONFLICT (nkey) DO NOTHING
 RETURNING id`, name, nkey, logoVal).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, 0, 0, invalid, validationErrors, ErrCompanyNameConflict
+			return 0, 0, 0, ErrCompanyNameConflict
 		}
-		return 0, 0, 0, invalid, validationErrors, err
+		return 0, 0, 0, err
 	}
 
 	added, skipped, needsAttribution, err := insertScopeRulesTx(tx, id, rules, reason)
 	if err != nil {
-		return 0, 0, 0, invalid, validationErrors, err
+		return 0, 0, 0, err
 	}
 	if needsAttribution {
 		warning, err := recomputeAttributionTx(tx)
 		if err != nil {
-			return 0, 0, 0, invalid, validationErrors, err
+			return 0, 0, 0, err
 		}
 		logAttributionWarning(warning)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, 0, 0, invalid, validationErrors, err
+		return 0, 0, 0, err
 	}
-	return id, added, skipped, invalid, validationErrors, nil
+	return id, added, skipped, nil
 }
 
 // GetCompany returns one company by id (nil if not found).
@@ -357,100 +306,40 @@ ORDER BY id`, companyID)
 	return out, rows.Err()
 }
 
-// AddScope parses and inserts scope lines for a company, then reattributes assets.
-// Returns counts of added, skipped, and invalid lines.
-func (s *companyStoreImpl) AddScope(companyID int64, lines []string, reason string) (added, skipped, invalid int, errors []string) {
-	inputs := make([]ScopeInput, 0, len(lines))
-	for _, line := range lines {
-		inputs = append(inputs, ScopeInput{Value: line})
-	}
-	return s.AddScopeInputs(companyID, inputs, reason)
-}
-
-// AddScopeInputs inserts structured scope rules. Empty kinds use the automatic
-// CIDR/IP/ICP/domain/keyword classification used by AddScope.
-func (s *companyStoreImpl) AddScopeInputs(companyID int64, inputs []ScopeInput, reason string) (added, skipped, invalid int, errors []string) {
-	added, skipped, invalid, validationErrors, err := s.AddScopeInputsChecked(companyID, inputs, reason)
-	if err != nil {
-		validationErrors = append(validationErrors, err.Error())
-	}
-	return added, skipped, invalid, validationErrors
-}
-
-// AddScopeInputsChecked inserts structured scope rules while keeping input
-// validation separate from storage and transaction errors.
-func (s *companyStoreImpl) AddScopeInputsChecked(companyID int64, inputs []ScopeInput, reason string) (
-	added, skipped, invalid int, validationErrors []string, err error,
-) {
-	if err := ValidateCompanyScopeInputBounds(inputs); err != nil {
-		return 0, 0, 0, nil, err
-	}
-	rules, invalid, errors := parseScopeInputs(inputs)
-	if err := validateParsedScopeBounds(rules); err != nil {
-		return 0, 0, invalid, errors, err
-	}
+// AddScope checks the company even when no valid rules remain.
+func (s *companyStoreImpl) AddScope(companyID int64, rules []dto.ParsedScope, reason string) (added, skipped int, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, 0, invalid, errors, err
+		return 0, 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
 	if err := lockCompanyScopeMutation(tx); err != nil {
-		return 0, 0, invalid, errors, err
+		return 0, 0, err
 	}
 	if err := ensureCompanyExistsTx(tx, companyID); err != nil {
-		return 0, 0, invalid, errors, err
+		return 0, 0, err
 	}
 	if len(rules) == 0 {
 		if err := tx.Commit(); err != nil {
-			return 0, 0, invalid, errors, err
+			return 0, 0, err
 		}
-		return 0, 0, invalid, errors, nil
+		return 0, 0, nil
 	}
 	added, skipped, needsAttribution, err := insertScopeRulesTx(tx, companyID, rules, reason)
 	if err != nil {
-		return 0, 0, invalid, errors, err
+		return 0, 0, err
 	}
 	if needsAttribution {
 		warning, err := recomputeAttributionTx(tx)
 		if err != nil {
-			return 0, 0, invalid, errors, fmt.Errorf("重新计算企业归属失败: %w", err)
+			return 0, 0, fmt.Errorf("重新计算企业归属失败: %w", err)
 		}
 		logAttributionWarning(warning)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, 0, invalid, errors, err
+		return 0, 0, err
 	}
-	return added, skipped, invalid, errors, nil
-}
-
-func parseScopeInputs(inputs []ScopeInput) (rules []ParsedScope, invalid int, validationErrors []string) {
-	rules = make([]ParsedScope, 0, len(inputs))
-	for _, input := range inputs {
-		rule, err := ParseScopeInput(input)
-		if err != nil {
-			invalid++
-			validationErrors = append(validationErrors, fmt.Sprintf("%s: %v", input.Value, err))
-			continue
-		}
-		rules = append(rules, rule)
-	}
-	return rules, invalid, validationErrors
-}
-
-func validateParsedScopeBounds(rules []ParsedScope) error {
-	for i, rule := range rules {
-		if utf8.RuneCountInString(rule.Raw) > MaxCompanyScopeRawRunes {
-			return &CompanyScopeValidationError{Message: fmt.Sprintf(
-				"企业范围第 %d 条原始值过长: 最多 %d 个字符", i+1, MaxCompanyScopeRawRunes,
-			)}
-		}
-		if utf8.RuneCountInString(rule.Value) > MaxCompanyScopeValueRunes {
-			return &CompanyScopeValidationError{Message: fmt.Sprintf(
-				"企业范围第 %d 条规范化值过长: 最多 %d 个字符", i+1, MaxCompanyScopeValueRunes,
-			)}
-		}
-	}
-	return nil
+	return added, skipped, nil
 }
 
 func ensureCompanyExistsTx(tx *sql.Tx, companyID int64) error {
@@ -469,7 +358,7 @@ func lockCompanyScopeMutation(tx *sql.Tx) error {
 	return err
 }
 
-func insertScopeRulesTx(tx *sql.Tx, companyID int64, rules []ParsedScope, reason string) (
+func insertScopeRulesTx(tx *sql.Tx, companyID int64, rules []dto.ParsedScope, reason string) (
 	added, skipped int, needsAttribution bool, err error,
 ) {
 	for _, rule := range rules {
@@ -489,7 +378,7 @@ func insertScopeRulesTx(tx *sql.Tx, companyID int64, rules []ParsedScope, reason
 
 // insertScopeRuleTx inserts a scope rule. inserted=false means a duplicate was
 // ignored by ON CONFLICT, not an error.
-func insertScopeRuleTx(tx *sql.Tx, companyID int64, rule ParsedScope, reason string) (inserted bool, err error) {
+func insertScopeRuleTx(tx *sql.Tx, companyID int64, rule dto.ParsedScope, reason string) (inserted bool, err error) {
 	var res interface{ RowsAffected() (int64, error) }
 	switch rule.Kind {
 	case "domain":
@@ -682,70 +571,37 @@ LIMIT $1`, malformedIPAssetsSampled)
 	return warning, nil
 }
 
-// UpdateScope replaces all scope rules for a company and reattributes.
-func (s *companyStoreImpl) UpdateScope(companyID int64, lines []string, reason string) (added, invalid int, errs []string) {
-	inputs := make([]ScopeInput, 0, len(lines))
-	for _, line := range lines {
-		inputs = append(inputs, ScopeInput{Value: line})
-	}
-	return s.UpdateScopeInputs(companyID, inputs, reason)
-}
-
-// UpdateScopeInputs replaces all rules with a structured set.
-func (s *companyStoreImpl) UpdateScopeInputs(companyID int64, inputs []ScopeInput, reason string) (added, invalid int, errs []string) {
-	added, invalid, validationErrors, err := s.UpdateScopeInputsChecked(companyID, inputs, reason)
-	if err != nil {
-		validationErrors = append(validationErrors, err.Error())
-	}
-	return added, invalid, validationErrors
-}
-
-// UpdateScopeInputsChecked replaces all rules while separating validation
-// feedback from storage and transaction failures.
-func (s *companyStoreImpl) UpdateScopeInputsChecked(companyID int64, inputs []ScopeInput, reason string) (
-	added, invalid int, validationErrors []string, err error,
-) {
-	if err := ValidateCompanyScopeInputBounds(inputs); err != nil {
-		return 0, 0, nil, err
-	}
-	rules, invalid, errs := parseScopeInputs(inputs)
-	if invalid > 0 {
-		return 0, invalid, errs, &CompanyScopeValidationError{Message: fmt.Sprintf(
-			"企业范围包含 %d 条无效规则，未覆盖原有范围", invalid,
-		)}
-	}
-	if err := validateParsedScopeBounds(rules); err != nil {
-		return 0, invalid, errs, err
-	}
+// ReplaceScope atomically replaces a validated set, including an explicit empty set.
+func (s *companyStoreImpl) ReplaceScope(companyID int64, rules []dto.ParsedScope, reason string) (added int, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, invalid, errs, err
+		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck
 	if err := lockCompanyScopeMutation(tx); err != nil {
-		return 0, invalid, errs, err
+		return 0, err
 	}
 	if err := ensureCompanyExistsTx(tx, companyID); err != nil {
-		return 0, invalid, errs, err
+		return 0, err
 	}
 	if _, err := tx.Exec(`DELETE FROM company_scope WHERE company_id = $1`, companyID); err != nil {
-		return 0, invalid, errs, err
+		return 0, err
 	}
 	added, _, _, err = insertScopeRulesTx(tx, companyID, rules, reason)
 	if err != nil {
-		return 0, invalid, errs, err
+		return 0, err
 	}
 	// Rebuild even for an empty replacement because removing the old rules may
 	// detach scope-derived assets or expose a lower-precedence company match.
 	warning, err := recomputeAttributionTx(tx)
 	if err != nil {
-		return 0, invalid, errs, fmt.Errorf("重新计算企业归属失败: %w", err)
+		return 0, fmt.Errorf("重新计算企业归属失败: %w", err)
 	}
 	logAttributionWarning(warning)
 	if err := tx.Commit(); err != nil {
-		return 0, invalid, errs, err
+		return 0, err
 	}
-	return added, invalid, errs, nil
+	return added, nil
 }
 
 // ResolveCompany returns the company_id for a given root_domain and/or ip, or nil

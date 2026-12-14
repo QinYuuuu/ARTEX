@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/uptrace/bun"
 )
 
@@ -119,15 +120,11 @@ type AssetStore interface {
 	QueryDSLInScope(dsl, typ string, taskID int64, limit, offset int) ([]*Asset, error)
 	GetByIDsInScope(taskID int64, ids []int64) ([]*Asset, error)
 	SetTaskAssetSource(taskID, assetID int64, source, summary string, sourceNodeID *int64) error
-	RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) (TaskAssetScopeMutation, error)
+	RegisterTaskAssetScopes(scopes []dto.TaskScope) (dto.TaskAssetScopeMutation, error)
 	AttachAssetsToTask(taskID int64, assetIDs []int64, sourceSummary string) (TaskAssetMutation, error)
 	DetachAssetFromTask(taskID, assetID int64) (bool, error)
 	IntentAssets(taskID int64) ([]IntentAsset, error)
-	AddAutoScope(taskID int64, assetType, domain, rawURL, ip string) error
-	AddAgentScope(taskID int64, kind, value, reason, source string) (TaskScope, error)
-	DeleteTaskScope(taskID, scopeID int64) (bool, error)
-	ListTaskScope(taskID int64) ([]TaskScope, error)
-	ListTaskScopeWithSources(taskID int64) ([]TaskScope, error)
+	TaskScopes() TaskScopeStore
 	CoverageEnabled(taskID int64) bool
 	TaskCoverage(taskID, expID int64) (*Coverage, error)
 	ListUntestedAssets(taskID, expID int64, typ string, limit, offset int) ([]CoverageAsset, int, error)

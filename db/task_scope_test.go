@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -12,7 +13,7 @@ func TestTaskScopeStoreUninitialized(t *testing.T) {
 	for name, connection := range map[string]*DB{"nil": nil, "empty": {}} {
 		t.Run(name, func(t *testing.T) {
 			store := NewTaskScopeStoreWithDB(connection)
-			_, err := store.Upsert(t.Context(), TaskScope{TaskID: 1, Kind: "keyword", Value: "fixture"})
+			_, err := store.Upsert(t.Context(), dto.TaskScope{TaskID: 1, Kind: "keyword", Value: "fixture"})
 			require.ErrorIs(t, err, ErrDBUninitialized)
 			_, err = store.List(t.Context(), 1)
 			require.ErrorIs(t, err, ErrDBUninitialized)
@@ -42,15 +43,15 @@ func TestTaskScopeStorePersistence(t *testing.T) {
 	require.Empty(t, empty)
 
 	for _, taskID := range []int64{grand.ID, source.ID, current.ID} {
-		added, err := store.Upsert(ctx, TaskScope{TaskID: taskID, Kind: "ip", Net: "192.0.2.1/32"})
+		added, err := store.Upsert(ctx, dto.TaskScope{TaskID: taskID, Kind: "ip", Net: "192.0.2.1/32"})
 		require.NoError(t, err)
 		require.True(t, added)
 	}
 	value, reason := "company's ?0 keyword", "manual 'reason' ?1"
-	added, err := store.Upsert(ctx, TaskScope{TaskID: current.ID, Kind: "keyword", Value: value, Source: "manual", Reason: reason})
+	added, err := store.Upsert(ctx, dto.TaskScope{TaskID: current.ID, Kind: "keyword", Value: value, Source: "manual", Reason: reason})
 	require.NoError(t, err)
 	require.True(t, added)
-	added, err = store.Upsert(ctx, TaskScope{TaskID: current.ID, Kind: "keyword", Value: value, Source: "agent", Reason: "duplicate"})
+	added, err = store.Upsert(ctx, dto.TaskScope{TaskID: current.ID, Kind: "keyword", Value: value, Source: "agent", Reason: "duplicate"})
 	require.NoError(t, err)
 	require.False(t, added)
 	rows, err := store.List(ctx, current.ID)
@@ -82,7 +83,7 @@ func TestTaskScopeStorePersistence(t *testing.T) {
 
 	companyID, _, err := d.Companies().UpsertCompany("scope store company", "")
 	require.NoError(t, err)
-	added, err = store.Upsert(ctx, TaskScope{TaskID: current.ID, Kind: "company", CompanyID: &companyID, Source: "manual"})
+	added, err = store.Upsert(ctx, dto.TaskScope{TaskID: current.ID, Kind: "company", CompanyID: &companyID, Source: "manual"})
 	require.NoError(t, err)
 	require.True(t, added)
 	rows, err = store.List(ctx, current.ID)
@@ -101,7 +102,7 @@ func TestTaskScopeStoreUsesCallerTransaction(t *testing.T) {
 	rollback := errors.New("rollback scope fixture")
 	check := func(t *testing.T, scopes TaskScopeStore) {
 		t.Helper()
-		added, err := scopes.Upsert(ctx, TaskScope{TaskID: task.ID, Kind: "keyword", Value: "uncommitted"})
+		added, err := scopes.Upsert(ctx, dto.TaskScope{TaskID: task.ID, Kind: "keyword", Value: "uncommitted"})
 		require.NoError(t, err)
 		require.True(t, added)
 		rows, err := scopes.List(ctx, task.ID)
@@ -125,7 +126,7 @@ func TestTaskScopeStoreUsesCallerTransaction(t *testing.T) {
 		tx, err := d.BeginTx(ctx, nil)
 		require.NoError(t, err)
 		defer tx.Rollback()
-		check(t, (&assetStoreImpl{db: d, tx: tx}).taskScopes())
+		check(t, (&assetStoreImpl{db: d, tx: tx}).TaskScopes())
 		require.NoError(t, tx.Rollback())
 	})
 	rows, err := store.List(ctx, task.ID)
