@@ -1,4 +1,4 @@
-package server
+package hosttool
 
 import (
 	"context"
@@ -7,13 +7,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/builder/file/skills"
+	"github.com/Autumn-27/artex/config"
 )
 
 // TestSkillTools functionally exercises create_skill + update_skill_file against a
 // temp skill dir (no DB needed — these tools only touch the filesystem).
 func TestSkillTools(t *testing.T) {
 	dir := t.TempDir()
-	s := testServer(&Runtime{skillDir: dir})
+	s := Skills{Files: skills.New(&config.Config{SkillDir: dir})}
 
 	// create_skill writes a spec-compliant SKILL.md.
 	in, _ := json.Marshal(map[string]any{

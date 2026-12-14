@@ -25,7 +25,7 @@ import (
 // business or assemble tools.
 //
 // The zero value is not usable; construct it through New, which wires the
-// execution and orchestration owners that borrow the same instance.
+// task coordinator and engine to the same instance.
 type Runtime struct {
 	runtimeOnce   sync.Once
 	runtimeConfig *config.Config

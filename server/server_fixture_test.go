@@ -17,8 +17,11 @@ import (
 func testServer(rt *Runtime) *Server {
 	s := &Server{Runtime: rt}
 	s.TaskCoordinator = &TaskCoordinator{Runtime: rt}
-	s.Orchestrator = &Orchestrator{Runtime: rt, tasks: s.TaskCoordinator}
 	return s
+}
+
+func (s *Server) createTaskWithOptions(description, goal string, opts db.TaskCreateOptions) (*Task, error) {
+	return s.createTaskWithParent(description, goal, "", opts)
 }
 
 // createTestTask keeps the fixture shorthand out of the production API.

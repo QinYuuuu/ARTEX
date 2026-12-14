@@ -19,6 +19,7 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
+	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -29,7 +30,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 	td := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	s := testServer(&Runtime{ctx: ctx, life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), dir: td, registry: registryForTest(map[string]*Task{}, "")})
-	if err := s.seedFindingRetester(); err != nil {
+	if err := startup.SeedFindingRetester(); err != nil {
 		t.Fatal(err)
 	}
 	fid, err := pg.AddFinding(0, 0, "retest-server", "复测测试", "high", "summary", "original proof", "worker", nil)
@@ -38,7 +39,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 	}
 	oldAugment, oldResolve := agent.ToolAugment, agent.ToolResolve
 	agent.ToolAugment = func(context.Context, string) ([]actool.CoreTool, agent.DeferredInfo, func()) {
-		return s.findingRetestTools(), agent.DeferredInfo{}, func() {}
+		return retestTools(s.Runtime), agent.DeferredInfo{}, func() {}
 	}
 	agent.ToolResolve = nil
 	t.Cleanup(func() {
@@ -215,7 +216,7 @@ func TestRetestHTTPThroughConversationAndTools(t *testing.T) {
 	if listing.Code != 200 || strings.Contains(listing.Body.String(), `"snapshot"`) {
 		t.Fatalf("history %d %s", listing.Code, listing.Body)
 	}
-	res, err := s.findingRetestTools()[1].Call(interceptruntime.WithConvID(t.Context(), *rows[0].ConversationID), json.RawMessage(`{"verdict":"fixed","summary":"bad overwrite","evidence":"bad"}`), nil)
+	res, err := retestTools(s.Runtime)[1].Call(interceptruntime.WithConvID(t.Context(), *rows[0].ConversationID), json.RawMessage(`{"verdict":"fixed","summary":"bad overwrite","evidence":"bad"}`), nil)
 	if err != nil || !res.IsError {
 		t.Fatal("sealed result accepted", res, err)
 	}
@@ -304,7 +305,7 @@ func TestRetestValidationSeedingAndScope(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatal("invalid request created state")
 	}
-	for _, tool := range s.findingRetestTools() {
+	for _, tool := range retestTools(s.Runtime) {
 		res, err := tool.Call(t.Context(), json.RawMessage(`{"verdict":"fixed","summary":"x","evidence":"y"}`), nil)
 		if err != nil || !res.IsError {
 			t.Fatal("unassociated conversation accepted", tool.Name(), res, err)
@@ -321,7 +322,7 @@ func TestRetestValidationSeedingAndScope(t *testing.T) {
 	if _, err := s.pg.SavePrompt(a.ID, "customized retest prompt", "test", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.seedFindingRetester(); err != nil {
+	if err := startup.SeedFindingRetester(); err != nil {
 		t.Fatal(err)
 	}
 	var prompt string

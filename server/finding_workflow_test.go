@@ -11,6 +11,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/server/startup"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -66,7 +67,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if r := request("POST", fmt.Sprintf("/api/exploration/findings/%d/traffic", initial.FindingID), `{"traffic_refs":[{"traffic_id":"handoff-proof"}]}`); r.Code != 200 {
 		t.Fatal(r.Code, r.Body)
 	}
-	bind := s.toolBindFindingTraffic()
+	bind := hostToolForTest(t, s, "bind_finding_traffic")
 	input := map[string]any{"finding_id": initial.FindingID, "traffic_refs": []db.TrafficRef{{TrafficID: "handoff-baseline"}}}
 	workflowCall(t, ctx, bind, input, true)
 	if r := request("PUT", "/api/settings", `{"agent_traffic_binding":true}`); r.Code != 200 {
@@ -79,14 +80,14 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	task := taskHandle(s.taskRegistry().Resolve(fmt.Sprint(*f.TaskID)))
 	refs := []db.TrafficRef{{TrafficID: "handoff-baseline", Role: "baseline", Note: "normal response"}, {TrafficID: "handoff-proof", Role: "proof", Note: "proves the finding"}, {TrafficID: "handoff-verification", Role: "verification", Note: "binary verification"}}
 	// Real cross-task Auto hint handler -> persisted graph -> Planner tool.
-	hintResult := workflowCall(t, ctx, s.toolAddHint(), map[string]any{"task_id": task.ID, "hints": []any{map[string]any{"text": "Report the confirmed local finding with its verified evidence", "traffic_refs": refs}}}, false)
+	hintResult := workflowCall(t, ctx, hostToolForTest(t, s, "add_task_hint"), map[string]any{"task_id": task.ID, "hints": []any{map[string]any{"text": "Report the confirmed local finding with its verified evidence", "traffic_refs": refs}}}, false)
 	var hints struct {
 		IDs []int64 `json:"ids"`
 	}
 	if err := json.Unmarshal([]byte(hintResult), &hints); err != nil || len(hints.IDs) != 1 || hints.IDs[0] == 0 {
 		t.Fatal(hintResult, err)
 	}
-	graph := workflowCall(t, ctx, s.toolGetTaskGraph(), map[string]any{"task_id": task.ID}, false)
+	graph := workflowCall(t, ctx, hostToolForTest(t, s, "get_task_graph"), map[string]any{"task_id": task.ID}, false)
 	for _, ref := range refs {
 		if !strings.Contains(graph, ref.TrafficID) {
 			t.Fatal("handoff lost reference", ref.TrafficID)
@@ -121,7 +122,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 			t.Fatalf("handoff mismatch: %+v", b)
 		}
 	}
-	list := workflowCall(t, ctx, s.toolListTaskFindings(), map[string]any{"task_id": task.ID}, false)
+	list := workflowCall(t, ctx, hostToolForTest(t, s, "list_task_findings"), map[string]any{"task_id": task.ID}, false)
 	var nodes []struct {
 		ID            int64 `json:"id"`
 		FindingID     int64 `json:"finding_id"`
@@ -140,8 +141,8 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if !found {
 		t.Fatal("canonical IDs/count missing", list)
 	}
-	workflowCall(t, ctx, s.toolGetFindingTraffic(), map[string]any{"finding_id": recorded.FindingID}, false)
-	wrong := workflowCall(t, ctx, s.toolGetFindingTraffic(), map[string]any{"finding_id": int64(900000000000000000)}, true)
+	workflowCall(t, ctx, hostToolForTest(t, s, "get_finding_traffic"), map[string]any{"finding_id": recorded.FindingID}, false)
+	wrong := workflowCall(t, ctx, hostToolForTest(t, s, "get_finding_traffic"), map[string]any{"finding_id": int64(900000000000000000)}, true)
 	if !strings.Contains(wrong, "独立漏洞记录 ID") {
 		t.Fatal("ambiguous ID error", wrong)
 	}
@@ -153,7 +154,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		t.Fatal("duplicate changed evidence", after, err)
 	}
 	// A malformed handoff must not create a partial finding or notify Planner.
-	badHint := workflowCall(t, ctx, s.toolAddHint(), map[string]any{"task_id": task.ID, "text": "missing packet", "traffic_refs": []db.TrafficRef{{TrafficID: "missing"}}}, false)
+	badHint := workflowCall(t, ctx, hostToolForTest(t, s, "add_task_hint"), map[string]any{"task_id": task.ID, "text": "missing packet", "traffic_refs": []db.TrafficRef{{TrafficID: "missing"}}}, false)
 	var badID int64
 	fmt.Sscanf(badHint, "hint added: %d", &badID)
 	workflowCall(t, ctx, report, map[string]any{"vulnclass": "TEST", "severity": "low", "summary": "must fail", "evidence_hint_id": badID}, true)
@@ -169,7 +170,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	t.Cleanup(func() { db.NewTaskStoreWithDB(pg).DeleteTaskCascadePrepared(childRow.ID, false, false, false, nil) })
 	childCtx := agent.WithRunInfo(ctx, agent.RunInfo{TaskID: childRow.ID})
 	workflowCall(t, childCtx, bind, input, true)
-	workflowCall(t, childCtx, s.toolGetFindingTraffic(), map[string]any{"finding_id": recorded.FindingID}, false)
+	workflowCall(t, childCtx, hostToolForTest(t, s, "get_finding_traffic"), map[string]any{"finding_id": recorded.FindingID}, false)
 	// Existing, already assembled tools must honor a later switch-off.
 	if r := request("PUT", "/api/settings", `{"agent_traffic_binding":false}`); r.Code != 200 {
 		t.Fatal(r.Code, r.Body)
@@ -193,7 +194,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if notices != 3 {
 		t.Fatal("optional no-packet report failed")
 	}
-	workflowCall(t, ctx, s.toolGetFindingTraffic(), map[string]any{"finding_id": recorded.FindingID}, false)
+	workflowCall(t, ctx, hostToolForTest(t, s, "get_finding_traffic"), map[string]any{"finding_id": recorded.FindingID}, false)
 	tools, def, closeTools := agent.AugmentTools(ctx, "planner", ts.PlannerTools())
 	defer closeTools()
 	if def.FindingGuidance != "" {
@@ -238,7 +239,7 @@ func TestFindingWorkflowMigrationPreservesUserConfiguration(t *testing.T) {
 	if err := pg.SetSetting("finding_workflow_tools_v2_reporter", "false"); err != nil {
 		t.Fatal(err)
 	}
-	s.seedFindingWorkflowTools()
+	startup.SeedHostTools()
 	for _, key := range []string{"report_finding", "add_hint", "add_task_hint"} {
 		row, _ := pg.GetTool(key)
 		if row.Enabled || row.Description != "USER DESCRIPTION" || len(row.Agents) != 1 || row.Agents[0] != "custom-agent" {
@@ -266,7 +267,7 @@ func TestFindingWorkflowMigrationPreservesUserConfiguration(t *testing.T) {
 	if err := pg.RemoveAgentFromTool("reporter", "traffic_search"); err != nil {
 		t.Fatal(err)
 	}
-	s.seedFindingWorkflowTools()
+	startup.SeedHostTools()
 	search, _ = pg.GetTool("traffic_search")
 	if slices.Contains(search.Agents, "reporter") {
 		t.Fatal("one-time migration undid later unbinding")

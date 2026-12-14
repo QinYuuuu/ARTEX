@@ -1,4 +1,4 @@
-package server
+package hosttool
 
 import (
 	"context"
@@ -128,7 +128,7 @@ func TestRunHTTPTool(t *testing.T) {
 		"headers": map[string]string{"Authorization": "Bearer {token}"},
 		"body":    `{"flag":"{flag}"}`,
 	})
-	res, err := (customToolRunner{}).runHTTPTool(context.Background(), execRaw,
+	res, err := (CustomRunner{}).runHTTPTool(context.Background(), execRaw,
 		map[string]any{"flag": "CTF{x}", "token": "sekret"}, nil)
 	if err != nil {
 		t.Fatalf("runHTTPTool: %v", err)
@@ -167,7 +167,7 @@ func TestHTTPToolTruncatesLargeBody(t *testing.T) {
 	defer srv.Close()
 
 	execRaw, _ := json.Marshal(map[string]any{"method": "GET", "url": srv.URL})
-	res, err := (customToolRunner{}).runHTTPTool(context.Background(), execRaw, map[string]any{}, nil)
+	res, err := (CustomRunner{}).runHTTPTool(context.Background(), execRaw, map[string]any{}, nil)
 	if err != nil {
 		t.Fatalf("runHTTPTool: %v", err)
 	}

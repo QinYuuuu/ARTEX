@@ -185,7 +185,8 @@ func (s *service) FindingAssetTree(ctx context.Context, in dto.FindingFilter) (*
 	return out, nil
 }
 
-func findingProvenance(task dto.ExplorationTask, owner *int64) (string, bool, bool) {
+// FindingProvenance checks direct ownership and inherited read access for both API and host tools.
+func FindingProvenance(task dto.ExplorationTask, owner *int64) (string, bool, bool) {
 	if owner == nil {
 		return "", false, false
 	}
@@ -232,7 +233,7 @@ func (s *service) GetFinding(ctx context.Context, id int64, contextTask string) 
 		if !ok {
 			return out, apperrors.New(apperrors.NotFound, "context task not found")
 		}
-		source, inherited, allowed := findingProvenance(task, row.TaskID)
+		source, inherited, allowed := FindingProvenance(task, row.TaskID)
 		if !allowed {
 			return out, apperrors.New(apperrors.NotFound, "finding not available in task context")
 		}
