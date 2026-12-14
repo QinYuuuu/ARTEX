@@ -819,7 +819,7 @@ func (d *taskStoreImpl) DeleteTaskCascadePrepared(
 			result.FindingsDeleted, _ = res.RowsAffected()
 		}
 		if deleteLLMRecords {
-			res, err := op.Core.NewDelete().Table("llm_records").Where("COALESCE(task_id, '') = ?", strconv.FormatInt(id, 10)).Exec(ctx)
+			res, err := deleteLLMRecordsForTask(op.Core.NewDelete(), strconv.FormatInt(id, 10)).Exec(ctx)
 			if err != nil {
 				return err
 			}

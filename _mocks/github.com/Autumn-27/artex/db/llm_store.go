@@ -281,6 +281,108 @@ func (_c *MockLLMStore_GetLLMRecord_Call) RunAndReturn(run func(id int64) (*db.L
 	return _c
 }
 
+// InsertLLMRecord provides a mock function for the type MockLLMStore
+func (_mock *MockLLMStore) InsertLLMRecord(lLMRecord *db.LLMRecord) error {
+	ret := _mock.Called(lLMRecord)
+
+	if len(ret) == 0 {
+		panic("no return value specified for InsertLLMRecord")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(*db.LLMRecord) error); ok {
+		r0 = returnFunc(lLMRecord)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockLLMStore_InsertLLMRecord_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'InsertLLMRecord'
+type MockLLMStore_InsertLLMRecord_Call struct {
+	*mock.Call
+}
+
+// InsertLLMRecord is a helper method to define mock.On call
+//   - lLMRecord *db.LLMRecord
+func (_e *MockLLMStore_Expecter) InsertLLMRecord(lLMRecord any) *MockLLMStore_InsertLLMRecord_Call {
+	return &MockLLMStore_InsertLLMRecord_Call{Call: _e.mock.On("InsertLLMRecord", lLMRecord)}
+}
+
+func (_c *MockLLMStore_InsertLLMRecord_Call) Run(run func(lLMRecord *db.LLMRecord)) *MockLLMStore_InsertLLMRecord_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 *db.LLMRecord
+		if args[0] != nil {
+			arg0 = args[0].(*db.LLMRecord)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockLLMStore_InsertLLMRecord_Call) Return(err error) *MockLLMStore_InsertLLMRecord_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockLLMStore_InsertLLMRecord_Call) RunAndReturn(run func(lLMRecord *db.LLMRecord) error) *MockLLMStore_InsertLLMRecord_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// InsertLLMUsage provides a mock function for the type MockLLMStore
+func (_mock *MockLLMStore) InsertLLMUsage(lLMUsage *db.LLMUsage) error {
+	ret := _mock.Called(lLMUsage)
+
+	if len(ret) == 0 {
+		panic("no return value specified for InsertLLMUsage")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(*db.LLMUsage) error); ok {
+		r0 = returnFunc(lLMUsage)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockLLMStore_InsertLLMUsage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'InsertLLMUsage'
+type MockLLMStore_InsertLLMUsage_Call struct {
+	*mock.Call
+}
+
+// InsertLLMUsage is a helper method to define mock.On call
+//   - lLMUsage *db.LLMUsage
+func (_e *MockLLMStore_Expecter) InsertLLMUsage(lLMUsage any) *MockLLMStore_InsertLLMUsage_Call {
+	return &MockLLMStore_InsertLLMUsage_Call{Call: _e.mock.On("InsertLLMUsage", lLMUsage)}
+}
+
+func (_c *MockLLMStore_InsertLLMUsage_Call) Run(run func(lLMUsage *db.LLMUsage)) *MockLLMStore_InsertLLMUsage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 *db.LLMUsage
+		if args[0] != nil {
+			arg0 = args[0].(*db.LLMUsage)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockLLMStore_InsertLLMUsage_Call) Return(err error) *MockLLMStore_InsertLLMUsage_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockLLMStore_InsertLLMUsage_Call) RunAndReturn(run func(lLMUsage *db.LLMUsage) error) *MockLLMStore_InsertLLMUsage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // LLMRetryPolicy provides a mock function for the type MockLLMStore
 func (_mock *MockLLMStore) LLMRetryPolicy() db.LLMRetryPolicy {
 	ret := _mock.Called()

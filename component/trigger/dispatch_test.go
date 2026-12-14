@@ -13,6 +13,7 @@ import (
 )
 
 type fakeStore struct {
+	db.TriggerStore
 	triggers  []*db.AgentTrigger
 	findings  []db.TaskEvent
 	goals     []db.TaskEvent

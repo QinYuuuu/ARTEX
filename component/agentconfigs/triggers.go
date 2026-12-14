@@ -23,7 +23,7 @@ func triggerRecord(in dto.AgentTriggerInput) (*db.AgentTrigger, error) {
 }
 
 func (s *service) ListTriggers(ctx context.Context, a dto.AgentTarget) ([]dto.AgentTrigger, error) {
-	records, err := s.store.ListTriggersFor(a.Key)
+	records, err := s.triggers.ListTriggersFor(a.Key)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func (s *service) CreateTrigger(ctx context.Context, a dto.AgentTarget, in dto.A
 		return dto.AgentTrigger{}, err
 	}
 	record.AgentKey = a.Key
-	out, err := s.store.CreateTrigger(record)
+	out, err := s.triggers.CreateTrigger(record)
 	if err != nil {
 		return dto.AgentTrigger{}, err
 	}
@@ -62,12 +62,12 @@ func (s *service) UpdateTrigger(ctx context.Context, id int64, in dto.AgentTrigg
 		return err
 	}
 	record.ID = id
-	return s.store.UpdateTrigger(record)
+	return s.triggers.UpdateTrigger(record)
 }
 
 func (s *service) DeleteTrigger(ctx context.Context, id int64) error {
 	if err := s.Ready(ctx); err != nil {
 		return err
 	}
-	return s.store.DeleteTrigger(id)
+	return s.triggers.DeleteTrigger(id)
 }

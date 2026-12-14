@@ -17,6 +17,7 @@ type toolSeeds struct {
 	settings db.SettingsStore
 	tools    db.ToolSeedStore
 	agents   db.AgentStore
+	triggers db.TriggerStore
 	defaults []dto.ToolDefaults
 }
 
@@ -52,6 +53,7 @@ func SeedHostTools() {
 		settings: db.NewSettingsStore(),
 		tools:    db.NewToolSeedStore(),
 		agents:   db.NewAgentStore(),
+		triggers: db.NewTriggerStore(),
 		defaults: hosttool.Defaults(),
 	}
 	for _, t := range s.defaults {

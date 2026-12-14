@@ -81,7 +81,7 @@ type TaskArchiveStore interface {
 }
 
 type taskArchiveStoreImpl struct {
-	db *DB
+	executor bun.IDB
 }
 
 var _ TaskArchiveStore = (*taskArchiveStoreImpl)(nil)
@@ -94,14 +94,18 @@ func NewTaskArchiveStore() TaskArchiveStore {
 // NewTaskArchiveStoreWithDB borrows an independently owned connection without
 // opening another pool or initializing schema.
 func NewTaskArchiveStoreWithDB(db *DB) TaskArchiveStore {
-	return &taskArchiveStoreImpl{db: db}
+	store := &taskArchiveStoreImpl{}
+	if db != nil {
+		store.executor = db.Core
+	}
+	return store
 }
 
-func (d *taskArchiveStoreImpl) initialized() error {
-	if d.db == nil || d.db.DB == nil || d.db.Core == nil {
-		return ErrDBUninitialized
+func (d *taskArchiveStoreImpl) core() (bun.IDB, error) {
+	if d.executor == nil {
+		return nil, ErrDBUninitialized
 	}
-	return nil
+	return d.executor, nil
 }
 
 // TaskArchive is the compact PostgreSQL record retained while a task is cold.
@@ -116,7 +120,7 @@ type TaskArchive struct {
 	Warnings                json.RawMessage `json:"warnings"`
 	FormatVersion           int             `json:"format_version"`
 	ArchivePath             string          `json:"-"`
-	SHA256                  string          `json:"sha256,omitempty"`
+	SHA256                  string          `json:"sha256,omitempty" bun:"sha256"`
 	OriginalSize            int64           `json:"original_size"`
 	CompressedSize          int64           `json:"compressed_size"`
 	TaskName                string          `json:"task_name"`
@@ -125,7 +129,7 @@ type TaskArchive struct {
 	OriginalStatus          string          `json:"original_status"`
 	CategoryIDSnapshot      *int64          `json:"category_id,omitempty"`
 	CategoryNameSnapshot    string          `json:"category_name,omitempty"`
-	SourceTaskIDs           []int64         `json:"source_task_ids"`
+	SourceTaskIDs           []int64         `json:"source_task_ids" bun:"source_task_ids,array"`
 	RemainingTimeoutSeconds int64           `json:"remaining_timeout_seconds"`
 	DataCounts              json.RawMessage `json:"data_counts"`
 	AggregateStats          json.RawMessage `json:"aggregate_stats"`
@@ -135,32 +139,66 @@ type TaskArchive struct {
 	UpdatedAt               time.Time       `json:"updated_at"`
 }
 
-// TaskArchiveBlockers returns one live direct dependent for every source task
-// that cannot currently be archived. Dependents already queued for archiving do
-// not block their source because the FIFO worker will compact them first.
-func (d *taskArchiveStoreImpl) TaskArchiveBlockers() (map[int64]int64, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
+// AfterScanRow keeps the JSON defaults for legacy archive metadata.
+func (a *TaskArchive) AfterScanRow(context.Context) error {
+	if len(a.Warnings) == 0 {
+		a.Warnings = json.RawMessage("[]")
 	}
-	rows, err := d.db.Query(`SELECT relation.source_task_id, MIN(child.id)
-FROM task_relations relation
-JOIN tasks child ON child.id=relation.task_id AND child.deleted_at IS NULL
-LEFT JOIN task_archives pending ON pending.task_id=child.id
-WHERE pending.id IS NULL OR pending.state NOT IN ('archive_queued','archiving')
-GROUP BY relation.source_task_id`)
+	if len(a.DataCounts) == 0 {
+		a.DataCounts = json.RawMessage("{}")
+	}
+	if len(a.AggregateStats) == 0 {
+		a.AggregateStats = json.RawMessage("{}")
+	}
+	return nil
+}
+
+func liveArchiveDependents(core bun.IDB) *bun.SelectQuery {
+	return core.NewSelect().TableExpr("task_relations AS relation").
+		Join("JOIN tasks AS child ON child.id = relation.task_id AND child.deleted_at IS NULL")
+}
+
+func archivedDependents(tx bun.Tx, archiveID, taskID int64) *bun.SelectQuery {
+	return tx.NewSelect().Table("task_archives").Column("task_id").
+		Where("id <> ?", archiveID).Where("? = ANY(source_task_ids)", taskID)
+}
+
+func checkArchiveDependency(ctx context.Context, blockers *bun.SelectQuery, blocked error) error {
+	var dependent int64
+	err := blockers.Limit(1).Scan(ctx, &dependent)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: task %d", blocked, dependent)
+}
+
+// A child queued ahead of its source will be compacted first by the FIFO worker.
+// Use the same condition for the task list and the locked enqueue check.
+func archiveBlockers(core bun.IDB) *bun.SelectQuery {
+	return liveArchiveDependents(core).
+		Join("LEFT JOIN task_archives AS pending ON pending.task_id = child.id").
+		Where("pending.id IS NULL OR pending.state NOT IN (?, ?)", ArchiveQueued, Archiving)
+}
+
+func (d *taskArchiveStoreImpl) TaskArchiveBlockers() (map[int64]int64, error) {
+	core, err := d.core()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	blockers := map[int64]int64{}
-	for rows.Next() {
-		var sourceID, dependentID int64
-		if err := rows.Scan(&sourceID, &dependentID); err != nil {
-			return nil, err
-		}
-		blockers[sourceID] = dependentID
+	var rows []struct{ SourceTaskID, DependentID int64 }
+	err = archiveBlockers(core).Column("relation.source_task_id").ColumnExpr("MIN(child.id) AS dependent_id").
+		Group("relation.source_task_id").Scan(context.Background(), &rows)
+	if err != nil {
+		return nil, err
 	}
-	return blockers, rows.Err()
+	blockers := make(map[int64]int64, len(rows))
+	for _, row := range rows {
+		blockers[row.SourceTaskID] = row.DependentID
+	}
+	return blockers, nil
 }
 
 type TaskArchivePage struct {
@@ -170,298 +208,228 @@ type TaskArchivePage struct {
 	Size  int           `json:"size"`
 }
 
-func scanTaskArchive(sc interface{ Scan(...any) error }) (*TaskArchive, error) {
-	var item TaskArchive
-	var sources string
-	err := sc.Scan(
-		&item.ID, &item.TaskID, &item.State, &item.Phase, &item.Progress, &item.Error,
-		&item.Warnings, &item.FormatVersion, &item.ArchivePath, &item.SHA256,
-		&item.OriginalSize, &item.CompressedSize, &item.TaskName, &item.TaskDescription,
-		&item.TaskGoal, &item.OriginalStatus, &item.CategoryIDSnapshot,
-		&item.CategoryNameSnapshot, &sources, &item.RemainingTimeoutSeconds,
-		&item.DataCounts, &item.AggregateStats, &item.ArchivedAt, &item.RequestedAt,
-		&item.CreatedAt, &item.UpdatedAt,
-	)
+func (d *taskArchiveStoreImpl) GetTaskArchive(id int64) (*TaskArchive, error) {
+	core, err := d.core()
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal([]byte(sources), &item.SourceTaskIDs); err != nil {
+	var item TaskArchive
+	err = core.NewSelect().Model(&item).Where("id = ?", id).Scan(context.Background())
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
-	}
-	if len(item.Warnings) == 0 {
-		item.Warnings = json.RawMessage("[]")
-	}
-	if len(item.DataCounts) == 0 {
-		item.DataCounts = json.RawMessage("{}")
-	}
-	if len(item.AggregateStats) == 0 {
-		item.AggregateStats = json.RawMessage("{}")
 	}
 	return &item, nil
 }
 
-const taskArchiveCols = `id, task_id, state, phase, progress, COALESCE(error,''), warnings,
-format_version, COALESCE(archive_path,''), COALESCE(sha256,''), original_size,
-compressed_size, COALESCE(task_name,''), COALESCE(task_description,''),
-COALESCE(task_goal,''), COALESCE(original_status,''), category_id_snapshot,
-COALESCE(category_name_snapshot,''), array_to_json(source_task_ids)::text,
-remaining_timeout_seconds, data_counts, aggregate_stats, archived_at,
-requested_at, created_at, updated_at`
-
-func (d *taskArchiveStoreImpl) GetTaskArchive(id int64) (*TaskArchive, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
-	}
-	item, err := scanTaskArchive(d.db.QueryRow(`SELECT `+taskArchiveCols+` FROM task_archives WHERE id=$1`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return item, err
-}
-
 func (d *taskArchiveStoreImpl) ListTaskArchives(search, state string, page, size int) (TaskArchivePage, error) {
-	if page < 1 {
-		page = 1
-	}
 	if size <= 0 || size > 100 {
 		size = 20
 	}
-	search = strings.TrimSpace(search)
-	state = strings.TrimSpace(state)
-	where := `WHERE ($1='' OR task_id::text ILIKE '%'||$1||'%' OR task_name ILIKE '%'||$1||'%' OR task_description ILIKE '%'||$1||'%')
-AND ($2='' OR state=$2)`
-	var out TaskArchivePage
-	out.Page, out.Size = page, size
-	if err := d.initialized(); err != nil {
-		return out, err
-	}
-	if err := d.db.QueryRow(`SELECT count(*) FROM task_archives `+where, search, state).Scan(&out.Total); err != nil {
-		return out, err
-	}
-	rows, err := d.db.Query(`SELECT `+taskArchiveCols+` FROM task_archives `+where+`
-ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC LIMIT $3 OFFSET $4`, search, state, size, (page-1)*size)
+	out := TaskArchivePage{Page: max(page, 1), Size: size}
+	core, err := d.core()
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		item, err := scanTaskArchive(rows)
-		if err != nil {
-			return out, err
-		}
-		out.Items = append(out.Items, *item)
+	ctx := context.Background()
+	search, state = strings.TrimSpace(search), strings.TrimSpace(state)
+	q := core.NewSelect().Model(&out.Items).Err(postgresTextError(search, state))
+	if search != "" {
+		pattern := "%" + search + "%"
+		q.Where("task_id::text ILIKE ? OR task_name ILIKE ? OR task_description ILIKE ?", pattern, pattern, pattern)
 	}
-	return out, rows.Err()
+	if state != "" {
+		q.Where("state = ?", state)
+	}
+	out.Total, err = q.Count(ctx)
+	if err != nil {
+		return out, err
+	}
+	// Bun's Offset narrows to int32. Preserve large page numbers.
+	err = q.OrderExpr("COALESCE(archived_at, requested_at) DESC, id DESC LIMIT ? OFFSET ?",
+		size, int64(out.Page-1)*int64(size)).Scan(ctx)
+	return out, err
+}
+
+// Use Bun's transaction lifecycle for both pooled connections and savepoints.
+// An unconditional deferred rollback would target an already released savepoint.
+func (d *taskArchiveStoreImpl) runArchiveJobTx(
+	ctx context.Context, work func(context.Context, bun.Tx) (*TaskArchive, error),
+) (*TaskArchive, error) {
+	core, err := d.core()
+	if err != nil {
+		return nil, err
+	}
+	var job *TaskArchive
+	err = core.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		var err error
+		job, err = work(ctx, tx)
+		return err
+	})
+	return job, err
 }
 
 // QueueTaskArchive validates lifecycle and direct inheritance while holding the
 // task row. A failed archive can be explicitly retried through the same API.
 func (d *taskArchiveStoreImpl) QueueTaskArchive(taskID int64) (*TaskArchive, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
+	return d.runArchiveJobTx(context.Background(), func(ctx context.Context, tx bun.Tx) (*TaskArchive, error) {
+		return queueTaskArchive(ctx, tx, taskID)
+	})
+}
+
+func queueTaskArchive(ctx context.Context, tx bun.Tx, taskID int64) (*TaskArchive, error) {
+	var task struct {
+		Name, Description, Goal, Status string
+		CategoryID                      *int64
+		CategoryName                    string
+		Paused, Queued                  bool
+		DeadlineAt                      *time.Time
 	}
-	tx, err := d.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	var name, description, goal, status, categoryName string
-	var categoryID *int64
-	var paused, queued bool
-	var deadline *time.Time
-	err = tx.QueryRow(`SELECT COALESCE(t.name,''), t.description, t.goal, t.status,
- t.category_id, COALESCE(c.name,''), t.paused, t.queued, t.deadline_at
-FROM tasks t LEFT JOIN task_categories c ON c.id=t.category_id
-WHERE t.id=$1 AND t.deleted_at IS NULL FOR UPDATE OF t`, taskID).Scan(
-		&name, &description, &goal, &status, &categoryID, &categoryName, &paused, &queued, &deadline,
-	)
+	err := tx.NewSelect().TableExpr("tasks AS t").
+		Column("t.name", "t.description", "t.goal", "t.status", "t.category_id", "t.paused", "t.queued", "t.deadline_at").
+		ColumnExpr("c.name AS category_name").
+		Join("LEFT JOIN task_categories AS c ON c.id = t.category_id").
+		Where("t.id = ?", taskID).Where("t.deleted_at IS NULL").For("UPDATE OF t").Scan(ctx, &task)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskArchiveNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if queued {
+	if task.Queued {
 		return nil, ErrTaskArchiveQueued
 	}
-	if !paused && !IsTerminal(status) {
+	if !task.Paused && !IsTerminal(task.Status) {
 		return nil, ErrTaskArchiveIneligible
 	}
-	var dependent int64
-	err = tx.QueryRow(`SELECT child.id FROM task_relations relation
-JOIN tasks child ON child.id=relation.task_id AND child.deleted_at IS NULL
-LEFT JOIN task_archives pending ON pending.task_id=child.id
-WHERE relation.source_task_id=$1
-  AND (pending.id IS NULL OR pending.state NOT IN ('archive_queued','archiving'))
-LIMIT 1`, taskID).Scan(&dependent)
-	if err == nil {
-		return nil, fmt.Errorf("%w: task %d", ErrTaskArchiveDependent, dependent)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	blockers := archiveBlockers(tx).Column("child.id").Where("relation.source_task_id = ?", taskID)
+	if err := checkArchiveDependency(ctx, blockers, ErrTaskArchiveDependent); err != nil {
 		return nil, err
 	}
-	var sources []int64
-	rows, err := tx.Query(`SELECT source_task_id FROM task_relations WHERE task_id=$1 ORDER BY created_at, source_task_id`, taskID)
-	if err != nil {
+	sources := []int64{}
+	if err := taskSourceIDsQuery(tx, taskID).Scan(ctx, &sources); err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		sources = append(sources, id)
+	var remaining int64
+	if task.Paused && task.DeadlineAt != nil {
+		remaining = max(0, int64(time.Until(*task.DeadlineAt).Seconds()))
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
+	values := map[string]any{
+		"task_id": taskID, "state": ArchiveQueued, "phase": "queued", "progress": 0, "error": "", "warnings": "[]",
+		"format_version": dto.TaskArchiveFormatVersion, "task_name": task.Name, "task_description": task.Description,
+		"task_goal": task.Goal, "original_status": task.Status, "category_id_snapshot": task.CategoryID,
+		"category_name_snapshot": task.CategoryName, "source_task_ids": pgdialect.Array(sources),
+		"remaining_timeout_seconds": remaining, "requested_at": bun.Safe("now()"),
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	// Only failed jobs re-enter the queue. Keep the original snapshot and
+	// warnings on retry, and the original FIFO position on duplicate requests.
+	insert := tx.NewInsert().Table("task_archives").Model(&values).On("CONFLICT (task_id) DO UPDATE")
+	for _, field := range []string{"state", "phase", "progress", "error", "format_version", "requested_at"} {
+		col := bun.Ident(field)
+		insert.Set("? = CASE WHEN task_archives.state = ? THEN EXCLUDED.? ELSE task_archives.? END", col, ArchiveFailed, col, col)
 	}
-	if sources == nil {
-		sources = []int64{}
-	}
-	remaining := int64(0)
-	if paused && deadline != nil {
-		remaining = int64(time.Until(*deadline).Seconds())
-		if remaining < 0 {
-			remaining = 0
-		}
-	}
-	_, err = tx.Exec(`INSERT INTO task_archives(
- task_id,state,phase,progress,error,warnings,format_version,task_name,
- task_description,task_goal,original_status,category_id_snapshot,
- category_name_snapshot,source_task_ids,remaining_timeout_seconds,requested_at)
-VALUES ($1,$2,'queued',0,'','[]',$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
-	ON CONFLICT (task_id) DO UPDATE SET
-	 state=CASE WHEN task_archives.state IN ('archive_failed') THEN EXCLUDED.state ELSE task_archives.state END,
-	 phase=CASE WHEN task_archives.state IN ('archive_failed') THEN 'queued' ELSE task_archives.phase END,
-	 progress=CASE WHEN task_archives.state IN ('archive_failed') THEN 0 ELSE task_archives.progress END,
-	 error=CASE WHEN task_archives.state IN ('archive_failed') THEN '' ELSE task_archives.error END,
-	 format_version=CASE WHEN task_archives.state IN ('archive_failed') THEN EXCLUDED.format_version ELSE task_archives.format_version END,
-	 requested_at=CASE WHEN task_archives.state IN ('archive_failed') THEN now() ELSE task_archives.requested_at END`,
-		taskID, ArchiveQueued, dto.TaskArchiveFormatVersion, name, description, goal, status,
-		categoryID, categoryName, sources, remaining)
-	if err != nil {
-		return nil, err
-	}
-	item, err := scanTaskArchive(tx.QueryRow(`SELECT `+taskArchiveCols+` FROM task_archives WHERE task_id=$1`, taskID))
-	if err != nil {
+	var item TaskArchive
+	if err := insert.Returning("*").Scan(ctx, &item); err != nil {
 		return nil, err
 	}
 	if item.State != ArchiveQueued && item.State != ArchiveFailed {
 		return nil, fmt.Errorf("%w: current state %s", ErrTaskArchiveState, item.State)
 	}
-	return item, tx.Commit()
+	return &item, nil
 }
 
-func (d *taskArchiveStoreImpl) QueueTaskArchiveRestore(id int64) (*TaskArchive, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
-	}
-	item, err := scanTaskArchive(d.db.QueryRow(`UPDATE task_archives
-SET state=$2, phase='queued', progress=0, error='', requested_at=now()
-WHERE id=$1 AND state IN ('ready','restore_failed') RETURNING `+taskArchiveCols, id, RestoreQueued))
+func queueArchiveOperation(ctx context.Context, core bun.IDB, id int64, state, retry string) (*TaskArchive, error) {
+	var item TaskArchive
+	err := core.NewUpdate().Table("task_archives").
+		Set("state = ?", state).Set("phase = 'queued'").Set("progress = 0").Set("error = ''").Set("requested_at = now()").
+		Where("id = ?", id).Where("state IN (?, ?)", ArchiveReady, retry).Returning("*").Scan(ctx, &item)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskArchiveState
 	}
-	return item, err
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (d *taskArchiveStoreImpl) QueueTaskArchiveRestore(id int64) (*TaskArchive, error) {
+	core, err := d.core()
+	if err != nil {
+		return nil, err
+	}
+	return queueArchiveOperation(context.Background(), core, id, RestoreQueued, RestoreFailed)
 }
 
 func (d *taskArchiveStoreImpl) QueueTaskArchiveDelete(id int64) (*TaskArchive, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
-	}
-	tx, err := d.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	var taskID int64
-	if err := tx.QueryRow(`SELECT task_id FROM task_archives WHERE id=$1 AND state IN ('ready','delete_failed') FOR UPDATE`, id).Scan(&taskID); err != nil {
+	return d.runArchiveJobTx(context.Background(), func(ctx context.Context, tx bun.Tx) (*TaskArchive, error) {
+		var taskID int64
+		err := tx.NewSelect().Table("task_archives").Column("task_id").Where("id = ?", id).
+			Where("state IN (?, ?)", ArchiveReady, DeleteFailed).For("UPDATE").Scan(ctx, &taskID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrTaskArchiveState
 		}
-		return nil, err
-	}
-	var dependent int64
-	err = tx.QueryRow(`SELECT task_id FROM task_archives
-WHERE id<>$1 AND $2=ANY(source_task_ids) AND state NOT IN ('delete_queued','deleting') LIMIT 1`, id, taskID).Scan(&dependent)
-	if err == nil {
-		return nil, fmt.Errorf("%w: task %d", ErrTaskArchiveDeleteBlocked, dependent)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	item, err := scanTaskArchive(tx.QueryRow(`UPDATE task_archives
-SET state=$2, phase='queued', progress=0, error='', requested_at=now()
-WHERE id=$1 RETURNING `+taskArchiveCols, id, DeleteQueued))
-	if err != nil {
-		return nil, err
-	}
-	return item, tx.Commit()
+		if err != nil {
+			return nil, err
+		}
+		blockers := archivedDependents(tx, id, taskID).Where("state NOT IN (?, ?)", DeleteQueued, Deleting)
+		if err := checkArchiveDependency(ctx, blockers, ErrTaskArchiveDeleteBlocked); err != nil {
+			return nil, err
+		}
+		return queueArchiveOperation(ctx, tx, id, DeleteQueued, DeleteFailed)
+	})
 }
 
 // RecoverTaskArchiveJobs keeps restore/delete resumable after an unclean shutdown.
-// An interrupted archive requires an explicit retry: automatic startup retries can
-// otherwise form a crash loop when the prior process was killed by resource limits.
+// Interrupted archives require explicit retry to avoid a startup crash loop.
 func (d *taskArchiveStoreImpl) RecoverTaskArchiveJobs() error {
-	if err := d.initialized(); err != nil {
+	core, err := d.core()
+	if err != nil {
 		return err
 	}
-	_, err := d.db.Exec(`UPDATE task_archives SET
-	 state=CASE state WHEN 'archiving' THEN 'archive_failed'
-	                  WHEN 'restoring' THEN 'restore_queued'
-	                  WHEN 'deleting' THEN 'delete_queued' ELSE state END,
-	 phase='interrupted',
-	 error=CASE WHEN state='archiving' THEN '上次归档进程异常退出，请手动重试' ELSE '' END
-	WHERE state IN ('archiving','restoring','deleting')`)
+	_, err = core.NewUpdate().Table("task_archives").
+		Set("state = CASE state WHEN ? THEN ? WHEN ? THEN ? WHEN ? THEN ? ELSE state END",
+			Archiving, ArchiveFailed, Restoring, RestoreQueued, Deleting, DeleteQueued).
+		Set("phase = 'interrupted'").
+		Set("error = CASE WHEN state = ? THEN ? ELSE '' END", Archiving, "上次归档进程异常退出，请手动重试").
+		Where("state IN (?, ?, ?)", Archiving, Restoring, Deleting).Exec(context.Background())
 	return err
 }
 
-// ClaimTaskArchiveJob claims one persistent FIFO item for the single archive
-// worker. It returns nil when the queue is empty.
+// ClaimTaskArchiveJob claims the oldest unlocked job. Selection and transition
+// share a transaction so a second caller cannot claim the same row.
 func (d *taskArchiveStoreImpl) ClaimTaskArchiveJob(ctx context.Context) (*TaskArchive, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
-	}
-	tx, err := d.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	var id int64
-	var queuedState string
-	err = tx.QueryRowContext(ctx, `SELECT id,state FROM task_archives
-WHERE state IN ('archive_queued','restore_queued','delete_queued')
-ORDER BY requested_at,id FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&id, &queuedState)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	active := map[string]string{ArchiveQueued: Archiving, RestoreQueued: Restoring, DeleteQueued: Deleting}[queuedState]
-	item, err := scanTaskArchive(tx.QueryRowContext(ctx, `UPDATE task_archives
-SET state=$2,phase='starting',progress=1,error='' WHERE id=$1 RETURNING `+taskArchiveCols, id, active))
-	if err != nil {
-		return nil, err
-	}
-	return item, tx.Commit()
+	return d.runArchiveJobTx(ctx, func(ctx context.Context, tx bun.Tx) (*TaskArchive, error) {
+		var id int64
+		var queued string
+		err := tx.NewSelect().Table("task_archives").Column("id", "state").
+			Where("state IN (?, ?, ?)", ArchiveQueued, RestoreQueued, DeleteQueued).
+			Order("requested_at", "id").Limit(1).For("UPDATE SKIP LOCKED").Scan(ctx, &id, &queued)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		active := map[string]string{ArchiveQueued: Archiving, RestoreQueued: Restoring, DeleteQueued: Deleting}[queued]
+		var item TaskArchive
+		err = tx.NewUpdate().Table("task_archives").Set("state = ?", active).Set("phase = 'starting'").Set("progress = 1").
+			Where("id = ?", id).Returning("*").Scan(ctx, &item)
+		if err != nil {
+			return nil, err
+		}
+		return &item, nil
+	})
 }
 
 func (d *taskArchiveStoreImpl) UpdateTaskArchiveProgress(id int64, phase string, progress int) error {
-	if progress < 0 {
-		progress = 0
-	}
-	if progress > 100 {
-		progress = 100
-	}
-	if err := d.initialized(); err != nil {
+	core, err := d.core()
+	if err != nil {
 		return err
 	}
-	_, err := d.db.Exec(`UPDATE task_archives SET phase=$2,progress=$3 WHERE id=$1`, id, phase, progress)
+	_, err = core.NewUpdate().Table("task_archives").Set("phase = ?", phase).Set("progress = ?", min(100, max(0, progress))).
+		Where("id = ?", id).Err(postgresTextError(phase)).Exec(context.Background())
 	return err
 }
 
@@ -469,20 +437,25 @@ func (d *taskArchiveStoreImpl) AppendTaskArchiveWarning(id int64, warning string
 	if strings.TrimSpace(warning) == "" {
 		return nil
 	}
-	if err := d.initialized(); err != nil {
+	core, err := d.core()
+	if err != nil {
 		return err
 	}
-	_, err := d.db.Exec(`UPDATE task_archives SET warnings=warnings || jsonb_build_array($2::text) WHERE id=$1`, id, warning)
+	_, err = core.NewUpdate().Table("task_archives").Set("warnings = warnings || jsonb_build_array(?::text)", warning).
+		Where("id = ?", id).Err(postgresTextError(warning)).Exec(context.Background())
 	return err
 }
 
 func (d *taskArchiveStoreImpl) IsTaskArchiveRestored(id int64) (bool, error) {
-	var restored bool
-	if err := d.initialized(); err != nil {
+	core, err := d.core()
+	if err != nil {
 		return false, err
 	}
-	err := d.db.QueryRow(`SELECT task.deleted_at IS NULL AND task.archived_at IS NULL
-FROM task_archives archive JOIN tasks task ON task.id=archive.task_id WHERE archive.id=$1`, id).Scan(&restored)
+	var restored bool
+	err = core.NewSelect().TableExpr("task_archives AS archive").
+		ColumnExpr("task.deleted_at IS NULL AND task.archived_at IS NULL").
+		Join("JOIN tasks AS task ON task.id = archive.task_id").Where("archive.id = ?", id).
+		Scan(context.Background(), &restored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrTaskArchiveNotFound
 	}
@@ -498,10 +471,12 @@ func (d *taskArchiveStoreImpl) FailTaskArchiveJob(id int64, activeState string, 
 	if cause != nil {
 		message = cause.Error()
 	}
-	if err := d.initialized(); err != nil {
+	core, err := d.core()
+	if err != nil {
 		return err
 	}
-	_, err := d.db.Exec(`UPDATE task_archives SET state=$2,phase='failed',error=$3 WHERE id=$1`, id, failed, message)
+	_, err = core.NewUpdate().Table("task_archives").Set("state = ?", failed).Set("phase = 'failed'").Set("error = ?", message).
+		Where("id = ?", id).Err(postgresTextError(message)).Exec(context.Background())
 	return err
 }
 
@@ -514,15 +489,25 @@ func (d *taskArchiveStoreImpl) ReadTaskArchive(ctx context.Context, taskID int64
 	if llmRecords != nil {
 		defer close(llmRecords)
 	}
-	if err := d.initialized(); err != nil {
-		return nil, err
-	}
-	tx, err := d.db.Core.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	core, err := d.core()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := coordinateWithSchemaMigration(tx.Tx); err != nil {
+	var data *TaskArchiveData
+	opts := &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
+	err = core.RunInTx(ctx, opts, func(ctx context.Context, tx bun.Tx) error {
+		var err error
+		data, err = d.readArchiveSnapshot(ctx, tx, taskID, llmRecords)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (d *taskArchiveStoreImpl) readArchiveSnapshot(ctx context.Context, tx bun.Tx, taskID int64, llmRecords chan<- dto.TaskArchiveLLMRecord) (*TaskArchiveData, error) {
+	if err := coordinateWithSchemaMigration(ctx, tx); err != nil {
 		return nil, err
 	}
 	var expID int64
@@ -534,6 +519,7 @@ func (d *taskArchiveStoreImpl) ReadTaskArchive(ctx context.Context, taskID int64
 		return nil, err
 	}
 	data := &TaskArchiveData{TaskID: taskID, ExplorationID: expID}
+	var err error
 	data.Tables, err = d.archiveTables(ctx, tx, taskID, expID)
 	if err != nil {
 		return nil, err
@@ -568,16 +554,26 @@ func (d *taskArchiveStoreImpl) ReadTaskArchive(ctx context.Context, taskID int64
 		return nil, err
 	}
 	var sources []int64
-	if err := tx.NewSelect().Table("task_relations").Column("source_task_id").
-		Where("task_id = ?", taskID).Order("created_at", "source_task_id").Scan(ctx, &sources); err != nil {
+	if err := taskSourceIDsQuery(tx, taskID).Scan(ctx, &sources); err != nil {
 		return nil, err
 	}
 	data.SourceTaskIDs = sources
 	data.ExclusiveHosts, data.ExclusiveAssetIDs = exclusiveHosts, exclusiveAssetIDs
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
 	return data, nil
+}
+
+// Use the same ownership checks when taking the snapshot and when deleting
+// candidates under the asset and anchor locks.
+func exclusiveArchiveAssets(tx bun.Tx, taskID int64) func(bun.QueryBuilder) bun.QueryBuilder {
+	return func(q bun.QueryBuilder) bun.QueryBuilder {
+		return q.Where("asset.company_id IS NULL").
+			Where("NOT EXISTS (?)", tx.NewSelect().TableExpr("tasks AS task").ColumnExpr("1").
+				Where("task.id <> ?", taskID).Where("task.deleted_at IS NULL").Where("task.id = ANY(asset.task_ids)")).
+			Where("NOT EXISTS (?)", tx.NewSelect().TableExpr("exploration_anchors AS anchor").ColumnExpr("1").
+				Join("JOIN exploration_nodes AS node ON node.id = anchor.node_id").
+				Join("JOIN tasks AS task ON task.exploration_id = node.exploration_id").
+				Where("anchor.asset_id = asset.id").Where("task.id <> ?", taskID).Where("task.deleted_at IS NULL"))
+	}
 }
 
 func (d *taskArchiveStoreImpl) archiveExclusiveMetadata(ctx context.Context, tx bun.Tx, taskID, expID int64) ([]int64, []string, error) {
@@ -589,13 +585,7 @@ func (d *taskArchiveStoreImpl) archiveExclusiveMetadata(ctx context.Context, tx 
 	var exclusiveIDs []int64
 	if err := tx.NewSelect().With("candidate", d.archiveAssetIDsQuery(tx, taskID, expID)).
 		TableExpr("assets AS asset").Column("asset.id").Join("JOIN candidate ON candidate.id = asset.id").
-		Where("asset.company_id IS NULL").
-		Where("NOT EXISTS (?)", tx.NewSelect().TableExpr("tasks AS task").ColumnExpr("1").
-			Where("task.id <> ?", taskID).Where("task.deleted_at IS NULL").Where("task.id = ANY(asset.task_ids)")).
-		Where("NOT EXISTS (?)", tx.NewSelect().TableExpr("exploration_anchors AS anchor").ColumnExpr("1").
-			Join("JOIN exploration_nodes AS node ON node.id = anchor.node_id").
-			Join("JOIN tasks AS task ON task.exploration_id = node.exploration_id").
-			Where("anchor.asset_id = asset.id").Where("task.id <> ?", taskID).Where("task.deleted_at IS NULL")).
+		ApplyQueryBuilder(exclusiveArchiveAssets(tx, taskID)).
 		Order("asset.id").Scan(ctx, &exclusiveIDs); err != nil {
 		return nil, nil, err
 	}
@@ -618,10 +608,11 @@ type TaskArchiveAggregate struct {
 // ArchivedTaskAggregates reads persisted summaries for tasks currently archived.
 // Combining them with live ledger statistics belongs to the statistics component.
 func (d *taskArchiveStoreImpl) ArchivedTaskAggregates() ([]TaskArchiveAggregate, error) {
-	if err := d.initialized(); err != nil {
+	core, err := d.core()
+	if err != nil {
 		return nil, err
 	}
-	rows, err := d.db.Core.NewSelect().TableExpr("task_archives AS archive").Column("archive.aggregate_stats").
+	rows, err := core.NewSelect().TableExpr("task_archives AS archive").Column("archive.aggregate_stats").
 		Join("JOIN tasks AS task ON task.id = archive.task_id").Where("task.archived_at IS NOT NULL").Rows(context.Background())
 	if err != nil {
 		return nil, err
@@ -666,20 +657,13 @@ func (d *taskArchiveStoreImpl) archiveTaskTokenStatistics(ctx context.Context, t
 		return tx.NewSelect().Table("llm_usage").
 			Where("COALESCE(task_id, '') = ? OR exploration_id = ?", strconv.FormatInt(taskID, 10), expID)
 	}
-	totals := &stats.Totals
-	if err := usage().ColumnExpr("count(*), COALESCE(sum(input_tokens),0), COALESCE(sum(output_tokens),0), COALESCE(sum(cache_read),0), COALESCE(sum(cache_write),0)").
-		Scan(ctx, &totals.Calls, &totals.InputTokens, &totals.OutputTokens, &totals.CacheReadTokens, &totals.CacheWriteTokens); err != nil {
+	if err := usageTotals(usage()).Scan(ctx, &stats.Totals); err != nil {
 		return TaskArchiveTokenStatistics{}, err
 	}
-	if err := usage().ColumnExpr("COALESCE(profile_name,'') AS profile_name, count(*) AS calls, 1 AS tasks").
-		ColumnExpr("COALESCE(sum(input_tokens),0) AS input_tokens, COALESCE(sum(output_tokens),0) AS output_tokens").
-		ColumnExpr("COALESCE(sum(cache_read),0) AS cache_read_tokens, COALESCE(sum(cache_write),0) AS cache_write_tokens").
-		Group("profile_name").OrderExpr("sum(input_tokens) + sum(output_tokens) DESC").Scan(ctx, &stats.Profiles); err != nil {
+	if err := usageProfiles(usage()).ColumnExpr("1 AS tasks").Scan(ctx, &stats.Profiles); err != nil {
 		return TaskArchiveTokenStatistics{}, err
 	}
-	err := usage().ColumnExpr("COALESCE(profile_name,'') AS profile_name, to_char(ts AT TIME ZONE 'UTC','YYYY-MM-DD') AS date").
-		ColumnExpr("COALESCE(sum(input_tokens),0) AS input_tokens, COALESCE(sum(output_tokens),0) AS output_tokens, COALESCE(sum(cache_read),0) AS cache_read_tokens").
-		Group("profile_name", "date").Order("date").Scan(ctx, &stats.Daily)
+	err := usageDays(usage()).Scan(ctx, &stats.Daily)
 	return stats, err
 }
 

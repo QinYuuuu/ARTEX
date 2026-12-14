@@ -9,26 +9,28 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
 )
 
-// AgentReader is the narrow agent-config surface needed for behavior snapshots.
-type AgentReader interface {
+// agentReader is the narrow agent-config surface needed for behavior snapshots.
+type agentReader interface {
 	GetAgentByKey(key string) (*db.Agent, error)
 }
 
-// Queue is the runtime surface the component submits fires to.
-type Queue interface {
+// queue is the runtime surface the component submits fires to.
+type queue interface {
 	Submit(agentKey string, behavior triggerruntime.Behavior, run triggerruntime.Run, policy triggerruntime.Policy)
 }
 
 type service struct {
-	store   db.TriggerDispatchStore
-	agents  AgentReader
+	store   db.TriggerStore
+	agents  agentReader
 	run     component.Conversation
-	runtime Queue
+	runtime queue
 	ready   func() bool
 }
 
@@ -36,18 +38,25 @@ var _ component.Trigger = (*service)(nil)
 var _ triggerruntime.Policy = (*service)(nil)
 
 // New borrows the published queue owner and constructs the business surfaces.
-// run executes the final conversation turn; ready reports live chat availability.
-func New(cfg *config.Config, run component.Conversation, ready func() bool) (component.Trigger, error) {
+func New(cfg *config.Config) (component.Trigger, error) {
 	state, err := triggerruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create trigger component: %w", err)
 	}
+	models, err := llmruntime.Lookup(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create trigger component: %w", err)
+	}
+	run, err := conversation.New(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("create trigger component: %w", err)
+	}
 	return &service{
-		store:   db.NewTriggerDispatchStore(),
+		store:   db.NewTriggerStore(),
 		agents:  db.NewAgentStore(),
 		run:     run,
 		runtime: state,
-		ready:   ready,
+		ready:   models.ChatReady,
 	}, nil
 }
 

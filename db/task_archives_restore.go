@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 )
 
@@ -36,130 +37,108 @@ func (d *taskArchiveStoreImpl) CompleteTaskArchive(
 	if err != nil {
 		return err
 	}
-	if err := d.initialized(); err != nil {
+	return d.withLockedArchive(archiveID, Archiving, func(ctx context.Context, tx bun.Tx, taskID, expID int64) error {
+		if taskID != snapshot.TaskID || expID != snapshot.ExplorationID {
+			return fmt.Errorf("%w: archive snapshot identity/state mismatch", ErrTaskArchiveState)
+		}
+		// Unlike queueing, compaction must wait for every live dependent to finish archiving.
+		blockers := liveArchiveDependents(tx).Column("child.id").Where("relation.source_task_id = ?", taskID)
+		if err := checkArchiveDependency(ctx, blockers, ErrTaskArchiveDependent); err != nil {
+			return err
+		}
+		if err := postgresTextError(archivePath, sha256); err != nil {
+			return err
+		}
+		if err := compactTaskArchiveData(ctx, tx, taskID, expID, snapshot.ExclusiveAssetIDs); err != nil {
+			return err
+		}
+		_, err := tx.NewUpdate().Table("task_archives").
+			Set("state = ?", ArchiveReady).Set("phase = 'ready'").Set("progress = 100").Set("error = ''").
+			Set("archive_path = ?", archivePath).Set("sha256 = ?", sha256).
+			Set("original_size = ?", originalSize).Set("compressed_size = ?", compressedSize).
+			Set("data_counts = ?", string(countsRaw)).Set("aggregate_stats = ?", string(statsRaw)).
+			Set("format_version = ?", snapshot.FormatVersion).Set("archived_at = now()").Set("warnings = '[]'").
+			Where("id = ?", archiveID).Exec(ctx)
 		return err
-	}
-	tx, err := d.db.Begin()
+	})
+}
+
+func (d *taskArchiveStoreImpl) withLockedArchive(archiveID int64, expectedState string,
+	fn func(ctx context.Context, tx bun.Tx, taskID, expID int64) error,
+) error {
+	core, err := d.core()
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := coordinateWithSchemaMigration(tx); err != nil {
-		return err
-	}
-	taskID, expID, err := d.lockTaskArchive(tx, archiveID, Archiving)
-	if err != nil {
-		return err
-	}
-	if taskID != snapshot.TaskID || expID != snapshot.ExplorationID {
-		return fmt.Errorf("%w: archive snapshot identity/state mismatch", ErrTaskArchiveState)
-	}
-	var dependent int64
-	err = tx.QueryRow(`SELECT child.id FROM task_relations relation
-JOIN tasks child ON child.id=relation.task_id AND child.deleted_at IS NULL
-WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
-	if err == nil {
-		return fmt.Errorf("%w: task %d", ErrTaskArchiveDependent, dependent)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err := d.compactTaskArchiveData(tx, taskID, expID, snapshot.ExclusiveAssetIDs); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE task_archives SET
-	 state=$2,phase='ready',progress=100,error='',archive_path=$3,sha256=$4,
-	 original_size=$5,compressed_size=$6,data_counts=$7,aggregate_stats=$8,
-	 format_version=$9,archived_at=now(),warnings='[]'
-WHERE id=$1`, archiveID, ArchiveReady, archivePath, sha256, originalSize, compressedSize,
-		string(countsRaw), string(statsRaw), snapshot.FormatVersion); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return core.RunInTx(context.Background(), nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := coordinateWithSchemaMigration(ctx, tx); err != nil {
+			return err
+		}
+		var taskID, expID int64
+		var state string
+		err := tx.NewSelect().TableExpr("task_archives AS archive").
+			Column("archive.task_id", "task.exploration_id", "archive.state").
+			Join("JOIN tasks AS task ON task.id = archive.task_id").
+			Where("archive.id = ?", archiveID).For("UPDATE OF archive, task").Scan(ctx, &taskID, &expID, &state)
+		if err != nil {
+			return err
+		}
+		if state != expectedState {
+			return fmt.Errorf("%w: expected %s, got %s", ErrTaskArchiveState, expectedState, state)
+		}
+		return fn(ctx, tx, taskID, expID)
+	})
 }
 
-func (d *taskArchiveStoreImpl) lockTaskArchive(tx *sql.Tx, archiveID int64, expectedState string) (int64, int64, error) {
-	var taskID, expID int64
-	var state string
-	if err := tx.QueryRow(`SELECT archive.task_id,task.exploration_id,archive.state
-FROM task_archives archive JOIN tasks task ON task.id=archive.task_id
-WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID, &state); err != nil {
-		return 0, 0, err
-	}
-	if state != expectedState {
-		return 0, 0, fmt.Errorf("%w: expected %s, got %s", ErrTaskArchiveState, expectedState, state)
-	}
-	return taskID, expID, nil
-}
-
-func (d *taskArchiveStoreImpl) compactTaskArchiveData(tx *sql.Tx, taskID, expID int64, exclusiveAssetIDs []int64) error {
+func compactTaskArchiveData(ctx context.Context, tx bun.Tx, taskID, expID int64, exclusiveAssetIDs []int64) error {
 	// Prevent task/asset ownership from changing while exclusivity is rechecked.
-	if _, err := tx.Exec(`LOCK TABLE assets, exploration_anchors IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE assets, exploration_anchors IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM intercept_pending WHERE COALESCE(task_id,'')=$1`, strconv.FormatInt(taskID, 10)); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM llm_records WHERE COALESCE(task_id,'')=$1`, strconv.FormatInt(taskID, 10)); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM llm_usage WHERE COALESCE(task_id,'')=$1 OR exploration_id=$2`, strconv.FormatInt(taskID, 10), expID); err != nil {
-		return err
-	}
-	for _, table := range []string{"skill_usage", "tool_usage"} {
-		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE task_id=$1 OR exploration_id=$2`, taskID, expID); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(`DELETE FROM side_question_sessions WHERE task_id=$1`, taskID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM findings WHERE task_id=$1`, taskID); err != nil {
-		return err
-	}
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`DELETE FROM task_relations WHERE task_id=$1 OR source_task_id=$1`, []any{taskID}},
-		{`DELETE FROM task_asset_links WHERE task_id=$1`, []any{taskID}},
-		{`DELETE FROM task_llm_profiles WHERE task_id=$1`, []any{taskID}},
-		{`DELETE FROM task_scope WHERE task_id=$1`, []any{taskID}},
-		{`DELETE FROM task_constraints WHERE exploration_id=$1`, []any{expID}},
-		{`DELETE FROM activity WHERE exploration_id=$1`, []any{expID}},
-		{`DELETE FROM exploration_nodes WHERE exploration_id=$1`, []any{expID}},
+	taskKey := strconv.FormatInt(taskID, 10)
+	for _, query := range []*bun.DeleteQuery{
+		tx.NewDelete().Table("intercept_pending").Where("COALESCE(task_id, '') = ?", taskKey),
+		deleteLLMRecordsForTask(tx.NewDelete(), taskKey),
+		tx.NewDelete().Table("llm_usage").Where("COALESCE(task_id, '') = ? OR exploration_id = ?", taskKey, expID),
+		tx.NewDelete().Table("skill_usage").Where("task_id = ? OR exploration_id = ?", taskID, expID),
+		tx.NewDelete().Table("tool_usage").Where("task_id = ? OR exploration_id = ?", taskID, expID),
+		tx.NewDelete().Table("side_question_sessions").Where("task_id = ?", taskID),
+		tx.NewDelete().Table("findings").Where("task_id = ?", taskID),
+		tx.NewDelete().Table("task_relations").Where("task_id = ? OR source_task_id = ?", taskID, taskID),
+		tx.NewDelete().Table("task_asset_links").Where("task_id = ?", taskID),
+		tx.NewDelete().Table("task_llm_profiles").Where("task_id = ?", taskID),
+		tx.NewDelete().Table("task_scope").Where("task_id = ?", taskID),
+		tx.NewDelete().Table("task_constraints").Where("exploration_id = ?", expID),
+		tx.NewDelete().Table("activity").Where("exploration_id = ?", expID),
+		tx.NewDelete().Table("exploration_nodes").Where("exploration_id = ?", expID),
 	} {
-		if _, err := tx.Exec(statement.query, statement.args...); err != nil {
+		if _, err := query.Exec(ctx); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE assets SET task_ids=array_remove(task_ids,$1) WHERE $1=ANY(task_ids)`, taskID); err != nil {
+	if _, err := tx.NewUpdate().Table("assets").Set("task_ids = array_remove(task_ids, ?::bigint)", taskID).
+		Where("? = ANY(task_ids)", taskID).Exec(ctx); err != nil {
 		return err
 	}
 	if len(exclusiveAssetIDs) > 0 {
-		if _, err := tx.Exec(`DELETE FROM assets asset
-WHERE asset.id=ANY($2::bigint[]) AND asset.company_id IS NULL
-AND NOT EXISTS (SELECT 1 FROM tasks task WHERE task.id<>$1 AND task.deleted_at IS NULL AND task.id=ANY(asset.task_ids))
-AND NOT EXISTS (
- SELECT 1 FROM exploration_anchors anchor JOIN exploration_nodes node ON node.id=anchor.node_id
- JOIN tasks task ON task.exploration_id=node.exploration_id
- WHERE anchor.asset_id=asset.id AND task.id<>$1 AND task.deleted_at IS NULL
-)`, taskID, exclusiveAssetIDs); err != nil {
+		if _, err := tx.NewDelete().TableExpr("assets AS asset").
+			Where("asset.id = ANY(?::bigint[])", pgdialect.Array(exclusiveAssetIDs)).
+			ApplyQueryBuilder(exclusiveArchiveAssets(tx, taskID)).Exec(ctx); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE explorations SET description='',goal='',status='open' WHERE id=$1`, expID); err != nil {
+	if _, err := tx.NewUpdate().Table("explorations").Set("description = ''").Set("goal = ''").Set("status = 'open'").
+		Where("id = ?", expID).Exec(ctx); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE tasks SET
- name='',category_id=NULL,description='',goal='',paused=true,queued=false,queued_at=NULL,queue_mode='',
- llm_profile_id=NULL,active_llm_profile_id=NULL,llm_chain_revision=llm_chain_revision+1,
- company_id=NULL,parent_ref=NULL,timeout_seconds=0,coverage_enabled=true,pinned_at=NULL,
- first_run_at=NULL,deadline_at=NULL,archived_at=now(),deleted_at=now()
-WHERE id=$1`, taskID); err != nil {
-		return err
-	}
-	return nil
+	_, err := tx.NewUpdate().Table("tasks").
+		Set("name = ''").Set("category_id = NULL").Set("description = ''").Set("goal = ''").
+		Set("paused = true").Set("queued = false").Set("queued_at = NULL").Set("queue_mode = ''").
+		Set("llm_profile_id = NULL").Set("active_llm_profile_id = NULL").Set("llm_chain_revision = llm_chain_revision + 1").
+		Set("company_id = NULL").Set("parent_ref = NULL").Set("timeout_seconds = 0").Set("coverage_enabled = true").
+		Set("pinned_at = NULL").Set("first_run_at = NULL").Set("deadline_at = NULL").
+		Set("archived_at = now()").Set("deleted_at = now()").Where("id = ?", taskID).Exec(ctx)
+	return err
 }
 
 // RestoreTaskArchive restores PostgreSQL rows from a verified manifest. It is
@@ -169,7 +148,7 @@ func (d *taskArchiveStoreImpl) RestoreTaskArchive(archiveID int64, snapshot *dto
 	return d.restoreTaskArchive(archiveID, snapshot, remainingTimeoutSeconds, nil)
 }
 
-// RestoreTaskArchiveWithLLMRecords restores a v2 package whose heavyweight LLM
+// RestoreTaskArchiveWithLLMRecords restores a v2 or newer package whose heavyweight LLM
 // record history is stored as a sequence of JSON objects outside manifest.json.
 func (d *taskArchiveStoreImpl) RestoreTaskArchiveWithLLMRecords(
 	archiveID int64,
@@ -196,32 +175,30 @@ func (d *taskArchiveStoreImpl) restoreTaskArchive(
 	if streamedLLMRecords != nil && llmRecords == nil {
 		return nil, fmt.Errorf("%w: streamed LLM records are missing", ErrTaskArchiveFormatMismatch)
 	}
-	if err := d.initialized(); err != nil {
-		return nil, err
-	}
-	tx, err := d.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := coordinateWithSchemaMigration(tx); err != nil {
-		return nil, err
-	}
-	taskID, expID, err := d.lockTaskArchive(tx, archiveID, Restoring)
-	if err != nil {
-		return nil, err
-	}
-	if taskID != snapshot.TaskID || expID != snapshot.ExplorationID {
-		return nil, fmt.Errorf("%w: restore snapshot identity/state mismatch", ErrTaskArchiveState)
-	}
+	var warnings []string
+	err := d.withLockedArchive(archiveID, Restoring, func(ctx context.Context, tx bun.Tx, taskID, expID int64) error {
+		if taskID != snapshot.TaskID || expID != snapshot.ExplorationID {
+			return fmt.Errorf("%w: restore snapshot identity/state mismatch", ErrTaskArchiveState)
+		}
+		var err error
+		warnings, err = restoreTaskArchiveRows(ctx, tx, archiveID, snapshot, remainingTimeoutSeconds, llmRecords)
+		return err
+	})
+	return warnings, err
+}
+
+func restoreTaskArchiveRows(ctx context.Context, tx bun.Tx, archiveID int64, snapshot *dto.TaskArchiveSnapshot,
+	remainingTimeoutSeconds int64, llmRecords io.Reader,
+) ([]string, error) {
+	taskID, expID := snapshot.TaskID, snapshot.ExplorationID
 	warnings := []string{}
-	assetMap, assetWarnings, err := d.restoreArchiveAssets(tx, taskID, snapshot.Tables.Assets)
+	assetMap, assetWarnings, err := restoreArchiveAssets(ctx, tx, taskID, snapshot.Tables.Assets)
 	if err != nil {
 		return nil, err
 	}
 	warnings = append(warnings, assetWarnings...)
 
-	taskWarnings, err := d.restoreArchivedTask(tx, snapshot, taskID, expID, remainingTimeoutSeconds)
+	taskWarnings, err := restoreArchivedTask(ctx, tx, snapshot, taskID, expID, remainingTimeoutSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -233,92 +210,86 @@ func (d *taskArchiveStoreImpl) restoreTaskArchive(
 	}
 	// Insert graph rows in foreign-key order. The archived stub has no graph rows,
 	// so an ID conflict signals external corruption and must stop the restore.
-	if len(remappedTables.ExplorationNodes) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.ExplorationNodes).ModelTableExpr("exploration_nodes").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore exploration_nodes: %w", err)
-		}
+	if err := insertArchiveRows(ctx, tx, "exploration_nodes", remappedTables.ExplorationNodes); err != nil {
+		return nil, err
 	}
-	if len(remappedTables.ExplorationEdges) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.ExplorationEdges).ModelTableExpr("exploration_edges").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore exploration_edges: %w", err)
-		}
+	if err := insertArchiveRows(ctx, tx, "exploration_edges", remappedTables.ExplorationEdges); err != nil {
+		return nil, err
 	}
-	if len(remappedTables.ExplorationAnchors) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.ExplorationAnchors).ModelTableExpr("exploration_anchors").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore exploration_anchors: %w", err)
-		}
+	if err := insertArchiveRows(ctx, tx, "exploration_anchors", remappedTables.ExplorationAnchors); err != nil {
+		return nil, err
 	}
-	if len(remappedTables.TaskConstraints) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.TaskConstraints).ModelTableExpr("task_constraints").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore task_constraints: %w", err)
-		}
+	if err := insertArchiveRows(ctx, tx, "task_constraints", remappedTables.TaskConstraints); err != nil {
+		return nil, err
 	}
-	if len(remappedTables.Activity) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.Activity).ModelTableExpr("activity").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore activity: %w", err)
-		}
+	if err := insertArchiveRows(ctx, tx, "activity", remappedTables.Activity); err != nil {
+		return nil, err
 	}
-	if warning, err := d.restoreTaskRelations(tx, taskID, remappedTables.TaskRelations); err != nil {
+	if warning, err := restoreTaskRelations(ctx, tx, taskID, remappedTables.TaskRelations); err != nil {
 		return nil, err
 	} else {
 		warnings = append(warnings, warning...)
 	}
-	if err := d.restoreArchiveSideQuestions(tx, remappedTables.SideQuestionSessions, remappedTables.SideQuestionRequests); err != nil {
+	if err := restoreArchiveSideQuestions(ctx, tx, remappedTables.SideQuestionSessions, remappedTables.SideQuestionRequests); err != nil {
 		return nil, err
 	}
-	if warning, err := d.restoreTaskScopes(tx, remappedTables.TaskScope); err != nil {
-		return nil, err
-	} else {
-		warnings = append(warnings, warning...)
-	}
-	if warning, err := d.restoreTaskLLMProfiles(tx, remappedTables.TaskLLMProfiles); err != nil {
+	if warning, err := restoreTaskScopes(ctx, tx, remappedTables.TaskScope); err != nil {
 		return nil, err
 	} else {
 		warnings = append(warnings, warning...)
 	}
-	if len(remappedTables.TaskAssetLinks) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.TaskAssetLinks).ModelTableExpr("task_asset_links").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore task_asset_links: %w", err)
-		}
+	if warning, err := restoreTaskLLMProfiles(ctx, tx, remappedTables.TaskLLMProfiles); err != nil {
+		return nil, err
+	} else {
+		warnings = append(warnings, warning...)
 	}
-	if len(remappedTables.Findings) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.Findings).ModelTableExpr("findings").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore findings: %w", err)
-		}
+	if err := insertArchiveRows(ctx, tx, "task_asset_links", remappedTables.TaskAssetLinks); err != nil {
+		return nil, err
 	}
-	if err := d.restoreFindingTrafficTx(tx, snapshot); err != nil {
+	if err := insertArchiveRows(ctx, tx, "findings", remappedTables.Findings); err != nil {
+		return nil, err
+	}
+	if err := restoreFindingTrafficTx(ctx, tx, snapshot); err != nil {
 		return nil, fmt.Errorf("restore finding traffic: %w", err)
 	}
-	if err := d.restoreArchiveLLMRecords(tx, snapshot, llmRecords); err != nil {
+	if err := restoreArchiveLLMRecords(ctx, tx, snapshot, llmRecords); err != nil {
 		return nil, err
 	}
-	if len(remappedTables.LLMUsage) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.LLMUsage).ModelTableExpr("llm_usage").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore llm_usage: %w", err)
-		}
-	}
-	if len(remappedTables.SkillUsage) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.SkillUsage).ModelTableExpr("skill_usage").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore skill_usage: %w", err)
-		}
-	}
-	if len(remappedTables.ToolUsage) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&remappedTables.ToolUsage).ModelTableExpr("tool_usage").Exec(context.Background()); err != nil {
-			return nil, fmt.Errorf("restore tool_usage: %w", err)
-		}
-	}
-	if err := d.restoreInterceptRows(tx, remappedTables.InterceptPending); err != nil {
+	if err := insertArchiveRows(ctx, tx, "llm_usage", remappedTables.LLMUsage); err != nil {
 		return nil, err
 	}
-	warningsRaw, _ := json.Marshal(warnings)
-	if _, err := tx.Exec(`UPDATE task_archives SET warnings=$2,phase='database_restored',progress=85,error='' WHERE id=$1`, archiveID, string(warningsRaw)); err != nil {
+	if err := insertArchiveRows(ctx, tx, "skill_usage", remappedTables.SkillUsage); err != nil {
 		return nil, err
 	}
-	return warnings, tx.Commit()
+	if err := insertArchiveRows(ctx, tx, "tool_usage", remappedTables.ToolUsage); err != nil {
+		return nil, err
+	}
+	if err := restoreInterceptRows(ctx, tx, remappedTables.InterceptPending); err != nil {
+		return nil, err
+	}
+	warningsRaw, err := json.Marshal(warnings)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.NewUpdate().Table("task_archives").Set("warnings = ?", string(warningsRaw)).
+		Set("phase = 'database_restored'").Set("progress = 85").Set("error = ''").Where("id = ?", archiveID).Exec(ctx); err != nil {
+		return nil, err
+	}
+	return warnings, nil
+}
+
+func insertArchiveRows[T any](ctx context.Context, tx bun.Tx, table string, rows []T) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if _, err := tx.NewInsert().Model(&rows).ModelTableExpr("?", bun.Ident(table)).Exec(ctx); err != nil {
+		return fmt.Errorf("restore %s: %w", table, err)
+	}
+	return nil
 }
 
 // Older manifests predate side-question memory and context columns.
-func (d *taskArchiveStoreImpl) restoreArchiveSideQuestions(tx *sql.Tx, sessions []dto.TaskArchiveSideQuestionSession, requests []dto.TaskArchiveSideQuestionRequest) error {
+func restoreArchiveSideQuestions(ctx context.Context, tx bun.Tx, sessions []dto.TaskArchiveSideQuestionSession, requests []dto.TaskArchiveSideQuestionRequest) error {
 	sessions = slices.Clone(sessions)
 	for i := range sessions {
 		row := &sessions[i]
@@ -333,37 +304,27 @@ func (d *taskArchiveStoreImpl) restoreArchiveSideQuestions(tx *sql.Tx, sessions 
 			row.ContextInfo = json.RawMessage(`{}`)
 		}
 	}
-	if len(sessions) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&sessions).ModelTableExpr("side_question_sessions").Exec(context.Background()); err != nil {
-			return fmt.Errorf("restore side_question_sessions: %w", err)
-		}
+	if err := insertArchiveRows(ctx, tx, "side_question_sessions", sessions); err != nil {
+		return err
 	}
-	if len(requests) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&requests).ModelTableExpr("side_question_requests").Exec(context.Background()); err != nil {
-			return fmt.Errorf("restore side_question_requests: %w", err)
-		}
-	}
-	return nil
+	return insertArchiveRows(ctx, tx, "side_question_requests", requests)
 }
 
-func (d *taskArchiveStoreImpl) restoreArchiveLLMRecords(tx *sql.Tx, snapshot *dto.TaskArchiveSnapshot, llmRecords io.Reader) error {
+func restoreArchiveLLMRecords(ctx context.Context, tx bun.Tx, snapshot *dto.TaskArchiveSnapshot, llmRecords io.Reader) error {
 	if snapshot.StreamedTables.LLMRecords != nil {
-		count, err := d.restoreStreamedArchiveLLMRecords(tx, llmRecords)
+		count, err := restoreStreamedArchiveLLMRecords(ctx, tx, llmRecords)
 		if err != nil {
 			return fmt.Errorf("restore llm_records: %w", err)
 		}
 		if expected := snapshot.DataCounts.LLMRecords; count != expected {
 			return fmt.Errorf("restore llm_records: row count %d does not match manifest %d", count, expected)
 		}
-	} else if len(snapshot.Tables.LLMRecords) > 0 {
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&snapshot.Tables.LLMRecords).ModelTableExpr("llm_records").Exec(context.Background()); err != nil {
-			return fmt.Errorf("restore llm_records: %w", err)
-		}
+		return nil
 	}
-	return nil
+	return insertArchiveRows(ctx, tx, "llm_records", snapshot.Tables.LLMRecords)
 }
 
-func (d *taskArchiveStoreImpl) restoreArchivedTask(tx *sql.Tx, snapshot *dto.TaskArchiveSnapshot, taskID, expID, remainingTimeoutSeconds int64) ([]string, error) {
+func restoreArchivedTask(ctx context.Context, tx bun.Tx, snapshot *dto.TaskArchiveSnapshot, taskID, expID, remainingTimeoutSeconds int64) ([]string, error) {
 	if len(snapshot.Tables.Tasks) != 1 || snapshot.Tables.Tasks[0].ID != taskID {
 		return nil, errors.New("restore task row: expected one matching row")
 	}
@@ -382,7 +343,7 @@ func (d *taskArchiveStoreImpl) restoreArchivedTask(tx *sql.Tx, snapshot *dto.Tas
 			continue
 		}
 		id := **ref.id
-		exists, err := d.rowExists(tx, ref.table, id)
+		exists, err := archiveReferenceExists(ctx, tx, ref.table, id)
 		if err != nil {
 			return nil, err
 		}
@@ -391,41 +352,54 @@ func (d *taskArchiveStoreImpl) restoreArchivedTask(tx *sql.Tx, snapshot *dto.Tas
 			warnings = append(warnings, fmt.Sprintf(ref.warning, id))
 		}
 	}
-	if err := d.restoreExplorationStub(tx, snapshot.Tables.Explorations, expID); err != nil {
+	if err := restoreExplorationStub(ctx, tx, snapshot.Tables.Explorations, expID); err != nil {
 		return nil, err
 	}
-	if err := d.restoreTaskStub(tx, row, taskID, remainingTimeoutSeconds); err != nil {
+	if err := restoreTaskStub(ctx, tx, row, taskID, remainingTimeoutSeconds); err != nil {
 		return nil, err
 	}
 	return warnings, nil
 }
 
-func (d *taskArchiveStoreImpl) restoreExplorationStub(tx *sql.Tx, rows []dto.TaskArchiveExploration, expID int64) error {
+func restoreExplorationStub(ctx context.Context, tx bun.Tx, rows []dto.TaskArchiveExploration, expID int64) error {
 	if len(rows) != 1 || rows[0].ID != expID {
 		return errors.New("restore exploration: expected one matching row")
 	}
 	row := rows[0]
-	_, err := tx.Exec(`UPDATE explorations SET description=$2,goal=$3,status=$4,created_at=$5,updated_at=$6,round_no=$7 WHERE id=$1`,
-		expID, row.Description, row.Goal, row.Status, row.CreatedAt, row.UpdatedAt, row.RoundNo)
+	if err := postgresTextError(archiveValue(row.Description), row.Goal, row.Status); err != nil {
+		return err
+	}
+	_, err := tx.NewUpdate().Table("explorations").
+		Set("description = ?", row.Description).Set("goal = ?", row.Goal).Set("status = ?", row.Status).
+		Set("created_at = ?", row.CreatedAt).Set("updated_at = ?", row.UpdatedAt).Set("round_no = ?", row.RoundNo).
+		Where("id = ?", expID).Exec(ctx)
 	return err
 }
 
-func (d *taskArchiveStoreImpl) restoreTaskStub(tx *sql.Tx, row dto.TaskArchiveTask, taskID, remaining int64) error {
-	_, err := tx.Exec(`UPDATE tasks SET
- name=$2,category_id=$3,description=$4,goal=$5,status=$6,paused=$7,
- queued=false,queued_at=NULL,queue_mode='',llm_profile_id=$8,active_llm_profile_id=$9,
- llm_chain_revision=$10,company_id=$11,parent_ref=$12,timeout_seconds=$13,
- plan_heartbeat_seconds=$14,coverage_enabled=$15,pinned_at=$16,first_run_at=$17,
- deadline_at=CASE WHEN $7 AND $22>0 THEN now()+make_interval(secs=>$22::double precision) ELSE $18::timestamptz END,
- deleted_at=NULL,archived_at=NULL,completed_at=$19,created_at=$20,updated_at=$21 WHERE id=$1`,
-		taskID, row.Name, row.CategoryID, row.Description, row.Goal, row.Status, row.Paused,
-		row.LLMProfileID, row.ActiveLLMProfileID, row.LLMChainRevision, row.CompanyID, row.ParentRef,
-		row.TimeoutSeconds, row.PlanHeartbeatSeconds, row.CoverageEnabled, row.PinnedAt, row.FirstRunAt,
-		row.DeadlineAt, row.CompletedAt, row.CreatedAt, row.UpdatedAt, remaining)
+func restoreTaskStub(ctx context.Context, tx bun.Tx, row dto.TaskArchiveTask, taskID, remaining int64) error {
+	if err := postgresTextError(row.Name, row.Description, row.Goal, row.Status, archiveValue(row.ParentRef)); err != nil {
+		return err
+	}
+	q := tx.NewUpdate().Table("tasks").
+		Set("name = ?", row.Name).Set("category_id = ?", row.CategoryID).
+		Set("description = ?", row.Description).Set("goal = ?", row.Goal).Set("status = ?", row.Status).Set("paused = ?", row.Paused).
+		Set("queued = false").Set("queued_at = NULL").Set("queue_mode = ''").
+		Set("llm_profile_id = ?", row.LLMProfileID).Set("active_llm_profile_id = ?", row.ActiveLLMProfileID).
+		Set("llm_chain_revision = ?", row.LLMChainRevision).Set("company_id = ?", row.CompanyID).Set("parent_ref = ?", row.ParentRef).
+		Set("timeout_seconds = ?", row.TimeoutSeconds).Set("plan_heartbeat_seconds = ?", row.PlanHeartbeatSeconds).
+		Set("coverage_enabled = ?", row.CoverageEnabled).Set("pinned_at = ?", row.PinnedAt).Set("first_run_at = ?", row.FirstRunAt).
+		Set("deleted_at = NULL").Set("archived_at = NULL").Set("completed_at = ?", row.CompletedAt).
+		Set("created_at = ?", row.CreatedAt).Set("updated_at = ?", row.UpdatedAt).Where("id = ?", taskID)
+	if row.Paused && remaining > 0 {
+		q.Set("deadline_at = now() + make_interval(secs => ?::double precision)", remaining)
+	} else {
+		q.Set("deadline_at = ?", row.DeadlineAt)
+	}
+	_, err := q.Exec(ctx)
 	return err
 }
 
-func (d *taskArchiveStoreImpl) rowExists(tx *sql.Tx, table string, id int64) (bool, error) {
+func archiveReferenceExists(ctx context.Context, tx bun.Tx, table string, id int64) (bool, error) {
 	switch table {
 	case "task_categories", "llm_profiles", "companies", "tasks", "assets":
 	default:
@@ -434,12 +408,10 @@ func (d *taskArchiveStoreImpl) rowExists(tx *sql.Tx, table string, id int64) (bo
 	if id <= 0 {
 		return false, nil
 	}
-	var exists bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+table+` WHERE id=$1)`, id).Scan(&exists)
-	return exists, err
+	return tx.NewSelect().Table(table).Where("id = ?", id).Exists(ctx)
 }
 
-func (d *taskArchiveStoreImpl) restoreStreamedArchiveLLMRecords(tx *sql.Tx, reader io.Reader) (int64, error) {
+func restoreStreamedArchiveLLMRecords(ctx context.Context, tx bun.Tx, reader io.Reader) (int64, error) {
 	decoder := json.NewDecoder(reader)
 	decoder.DisallowUnknownFields()
 	var count int64
@@ -453,7 +425,7 @@ func (d *taskArchiveStoreImpl) restoreStreamedArchiveLLMRecords(tx *sql.Tx, read
 		if row == nil {
 			return 0, errors.New("streamed archive row must be a JSON object")
 		}
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(row).ModelTableExpr("llm_records").Exec(context.Background()); err != nil {
+		if _, err := tx.NewInsert().Model(row).ModelTableExpr("llm_records").Exec(ctx); err != nil {
 			return 0, err
 		}
 		count++
@@ -461,7 +433,7 @@ func (d *taskArchiveStoreImpl) restoreStreamedArchiveLLMRecords(tx *sql.Tx, read
 	return count, nil
 }
 
-func (d *taskArchiveStoreImpl) restoreArchiveAssets(tx *sql.Tx, taskID int64, rows []dto.TaskArchiveAsset) (map[int64]int64, []string, error) {
+func restoreArchiveAssets(ctx context.Context, tx bun.Tx, taskID int64, rows []dto.TaskArchiveAsset) (map[int64]int64, []string, error) {
 	mapping := make(map[int64]int64, len(rows))
 	warnings := []string{}
 	for _, row := range rows {
@@ -470,7 +442,7 @@ func (d *taskArchiveStoreImpl) restoreArchiveAssets(tx *sql.Tx, taskID int64, ro
 			return nil, nil, errors.New("archived asset has invalid id")
 		}
 		if companyID := archiveValue(row.CompanyID); companyID > 0 {
-			exists, err := d.rowExists(tx, "companies", companyID)
+			exists, err := archiveReferenceExists(ctx, tx, "companies", companyID)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -480,50 +452,60 @@ func (d *taskArchiveStoreImpl) restoreArchiveAssets(tx *sql.Tx, taskID int64, ro
 				warnings = append(warnings, fmt.Sprintf("资产 %d 的企业 %d 已删除，已恢复为未归属", oldID, companyID))
 			}
 		}
-		if existing, found, err := d.findArchiveAssetNaturalID(tx, row); err != nil {
+		if existing, found, err := findArchiveAssetNaturalID(ctx, tx, row); err != nil {
 			return nil, nil, err
 		} else if found {
 			mapping[oldID] = existing
-			if _, err := tx.Exec(`UPDATE assets SET task_ids=CASE WHEN $1=ANY(task_ids) THEN task_ids ELSE array_append(task_ids,$1) END WHERE id=$2`, taskID, existing); err != nil {
+			if err := linkArchiveAsset(ctx, tx, taskID, existing); err != nil {
 				return nil, nil, err
 			}
 			continue
 		}
 		candidate := oldID
-		occupied, err := d.rowExists(tx, "assets", oldID)
+		occupied, err := archiveReferenceExists(ctx, tx, "assets", oldID)
 		if err != nil {
 			return nil, nil, err
 		}
 		if occupied {
-			if err := tx.QueryRow(`SELECT nextval(pg_get_serial_sequence('assets','id'))`).Scan(&candidate); err != nil {
+			if err := tx.NewSelect().ColumnExpr("nextval(pg_get_serial_sequence('assets', 'id'))").Scan(ctx, &candidate); err != nil {
 				return nil, nil, err
 			}
 			row.ID = candidate
 			warnings = append(warnings, fmt.Sprintf("资产 ID %d 已被占用，恢复为 %d", oldID, candidate))
 		}
 		row.TaskIDs = mergeArchiveTaskIDs(row.TaskIDs, taskID)
-		res, err := d.db.Core.NewInsert().Conn(tx).Model(&row).ModelTableExpr("assets").
+		res, err := tx.NewInsert().Model(&row).ModelTableExpr("assets").
 			Value("open_ports", "?::jsonb[]", archiveJSONArray(row.OpenPorts)).
 			Value("auth", "?::jsonb[]", archiveJSONArray(row.Auth)).
 			Value("params", "?::jsonb[]", archiveJSONArray(row.Params)).
-			On("CONFLICT DO NOTHING").Exec(context.Background())
+			On("CONFLICT DO NOTHING").Exec(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
-		inserted, _ := res.RowsAffected()
+		inserted, err := res.RowsAffected()
+		if err != nil {
+			return nil, nil, err
+		}
 		if inserted == 0 {
-			existing, found, findErr := d.findArchiveAssetNaturalID(tx, row)
+			existing, found, findErr := findArchiveAssetNaturalID(ctx, tx, row)
 			if findErr != nil || !found {
 				return nil, nil, errors.Join(findErr, fmt.Errorf("could not restore asset %d", oldID))
 			}
 			candidate = existing
-			if _, err := tx.Exec(`UPDATE assets SET task_ids=CASE WHEN $1=ANY(task_ids) THEN task_ids ELSE array_append(task_ids,$1) END WHERE id=$2`, taskID, existing); err != nil {
+			if err := linkArchiveAsset(ctx, tx, taskID, existing); err != nil {
 				return nil, nil, err
 			}
 		}
 		mapping[oldID] = candidate
 	}
 	return mapping, warnings, nil
+}
+
+func linkArchiveAsset(ctx context.Context, tx bun.Tx, taskID, assetID int64) error {
+	_, err := tx.NewUpdate().Table("assets").
+		Set("task_ids = CASE WHEN ? = ANY(task_ids) THEN task_ids ELSE array_append(task_ids, ?::bigint) END", taskID, taskID).
+		Where("id = ?", assetID).Exec(ctx)
+	return err
 }
 
 // Bun treats []RawMessage as byte arrays inside PostgreSQL arrays. Bind JSON
@@ -566,37 +548,40 @@ func archiveValue[T any](value *T) T {
 	return zero
 }
 
-func (d *taskArchiveStoreImpl) findArchiveAssetNaturalID(tx *sql.Tx, row dto.TaskArchiveAsset) (int64, bool, error) {
-	typeName := row.Type
-	var query string
-	var args []any
-	switch typeName {
+func findArchiveAssetNaturalID(ctx context.Context, tx bun.Tx, row dto.TaskArchiveAsset) (int64, bool, error) {
+	if err := postgresTextError(archiveValue(row.Domain), archiveValue(row.IP), archiveValue(row.RecordType),
+		archiveValue(row.BundleID), archiveValue(row.AppName), archiveValue(row.URL), archiveValue(row.ServiceName), archiveValue(row.Method)); err != nil {
+		return 0, false, err
+	}
+	q := tx.NewSelect().Table("assets").Column("id").Where("type = ?", row.Type)
+	switch row.Type {
 	case "root_domain":
-		query, args = `SELECT id FROM assets WHERE type='root_domain' AND domain=$1`, []any{archiveValue(row.Domain)}
+		q.Where("domain = ?", archiveValue(row.Domain))
 	case "ip":
-		query, args = `SELECT id FROM assets WHERE type='ip' AND ip=$1`, []any{archiveValue(row.IP)}
+		q.Where("ip = ?", archiveValue(row.IP))
 	case "subdomain":
-		query, args = `SELECT id FROM assets WHERE type='subdomain' AND domain=$1 AND COALESCE(record_type,'')=$2`, []any{archiveValue(row.Domain), archiveValue(row.RecordType)}
+		q.Where("domain = ?", archiveValue(row.Domain)).Where("COALESCE(record_type, '') = ?", archiveValue(row.RecordType))
 	case "app":
 		if bundle := archiveValue(row.BundleID); bundle != "" {
-			query, args = `SELECT id FROM assets WHERE type='app' AND bundle_id=$1`, []any{bundle}
+			q.Where("bundle_id = ?", bundle)
 		} else {
-			query, args = `SELECT id FROM assets WHERE type='app' AND bundle_id IS NULL AND app_name=$1`, []any{archiveValue(row.AppName)}
+			q.Where("bundle_id IS NULL").Where("app_name = ?", archiveValue(row.AppName))
 		}
 	case "service":
 		if archiveValue(row.ServiceType) == "http" {
-			query, args = `SELECT id FROM assets WHERE type='service' AND service_type='http' AND url=$1`, []any{archiveValue(row.URL)}
+			q.Where("service_type = 'http'").Where("url = ?", archiveValue(row.URL))
 		} else {
-			port := archiveValue(row.Port)
-			query, args = `SELECT id FROM assets WHERE type='service' AND service_type='other' AND COALESCE(domain,'')=$1 AND COALESCE(ip,'')=$2 AND port=$3 AND service_name=$4`, []any{archiveValue(row.Domain), archiveValue(row.IP), port, archiveValue(row.ServiceName)}
+			q.Where("service_type = 'other'").Where("COALESCE(domain, '') = ?", archiveValue(row.Domain)).
+				Where("COALESCE(ip, '') = ?", archiveValue(row.IP)).Where("port = ?", archiveValue(row.Port)).
+				Where("service_name = ?", archiveValue(row.ServiceName))
 		}
 	case "endpoint":
-		query, args = `SELECT id FROM assets WHERE type='endpoint' AND url=$1 AND method=$2`, []any{archiveValue(row.URL), archiveValue(row.Method)}
+		q.Where("url = ?", archiveValue(row.URL)).Where("method = ?", archiveValue(row.Method))
 	default:
-		return 0, false, fmt.Errorf("unsupported archived asset type %q", typeName)
+		return 0, false, fmt.Errorf("unsupported archived asset type %q", row.Type)
 	}
 	var id int64
-	err := tx.QueryRow(query, args...).Scan(&id)
+	err := q.Scan(ctx, &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -658,10 +643,10 @@ func remapArchiveAssetReferences(tables dto.TaskArchiveTables, mapping map[int64
 	return out, nil
 }
 
-func (d *taskArchiveStoreImpl) restoreTaskRelations(tx *sql.Tx, taskID int64, rows []dto.TaskArchiveTaskRelation) ([]string, error) {
+func restoreTaskRelations(ctx context.Context, tx bun.Tx, taskID int64, rows []dto.TaskArchiveTaskRelation) ([]string, error) {
 	warnings := []string{}
 	for _, row := range rows {
-		exists, err := d.liveTaskExists(tx, row.SourceTaskID)
+		exists, err := liveArchiveTaskExists(ctx, tx, row.SourceTaskID)
 		if err != nil {
 			return nil, err
 		}
@@ -669,18 +654,21 @@ func (d *taskArchiveStoreImpl) restoreTaskRelations(tx *sql.Tx, taskID int64, ro
 			warnings = append(warnings, fmt.Sprintf("来源任务 %d 不可用，继承关系已跳过", row.SourceTaskID))
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO task_relations(task_id,source_task_id,created_at) VALUES($1,$2,COALESCE($3::timestamptz,now())) ON CONFLICT DO NOTHING`, taskID, row.SourceTaskID, archiveTime(row.CreatedAt)); err != nil {
+		row.TaskID = taskID
+		if _, err := tx.NewInsert().Model(&row).ModelTableExpr("task_relations").
+			Value("created_at", "COALESCE(?::timestamptz, now())", archiveTime(row.CreatedAt)).
+			On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return nil, err
 		}
 	}
 	return warnings, nil
 }
 
-func (d *taskArchiveStoreImpl) restoreTaskScopes(tx *sql.Tx, rows []dto.TaskArchiveTaskScope) ([]string, error) {
+func restoreTaskScopes(ctx context.Context, tx bun.Tx, rows []dto.TaskArchiveTaskScope) ([]string, error) {
 	warnings := []string{}
 	for _, row := range rows {
 		if companyID := archiveValue(row.CompanyID); companyID > 0 {
-			exists, err := d.rowExists(tx, "companies", companyID)
+			exists, err := archiveReferenceExists(ctx, tx, "companies", companyID)
 			if err != nil {
 				return nil, err
 			}
@@ -689,19 +677,22 @@ func (d *taskArchiveStoreImpl) restoreTaskScopes(tx *sql.Tx, rows []dto.TaskArch
 				continue
 			}
 		}
-		if _, err := tx.Exec(`INSERT INTO task_scope(id,task_id,kind,company_id,domain,net,value,source,reason,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
-			row.ID, row.TaskID, row.Kind, row.CompanyID, row.Domain, row.Net, row.Value, row.Source, row.Reason, row.CreatedAt); err != nil {
+		if err := postgresTextError(row.Kind, archiveValue(row.Domain), archiveValue(row.Net), archiveValue(row.Value), row.Source, archiveValue(row.Reason)); err != nil {
+			return nil, err
+		}
+		if _, err := tx.NewInsert().Model(&row).ModelTableExpr("task_scope").
+			On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return nil, err
 		}
 	}
 	return warnings, nil
 }
 
-func (d *taskArchiveStoreImpl) restoreTaskLLMProfiles(tx *sql.Tx, rows []dto.TaskArchiveTaskLLMProfile) ([]string, error) {
+func restoreTaskLLMProfiles(ctx context.Context, tx bun.Tx, rows []dto.TaskArchiveTaskLLMProfile) ([]string, error) {
 	warnings := []string{}
 	position := 0
 	for _, row := range rows {
-		exists, err := d.rowExists(tx, "llm_profiles", row.ProfileID)
+		exists, err := archiveReferenceExists(ctx, tx, "llm_profiles", row.ProfileID)
 		if err != nil {
 			return nil, err
 		}
@@ -709,9 +700,14 @@ func (d *taskArchiveStoreImpl) restoreTaskLLMProfiles(tx *sql.Tx, rows []dto.Tas
 			warnings = append(warnings, fmt.Sprintf("LLM 配置 %d 已删除，配置链项已跳过", row.ProfileID))
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO task_llm_profiles(task_id,profile_id,position,status,last_error,exhausted_at,created_at,updated_at)
- VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,now()),COALESCE($8::timestamptz,now())) ON CONFLICT DO NOTHING`,
-			row.TaskID, row.ProfileID, position, row.Status, row.LastError, row.ExhaustedAt, archiveTime(row.CreatedAt), archiveTime(row.UpdatedAt)); err != nil {
+		if err := postgresTextError(row.Status, archiveValue(row.LastError)); err != nil {
+			return nil, err
+		}
+		row.Position = position
+		if _, err := tx.NewInsert().Model(&row).ModelTableExpr("task_llm_profiles").
+			Value("created_at", "COALESCE(?::timestamptz, now())", archiveTime(row.CreatedAt)).
+			Value("updated_at", "COALESCE(?::timestamptz, now())", archiveTime(row.UpdatedAt)).
+			On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return nil, err
 		}
 		position++
@@ -719,7 +715,7 @@ func (d *taskArchiveStoreImpl) restoreTaskLLMProfiles(tx *sql.Tx, rows []dto.Tas
 	return warnings, nil
 }
 
-func (d *taskArchiveStoreImpl) restoreInterceptRows(tx *sql.Tx, rows []dto.TaskArchiveInterceptPending) error {
+func restoreInterceptRows(ctx context.Context, tx bun.Tx, rows []dto.TaskArchiveInterceptPending) error {
 	for _, row := range rows {
 		if row.DecisionSource == "" {
 			row.DecisionSource = "unknown"
@@ -758,7 +754,7 @@ func (d *taskArchiveStoreImpl) restoreInterceptRows(tx *sql.Tx, rows []dto.TaskA
 				return err
 			}
 		}
-		if _, err := d.db.Core.NewInsert().Conn(tx).Model(&row).ModelTableExpr("intercept_pending").Exec(context.Background()); err != nil {
+		if _, err := tx.NewInsert().Model(&row).ModelTableExpr("intercept_pending").Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -772,27 +768,31 @@ func archiveTime(value time.Time) *time.Time {
 	return &value
 }
 
-func (d *taskArchiveStoreImpl) liveTaskExists(tx *sql.Tx, id int64) (bool, error) {
+func liveArchiveTaskExists(ctx context.Context, tx bun.Tx, id int64) (bool, error) {
 	if id <= 0 {
 		return false, nil
 	}
-	var exists bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND deleted_at IS NULL)`, id).Scan(&exists)
-	return exists, err
+	return tx.NewSelect().Table("tasks").Where("id = ?", id).Where("deleted_at IS NULL").Exists(ctx)
 }
 
 // CompleteTaskArchiveRestore removes compact metadata after every external
 // component has been verified and the package has been consumed.
 func (d *taskArchiveStoreImpl) CompleteTaskArchiveRestore(archiveID int64) error {
-	if err := d.initialized(); err != nil {
-		return err
-	}
-	res, err := d.db.Exec(`DELETE FROM task_archives archive USING tasks task
-WHERE archive.id=$1 AND archive.task_id=task.id AND task.deleted_at IS NULL AND task.archived_at IS NULL`, archiveID)
+	core, err := d.core()
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
+	restored := core.NewSelect().TableExpr("tasks AS task").ColumnExpr("1").
+		Where("task.id = task_archives.task_id").Where("task.deleted_at IS NULL").Where("task.archived_at IS NULL")
+	res, err := core.NewDelete().Table("task_archives").Where("id = ?", archiveID).
+		Where("EXISTS (?)", restored).Exec(context.Background())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
 	if n != 1 {
 		return ErrTaskArchiveState
 	}
@@ -802,34 +802,15 @@ WHERE archive.id=$1 AND archive.task_id=task.id AND task.deleted_at IS NULL AND 
 // DeleteTaskArchiveStub permanently removes the cold task after its package has
 // been staged for deletion. Dependency protection is rechecked transactionally.
 func (d *taskArchiveStoreImpl) DeleteTaskArchiveStub(archiveID int64) error {
-	if err := d.initialized(); err != nil {
+	return d.withLockedArchive(archiveID, Deleting, func(ctx context.Context, tx bun.Tx, taskID, expID int64) error {
+		// Even a dependent queued for deletion must be gone before removing its source.
+		if err := checkArchiveDependency(ctx, archivedDependents(tx, archiveID, taskID), ErrTaskArchiveDeleteBlocked); err != nil {
+			return err
+		}
+		if _, err := tx.NewDelete().Table("tasks").Where("id = ?", taskID).Where("archived_at IS NOT NULL").Exec(ctx); err != nil {
+			return err
+		}
+		_, err := tx.NewDelete().Table("explorations").Where("id = ?", expID).Exec(ctx)
 		return err
-	}
-	tx, err := d.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := coordinateWithSchemaMigration(tx); err != nil {
-		return err
-	}
-	taskID, expID, err := d.lockTaskArchive(tx, archiveID, Deleting)
-	if err != nil {
-		return err
-	}
-	var dependent int64
-	err = tx.QueryRow(`SELECT task_id FROM task_archives WHERE id<>$1 AND $2=ANY(source_task_ids) LIMIT 1`, archiveID, taskID).Scan(&dependent)
-	if err == nil {
-		return fmt.Errorf("%w: task %d", ErrTaskArchiveDeleteBlocked, dependent)
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM tasks WHERE id=$1 AND archived_at IS NOT NULL`, taskID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM explorations WHERE id=$1`, expID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }

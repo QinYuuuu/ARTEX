@@ -357,11 +357,6 @@ type AgentStore interface {
 	ListProfiles() ([]*LLMProfile, error)
 	ProfileByID(id int64) (*LLMProfile, error)
 	RemoveAgentFromToolBindings(agentKey string) error
-	DeleteTriggersForAgent(agentKey string) error
-	ListTriggersFor(agentKey string) ([]*AgentTrigger, error)
-	CreateTrigger(t *AgentTrigger) (*AgentTrigger, error)
-	UpdateTrigger(t *AgentTrigger) error
-	DeleteTrigger(id int64) error
 }
 
 type agentStore struct{ db *DB }
@@ -473,22 +468,6 @@ func (s *agentStore) ProfileByID(id int64) (*LLMProfile, error) { return s.db.Pr
 func (s *agentStore) RemoveAgentFromToolBindings(agentKey string) error {
 	return s.db.RemoveAgentFromToolBindings(agentKey)
 }
-
-func (s *agentStore) DeleteTriggersForAgent(agentKey string) error {
-	return s.db.DeleteTriggersForAgent(agentKey)
-}
-
-func (s *agentStore) ListTriggersFor(agentKey string) ([]*AgentTrigger, error) {
-	return s.db.ListTriggersFor(agentKey)
-}
-
-func (s *agentStore) CreateTrigger(t *AgentTrigger) (*AgentTrigger, error) {
-	return s.db.CreateTrigger(t)
-}
-
-func (s *agentStore) UpdateTrigger(t *AgentTrigger) error { return s.db.UpdateTrigger(t) }
-
-func (s *agentStore) DeleteTrigger(id int64) error { return s.db.DeleteTrigger(id) }
 
 // SeedFindingRetester installs the editable agent, prompt and completion flag in
 // one transaction. The advisory lock serializes concurrent startup migrations;

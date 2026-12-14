@@ -377,9 +377,6 @@ func (s *interceptStore) GetInterceptDetail(id int64) (*InterceptDetail, error) 
 func (s *interceptStore) GetInterceptExecution(id int64) (*InterceptExecution, error) {
 	return s.db.GetInterceptExecution(id)
 }
-func (s *interceptStore) JudgeUsageStats(days int) (JudgeUsage, error) {
-	return s.db.JudgeUsageStats(days)
-}
 func (s *interceptStore) ConversationExists(id int64) (bool, error) {
 	c, err := s.db.GetConversation(id)
 	return c != nil, err
