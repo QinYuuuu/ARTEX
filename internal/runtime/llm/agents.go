@@ -5,6 +5,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
@@ -47,10 +48,11 @@ func (e Execution) ChatAvailable(key string) bool {
 // knows whether to add a config, activate one, or pick one for this conversation.
 func (e Execution) ChatUnavailableReason() string {
 	if e.Runtime != nil && e.Runtime.pg != nil {
-		if profiles, err := e.Runtime.pg.ListProfiles(); err == nil && len(profiles) == 0 {
+		store := db.NewLLMStoreWithDB(e.Runtime.pg)
+		if profiles, err := store.ListProfiles(); err == nil && len(profiles) == 0 {
 			return "尚未配置 LLM：请到 系统 → LLM 配置 添加一个配置"
 		}
-		if active, err := e.Runtime.pg.ActiveProfile(); err == nil && active == nil {
+		if active, err := store.ActiveProfile(); err == nil && active == nil {
 			return "没有已激活的 LLM 配置：请到 系统 → LLM 配置 激活一个，或在本对话为该会话指定一个配置"
 		}
 	}

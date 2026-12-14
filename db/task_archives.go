@@ -577,8 +577,7 @@ func exclusiveArchiveAssets(tx bun.Tx, taskID int64) func(bun.QueryBuilder) bun.
 }
 
 func (d *taskArchiveStoreImpl) archiveExclusiveMetadata(ctx context.Context, tx bun.Tx, taskID, expID int64) ([]int64, []string, error) {
-	assets := &assetStoreImpl{core: tx}
-	exclusiveHosts, err := assets.HostsForTaskDeletion(taskID, expID)
+	exclusiveHosts, err := hostsForTaskDeletion(ctx, tx, taskID, expID)
 	if err != nil {
 		return nil, nil, err
 	}

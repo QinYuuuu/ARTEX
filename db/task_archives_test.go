@@ -206,10 +206,10 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	other, err := tasks.CreateTaskWithOptions("other task", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
-	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "snapshot.example", TaskID: task.ID})
+	assetID, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: "snapshot.example", TaskID: task.ID})
 	require.NoError(t, err)
 	usage := &LLMUsage{TaskID: fmt.Sprint(task.ID), ExplorationID: task.ExplorationID, InputTokens: 10}
-	require.NoError(t, d.LLM().InsertLLMUsage(usage))
+	require.NoError(t, NewLLMStoreWithDB(d).InsertLLMUsage(usage))
 	count := 2*archiveLLMRecordPageSize + 1
 	var wantIDs []int64
 	for i := 0; i < count; i++ {
@@ -241,7 +241,7 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 			require.Zero(t, *row.InputTokens)
 			require.Nil(t, row.OutputTokens)
 			// Commit changes on another connection while the export is between pages.
-			require.NoError(t, d.LLM().InsertLLMUsage(usage))
+			require.NoError(t, NewLLMStoreWithDB(d).InsertLLMUsage(usage))
 			_, err = d.Exec(`DELETE FROM llm_records WHERE id=$1`, wantIDs[len(wantIDs)-1])
 			require.NoError(t, err)
 			_, err = d.Exec(`INSERT INTO llm_records(id,task_id) VALUES(9999,$1)`, fmt.Sprint(task.ID))
@@ -277,7 +277,7 @@ func TestTaskArchiveReadCancellationClosesChannelAndTransaction(t *testing.T) {
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("cancel archive", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
 	for i := 0; i < 3; i++ {
-		require.NoError(t, d.LLM().InsertLLMRecord(&LLMRecord{TaskID: fmt.Sprint(task.ID)}))
+		require.NoError(t, NewLLMStoreWithDB(d).InsertLLMRecord(&LLMRecord{TaskID: fmt.Sprint(task.ID)}))
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -354,7 +354,7 @@ func TestTaskArchiveStatisticsQueries(t *testing.T) {
 		{ExplorationID: task.ExplorationID, ProfileName: "profile", InputTokens: 5, OutputTokens: 4, CacheRead: 2, CacheWrite: 1},
 		{TaskID: "unrelated", ExplorationID: task.ExplorationID + 100, ProfileName: "other", InputTokens: 999},
 	} {
-		require.NoError(t, d.LLM().InsertLLMUsage(&usage))
+		require.NoError(t, NewLLMStoreWithDB(d).InsertLLMUsage(&usage))
 	}
 	// A timestamp crossing midnight outside UTC verifies daily bucketing.
 	_, err = d.Exec(`UPDATE llm_usage SET ts='2026-01-02T01:00:00+08:00'`)

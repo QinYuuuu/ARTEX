@@ -30,32 +30,14 @@ type LLMStore interface {
 type llmStore struct{ db *DB }
 
 // NewLLMStore borrows the initialized shared connection.
-func NewLLMStore() LLMStore { return GetDB().LLM() }
+func NewLLMStore() LLMStore { return NewLLMStoreWithDB(GetDB()) }
 
-func (d *DB) LLM() LLMStore {
+func NewLLMStoreWithDB(d *DB) LLMStore {
 	if d == nil {
 		return nil
 	}
 	return &llmStore{db: d}
 }
-
-func (s *llmStore) ListProfiles() ([]*LLMProfile, error) { return s.db.ListProfiles() }
-
-func (s *llmStore) ProfileByID(id int64) (*LLMProfile, error) { return s.db.ProfileByID(id) }
-
-func (s *llmStore) ActiveProfile() (*LLMProfile, error) { return s.db.ActiveProfile() }
-
-func (s *llmStore) SaveProfile(p *LLMProfile) (int64, error) { return s.db.SaveProfile(p) }
-
-func (s *llmStore) SetActiveProfile(id int64) error { return s.db.SetActiveProfile(id) }
-
-func (s *llmStore) DeleteProfileContext(ctx context.Context, id int64) error {
-	return s.db.DeleteProfileContext(ctx, id)
-}
-
-func (s *llmStore) LLMRetryPolicy() LLMRetryPolicy { return s.db.LLMRetryPolicy() }
-
-func (s *llmStore) SetLLMRetryPolicy(p LLMRetryPolicy) error { return s.db.SetLLMRetryPolicy(p) }
 
 // LLMRecord is one recorded LLM API call (request + response).
 type LLMRecord struct {

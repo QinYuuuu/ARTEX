@@ -85,6 +85,10 @@ func normalizeTaskAssetSource(source, summary string) (string, string, error) {
 // SetTaskAssetSource improves the generic trigger-created provenance for one
 // existing task association. It never creates or deletes an asset.
 func (s *assetStoreImpl) SetTaskAssetSource(taskID, assetID int64, source, summary string, sourceNodeID *int64) error {
+	return setTaskAssetSource(context.Background(), s.core, taskID, assetID, source, summary, sourceNodeID)
+}
+
+func setTaskAssetSource(ctx context.Context, core bun.IDB, taskID, assetID int64, source, summary string, sourceNodeID *int64) error {
 	if taskID <= 0 || assetID <= 0 {
 		return fmt.Errorf("%w: task and asset ids must be positive", ErrTaskAssetInvalid)
 	}
@@ -95,17 +99,17 @@ func (s *assetStoreImpl) SetTaskAssetSource(taskID, assetID int64, source, summa
 	if err := postgresTextError(source, summary); err != nil {
 		return err
 	}
-	link := s.core.NewSelect().TableExpr("tasks AS task").
+	link := core.NewSelect().TableExpr("tasks AS task").
 		ColumnExpr("task.id AS task_id, asset.id AS asset_id").
 		ColumnExpr("?::text AS source, ?::text AS source_summary, ?::bigint AS source_node_id", source, summary, sourceNodeID).
 		Join("JOIN assets AS asset ON asset.id=? AND task.id=ANY(asset.task_ids)", assetID).
 		Where("task.id=? AND task.deleted_at IS NULL", taskID)
-	result, err := s.core.NewInsert().Table("task_asset_links").
+	result, err := core.NewInsert().Table("task_asset_links").
 		TableExpr("(?) AS link", link).Column("task_id", "asset_id", "source", "source_summary", "source_node_id").
 		On("CONFLICT (task_id, asset_id) DO UPDATE").
 		Set("source = EXCLUDED.source").Set("source_summary = EXCLUDED.source_summary").
 		Set("source_node_id = COALESCE(EXCLUDED.source_node_id, task_asset_links.source_node_id)").
-		Exec(context.Background())
+		Exec(ctx)
 	if err != nil {
 		return err
 	}
@@ -136,10 +140,8 @@ func (s *assetStoreImpl) RegisterTaskAssetScopes(scopes []dto.TaskScope) (dto.Ta
 		if err := requireAssetTask(ctx, tx, taskID); err != nil {
 			return err
 		}
-		scoped := &assetStoreImpl{core: tx, scopeLocked: true}
-		scopeStore := scoped.TaskScopes()
 		for _, scope := range scopes {
-			assetID, existing, err := scoped.registerScopeAsset(ctx, scope)
+			assetID, existing, err := registerScopeAsset(ctx, tx, scope)
 			if err != nil {
 				return err
 			}
@@ -149,11 +151,11 @@ func (s *assetStoreImpl) RegisterTaskAssetScopes(scopes []dto.TaskScope) (dto.Ta
 				} else {
 					mutation.AssetsLinked++
 				}
-				if err := scoped.SetTaskAssetSource(taskID, assetID, scope.Source, scope.Reason, nil); err != nil {
+				if err := setTaskAssetSource(ctx, tx, taskID, assetID, scope.Source, scope.Reason, nil); err != nil {
 					return err
 				}
 			}
-			inserted, err := scopeStore.Upsert(ctx, scope)
+			inserted, err := upsertTaskScope(ctx, tx, scope)
 			if err != nil {
 				return err
 			}
@@ -181,8 +183,8 @@ func requireAssetTask(ctx context.Context, tx bun.IDB, taskID int64) error {
 
 // Check membership before the upsert changes task_ids. The preceding rows of
 // the same batch are visible through the same transaction.
-func (s *assetStoreImpl) registerScopeAsset(ctx context.Context, scope dto.TaskScope) (int64, bool, error) {
-	q := s.core.NewSelect().Table("assets").Where("type = ?", scope.Kind).Where("? = ANY(task_ids)", scope.TaskID)
+func registerScopeAsset(ctx context.Context, tx bun.IDB, scope dto.TaskScope) (int64, bool, error) {
+	q := tx.NewSelect().Table("assets").Where("type = ?", scope.Kind).Where("? = ANY(task_ids)", scope.TaskID)
 	var ipValue string
 	switch scope.Kind {
 	case "root_domain":
@@ -208,9 +210,9 @@ func (s *assetStoreImpl) registerScopeAsset(ctx context.Context, scope dto.TaskS
 	}
 	var id int64
 	if scope.Kind == "ip" {
-		id, err = s.UpsertIP(UpsertIPReq{IP: ipValue, TaskID: scope.TaskID})
+		id, err = upsertIPTx(ctx, tx, UpsertIPReq{IP: ipValue, TaskID: scope.TaskID})
 	} else {
-		id, err = s.UpsertRootDomain(UpsertRootDomainReq{Domain: scope.Domain, TaskID: scope.TaskID})
+		id, err = upsertRootDomainTx(ctx, tx, UpsertRootDomainReq{Domain: scope.Domain, TaskID: scope.TaskID})
 	}
 	return id, existing, err
 }
@@ -422,17 +424,21 @@ func addAssetHosts(hosts map[string]struct{}, domain, ip, rawURL string) {
 // were anchor-only) are covered. Protection is host-wide: if another live task
 // references any asset for a candidate host, that host's global traffic remains.
 func (s *assetStoreImpl) HostsForTaskDeletion(taskID, explorationID int64) ([]string, error) {
-	anchors := s.core.NewSelect().TableExpr("exploration_anchors AS ea").Column("ea.asset_id").
+	return hostsForTaskDeletion(context.Background(), s.core, taskID, explorationID)
+}
+
+func hostsForTaskDeletion(ctx context.Context, core bun.IDB, taskID, explorationID int64) ([]string, error) {
+	anchors := core.NewSelect().TableExpr("exploration_anchors AS ea").Column("ea.asset_id").
 		Join("JOIN exploration_nodes AS n ON n.id=ea.node_id").Where("n.exploration_id = ?", explorationID)
-	current := s.core.NewSelect().Table("assets").Column("id").Where("? = ANY(task_ids)", taskID).Union(anchors)
-	otherTasks := s.core.NewSelect().TableExpr("tasks AS t").ColumnExpr("1").
+	current := core.NewSelect().Table("assets").Column("id").Where("? = ANY(task_ids)", taskID).Union(anchors)
+	otherTasks := core.NewSelect().TableExpr("tasks AS t").ColumnExpr("1").
 		Where("t.id <> ? AND t.deleted_at IS NULL AND t.id=ANY(a.task_ids)", taskID)
-	otherAnchors := s.core.NewSelect().TableExpr("exploration_anchors AS ea").ColumnExpr("1").
+	otherAnchors := core.NewSelect().TableExpr("exploration_anchors AS ea").ColumnExpr("1").
 		Join("JOIN exploration_nodes AS n ON n.id=ea.node_id").
 		Join("JOIN tasks AS t ON t.exploration_id=n.exploration_id").
 		Where("ea.asset_id=a.id AND t.id <> ? AND t.deleted_at IS NULL", taskID)
 	hosts := func(candidate bool) *bun.SelectQuery {
-		return s.core.NewSelect().TableExpr("assets AS a").Column("a.domain", "a.ip", "a.url").
+		return core.NewSelect().TableExpr("assets AS a").Column("a.domain", "a.ip", "a.url").
 			ColumnExpr("? AS candidate", candidate)
 	}
 	candidateRows := hosts(true).Where("a.id IN (?)", current)
@@ -444,7 +450,7 @@ func (s *assetStoreImpl) HostsForTaskDeletion(taskID, explorationID int64) ([]st
 		URL       string
 		Candidate bool
 	}
-	err := query.Scan(context.Background(), &rows)
+	err := query.Scan(ctx, &rows)
 	if err != nil {
 		return nil, err
 	}

@@ -16,7 +16,7 @@ func TestReadStoresUseSharedDatabase(t *testing.T) {
 		($1,'tool_result','read','read-1','not found',true),
 		($1,'tool_use','list','list-1','{}',false)`, eid)
 		require.NoError(t, err)
-		store := d.Activities()
+		store := NewActivityStoreWithDB(d)
 		last, err := store.LastActivityAll()
 		require.NoError(t, err)
 		require.Positive(t, last[eid])
@@ -43,7 +43,7 @@ func TestReadStoresUseSharedDatabase(t *testing.T) {
 		require.NoError(t, d.QueryRow(`INSERT INTO assets(type,company_id,ip) VALUES('ip',$1,'192.0.2.1') RETURNING id`, cid).Scan(&aid))
 		fid, err := d.AddFinding(0, 0, "fixture", "示例记录", "low", "摘要", "证据", "test", []int64{aid})
 		require.NoError(t, err)
-		store := d.ChatMentions()
+		store := NewChatMentionStoreWithDB(d)
 		finding, err := store.Finding(fid)
 		require.NoError(t, err)
 		require.Equal(t, "摘要", finding.Summary)

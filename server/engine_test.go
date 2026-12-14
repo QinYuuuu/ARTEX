@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
@@ -13,6 +14,25 @@ import (
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/require"
 )
+
+func TestEngineLLMRetryPolicy(t *testing.T) {
+	engine := newEngine()
+	retries, backoff := engine.modelErrorRetryPolicy()
+	require.Equal(t, modelErrorRetries, retries)
+	require.Equal(t, modelErrorRetryBackoff, backoff)
+	require.Equal(t, defaultEmptyTurnNudges, engine.emptyTurnNudgeLimit())
+
+	store := mockdb.NewMockLLMStore(t)
+	store.EXPECT().LLMRetryPolicy().Return(db.LLMRetryPolicy{
+		Intent: db.RetryRule{Attempts: 4, IntervalMS: 250},
+		Empty:  db.RetryRule{Attempts: -1},
+	}).Twice()
+	engine.llmStore = store
+	retries, backoff = engine.modelErrorRetryPolicy()
+	require.Equal(t, 4, retries)
+	require.Equal(t, 250*time.Millisecond, backoff)
+	require.Zero(t, engine.emptyTurnNudgeLimit())
+}
 
 func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	// A caller can wrap a handle without depending on its private implementation.

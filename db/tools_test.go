@@ -10,7 +10,7 @@ import (
 
 func TestToolStoreCatalogCompatibility(t *testing.T) {
 	d, _ := initTestDB(t)
-	store := d.Tools()
+	store := NewToolStoreWithDB(d)
 	ctx := t.Context()
 	key := "catalog_test_custom"
 	require.NoError(t, store.CreateCustomTool(ctx, &Tool{Key: key, Kind: "shell", Enabled: true, Deferred: true}))
@@ -78,7 +78,7 @@ func TestToolStoreCatalogCompatibility(t *testing.T) {
 
 func TestToolStoreConditionalMigrations(t *testing.T) {
 	d, _ := initTestDB(t)
-	store, ctx := d.Tools(), t.Context()
+	store, ctx := NewToolStoreWithDB(d), t.Context()
 	const key = "conditional_migration"
 	original := json.RawMessage(`{"type":"object","properties":{"existing":{"type":"string","description":"user text"}},"required":["existing"]}`)
 	require.NoError(t, d.SeedTool(key, "original", original, json.RawMessage(`["worker"]`)))
@@ -252,7 +252,7 @@ func TestToolUsageLedger(t *testing.T) {
 func TestToolSeedsAndBindings(t *testing.T) {
 	pg, _ := initTestDB(t)
 	d := &DB{Operator: pg.Operator}
-	seeds, tools := d.ToolSeeds(), d.Tools()
+	seeds, tools := NewToolSeedStoreWithDB(d), NewToolStoreWithDB(d)
 	ctx := t.Context()
 	const builtin, custom = "catalog_seed", "catalog_other"
 	get := func(key string) *Tool {

@@ -14,9 +14,9 @@ type AuthStore interface {
 type authStore struct{ settings *settingsStore }
 
 // NewAuthStore borrows the initialized shared connection.
-func NewAuthStore() AuthStore { return GetDB().Auth() }
+func NewAuthStore() AuthStore { return NewAuthStoreWithDB(GetDB()) }
 
-func (d *DB) Auth() AuthStore {
+func NewAuthStoreWithDB(d *DB) AuthStore {
 	if d == nil {
 		return nil
 	}

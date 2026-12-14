@@ -144,8 +144,6 @@ type AssetStore interface {
 
 type assetStoreImpl struct {
 	core bun.IDB
-	// Only set on a transaction that already holds the attribution lock.
-	scopeLocked bool
 }
 
 var _ AssetStore = (*assetStoreImpl)(nil)
@@ -160,28 +158,18 @@ func NewAssetStoreWithDB(db *DB) AssetStore {
 }
 
 // NewAssetStore borrows the initialized shared connection.
-func NewAssetStore() AssetStore {
-	pg := GetDB()
-	if pg == nil {
-		return nil
-	}
-	return NewAssetStoreWithDB(pg)
-}
-
-// Assets returns an asset store borrowing this connection.
-func (d *DB) Assets() AssetStore {
-	return NewAssetStoreWithDB(d)
-}
+func NewAssetStore() AssetStore { return NewAssetStoreWithDB(GetDB()) }
 
 // Companies returns the company store associated with this asset store.
 func (s *assetStoreImpl) Companies() CompanyStore { return &companyStoreImpl{core: s.core} }
 
-// Nested writes use the same executor and never reacquire the advisory lock.
-func (s *assetStoreImpl) withCompanyScopeMutation(fn func(*assetStoreImpl) (int64, error)) (int64, error) {
+// Only the outer upsert takes the attribution lock. Related asset writes
+// call the transaction helpers directly on the same executor.
+func withAssetUpsert[T any](core bun.IDB, req T, upsert func(context.Context, bun.IDB, T) (int64, error)) (int64, error) {
 	var id int64
-	err := withCompanyScopeLock(s.core, func(_ context.Context, tx bun.IDB) error {
+	err := withCompanyScopeLock(core, func(ctx context.Context, tx bun.IDB) error {
 		var err error
-		id, err = fn(&assetStoreImpl{core: tx, scopeLocked: true})
+		id, err = upsert(ctx, tx, req)
 		return err
 	})
 	if err != nil {
@@ -277,21 +265,24 @@ func (s *assetStoreImpl) UpsertRootDomain(req UpsertRootDomainReq) (int64, error
 	if domain == "" {
 		return 0, fmt.Errorf("domain is required")
 	}
-	if !s.scopeLocked {
-		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
-			return scoped.UpsertRootDomain(req)
-		})
+	return withAssetUpsert(s.core, req, upsertRootDomainTx)
+}
+
+func upsertRootDomainTx(ctx context.Context, tx bun.IDB, req UpsertRootDomainReq) (int64, error) {
+	domain := DomainKey(req.Domain)
+	if domain == "" {
+		return 0, fmt.Errorf("domain is required")
 	}
-	companyID, err := s.Companies().ResolveCompanyWithICP(domain, "", req.ICP)
+	companyID, err := resolveCompanyWithICP(ctx, tx, domain, "", req.ICP)
 	if err != nil {
 		return 0, err
 	}
 
-	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+	q := assetUpsert(tx, req.TaskID, companyID, map[string]any{
 		"type": "root_domain", "domain": domain, "root_domain": domain, "icp": assetText(req.ICP),
 	}, "(domain) WHERE type = 'root_domain'")
 	var id int64
-	err = mergeAssetFields(q, "icp").Set("extra = assets.extra || EXCLUDED.extra").Scan(context.Background(), &id)
+	err = mergeAssetFields(q, "icp").Set("extra = assets.extra || EXCLUDED.extra").Scan(ctx, &id)
 	return id, err
 }
 
@@ -336,13 +327,12 @@ func (s *assetStoreImpl) UpsertIP(req UpsertIPReq) (int64, error) {
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	if !s.scopeLocked {
-		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
-			return scoped.UpsertIP(req)
-		})
-	}
+	return withAssetUpsert(s.core, req, upsertIPTx)
+}
+
+func upsertIPTx(ctx context.Context, tx bun.IDB, req UpsertIPReq) (int64, error) {
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.Companies().ResolveCompanyWithICP("", req.IP, "")
+	companyID, err := resolveCompanyWithICP(ctx, tx, "", req.IP, "")
 	if err != nil {
 		return 0, err
 	}
@@ -351,13 +341,13 @@ func (s *assetStoreImpl) UpsertIP(req UpsertIPReq) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+	q := assetUpsert(tx, req.TaskID, companyID, map[string]any{
 		"type": "ip", "ip": req.IP, "c_segment": assetText(cseg), "bound_domains": req.BoundDomains, "open_ports": ports,
 	}, "(ip) WHERE type = 'ip'")
 	var id int64
 	err = q.Set("bound_domains = ARRAY(SELECT DISTINCT unnest(assets.bound_domains || EXCLUDED.bound_domains))").
 		Set(mergeAssetPorts, bun.Safe("EXCLUDED.open_ports")).
-		Set("c_segment = COALESCE(assets.c_segment, EXCLUDED.c_segment)").Scan(context.Background(), &id)
+		Set("c_segment = COALESCE(assets.c_segment, EXCLUDED.c_segment)").Scan(ctx, &id)
 	return id, err
 }
 
@@ -413,10 +403,13 @@ func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err 
 	if domain == "" {
 		return 0, fmt.Errorf("domain is required")
 	}
-	if !s.scopeLocked {
-		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
-			return scoped.UpsertSubdomain(req)
-		})
+	return withAssetUpsert(s.core, req, upsertSubdomainTx)
+}
+
+func upsertSubdomainTx(ctx context.Context, tx bun.IDB, req UpsertSubdomainReq) (id int64, err error) {
+	domain := DomainKey(req.Domain)
+	if domain == "" {
+		return 0, fmt.Errorf("domain is required")
 	}
 
 	rootDomain, _ := RootDomain(domain)
@@ -425,13 +418,13 @@ func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err 
 	}
 
 	// Resolve by root domain first, then the asset's exact normalized ICP.
-	companyID, err := s.Companies().ResolveCompanyWithICP(rootDomain, "", req.ICP)
+	companyID, err := resolveCompanyWithICP(ctx, tx, rootDomain, "", req.ICP)
 	if err != nil {
 		return 0, err
 	}
 
 	// side effect 1: ensure root domain exists
-	_, _ = s.UpsertRootDomain(UpsertRootDomainReq{
+	_, _ = upsertRootDomainTx(ctx, tx, UpsertRootDomainReq{
 		Domain: rootDomain,
 		TaskID: req.TaskID,
 	})
@@ -449,7 +442,7 @@ func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err 
 				if ipStr == "" {
 					ipStr = candidate
 				}
-				_, _ = s.UpsertIP(UpsertIPReq{
+				_, _ = upsertIPTx(ctx, tx, UpsertIPReq{
 					IP:           candidate,
 					BoundDomains: []string{domain},
 					TaskID:       req.TaskID,
@@ -460,16 +453,16 @@ func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err 
 
 	cseg := calcCSegment(ipStr)
 	if companyID == nil && ipStr != "" {
-		companyID, _ = s.Companies().ResolveCompanyWithICP("", ipStr, "")
+		companyID, _ = resolveCompanyWithICP(ctx, tx, "", ipStr, "")
 	}
 
-	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+	q := assetUpsert(tx, req.TaskID, companyID, map[string]any{
 		"type": "subdomain", "domain": domain, "root_domain": rootDomain, "record_type": req.RecordType,
 		"record_value": req.RecordValue, "ip": assetText(ipStr), "c_segment": assetText(cseg), "icp": assetText(req.ICP),
 	}, "(domain, COALESCE(record_type,'')) WHERE type = 'subdomain'")
 	err = mergeAssetFields(q, "ip", "c_segment", "icp").
 		Set("record_value = ARRAY(SELECT DISTINCT unnest(assets.record_value || EXCLUDED.record_value))").
-		Set("extra = assets.extra || EXCLUDED.extra").Scan(context.Background(), &id)
+		Set("extra = assets.extra || EXCLUDED.extra").Scan(ctx, &id)
 	return id, err
 }
 
@@ -493,17 +486,15 @@ func (s *assetStoreImpl) UpsertApp(req UpsertAppReq) (int64, error) {
 	if req.Name == "" {
 		return 0, fmt.Errorf("app name is required")
 	}
-	if !s.scopeLocked {
-		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
-			return scoped.UpsertApp(req)
-		})
-	}
+	return withAssetUpsert(s.core, req, upsertAppTx)
+}
 
+func upsertAppTx(ctx context.Context, tx bun.IDB, req UpsertAppReq) (int64, error) {
 	companyID := req.CompanyID
 	source := "explicit"
 	if companyID == nil {
 		var err error
-		companyID, err = s.Companies().ResolveCompanyWithICP("", "", req.ICP)
+		companyID, err = resolveCompanyWithICP(ctx, tx, "", "", req.ICP)
 		if err != nil {
 			return 0, err
 		}
@@ -513,7 +504,7 @@ func (s *assetStoreImpl) UpsertApp(req UpsertAppReq) (int64, error) {
 	if req.BundleID != "" {
 		conflict = "(bundle_id) WHERE type = 'app' AND bundle_id IS NOT NULL"
 	}
-	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+	q := assetUpsert(tx, req.TaskID, companyID, map[string]any{
 		"type": "app", "bundle_id": assetText(req.BundleID), "app_name": req.Name,
 		"category": assetText(req.Category), "app_description": assetText(req.Description),
 		"app_icp": assetText(req.ICP), "company_source": source,
@@ -522,7 +513,7 @@ func (s *assetStoreImpl) UpsertApp(req UpsertAppReq) (int64, error) {
 		mergeAssetFields(q, "app_name")
 	}
 	var id int64
-	err := mergeAssetFields(q, "category", "app_description", "app_icp").Scan(context.Background(), &id)
+	err := mergeAssetFields(q, "category", "app_description", "app_icp").Scan(ctx, &id)
 	return id, err
 }
 
@@ -552,11 +543,10 @@ func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, err
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	if !s.scopeLocked {
-		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
-			return scoped.UpsertHTTPService(req)
-		})
-	}
+	return withAssetUpsert(s.core, req, upsertHTTPServiceTx)
+}
+
+func upsertHTTPServiceTx(ctx context.Context, tx bun.IDB, req UpsertHTTPServiceReq) (int64, error) {
 	normURL := normalizeURL(req.URL)
 	domain, port, serviceName := parseURL(normURL)
 	rootDomain, _ := RootDomain(domain)
@@ -565,7 +555,7 @@ func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, err
 	}
 
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.Companies().ResolveCompanyWithICP(rootDomain, req.IP, "")
+	companyID, err := resolveCompanyWithICP(ctx, tx, rootDomain, req.IP, "")
 	if err != nil {
 		return 0, err
 	}
@@ -574,7 +564,7 @@ func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, err
 	if err != nil {
 		return 0, err
 	}
-	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+	q := assetUpsert(tx, req.TaskID, companyID, map[string]any{
 		"type": "service", "url": normURL, "service_type": "http", "service_name": serviceName,
 		"domain": assetText(domain), "ip": assetText(req.IP), "port": nullableInt(port), "root_domain": rootDomain,
 		"c_segment": assetText(cseg), "favicon_mmh3": assetText(req.FaviconMMH3), "technologies": req.Technologies,
@@ -583,13 +573,13 @@ func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, err
 	var id int64
 	err = mergeAssetFields(q, "status_code", "content_length", "page_title", "favicon_mmh3", "ip", "c_segment").
 		Set("technologies = ARRAY(SELECT DISTINCT unnest(assets.technologies || EXCLUDED.technologies))").
-		Set(mergeAssetAuth).Scan(context.Background(), &id)
+		Set(mergeAssetAuth).Scan(ctx, &id)
 	if err != nil {
 		return 0, err
 	}
 
 	// side effects: register root_domain + subdomain as their own assets too
-	s.linkHostAssets(domain, rootDomain, req.TaskID)
+	linkHostAssets(ctx, tx, domain, rootDomain, req.TaskID)
 	if req.IP != "" {
 		var boundDomains []string
 		if domain != "" {
@@ -599,7 +589,7 @@ func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, err
 		if port > 0 {
 			openPorts = []PortService{{Port: port, Service: serviceName}}
 		}
-		_, _ = s.UpsertIP(UpsertIPReq{
+		_, _ = upsertIPTx(ctx, tx, UpsertIPReq{
 			IP:           req.IP,
 			BoundDomains: boundDomains,
 			OpenPorts:    openPorts,
@@ -637,11 +627,10 @@ func (s *assetStoreImpl) UpsertOtherService(req UpsertOtherServiceReq) (int64, e
 	if req.ServiceName == "" {
 		return 0, fmt.Errorf("service_name is required")
 	}
-	if !s.scopeLocked {
-		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
-			return scoped.UpsertOtherService(req)
-		})
-	}
+	return withAssetUpsert(s.core, req, upsertOtherServiceTx)
+}
+
+func upsertOtherServiceTx(ctx context.Context, tx bun.IDB, req UpsertOtherServiceReq) (int64, error) {
 	// normalize service_name (lowercase) so the (domain,ip,port,service_name)
 	// dedup key doesn't split "SSH" and "ssh" into separate rows.
 	serviceName := strings.ToLower(strings.TrimSpace(req.ServiceName))
@@ -656,7 +645,7 @@ func (s *assetStoreImpl) UpsertOtherService(req UpsertOtherServiceReq) (int64, e
 	}
 
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.Companies().ResolveCompanyWithICP(rootDomain, req.IP, "")
+	companyID, err := resolveCompanyWithICP(ctx, tx, rootDomain, req.IP, "")
 	if err != nil {
 		return 0, err
 	}
@@ -665,12 +654,12 @@ func (s *assetStoreImpl) UpsertOtherService(req UpsertOtherServiceReq) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+	q := assetUpsert(tx, req.TaskID, companyID, map[string]any{
 		"type": "service", "service_type": "other", "service_name": serviceName, "domain": assetText(domain),
 		"ip": assetText(req.IP), "port": req.Port, "root_domain": assetText(rootDomain), "c_segment": assetText(cseg), "auth": auth,
 	}, "(COALESCE(domain,''), COALESCE(ip,''), port, service_name) WHERE type = 'service' AND service_type = 'other'")
 	var id int64
-	err = mergeAssetFields(q, "domain", "ip", "c_segment").Set(mergeAssetAuth).Scan(context.Background(), &id)
+	err = mergeAssetFields(q, "domain", "ip", "c_segment").Set(mergeAssetAuth).Scan(ctx, &id)
 	if err != nil {
 		return 0, err
 	}
@@ -681,26 +670,26 @@ func (s *assetStoreImpl) UpsertOtherService(req UpsertOtherServiceReq) (int64, e
 		if domain != "" {
 			boundDomains = []string{domain}
 		}
-		_, _ = s.UpsertIP(UpsertIPReq{
+		_, _ = upsertIPTx(ctx, tx, UpsertIPReq{
 			IP:           req.IP,
 			BoundDomains: boundDomains,
 			OpenPorts:    []PortService{{Port: req.Port, Service: serviceName}},
 			TaskID:       req.TaskID,
 		})
 	}
-	s.linkHostAssets(domain, rootDomain, req.TaskID)
+	linkHostAssets(ctx, tx, domain, rootDomain, req.TaskID)
 	return id, nil
 }
 
 // linkHostAssets ensures a service/endpoint's host is also registered as its own
 // root_domain and (when it's a real subdomain, not the apex or an IP) subdomain
 // asset — so those asset types stay populated and can anchor task scope. Best-effort.
-func (s *assetStoreImpl) linkHostAssets(domain, rootDomain string, taskID int64) {
+func linkHostAssets(ctx context.Context, tx bun.IDB, domain, rootDomain string, taskID int64) {
 	if rootDomain != "" {
-		_, _ = s.UpsertRootDomain(UpsertRootDomainReq{Domain: rootDomain, TaskID: taskID})
+		_, _ = upsertRootDomainTx(ctx, tx, UpsertRootDomainReq{Domain: rootDomain, TaskID: taskID})
 	}
 	if domain != "" && domain != rootDomain && net.ParseIP(domain) == nil {
-		_, _ = s.UpsertSubdomain(UpsertSubdomainReq{Domain: domain, TaskID: taskID})
+		_, _ = upsertSubdomainTx(ctx, tx, UpsertSubdomainReq{Domain: domain, TaskID: taskID})
 	}
 }
 
@@ -729,11 +718,10 @@ func (s *assetStoreImpl) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	if !s.scopeLocked {
-		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
-			return scoped.UpsertEndpoint(req)
-		})
-	}
+	return withAssetUpsert(s.core, req, upsertEndpointTx)
+}
+
+func upsertEndpointTx(ctx context.Context, tx bun.IDB, req UpsertEndpointReq) (int64, error) {
 	method := strings.ToUpper(req.Method)
 	normURL := normalizeURL(req.URL)
 	domain, port, _ := parseURL(normURL)
@@ -743,7 +731,7 @@ func (s *assetStoreImpl) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	}
 
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.Companies().ResolveCompanyWithICP(rootDomain, req.IP, "")
+	companyID, err := resolveCompanyWithICP(ctx, tx, rootDomain, req.IP, "")
 	if err != nil {
 		return 0, err
 	}
@@ -752,7 +740,7 @@ func (s *assetStoreImpl) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+	q := assetUpsert(tx, req.TaskID, companyID, map[string]any{
 		"type": "endpoint", "url": normURL, "method": method, "domain": assetText(domain),
 		"ip": assetText(req.IP), "port": nullableInt(port), "root_domain": assetText(rootDomain), "c_segment": assetText(cseg), "params": params,
 	}, "(url, method) WHERE type = 'endpoint'")
@@ -761,15 +749,15 @@ func (s *assetStoreImpl) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 		SELECT DISTINCT ON ((elem->>'location'),(elem->>'name')) elem
 		FROM unnest(assets.params || EXCLUDED.params) AS elem
 		ORDER BY (elem->>'location'),(elem->>'name'),elem::text DESC
-	)`).Scan(context.Background(), &id)
+	)`).Scan(ctx, &id)
 	if err != nil {
 		return 0, err
 	}
 	// side effects: endpoint previously registered none — register its host as
 	// root_domain + subdomain(+IP) so those asset types get populated too.
-	s.linkHostAssets(domain, rootDomain, req.TaskID)
+	linkHostAssets(ctx, tx, domain, rootDomain, req.TaskID)
 	if req.IP != "" {
-		_, _ = s.UpsertIP(UpsertIPReq{IP: req.IP, TaskID: req.TaskID})
+		_, _ = upsertIPTx(ctx, tx, UpsertIPReq{IP: req.IP, TaskID: req.TaskID})
 	}
 	return id, nil
 }
@@ -1080,8 +1068,8 @@ func assetJSONElements[T any](items []T) ([]string, error) {
 // All asset types share task membership, attribution precedence and last_seen.
 // The caller supplies the exact partial-index conflict target and type-specific
 // merges. These expressions run on the conflicting row in PostgreSQL.
-func (s *assetStoreImpl) assetUpsert(taskID int64, companyID *int64, values map[string]any, conflict string) *bun.InsertQuery {
-	q := s.core.NewInsert().Table("assets")
+func assetUpsert(tx bun.IDB, taskID int64, companyID *int64, values map[string]any, conflict string) *bun.InsertQuery {
+	q := tx.NewInsert().Table("assets")
 	ids := []int64{}
 	if taskID > 0 {
 		ids = append(ids, taskID)

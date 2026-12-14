@@ -93,7 +93,6 @@ func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
 
 type engineQueries interface {
 	ExplorationDiag(expID int64) (exists bool, taskRefs int, maxID int64, err error)
-	LLMRetryPolicy() db.LLMRetryPolicy
 }
 
 type engineTaskStore interface {
@@ -112,6 +111,7 @@ type Engine struct {
 	assets         db.AssetStore
 	enrich         *enrich.Engine
 	pg             engineQueries
+	llmStore       db.LLMStore
 	nodes          db.ExplorationNodeStore
 	activity       db.ExplorationActivityStore
 	registry       *taskruntime.Registry

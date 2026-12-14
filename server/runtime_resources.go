@@ -133,6 +133,7 @@ func (s *Runtime) buildEngine() *Engine {
 	e.enrich = s.enrich
 	if s.pg != nil {
 		e.pg = s.pg
+		e.llmStore = db.NewLLMStoreWithDB(s.pg)
 		e.nodes = db.NewExplorationNodeStoreWithDB(s.pg)
 		e.activity = db.NewExplorationActivityStoreWithDB(s.pg)
 	}

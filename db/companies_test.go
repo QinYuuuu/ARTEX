@@ -19,7 +19,7 @@ func cleanupCompany(d *DB, id int64) {
 
 func TestCompanyUpsertAndGet(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	id, created, err := cs.UpsertCompany("Test Corp", "https://example.com/logo.png")
 	if err != nil {
@@ -62,7 +62,7 @@ func TestCompanyUpsertAndGet(t *testing.T) {
 
 func TestCreateCompanyWithScopeRejectsNormalizedDuplicate(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	stamp := time.Now().UnixNano()
 	name := fmt.Sprintf("Strict Company %d", stamp)
@@ -97,7 +97,7 @@ func TestCreateCompanyWithScopeRejectsNormalizedDuplicate(t *testing.T) {
 
 func TestCreateCompanyWithScopeRollsBackOnScopeWriteFailure(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	name := fmt.Sprintf("Atomic Create %d", time.Now().UnixNano())
 	_, _, _, err := cs.CreateCompanyWithScope(name, "", []dto.ParsedScope{
@@ -118,7 +118,7 @@ func TestCreateCompanyWithScopeRollsBackOnScopeWriteFailure(t *testing.T) {
 
 func TestCompanyScope(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	id, _, err := cs.UpsertCompany("ScopeTestCorp", "")
 	if err != nil {
@@ -152,7 +152,7 @@ func TestCompanyScope(t *testing.T) {
 
 func TestResolveCompany(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	id, _, err := cs.UpsertCompany("ResolveCorp", "")
 	if err != nil {
@@ -189,7 +189,7 @@ func TestResolveCompany(t *testing.T) {
 
 func TestUpdateScope(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	id, _, err := cs.UpsertCompany("UpdateScopeCorp", "")
 	if err != nil {
@@ -214,7 +214,7 @@ func TestUpdateScope(t *testing.T) {
 
 func TestUpdateScopeRollsBackOnInsertFailure(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	name := fmt.Sprintf("Atomic Scope Update %d", time.Now().UnixNano())
 	id, _, err := cs.UpsertCompany(name, "")
@@ -245,7 +245,7 @@ func TestUpdateScopeRollsBackOnInsertFailure(t *testing.T) {
 
 func TestDeleteCompany(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	id, _, err := cs.UpsertCompany("DeleteMeCorp", "")
 	if err != nil {
@@ -269,7 +269,7 @@ func TestDeleteCompany(t *testing.T) {
 
 func TestDeleteCompanyWithAssetsDeletesBoth(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	stamp := time.Now().UnixNano()
 	id, _, err := cs.UpsertCompany(fmt.Sprintf("Delete Assets Company %d", stamp), "")
@@ -312,8 +312,8 @@ RETURNING id`, domain, id).Scan(&assetID); err != nil {
 
 func TestRecomputeAttribution(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
-	as := d.Assets()
+	cs := NewCompanyStoreWithDB(d)
+	as := NewAssetStoreWithDB(d)
 
 	id, _, err := cs.UpsertCompany("AttributeTestCorp", "")
 	if err != nil {
@@ -350,7 +350,7 @@ func TestRecomputeAttribution(t *testing.T) {
 
 func TestListCompanies(t *testing.T) {
 	d, _ := initTestDB(t)
-	cs := d.Companies()
+	cs := NewCompanyStoreWithDB(d)
 
 	id, _, err := cs.UpsertCompany("ListTestCorp", "")
 	if err != nil {
@@ -377,7 +377,7 @@ func TestListCompanies(t *testing.T) {
 func companyTestSetup(t *testing.T) (*DB, AssetStore, CompanyStore) {
 	t.Helper()
 	d, _ := initTestDB(t)
-	return d, d.Assets(), d.Companies()
+	return d, NewAssetStoreWithDB(d), NewCompanyStoreWithDB(d)
 }
 
 func TestCompanyStoreBunOnly(t *testing.T) {
@@ -457,7 +457,7 @@ func TestCompanyStoreBunOnly(t *testing.T) {
 
 func TestCompanyStoreRejectsNULWithoutChangingKeys(t *testing.T) {
 	d, _ := initTestDB(t)
-	store := d.Companies()
+	store := NewCompanyStoreWithDB(d)
 	id, _, err := store.UpsertCompany("Acme", "")
 	require.NoError(t, err)
 	_, _, err = store.UpsertCompany("Acme\x00", "new")
@@ -484,7 +484,8 @@ func TestCompanyStoreRejectsNULWithoutChangingKeys(t *testing.T) {
 
 func TestCompanyLookupUsesAssetTransaction(t *testing.T) {
 	d, _ := initTestDB(t)
-	companyID, err := d.Companies().UpsertByName("Transaction")
+	companies := NewCompanyStoreWithDB(d)
+	companyID, err := companies.UpsertByName("Transaction")
 	require.NoError(t, err)
 	tx, err := d.Core.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
@@ -492,19 +493,25 @@ func TestCompanyLookupUsesAssetTransaction(t *testing.T) {
 	_, err = tx.Exec(`INSERT INTO company_scope(company_id, kind, value, raw)
 		VALUES (?, 'icp', 'icp-1234', 'ICP-1234')`, companyID)
 	require.NoError(t, err)
-	store := &assetStoreImpl{core: tx}
-	resolved, err := store.Companies().ResolveCompanyWithICP("missing.example", "192.0.2.1", "ICP-1234")
+	assets := &assetStoreImpl{core: tx}
+	id, err := assets.UpsertSubdomain(UpsertSubdomainReq{Domain: "app.example.org", ICP: "ICP-1234"})
 	require.NoError(t, err)
-	require.Equal(t, &companyID, resolved)
+	rows, err := assets.GetByIDs([]int64{id})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, &companyID, rows[0].CompanyID)
+	outside, err := NewAssetStoreWithDB(d).CountsByType()
+	require.NoError(t, err)
+	require.Empty(t, outside, "the subdomain and its derived root must stay in the transaction")
 	require.NoError(t, tx.Rollback())
-	resolved, err = d.Companies().ResolveCompanyWithICP("", "", "ICP-1234")
+	resolved, err := companies.ResolveCompanyWithICP("", "", "ICP-1234")
 	require.NoError(t, err)
 	require.Nil(t, resolved)
 }
 
 func TestCompanyMalformedIPWarningSamples(t *testing.T) {
 	d, _ := initTestDB(t)
-	store := d.Companies()
+	store := NewCompanyStoreWithDB(d)
 	warning, err := store.MalformedIPAssetWarning()
 	require.NoError(t, err)
 	require.Empty(t, warning)
@@ -522,7 +529,7 @@ func TestCompanyMalformedIPWarningSamples(t *testing.T) {
 
 func TestCompanyAttributionPrecedenceAfterScopeRemoval(t *testing.T) {
 	d, _ := initTestDB(t)
-	store := d.Companies()
+	store := NewCompanyStoreWithDB(d)
 	// Insert the weaker matches first so a wrong company-ID tie break is visible.
 	add := func(name string, rule dto.ParsedScope) int64 {
 		t.Helper()
@@ -673,8 +680,8 @@ func TestCompanyICPAttribution(t *testing.T) {
 	if err := d.QueryRow(`SELECT COALESCE(MAX(id),0)+1 FROM companies`).Scan(&suffix); err != nil {
 		t.Fatal(err)
 	}
-	cs := d.Companies()
-	as := d.Assets()
+	cs := NewCompanyStoreWithDB(d)
+	as := NewAssetStoreWithDB(d)
 	companyID, _, err := cs.UpsertCompany(fmt.Sprintf("ICP Scope Co %d", suffix), "")
 	if err != nil {
 		t.Fatal(err)
@@ -741,8 +748,8 @@ func TestCompanyICPAttribution(t *testing.T) {
 // out-of-scope assets stay unattributed.
 func TestCompanyScopeAttribution(t *testing.T) {
 	d, _ := initTestDB(t)
-	as := d.Assets()
-	cs := d.Companies()
+	as := NewAssetStoreWithDB(d)
+	cs := NewCompanyStoreWithDB(d)
 
 	var startMax int64
 	if err := d.QueryRow(`SELECT COALESCE(MAX(id),0) FROM assets`).Scan(&startMax); err != nil {
@@ -1033,7 +1040,7 @@ func TestCompanyScopeLimitsAndCheckedErrors(t *testing.T) {
 
 func TestCompanyScopeCheckedReturnsSystemErrorSeparately(t *testing.T) {
 	d, _ := initTestDB(t)
-	companies := d.Companies()
+	companies := NewCompanyStoreWithDB(d)
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}

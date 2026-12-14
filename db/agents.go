@@ -166,7 +166,23 @@ func (s *agentStore) SetAgentLLMProfile(key string, id *int64) error {
 	if err := postgresTextError(key); err != nil {
 		return err
 	}
-	return s.db.setProfileReference("agents", "key", key, id)
+	return s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		var agentID int64
+		err := tx.Core.NewSelect().Table("agents").Column("id").
+			Where("key = ?", key).For("UPDATE").Scan(ctx, &agentID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := lockLLMProfileForReference(ctx, tx.Core, id); err != nil {
+			return err
+		}
+		_, err = tx.Core.NewUpdate().Table("agents").Set("llm_profile_id = ?", id).
+			Where("id = ?", agentID).Exec(ctx)
+		return err
+	})
 }
 
 // SetAgentWebSearch toggles whether an agent uses network search (still gated by
@@ -461,9 +477,13 @@ func (s *agentStore) AgentVisible(id int64, kind string) ([]int64, error) {
 
 func (s *agentStore) AgentSkillNames(id int64) ([]string, error) { return s.db.AgentSkillNames(id) }
 
-func (s *agentStore) ListProfiles() ([]*LLMProfile, error) { return s.db.ListProfiles() }
+func (s *agentStore) ListProfiles() ([]*LLMProfile, error) {
+	return NewLLMStoreWithDB(s.db).ListProfiles()
+}
 
-func (s *agentStore) ProfileByID(id int64) (*LLMProfile, error) { return s.db.ProfileByID(id) }
+func (s *agentStore) ProfileByID(id int64) (*LLMProfile, error) {
+	return NewLLMStoreWithDB(s.db).ProfileByID(id)
+}
 
 func (s *agentStore) RemoveAgentFromToolBindings(agentKey string) error {
 	return s.db.RemoveAgentFromToolBindings(agentKey)

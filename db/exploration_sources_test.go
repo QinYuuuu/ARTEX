@@ -331,7 +331,7 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets := d.Assets()
+	assets := NewAssetStoreWithDB(d)
 	sourceTestedDomain := fmt.Sprintf("context-tested-%d.invalid", source.ID)
 	sourceUntestedDomain := fmt.Sprintf("context-untested-%d.invalid", source.ID)
 	sourceAnchoredOnlyDomain := fmt.Sprintf("context-anchor-only-%d.invalid", source.ID)

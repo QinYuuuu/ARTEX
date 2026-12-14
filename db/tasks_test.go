@@ -149,7 +149,7 @@ func TestTaskDeleteCascadeAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets := d.Assets()
+	assets := NewAssetStoreWithDB(d)
 	exclusiveID, err := assets.UpsertRootDomain(UpsertRootDomainReq{
 		Domain: fmt.Sprintf("delete-%d.example.test", first.ID),
 		TaskID: first.ID,
@@ -257,11 +257,12 @@ func TestTaskDeleteCascadeAssets(t *testing.T) {
 
 func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 	d, _ := initTestDB(t)
+	llmStore := NewLLMStoreWithDB(d)
 
 	suffix := time.Now().UnixNano()
 	profileIDs := make([]int64, 0, 3)
 	for i := 0; i < 3; i++ {
-		id, err := d.SaveProfile(&LLMProfile{
+		id, err := llmStore.SaveProfile(&LLMProfile{
 			Name: fmt.Sprintf("task-chain-%d-%d", suffix, i), Format: "openai",
 			Model: fmt.Sprintf("model-%d", i), APIKey: "test-key",
 		})
@@ -438,13 +439,13 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 	if got.ActiveLLMProfileID != nil || got.LLMFailoverState != "chain_exhausted" {
 		t.Fatalf("hydration revived a profile before the manual cursor: %+v", got)
 	}
-	unrelatedID, err := d.SaveProfile(&LLMProfile{
+	unrelatedID, err := llmStore.SaveProfile(&LLMProfile{
 		Name: fmt.Sprintf("task-chain-unrelated-%d", suffix), Format: "openai", Model: "other", APIKey: "test-key",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.DeleteProfile(unrelatedID); err != nil {
+	if err := llmStore.DeleteProfileContext(t.Context(), unrelatedID); err != nil {
 		t.Fatal(err)
 	}
 	got, err = NewTaskStoreWithDB(d).GetTask(child.ID)
@@ -487,7 +488,7 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 		t.Fatalf("chain reset did not clear failure state: %+v", got)
 	}
 
-	if err := d.DeleteProfile(profileIDs[0]); err != nil {
+	if err := llmStore.DeleteProfileContext(t.Context(), profileIDs[0]); err != nil {
 		t.Fatal(err)
 	}
 	got, err = NewTaskStoreWithDB(d).GetTask(child.ID)
@@ -497,7 +498,7 @@ func TestTaskRelationsAndLLMFailoverChain(t *testing.T) {
 	if got.ActiveLLMProfileID == nil || *got.ActiveLLMProfileID != profileIDs[1] {
 		t.Fatalf("deleting active profile did not select next ready entry: %+v", got)
 	}
-	if err := d.DeleteProfile(profileIDs[1]); err != nil {
+	if err := llmStore.DeleteProfileContext(t.Context(), profileIDs[1]); err != nil {
 		t.Fatal(err)
 	}
 	got, err = NewTaskStoreWithDB(d).GetTask(child.ID)
@@ -533,7 +534,7 @@ func TestTaskContextRejectsDuplicatesAndAllowsTerminalLLMEdits(t *testing.T) {
 
 	// 终态任务仍然可以改 LLM 配置链:任务结束后主 Agent 对话继续走这条链,
 	// 链上模型不可用时必须还能换。
-	profileID, err := d.SaveProfile(&LLMProfile{
+	profileID, err := NewLLMStoreWithDB(d).SaveProfile(&LLMProfile{
 		Name: fmt.Sprintf("terminal-chain-%d", time.Now().UnixNano()), Format: "openai",
 		Model: "terminal-model", APIKey: "test-key",
 	})
@@ -568,17 +569,18 @@ func TestTaskContextRejectsDuplicatesAndAllowsTerminalLLMEdits(t *testing.T) {
 
 func TestCreateTaskWithCompanyScopes(t *testing.T) {
 	d, _ := initTestDB(t)
+	companies := NewCompanyStoreWithDB(d)
 
 	suffix := time.Now().UnixNano()
-	companyA, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Company A %d", suffix), "")
+	companyA, _, err := companies.UpsertCompany(fmt.Sprintf("Task Company A %d", suffix), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	companyB, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Company B %d", suffix), "")
+	companyB, _, err := companies.UpsertCompany(fmt.Sprintf("Task Company B %d", suffix), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	emptyCompany, _, err := d.Companies().UpsertCompany(fmt.Sprintf("Task Empty Company %d", suffix), "")
+	emptyCompany, _, err := companies.UpsertCompany(fmt.Sprintf("Task Empty Company %d", suffix), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +628,7 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 	if scopeCount != 2 {
 		t.Fatalf("company task scope rows=%d want 2", scopeCount)
 	}
-	assets, err := d.Assets().QueryByTask(task.ID, "root_domain", 10, 0)
+	assets, err := NewAssetStoreWithDB(d).QueryByTask(task.ID, "root_domain", 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +673,7 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if assets, err := d.Assets().QueryByTask(emptyTask.ID, "", 10, 0); err != nil || len(assets) != 0 {
+	if assets, err := NewAssetStoreWithDB(d).QueryByTask(emptyTask.ID, "", 10, 0); err != nil || len(assets) != 0 {
 		t.Fatalf("empty company task assets=%+v err=%v", assets, err)
 	}
 	if _, err := NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(emptyTask.ID, false, false, false, nil); err != nil {
@@ -872,7 +874,7 @@ func createTaskDeleteRaceFixture(t *testing.T, d *DB) (first, second *Task, host
 		t.Fatal(err)
 	}
 	host = fmt.Sprintf("task-delete-race-%d.example.test", first.ID)
-	rootAssetID, err = d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: host, TaskID: first.ID})
+	rootAssetID, err = NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: host, TaskID: first.ID})
 	if err != nil {
 		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(first.ID, false, false, false, nil)
 		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(second.ID, false, false, false, nil)
@@ -910,11 +912,11 @@ func TestTaskBunQueries(t *testing.T) {
 	require.NoError(t, err)
 	category, err := NewTaskCategoryStoreWithDB(d).Create(t.Context(), "query category")
 	require.NoError(t, err)
-	companyID, _, err := d.Companies().UpsertCompany("query company", "")
+	companyID, _, err := NewCompanyStoreWithDB(d).UpsertCompany("query company", "")
 	require.NoError(t, err)
 	var profileIDs []int64
 	for _, name := range []string{"query profile one", "query profile two"} {
-		id, err := d.SaveProfile(&LLMProfile{
+		id, err := NewLLMStoreWithDB(d).SaveProfile(&LLMProfile{
 			Name: name, Format: "openai", Model: "test", APIKey: "test-key",
 		})
 		require.NoError(t, err)
@@ -1139,7 +1141,7 @@ func TestTaskBunMetadataAndLifecycle(t *testing.T) {
 	require.Empty(t, state.QueueMode)
 
 	failure := errors.New("external preparation failed")
-	require.NoError(t, d.LLM().InsertLLMRecord(&LLMRecord{TaskID: strconv.FormatInt(task.ID, 10)}))
+	require.NoError(t, NewLLMStoreWithDB(d).InsertLLMRecord(&LLMRecord{TaskID: strconv.FormatInt(task.ID, 10)}))
 	_, err = store.DeleteTaskCascadePrepared(task.ID, true, true, true, func(preparation TaskDeletePreparation) error {
 		require.Equal(t, task.ExplorationID, preparation.ExplorationID)
 		return failure

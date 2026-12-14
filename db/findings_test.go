@@ -425,7 +425,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
-	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{
+	assetID, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{
 		Domain: fmt.Sprintf("follow-up-%d.example.test", time.Now().UnixNano()),
 		TaskID: task.ID,
 	})
@@ -818,7 +818,7 @@ func TestFindingBunFiltersAndExport(t *testing.T) {
 	explorations := NewExplorationStoreWithDB(d)
 	exp, err := explorations.Create("fixture", "fixture")
 	require.NoError(t, err)
-	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "finding.invalid"})
+	asset, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: "finding.invalid"})
 	require.NoError(t, err)
 	marker := "Owner's ?0 %_\\ 中文"
 	result, err := explorations.RecordFinding(t.Context(), RecordFindingInput{

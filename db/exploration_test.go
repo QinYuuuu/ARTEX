@@ -295,7 +295,7 @@ func TestExplorationTableStoresIsolateIDs(t *testing.T) {
 	sessions := NewMainSessionStoreWithDB(d)
 	constraintStore := NewTaskConstraintStoreWithDB(d)
 
-	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "scope.invalid"})
+	asset, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: "scope.invalid"})
 	require.NoError(t, err)
 	intent, err := nodeStore.AddIntent(id, nil, 1, []int64{asset}, "")
 	require.NoError(t, err)

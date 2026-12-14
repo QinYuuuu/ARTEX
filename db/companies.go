@@ -70,13 +70,7 @@ type companyStoreImpl struct{ core bun.IDB }
 
 var _ CompanyStore = (*companyStoreImpl)(nil)
 
-func NewCompanyStore() CompanyStore {
-	pg := GetDB()
-	if pg == nil {
-		return nil
-	}
-	return NewCompanyStoreWithDB(pg)
-}
+func NewCompanyStore() CompanyStore { return NewCompanyStoreWithDB(GetDB()) }
 
 // NewCompanyStoreWithDB borrows the owner's pool; the store never closes it.
 func NewCompanyStoreWithDB(pg *DB) CompanyStore {
@@ -96,9 +90,6 @@ var (
 // This key is reserved for company mutations; 7337741001 is the schema lock and
 // 7337741002 is the cross-package test-suite lock.
 const companyScopeMutationLock int64 = 7337741003
-
-// Companies returns the company store.
-func (d *DB) Companies() CompanyStore { return NewCompanyStoreWithDB(d) }
 
 // companyNKey normalises a company name: lowercase + trim + collapse whitespace.
 func companyNKey(name string) string {
@@ -495,17 +486,22 @@ func (s *companyStoreImpl) ResolveCompany(rootDomain, ipStr string) (*int64, err
 }
 
 func (s *companyStoreImpl) ResolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error) {
+	return resolveCompanyWithICP(context.Background(), s.core, rootDomain, ipStr, icp)
+}
+
+// Asset writes must resolve ownership on the executor holding the scope lock.
+func resolveCompanyWithICP(ctx context.Context, core bun.IDB, rootDomain, ipStr, icp string) (*int64, error) {
 	lookup := func(predicate, value, order string) (*int64, error) {
 		if err := postgresTextError(value); err != nil {
 			return nil, err
 		}
-		q := s.core.NewSelect().Table("company_scope").Column("company_id").
+		q := core.NewSelect().Table("company_scope").Column("company_id").
 			Where(predicate, value).Limit(1)
 		if order != "" {
 			q.OrderExpr(order)
 		}
 		var id int64
-		err := q.Order("company_id").Scan(context.Background(), &id)
+		err := q.Order("company_id").Scan(ctx, &id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}

@@ -59,7 +59,7 @@ func newTestServer(t *testing.T, dir, proxyAddr string) *Server {
 		models:    &llmruntime.Runtime{},
 		registry:  &taskruntime.Registry{},
 		pg:        pg,
-		assets:    pg.Assets(),
+		assets:    db.NewAssetStoreWithDB(pg),
 		taskStore: db.NewTaskStoreWithDB(pg),
 	})
 	if err := s.initRuntimeResources(&config.Config{DataDir: dir, ProxyAddr: proxyAddr}); err != nil {

@@ -59,10 +59,14 @@ func (s *taskScopeStoreImpl) selectScopes() (*bun.SelectQuery, error) {
 // Upsert inserts one scope row, preserving existing provenance on duplicates.
 // Invalid task IDs and empty kinds retain the historical no-op behavior.
 func (s *taskScopeStoreImpl) Upsert(ctx context.Context, ts dto.TaskScope) (bool, error) {
+	return upsertTaskScope(ctx, s.core, ts)
+}
+
+func upsertTaskScope(ctx context.Context, core bun.IDB, ts dto.TaskScope) (bool, error) {
 	if ts.TaskID <= 0 || ts.Kind == "" {
 		return false, nil
 	}
-	if s.core == nil {
+	if core == nil {
 		return false, ErrDBUninitialized
 	}
 	var domainVal, netVal, companyVal, valueVal any
@@ -82,7 +86,7 @@ func (s *taskScopeStoreImpl) Upsert(ctx context.Context, ts dto.TaskScope) (bool
 	if src == "" {
 		src = "auto"
 	}
-	query := s.core.NewInsert().
+	query := core.NewInsert().
 		Model(&ts).
 		ModelTableExpr("task_scope").
 		Column("task_id", "kind", "company_id", "domain", "net", "value", "source", "reason").
@@ -165,16 +169,16 @@ func scanTaskScopes(ctx context.Context, query *bun.SelectQuery) ([]dto.TaskScop
 	return out, nil
 }
 
-// insertCompanies belongs to the task creation transaction. The caller holds
+// insertTaskCompanyScopes belongs to the task creation transaction. The caller holds
 // companyScopeMutationLock and rolls back the transaction on any count mismatch.
-func (s *taskScopeStoreImpl) insertCompanies(ctx context.Context, taskID int64, companyIDs []int64) error {
-	if s.core == nil {
+func insertTaskCompanyScopes(ctx context.Context, tx bun.IDB, taskID int64, companyIDs []int64) error {
+	if tx == nil {
 		return ErrDBUninitialized
 	}
-	requested := s.core.NewSelect().
+	requested := tx.NewSelect().
 		TableExpr("unnest(?::bigint[]) WITH ORDINALITY AS requested(company_id, position)", pgdialect.Array(companyIDs)).
 		Column("company_id", "position")
-	companyScopes := s.core.NewSelect().
+	companyScopes := tx.NewSelect().
 		Table("requested").
 		ColumnExpr("?::bigint AS task_id", taskID).
 		ColumnExpr("'company' AS kind").
@@ -183,12 +187,12 @@ func (s *taskScopeStoreImpl) insertCompanies(ctx context.Context, taskID int64, 
 		ColumnExpr("'任务创建时关联企业' AS reason").
 		Join("JOIN companies ON companies.id = requested.company_id").
 		Order("requested.position")
-	insert := s.core.NewInsert().
+	insert := tx.NewInsert().
 		Table("task_scope").
 		TableExpr("(?) AS company_scopes", companyScopes).
 		Column("task_id", "kind", "company_id", "source", "reason").
 		Returning("company_id")
-	query := s.core.NewSelect().
+	query := tx.NewSelect().
 		With("requested", requested).
 		With("inserted", insert).
 		Table("inserted").
@@ -205,7 +209,7 @@ func (s *taskScopeStoreImpl) insertCompanies(ctx context.Context, taskID int64, 
 	return nil
 }
 
-// TaskScopes preserves the transaction used by compound asset/scope mutations.
+// TaskScopes returns the scope store for the same database.
 func (s *assetStoreImpl) TaskScopes() TaskScopeStore {
 	return &taskScopeStoreImpl{core: s.core}
 }

@@ -30,7 +30,7 @@ func callReadJSON(t *testing.T, tool actool.CoreTool, input string) any {
 func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	d := testDB(t)
 
-	companies := d.Companies()
+	companies := db.NewCompanyStoreWithDB(d)
 	companyID, _, err := companies.UpsertCompany(fmt.Sprintf("overview-scope-%d", time.Now().UnixNano()), "")
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	if added != len(inputs) || skipped != 0 || err != nil {
 		t.Fatalf("add scope: added=%d skipped=%d err=%v", added, skipped, err)
 	}
-	assets := d.Assets()
+	assets := db.NewAssetStoreWithDB(d)
 	assetID, err := assets.UpsertRootDomain(db.UpsertRootDomainReq{Domain: domain})
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +252,7 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	assets := d.Assets()
+	assets := db.NewAssetStoreWithDB(d)
 	host := fmt.Sprintf("overview-host-%d.invalid", source.ID)
 	assetID, err := assets.UpsertRootDomain(db.UpsertRootDomainReq{Domain: host, TaskID: source.ID})
 	if err != nil {
@@ -403,7 +403,7 @@ func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 	}
 
 	tools := NewToolSet(store, "worker")
-	tools.SetAssetStore(d.Assets(), d.Companies())
+	tools.SetAssetStore(db.NewAssetStoreWithDB(d), db.NewCompanyStoreWithDB(d))
 
 	// Request 7 ids: a duplicate of the first, an invalid 0, then all 6 real ids.
 	// After dedup/cleanup that is 6 valid ids — one over the cap.

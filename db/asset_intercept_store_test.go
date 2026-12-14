@@ -35,7 +35,7 @@ func TestAssetInterceptStorePostgres(t *testing.T) {
 	legacy, err := pg.ListAssetInterceptRules()
 	require.NoError(t, err)
 	require.Equal(t, rows, legacy)
-	assets, err := pg.Assets().ListAssetInterceptRules()
+	assets, err := db.NewAssetStoreWithDB(pg).ListAssetInterceptRules()
 	require.NoError(t, err)
 	require.Equal(t, rows, assets)
 

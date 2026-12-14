@@ -26,10 +26,10 @@ type chatMentionStore struct {
 }
 
 // NewChatMentionStore borrows the initialized shared connection.
-func NewChatMentionStore() ChatMentionStore { return GetDB().ChatMentions() }
+func NewChatMentionStore() ChatMentionStore { return NewChatMentionStoreWithDB(GetDB()) }
 
-// ChatMentions borrows this connection; it does not open or close its pool.
-func (d *DB) ChatMentions() ChatMentionStore { return &chatMentionStore{db: d} }
+// NewChatMentionStoreWithDB returns a store that reports ErrChatMentionUnavailable for a nil connection.
+func NewChatMentionStoreWithDB(d *DB) ChatMentionStore { return &chatMentionStore{db: d} }
 
 func (s *chatMentionStore) Finding(id int64) (*DBFinding, error) {
 	if s.db == nil {
@@ -42,21 +42,21 @@ func (s *chatMentionStore) Assets(ids []int64) ([]*Asset, error) {
 	if s.db == nil {
 		return nil, ErrChatMentionUnavailable
 	}
-	return s.db.Assets().GetByIDs(ids)
+	return NewAssetStoreWithDB(s.db).GetByIDs(ids)
 }
 
 func (s *chatMentionStore) Company(id int64) (*Company, error) {
 	if s.db == nil {
 		return nil, ErrChatMentionUnavailable
 	}
-	return s.db.Companies().GetCompany(id)
+	return NewCompanyStoreWithDB(s.db).GetCompany(id)
 }
 
 func (s *chatMentionStore) Scope(id int64) ([]ScopeRule, error) {
 	if s.db == nil {
 		return nil, ErrChatMentionUnavailable
 	}
-	return s.db.Companies().GetScope(id)
+	return NewCompanyStoreWithDB(s.db).GetScope(id)
 }
 
 // ChatMention is a lightweight search result. Details are read again on send.

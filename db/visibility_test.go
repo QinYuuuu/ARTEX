@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
 func TestVisibilityStorePostgres(t *testing.T) {
 	pg := tests.InitTestDB(t)
-	s := pg.Visibility()
+	s := db.NewVisibilityStoreWithDB(pg)
 	ctx := t.Context()
 	id, found, err := s.FindAgentID(ctx, "planner")
 	require.NoError(t, err)
@@ -117,7 +118,7 @@ func TestVisibilityStorePostgres(t *testing.T) {
 	require.Equal(t, []int64{102}, mcp)
 
 	// Reconstructing a store cannot reset state or take ownership of the pool.
-	skills, err = pg.Visibility().AgentSkillNames(ctx, id)
+	skills, err = db.NewVisibilityStoreWithDB(pg).AgentSkillNames(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, []string{"123", "a", "z"}, skills)
 	require.NoError(t, pg.PingContext(ctx))

@@ -18,7 +18,8 @@ import (
 func sideFixture(t *testing.T) (*DB, SideRequestStore, dto.SideQuestionSnapshot) {
 	t.Helper()
 	d, _ := initTestDB(t)
-	c, err := d.CreateConversation("mainagent", "side persistence", nil)
+	conversations := &conversationStore{db: d}
+	c, err := conversations.CreateConversation("mainagent", "side persistence", nil)
 	require.NoError(t, err)
 	store := &sideRequestStore{db: d}
 	snapshot := dto.SideQuestionSnapshot{
@@ -342,7 +343,8 @@ func TestSideClearLateWritersAndDeletedParent(t *testing.T) {
 	if err != nil || got.Version != 3 {
 		t.Fatalf("older version won: %+v %v", got, err)
 	}
-	if err = d.DeleteConversation(s.Parent.ConversationID); err != nil {
+	conversations := &conversationStore{db: d}
+	if err = conversations.DeleteConversation(s.Parent.ConversationID); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.SaveSnapshot(ctx, s); !errors.Is(err, ErrSideParentGone) {

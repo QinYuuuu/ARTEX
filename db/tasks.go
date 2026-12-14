@@ -385,8 +385,7 @@ func insertTaskCompanies(ctx context.Context, tx bun.IDB, taskID int64, companyI
 	if err := lockCompanyScopeMutation(ctx, tx); err != nil {
 		return err
 	}
-	scopes := &taskScopeStoreImpl{core: tx}
-	if err := scopes.insertCompanies(ctx, taskID, companyIDs); err != nil {
+	if err := insertTaskCompanyScopes(ctx, tx, taskID, companyIDs); err != nil {
 		return err
 	}
 
@@ -747,8 +746,7 @@ func (d *taskStoreImpl) DeleteTaskCascadePrepared(
 			}
 		}
 		if prepare != nil {
-			assets := &assetStoreImpl{core: op.Core}
-			hosts, err := assets.HostsForTaskDeletion(id, expID)
+			hosts, err := hostsForTaskDeletion(ctx, op.Core, id, expID)
 			if err != nil {
 				return err
 			}

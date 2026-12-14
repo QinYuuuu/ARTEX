@@ -309,7 +309,7 @@ func (d *taskStoreImpl) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64,
 	}
 	return d.db.RunInTx(context.Background(), func(ctx context.Context, op Operator) error {
 		// Keep the task -> profile lock order shared by all task LLM mutations and
-		// DeleteProfile. Inserts below may take KEY SHARE locks on llm_profiles for
+		// DeleteProfileContext. Inserts below may take KEY SHARE locks on llm_profiles for
 		// their foreign keys, so the task row must be locked before any of them.
 		var lockedID int64
 		if err := op.Core.NewSelect().Table("tasks").Column("id").Where("id = ?", taskID).

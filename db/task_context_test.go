@@ -6,31 +6,34 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 	d, dsn := initTestDB(t)
 
 	suffix := time.Now().UnixNano()
-	first, err := d.SaveProfile(&LLMProfile{
+	profiles := NewLLMStoreWithDB(d)
+	first, err := profiles.SaveProfile(&LLMProfile{
 		Name: fmt.Sprintf("lock-order-first-%d", suffix), Format: "openai", Model: "first", APIKey: "test-key",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := d.SaveProfile(&LLMProfile{
+	second, err := profiles.SaveProfile(&LLMProfile{
 		Name: fmt.Sprintf("lock-order-second-%d", suffix), Format: "openai", Model: "second", APIKey: "test-key",
 	})
 	if err != nil {
-		_ = d.DeleteProfile(first)
+		_ = profiles.DeleteProfileContext(t.Context(), first)
 		t.Fatal(err)
 	}
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("LLM lock order", "verify concurrent mutation locks", TaskCreateOptions{
 		LLMProfileIDs: []int64{first, second},
 	})
 	if err != nil {
-		_ = d.DeleteProfile(first)
-		_ = d.DeleteProfile(second)
+		_ = profiles.DeleteProfileContext(t.Context(), first)
+		_ = profiles.DeleteProfileContext(t.Context(), second)
 		t.Fatal(err)
 	}
 
@@ -72,7 +75,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 	}
 	deleteDone := make(chan error, 1)
 	go func() {
-		deleteDone <- deleteDB.DeleteProfile(second)
+		deleteDone <- NewLLMStoreWithDB(deleteDB).DeleteProfileContext(t.Context(), second)
 	}()
 	if err := waitForBackendBlock(d, deletePID, deleteDone); err != nil {
 		deleteBlocker.Rollback()
@@ -100,7 +103,8 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		d, dsn := initTestDB(t)
 
 		suffix := time.Now().UnixNano()
-		profileID, err := d.SaveProfile(&LLMProfile{
+		profiles := NewLLMStoreWithDB(d)
+		profileID, err := profiles.SaveProfile(&LLMProfile{
 			Name: fmt.Sprintf("agent-lock-profile-%d", suffix), Format: "openai", Model: "agent-lock", APIKey: "test-key",
 		})
 		if err != nil {
@@ -108,12 +112,12 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		}
 		agent, err := d.CreateAgent(fmt.Sprintf("lock_agent_%d", suffix), "lock agent", "")
 		if err != nil {
-			_ = d.DeleteProfile(profileID)
+			_ = profiles.DeleteProfileContext(t.Context(), profileID)
 			t.Fatal(err)
 		}
 		if err := d.SetAgentLLMProfile(agent.Key, &profileID); err != nil {
 			_ = d.DeleteAgent(agent.Key)
-			_ = d.DeleteProfile(profileID)
+			_ = profiles.DeleteProfileContext(t.Context(), profileID)
 			t.Fatal(err)
 		}
 
@@ -127,7 +131,7 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		}
 		deleteDB, deletePID := openSingleConnectionTestDB(t, dsn)
 		deleteDone := make(chan error, 1)
-		go func() { deleteDone <- deleteDB.DeleteProfile(profileID) }()
+		go func() { deleteDone <- NewLLMStoreWithDB(deleteDB).DeleteProfileContext(t.Context(), profileID) }()
 		if err := waitForBackendBlock(d, deletePID, deleteDone); err != nil {
 			blocker.Rollback()
 			t.Fatal(err)
@@ -149,15 +153,17 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		d, dsn := initTestDB(t)
 
 		suffix := time.Now().UnixNano()
-		profileID, err := d.SaveProfile(&LLMProfile{
+		profiles := NewLLMStoreWithDB(d)
+		profileID, err := profiles.SaveProfile(&LLMProfile{
 			Name: fmt.Sprintf("conversation-lock-profile-%d", suffix), Format: "openai", Model: "conversation-lock", APIKey: "test-key",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		conversation, err := d.CreateConversation("planner", "lock conversation", &profileID)
+		conversations := &conversationStore{db: d}
+		conversation, err := conversations.CreateConversation("planner", "lock conversation", &profileID)
 		if err != nil {
-			_ = d.DeleteProfile(profileID)
+			_ = profiles.DeleteProfileContext(t.Context(), profileID)
 			t.Fatal(err)
 		}
 
@@ -171,7 +177,7 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		}
 		deleteDB, deletePID := openSingleConnectionTestDB(t, dsn)
 		deleteDone := make(chan error, 1)
-		go func() { deleteDone <- deleteDB.DeleteProfile(profileID) }()
+		go func() { deleteDone <- NewLLMStoreWithDB(deleteDB).DeleteProfileContext(t.Context(), profileID) }()
 		if err := waitForBackendBlock(d, deletePID, deleteDone); err != nil {
 			blocker.Rollback()
 			t.Fatal(err)
@@ -183,11 +189,49 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		if err := waitForOperationResult(deleteDone); err != nil {
 			t.Fatalf("delete conversation profile: %v", err)
 		}
-		got, err := d.GetConversation(conversation.ID)
+		got, err := conversations.GetConversation(conversation.ID)
 		if err != nil || got == nil || got.LLMProfileID != nil {
 			t.Fatalf("conversation binding was not cleared: conversation=%+v err=%v", got, err)
 		}
 	})
+}
+
+func TestNonTaskProfileBindings(t *testing.T) {
+	d, _ := initTestDB(t)
+	agents := NewAgentStoreWithDB(d)
+	conversations := &conversationStore{db: d}
+	agent, err := agents.CreateAgent("binding", "Binding", "")
+	require.NoError(t, err)
+	chat, err := conversations.CreateConversation(agent.Key, "binding", nil)
+	require.NoError(t, err)
+	profiles := NewLLMStoreWithDB(d)
+	profileID, err := profiles.SaveProfile(&LLMProfile{Name: "binding", Format: "openai", Model: "local"})
+	require.NoError(t, err)
+
+	missing := int64(-1)
+	require.NoError(t, agents.SetAgentLLMProfile("missing-agent", &missing))
+	require.NoError(t, conversations.UpdateConversationProfile(-1, &missing))
+
+	checkBindings := func(want *int64) {
+		t.Helper()
+		a, err := agents.GetAgentByKey(agent.Key)
+		require.NoError(t, err)
+		require.NotNil(t, a)
+		require.Equal(t, want, a.LLMProfileID)
+		c, err := conversations.GetConversation(chat.ID)
+		require.NoError(t, err)
+		require.NotNil(t, c)
+		require.Equal(t, want, c.LLMProfileID)
+	}
+	require.NoError(t, agents.SetAgentLLMProfile(agent.Key, &profileID))
+	require.NoError(t, conversations.UpdateConversationProfile(chat.ID, &profileID))
+	checkBindings(&profileID)
+	require.ErrorIs(t, agents.SetAgentLLMProfile(agent.Key, &missing), ErrLLMProfileNotFound)
+	require.ErrorIs(t, conversations.UpdateConversationProfile(chat.ID, &missing), ErrLLMProfileNotFound)
+	checkBindings(&profileID)
+	require.NoError(t, agents.SetAgentLLMProfile(agent.Key, nil))
+	require.NoError(t, conversations.UpdateConversationProfile(chat.ID, nil))
+	checkBindings(nil)
 }
 
 func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
@@ -195,7 +239,8 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 		d, dsn := initTestDB(t)
 
 		suffix := time.Now().UnixNano()
-		profileID, err := d.SaveProfile(&LLMProfile{
+		profiles := NewLLMStoreWithDB(d)
+		profileID, err := profiles.SaveProfile(&LLMProfile{
 			Name: fmt.Sprintf("agent-write-lock-profile-%d", suffix), Format: "openai", Model: "agent-write-lock", APIKey: "test-key",
 		})
 		if err != nil {
@@ -203,7 +248,7 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 		}
 		agent, err := d.CreateAgent(fmt.Sprintf("write_lock_agent_%d", suffix), "write lock agent", "")
 		if err != nil {
-			_ = d.DeleteProfile(profileID)
+			_ = profiles.DeleteProfileContext(t.Context(), profileID)
 			t.Fatal(err)
 		}
 
@@ -235,15 +280,17 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 		d, dsn := initTestDB(t)
 
 		suffix := time.Now().UnixNano()
-		profileID, err := d.SaveProfile(&LLMProfile{
+		profiles := NewLLMStoreWithDB(d)
+		profileID, err := profiles.SaveProfile(&LLMProfile{
 			Name: fmt.Sprintf("conversation-write-lock-profile-%d", suffix), Format: "openai", Model: "conversation-write-lock", APIKey: "test-key",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		conversation, err := d.CreateConversation("planner", "write lock conversation", nil)
+		conversations := &conversationStore{db: d}
+		conversation, err := conversations.CreateConversation("planner", "write lock conversation", nil)
 		if err != nil {
-			_ = d.DeleteProfile(profileID)
+			_ = profiles.DeleteProfileContext(t.Context(), profileID)
 			t.Fatal(err)
 		}
 
@@ -257,7 +304,10 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 		}
 		mutationDB, mutationPID := openSingleConnectionTestDB(t, dsn)
 		mutationDone := make(chan error, 1)
-		go func() { mutationDone <- mutationDB.UpdateConversationProfile(conversation.ID, &profileID) }()
+		go func() {
+			conversations := &conversationStore{db: mutationDB}
+			mutationDone <- conversations.UpdateConversationProfile(conversation.ID, &profileID)
+		}()
 		if err := waitForBackendBlock(d, mutationPID, mutationDone); err != nil {
 			blocker.Rollback()
 			t.Fatal(err)
@@ -276,7 +326,8 @@ func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
 	d, dsn := initTestDB(t)
 
 	suffix := time.Now().UnixNano()
-	profileID, err := d.SaveProfile(&LLMProfile{
+	profiles := NewLLMStoreWithDB(d)
+	profileID, err := profiles.SaveProfile(&LLMProfile{
 		Name: fmt.Sprintf("conversation-create-race-profile-%d", suffix), Format: "openai", Model: "conversation-create-race", APIKey: "test-key",
 	})
 	if err != nil {
@@ -301,7 +352,8 @@ func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
 	createDone := make(chan createResult, 1)
 	createStatus := make(chan error, 1)
 	go func() {
-		conversation, err := createDB.CreateConversation("planner", title, &profileID)
+		conversations := &conversationStore{db: createDB}
+		conversation, err := conversations.CreateConversation("planner", title, &profileID)
 		createDone <- createResult{conversation: conversation, err: err}
 		createStatus <- err
 	}()
@@ -312,7 +364,7 @@ func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
 
 	deleteDB, deletePID := openSingleConnectionTestDB(t, dsn)
 	deleteDone := make(chan error, 1)
-	go func() { deleteDone <- deleteDB.DeleteProfile(profileID) }()
+	go func() { deleteDone <- NewLLMStoreWithDB(deleteDB).DeleteProfileContext(t.Context(), profileID) }()
 	if err := waitForBackendBlock(d, deletePID, deleteDone); err != nil {
 		profileBlocker.Rollback()
 		t.Fatal(err)
@@ -347,7 +399,8 @@ func TestDeleteProfileRetriesReferenceCommittedAfterInitialScan(t *testing.T) {
 	d, dsn := initTestDB(t)
 
 	suffix := time.Now().UnixNano()
-	profileID, err := d.SaveProfile(&LLMProfile{
+	profiles := NewLLMStoreWithDB(d)
+	profileID, err := profiles.SaveProfile(&LLMProfile{
 		Name: fmt.Sprintf("late-reference-profile-%d", suffix), Format: "openai", Model: "late-reference", APIKey: "test-key",
 	})
 	if err != nil {
@@ -355,7 +408,7 @@ func TestDeleteProfileRetriesReferenceCommittedAfterInitialScan(t *testing.T) {
 	}
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("late profile reference", "exercise delete retry", TaskCreateOptions{})
 	if err != nil {
-		_ = d.DeleteProfile(profileID)
+		_ = profiles.DeleteProfileContext(t.Context(), profileID)
 		t.Fatal(err)
 	}
 
@@ -379,7 +432,7 @@ VALUES ($1,$2,0)`, task.ID, profileID); err != nil {
 
 	deleteDB, deletePID := openSingleConnectionTestDB(t, dsn)
 	deleteDone := make(chan error, 1)
-	go func() { deleteDone <- deleteDB.DeleteProfile(profileID) }()
+	go func() { deleteDone <- NewLLMStoreWithDB(deleteDB).DeleteProfileContext(t.Context(), profileID) }()
 	if err := waitForBackendBlock(d, deletePID, deleteDone); err != nil {
 		referenceTx.Rollback()
 		t.Fatal(err)

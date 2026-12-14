@@ -1,34 +1,81 @@
-package db_test
+package db
 
 import (
+	"io"
 	"sync"
 	"testing"
 
-	"github.com/Autumn-27/artex/common/tests"
-	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestDeleteConversationsReturnsExistingIDs(t *testing.T) {
-	d := tests.InitTestDB(t)
+func TestConversationStoresBorrowConnection(t *testing.T) {
+	var pg *DB
+	require.Nil(t, NewConversationStore())
+	require.Nil(t, NewLLMStoreWithDB(pg))
+	require.Nil(t, NewInterceptStoreWithDB(pg))
 
-	first, err := d.CreateConversation("mainagent", "batch-delete-first", nil)
+	pg = &DB{}
+	for _, store := range []any{&conversationStore{db: pg}, NewLLMStoreWithDB(pg), NewInterceptStoreWithDB(pg)} {
+		require.NotNil(t, store)
+		require.NotImplements(t, (*io.Closer)(nil), store)
+	}
+}
+
+func TestConversationStoreProfileAndInterception(t *testing.T) {
+	owner, _ := initTestDB(t)
+	pg := &DB{Operator: owner.Operator}
+	conversations, profiles, approvals := &conversationStore{db: pg}, NewLLMStoreWithDB(pg), NewInterceptStoreWithDB(pg)
+	agent, err := conversations.GetAgentByKey("planner")
+	require.NoError(t, err)
+	require.NotNil(t, agent)
+	active, err := approvals.ActiveInterceptProfileID()
+	require.NoError(t, err)
+	require.Zero(t, active)
+	id, err := profiles.SaveProfile(&LLMProfile{Name: "chat", Format: "openai", Model: "local", APIKey: "test"})
+	require.NoError(t, err)
+	require.NoError(t, profiles.SetActiveProfile(id))
+	active, err = approvals.ActiveInterceptProfileID()
+	require.NoError(t, err)
+	require.Equal(t, id, active)
+
+	c, err := conversations.CreateConversation(agent.Key, "review", &id)
+	require.NoError(t, err)
+	exists, err := approvals.ConversationExists(c.ID)
+	require.NoError(t, err)
+	require.True(t, exists)
+	seq, err := approvals.AppendConvActivity(c.ID, Activity{Kind: "text", Detail: "review requested"})
+	require.NoError(t, err)
+	detail, err := conversations.ConvActivityDetail(c.ID, seq)
+	require.NoError(t, err)
+	require.Equal(t, "review requested", detail)
+	require.NoError(t, conversations.DeleteConversation(c.ID))
+	exists, err = approvals.ConversationExists(c.ID)
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.NoError(t, owner.Ping())
+}
+
+func TestDeleteConversationsReturnsExistingIDs(t *testing.T) {
+	pg, _ := initTestDB(t)
+	store := &conversationStore{db: pg}
+
+	first, err := store.CreateConversation("mainagent", "batch-delete-first", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := d.CreateConversation("mainagent", "batch-delete-second", nil)
+	second, err := store.CreateConversation("mainagent", "batch-delete-second", nil)
 	if err != nil {
-		_ = d.DeleteConversation(first.ID)
+		_ = store.DeleteConversation(first.ID)
 		t.Fatal(err)
 	}
 	defer func() {
-		_ = d.DeleteConversation(first.ID)
-		_ = d.DeleteConversation(second.ID)
+		_ = store.DeleteConversation(first.ID)
+		_ = store.DeleteConversation(second.ID)
 	}()
 
 	missing := int64(1<<62 - 1)
-	deleted, err := d.DeleteConversations([]int64{first.ID, missing, second.ID})
+	deleted, err := store.DeleteConversations([]int64{first.ID, missing, second.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,27 +89,27 @@ func TestDeleteConversationsReturnsExistingIDs(t *testing.T) {
 }
 
 func TestConversationStoreIntegration(t *testing.T) {
-	pg := tests.InitTestDB(t)
-	store := pg.Conversations()
+	pg, _ := initTestDB(t)
+	store := &conversationStore{db: pg}
 	c, err := store.CreateConversation("mainagent", "first", nil)
 	require.NoError(t, err)
 	other, err := store.CreateConversation("mainagent", "second", nil)
 	require.NoError(t, err)
 	pin := true
-	c, err = store.UpdateConversation(c.ID, db.ConversationPatch{Pinned: &pin})
+	c, err = store.UpdateConversation(c.ID, ConversationPatch{Pinned: &pin})
 	require.NoError(t, err)
 	require.True(t, c.Pinned)
 	pinnedAt := *c.PinnedAt
 	title := "renamed"
-	c, err = store.UpdateConversation(c.ID, db.ConversationPatch{Title: &title, Pinned: &pin})
+	c, err = store.UpdateConversation(c.ID, ConversationPatch{Title: &title, Pinned: &pin})
 	require.NoError(t, err)
 	require.Equal(t, pinnedAt, *c.PinnedAt)
 	list, err := store.ListConversations()
 	require.NoError(t, err)
 	require.Equal(t, c.ID, list[0].ID)
-	first, err := store.AppendConvActivity(c.ID, db.Activity{Kind: "user", Summary: "hello", Detail: "full text"})
+	first, err := store.AppendConvActivity(c.ID, Activity{Kind: "user", Summary: "hello", Detail: "full text"})
 	require.NoError(t, err)
-	second, err := store.AppendConvActivity(c.ID, db.Activity{Kind: "text", Summary: "reply"})
+	second, err := store.AppendConvActivity(c.ID, Activity{Kind: "text", Summary: "reply"})
 	require.NoError(t, err)
 	page, more, err := store.ConvActivityPage(c.ID, 0, 1)
 	require.NoError(t, err)
@@ -82,7 +129,7 @@ func TestConversationStoreIntegration(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
-			_, err := store.UpdateConversation(c.ID, db.ConversationPatch{Pinned: &pin})
+			_, err := store.UpdateConversation(c.ID, ConversationPatch{Pinned: &pin})
 			assert.NoError(t, err)
 		})
 	}

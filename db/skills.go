@@ -16,9 +16,9 @@ type SkillStore interface {
 type skillStore struct{ db *DB }
 
 // NewSkillStore borrows the initialized shared connection.
-func NewSkillStore() SkillStore { return GetDB().Skills() }
+func NewSkillStore() SkillStore { return NewSkillStoreWithDB(GetDB()) }
 
-func (d *DB) Skills() SkillStore {
+func NewSkillStoreWithDB(d *DB) SkillStore {
 	if d == nil {
 		return nil
 	}
@@ -132,7 +132,7 @@ type SkillCall struct {
 
 // RecentSkillCalls returns the most recent invocations of one skill, newest first.
 func (d *DB) RecentSkillCalls(skill string, limit int) ([]SkillCall, error) {
-	return d.Skills().RecentSkillCalls(context.Background(), skill, limit)
+	return NewSkillStoreWithDB(d).RecentSkillCalls(context.Background(), skill, limit)
 }
 
 // SkillCallsByTask counts a task's skill loads, most-used first. Powers a per-task
@@ -149,5 +149,5 @@ func (d *DB) SkillCallsByTask(taskID int64) ([]SkillStat, error) {
 
 // DeleteSkillVisibility removes visibility rows when a Skill is deleted.
 func (d *DB) DeleteSkillVisibility(skillName string) error {
-	return d.Skills().DeleteSkillVisibility(context.Background(), skillName)
+	return NewSkillStoreWithDB(d).DeleteSkillVisibility(context.Background(), skillName)
 }

@@ -9,8 +9,7 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// ConversationStore reuses the existing atomic statements and profile-reference
-// transactions. The adapter borrows the owner's pool and never closes it.
+// ConversationStore manages chat threads, profile bindings and activity history.
 type ConversationStore interface {
 	ListConversations() ([]*Conversation, error)
 	GetConversation(int64) (*Conversation, error)
@@ -28,16 +27,19 @@ type ConversationStore interface {
 	TouchConversation(int64) error
 }
 
-type conversationStore struct{ *DB }
+type conversationStore struct{ db *DB }
 
 // NewConversationStore borrows the initialized shared connection.
-func NewConversationStore() ConversationStore { return GetDB().Conversations() }
-
-func (d *DB) Conversations() ConversationStore {
+func NewConversationStore() ConversationStore {
+	d := GetDB()
 	if d == nil {
 		return nil
 	}
-	return &conversationStore{DB: d}
+	return &conversationStore{db: d}
+}
+
+func (s *conversationStore) GetAgentByKey(key string) (*Agent, error) {
+	return NewAgentStoreWithDB(s.db).GetAgentByKey(key)
 }
 
 // Conversation is one ChatGPT-style chat thread bound to an agent key. It lives
@@ -63,13 +65,13 @@ const convCols = `id, agent_key, title, llm_profile_id, pinned_at IS NOT NULL AS
 
 // CreateConversation opens a new chat thread for agentKey with an initial title.
 // llmProfileID may be nil to use the globally active profile.
-func (d *DB) CreateConversation(agentKey, title string, llmProfileID *int64) (*Conversation, error) {
+func (s *conversationStore) CreateConversation(agentKey, title string, llmProfileID *int64) (*Conversation, error) {
 	if err := postgresTextError(agentKey, title); err != nil {
 		return nil, err
 	}
 	var c Conversation
-	err := d.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
-		// Own the new child row before locking its profile, matching DeleteProfile.
+	err := s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		// Own the new child row before locking its profile, matching DeleteProfileContext.
 		values := map[string]any{"agent_key": agentKey, "title": title, "llm_profile_id": nil}
 		if err := tx.Core.NewInsert().Table("conversations").Model(&values).Returning(convCols).Scan(ctx, &c); err != nil {
 			return err
@@ -90,14 +92,30 @@ func (d *DB) CreateConversation(agentKey, title string, llmProfileID *int64) (*C
 }
 
 // UpdateConversationProfile sets (or clears) the LLM profile override for a conversation.
-func (d *DB) UpdateConversationProfile(id int64, llmProfileID *int64) error {
-	return d.setProfileReference("conversations", "id", id, llmProfileID)
+func (s *conversationStore) UpdateConversationProfile(id int64, llmProfileID *int64) error {
+	return s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		var conversationID int64
+		err := tx.Core.NewSelect().Table("conversations").Column("id").
+			Where("id = ?", id).For("UPDATE").Scan(ctx, &conversationID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := lockLLMProfileForReference(ctx, tx.Core, llmProfileID); err != nil {
+			return err
+		}
+		_, err = tx.Core.NewUpdate().Table("conversations").Set("llm_profile_id = ?", llmProfileID).
+			Where("id = ?", conversationID).Exec(ctx)
+		return err
+	})
 }
 
 // ListConversations returns all threads, most-recently-updated first.
-func (d *DB) ListConversations() ([]*Conversation, error) {
+func (s *conversationStore) ListConversations() ([]*Conversation, error) {
 	out := []*Conversation{}
-	err := d.Core.NewSelect().Table("conversations").ColumnExpr(convCols).
+	err := s.db.Core.NewSelect().Table("conversations").ColumnExpr(convCols).
 		OrderExpr("(pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, updated_at DESC, id DESC").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err
@@ -106,9 +124,9 @@ func (d *DB) ListConversations() ([]*Conversation, error) {
 }
 
 // GetConversation returns one thread (nil, nil if absent).
-func (d *DB) GetConversation(id int64) (*Conversation, error) {
+func (s *conversationStore) GetConversation(id int64) (*Conversation, error) {
 	var c Conversation
-	err := d.Core.NewSelect().Table("conversations").ColumnExpr(convCols).Where("id = ?", id).Scan(context.Background(), &c)
+	err := s.db.Core.NewSelect().Table("conversations").ColumnExpr(convCols).Where("id = ?", id).Scan(context.Background(), &c)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -120,8 +138,8 @@ func (d *DB) GetConversation(id int64) (*Conversation, error) {
 
 // UpdateConversation applies a partial title/pin mutation and returns the updated
 // row. Pinning an already-pinned conversation preserves its original pin order.
-func (d *DB) UpdateConversation(id int64, patch ConversationPatch) (*Conversation, error) {
-	q := d.Core.NewUpdate().Table("conversations").Where("id = ?", id)
+func (s *conversationStore) UpdateConversation(id int64, patch ConversationPatch) (*Conversation, error) {
+	q := s.db.Core.NewUpdate().Table("conversations").Where("id = ?", id)
 	if patch.Title != nil {
 		if err := postgresTextError(*patch.Title); err != nil {
 			return nil, err
@@ -150,31 +168,31 @@ func (d *DB) UpdateConversation(id int64, patch ConversationPatch) (*Conversatio
 
 // RenameConversation sets a thread's title. Kept for automatic first-message
 // titles and compatibility with existing callers.
-func (d *DB) RenameConversation(id int64, title string) error {
-	_, err := d.UpdateConversation(id, ConversationPatch{Title: &title})
+func (s *conversationStore) RenameConversation(id int64, title string) error {
+	_, err := s.UpdateConversation(id, ConversationPatch{Title: &title})
 	return err
 }
 
 // TouchConversation bumps updated_at so the thread floats to the top of the list.
-func (d *DB) TouchConversation(id int64) error {
-	_, err := d.Core.NewUpdate().Table("conversations").Set("updated_at = now()").Where("id = ?", id).Exec(context.Background())
+func (s *conversationStore) TouchConversation(id int64) error {
+	_, err := s.db.Core.NewUpdate().Table("conversations").Set("updated_at = now()").Where("id = ?", id).Exec(context.Background())
 	return err
 }
 
 // DeleteConversation removes a thread; its activities cascade via FK.
-func (d *DB) DeleteConversation(id int64) error {
-	_, err := d.Core.NewDelete().Table("conversations").Where("id = ?", id).Exec(context.Background())
+func (s *conversationStore) DeleteConversation(id int64) error {
+	_, err := s.db.Core.NewDelete().Table("conversations").Where("id = ?", id).Exec(context.Background())
 	return err
 }
 
 // DeleteConversations removes existing threads in one statement and returns the
 // ids that were actually present. Child activities and trigger runs cascade.
-func (d *DB) DeleteConversations(ids []int64) ([]int64, error) {
+func (s *conversationStore) DeleteConversations(ids []int64) ([]int64, error) {
 	deleted := make([]int64, 0, len(ids))
 	if len(ids) == 0 {
 		return deleted, nil
 	}
-	err := d.Core.NewDelete().Table("conversations").Where("id IN (?)", bun.In(ids)).Returning("id").Scan(context.Background(), &deleted)
+	err := s.db.Core.NewDelete().Table("conversations").Where("id IN (?)", bun.In(ids)).Returning("id").Scan(context.Background(), &deleted)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +202,7 @@ func (d *DB) DeleteConversations(ids []int64) ([]int64, error) {
 // AppendConvActivity records one step of a conversation (human message or an agent
 // execution step) and returns its id. Mirrors ExplorationActivityStore.AppendActivity but
 // keyed by conversation_id. Reuses the Activity struct (NodeID is ignored here).
-func (d *DB) AppendConvActivity(convID int64, a Activity) (int64, error) {
+func (s *conversationStore) AppendConvActivity(convID int64, a Activity) (int64, error) {
 	values := map[string]any{
 		"conversation_id": convID, "worker": bun.NullZero(utf8Clean(a.Worker)),
 		"kind": bun.NullZero(utf8Clean(a.Kind)), "tool": bun.NullZero(utf8Clean(a.Tool)),
@@ -194,12 +212,12 @@ func (d *DB) AppendConvActivity(convID int64, a Activity) (int64, error) {
 		"cache_read_tokens": a.CacheReadTokens, "cache_write_tokens": a.CacheWriteTokens,
 	}
 	var id int64
-	err := d.Core.NewInsert().Table("conversation_activities").Model(&values).Returning("id").Scan(context.Background(), &id)
+	err := s.db.Core.NewInsert().Table("conversation_activities").Model(&values).Returning("id").Scan(context.Background(), &id)
 	return id, err
 }
 
-func (d *DB) conversationHistory(convID int64) *bun.SelectQuery {
-	return d.Core.NewSelect().TableExpr("conversation_activities AS a").
+func (s *conversationStore) conversationHistory(convID int64) *bun.SelectQuery {
+	return s.db.Core.NewSelect().TableExpr("conversation_activities AS a").
 		Column("a.id", "a.worker", "a.kind", "a.tool", "a.tool_use_id", "a.is_error", "a.summary", "a.created_at",
 			"a.input_tokens", "a.output_tokens", "a.cache_read_tokens", "a.cache_write_tokens").
 		Where("a.conversation_id = ?", convID)
@@ -207,11 +225,11 @@ func (d *DB) conversationHistory(convID int64) *bun.SelectQuery {
 
 // ConvActivityList returns a conversation's steps after sinceID (exclusive) with
 // the summary-only column set (detail is lazy-loaded via ConvActivityDetail).
-func (d *DB) ConvActivityList(convID, sinceID int64, limit int) ([]Activity, int64, error) {
+func (s *conversationStore) ConvActivityList(convID, sinceID int64, limit int) ([]Activity, int64, error) {
 	if limit <= 0 {
 		limit = 500
 	}
-	return activitySince(d.conversationHistory(convID), sinceID, limit)
+	return activitySince(s.conversationHistory(convID), sinceID, limit)
 }
 
 // ConvActivityPage returns one page for reverse (newest-first) pagination: up to
@@ -219,14 +237,14 @@ func (d *DB) ConvActivityList(convID, sinceID int64, limit int) ([]Activity, int
 // page), returned in ASCENDING id order. hasMore reports whether still-older steps
 // exist before the returned window, so the client can stop loading earlier history
 // on scroll-up. Summary-only columns (detail is lazy-loaded via ConvActivityDetail).
-func (d *DB) ConvActivityPage(convID, before int64, limit int) ([]Activity, bool, error) {
-	return activityBefore(d.conversationHistory(convID), before, limit)
+func (s *conversationStore) ConvActivityPage(convID, before int64, limit int) ([]Activity, bool, error) {
+	return activityBefore(s.conversationHistory(convID), before, limit)
 }
 
 // ConvActivityDetail lazily returns the full detail blob for one step.
-func (d *DB) ConvActivityDetail(convID, id int64) (string, error) {
+func (s *conversationStore) ConvActivityDetail(convID, id int64) (string, error) {
 	var detail sql.NullString
-	err := d.Core.NewSelect().Table("conversation_activities").Column("detail").
+	err := s.db.Core.NewSelect().Table("conversation_activities").Column("detail").
 		Where("id = ?", id).Where("conversation_id = ?", convID).Scan(context.Background(), &detail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
