@@ -1377,20 +1377,7 @@ func (d *DB) TokenTotalsAll() (map[int64]TokenUsage, error) {
 // Persisted (unlike Engine.LastActivity's in-memory map), so it survives restarts
 // and gives终态任务 a stable "ran until" time for computing run duration.
 func (d *DB) LastActivityAll() (map[int64]int64, error) {
-	rows, err := d.Query(`SELECT exploration_id, EXTRACT(EPOCH FROM MAX(created_at))::bigint FROM activity GROUP BY exploration_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]int64{}
-	for rows.Next() {
-		var eid, ts int64
-		if err := rows.Scan(&eid, &ts); err != nil {
-			return nil, err
-		}
-		out[eid] = ts
-	}
-	return out, rows.Err()
+	return d.Activities().LastActivityAll()
 }
 
 // GoalCounts is the goal summary for one exploration.

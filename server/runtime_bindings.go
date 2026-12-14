@@ -12,6 +12,7 @@ import (
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
@@ -125,7 +126,7 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 	if err := releases.add(skillsyncruntime.Bind(&cfg, ctx, s.skillSync)); err != nil {
 		return nil, err
 	}
-	if err := releases.add(toolruntime.Bind(&cfg, s.toolCatalog(), s.customToolRunner())); err != nil {
+	if err := releases.add(toolruntime.Bind(&cfg, hosttool.Catalog(), s.customToolRunner())); err != nil {
 		return nil, err
 	}
 

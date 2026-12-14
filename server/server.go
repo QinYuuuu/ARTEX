@@ -27,16 +27,11 @@ import (
 	"github.com/Autumn-27/artex/sidequestion"
 )
 
-// Server is the application composition root and startup/binding owner. It
-// starts and stops the process, publishes runtime bindings and exposes the
-// runtime configuration to the entry point. Business behavior lives on the
-// embedded owners: Runtime (shared resources), TaskCoordinator (task lifecycle
-// and admission) and Orchestrator (host tools and seeding). Server adds no
-// business state of its own.
+// Server owns application startup and runtime bindings. Task admission and
+// lifecycle coordination use the shared runtime.
 type Server struct {
 	*Runtime
 	*TaskCoordinator
-	*Orchestrator
 }
 
 func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, error) {
@@ -57,7 +52,6 @@ func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, erro
 		registry:  taskruntime.Get(),
 	}}
 	s.TaskCoordinator = &TaskCoordinator{Runtime: s.Runtime}
-	s.Orchestrator = &Orchestrator{Runtime: s.Runtime, tasks: s.TaskCoordinator}
 	// Publish the application runtime resources once, before any component
 	// binding observes them. Failure leaves the shared database open.
 	if err := s.initRuntimeResources(cfg); err != nil {
@@ -130,13 +124,13 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 	// installed. Task-level runnability is separate (ReadyFor → the resolver above).
 	s.engine.SetReadiness(models.Ready)
 	if s.pg != nil {
-		wireAgentAugment(s.pg, s.skillDir, s.hostTools, s.skillRoot) // capture a skill snapshot for each run
+		wireAgentAugment(s.pg, s.skillDir, hostTools(s.TaskCoordinator), s.skillRoot) // capture a skill snapshot for each run
 		s.life.cron.StartSkillSync(s.ctx, s.skillSync)
 		domainReg := buildDomainReg(s.assets)
 		wireTools(s.pg, domainReg)              // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		startup.SeedPrompts(db.NewAgentStore()) // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
-		s.seedOrchestrationTools()              // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
-		if err := s.seedFindingRetester(); err != nil {
+		startup.SeedHostTools()                 // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
+		if err := startup.SeedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
 		s.life.cron.StartEvidenceGC(s.ctx, s.evidence)
@@ -341,25 +335,6 @@ func (s *TaskCoordinator) seedFirstIntent(t *Task) {
 		_ = t.Store.Link(origin, db.RelDerivedFrom, id)
 	}
 	log.Printf("[seed] task %s: 已下发种子意图 #%d", t.ID, id)
-}
-
-func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTaskID string, inherited, allowed bool) {
-	if contextTask == nil || findingTaskID == nil {
-		return "", false, false
-	}
-	contextID, err := strconv.ParseInt(contextTask.ID, 10, 64)
-	if err != nil {
-		return "", false, false
-	}
-	if *findingTaskID == contextID {
-		return "", false, true
-	}
-	for _, sourceID := range contextTask.state.SnapshotLifecycle().SourceTaskIDs {
-		if sourceID == *findingTaskID {
-			return strconv.FormatInt(sourceID, 10), true, true
-		}
-	}
-	return "", false, false
 }
 
 // fallbackChat is the no-LLM human-steering handler: simple命令 + 态势摘要.

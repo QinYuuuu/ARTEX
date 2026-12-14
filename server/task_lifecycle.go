@@ -70,11 +70,19 @@ func (e *Engine) BeginOperation(id string) (func(), bool) {
 	return func() { e.decInflight(id) }, true
 }
 
-// createTaskWithOptions commits one task and publishes its handle atomically
+// createTaskWithParent commits one task and publishes its handle atomically
 // with the active selection. Company association uses the shared company lock.
-func (s *TaskCoordinator) createTaskWithOptions(description, goal string, opts db.TaskCreateOptions) (*Task, error) {
+func (s *TaskCoordinator) createTaskWithParent(description, goal, parent string, opts db.TaskCreateOptions) (*Task, error) {
 	handle, err := s.taskRegistry().CommitCreation(len(opts.CompanyIDs) > 0, func() (taskruntime.Handle, error) {
-		return s.taskStorage().insert(description, goal, opts)
+		h, err := s.taskStorage().insert(description, goal, opts)
+		if err != nil {
+			return nil, err
+		}
+		// Info() may be read as soon as the registry publishes the handle.
+		if parent != "" {
+			taskHandle(h).ParentRef = parent
+		}
+		return h, nil
 	})
 	return taskHandle(handle), err
 }

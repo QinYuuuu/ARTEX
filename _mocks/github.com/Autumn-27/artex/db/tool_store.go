@@ -299,6 +299,61 @@ func (_c *MockToolStore_GetTool_Call) RunAndReturn(run func(context1 context.Con
 	return _c
 }
 
+// ListCustomTools provides a mock function for the type MockToolStore
+func (_mock *MockToolStore) ListCustomTools() ([]*db.Tool, error) {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListCustomTools")
+	}
+
+	var r0 []*db.Tool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func() ([]*db.Tool, error)); ok {
+		return returnFunc()
+	}
+	if returnFunc, ok := ret.Get(0).(func() []*db.Tool); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]*db.Tool)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func() error); ok {
+		r1 = returnFunc()
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockToolStore_ListCustomTools_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListCustomTools'
+type MockToolStore_ListCustomTools_Call struct {
+	*mock.Call
+}
+
+// ListCustomTools is a helper method to define mock.On call
+func (_e *MockToolStore_Expecter) ListCustomTools() *MockToolStore_ListCustomTools_Call {
+	return &MockToolStore_ListCustomTools_Call{Call: _e.mock.On("ListCustomTools")}
+}
+
+func (_c *MockToolStore_ListCustomTools_Call) Run(run func()) *MockToolStore_ListCustomTools_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockToolStore_ListCustomTools_Call) Return(tools []*db.Tool, err error) *MockToolStore_ListCustomTools_Call {
+	_c.Call.Return(tools, err)
+	return _c
+}
+
+func (_c *MockToolStore_ListCustomTools_Call) RunAndReturn(run func() ([]*db.Tool, error)) *MockToolStore_ListCustomTools_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListTools provides a mock function for the type MockToolStore
 func (_mock *MockToolStore) ListTools(context1 context.Context) ([]*db.Tool, error) {
 	ret := _mock.Called(context1)

@@ -108,19 +108,28 @@ func (s *service) Update(ctx context.Context, current dto.Tool, in dto.ToolUpdat
 	return s.store.UpdateTool(ctx, current.Key, in.Description, in.Schema, agents, in.Enabled)
 }
 
-func validateCustom(in dto.CustomToolInput) error {
-	switch in.Kind {
+// ValidCustomKey checks the normalized key shared by the API and host tools.
+func ValidCustomKey(key string) bool { return toolKey.MatchString(key) }
+
+func ValidCustomKind(kind string) bool {
+	switch kind {
 	case "command", "script", "http", "shell":
-	default:
+		return true
+	}
+	return false
+}
+
+func validateCustom(in dto.CustomToolInput) error {
+	if !ValidCustomKind(in.Kind) {
 		return apperrors.New(apperrors.Invalid, "kind 需为 command / script / http / shell")
 	}
-	if in.Kind == "http" && !hasSchemaProps(in.Schema) {
+	if in.Kind == "http" && !HasSchemaProps(in.Schema) {
 		return apperrors.New(apperrors.Invalid, "http 工具必须提供参数 JSON Schema(不能留空)")
 	}
 	return nil
 }
 
-func hasSchemaProps(raw json.RawMessage) bool {
+func HasSchemaProps(raw json.RawMessage) bool {
 	var schema map[string]any
 	if json.Unmarshal(raw, &schema) != nil {
 		return false
@@ -138,7 +147,7 @@ func (s *service) CreateCustom(ctx context.Context, in dto.CustomToolInput) (str
 		return "", err
 	}
 	in.Key = strings.TrimSpace(in.Key)
-	if !toolKey.MatchString(in.Key) {
+	if !ValidCustomKey(in.Key) {
 		return "", apperrors.New(apperrors.Invalid, "key 需小写字母开头，仅含小写字母/数字/下划线")
 	}
 	if err := validateCustom(in); err != nil {

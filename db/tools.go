@@ -29,29 +29,14 @@ const toolCols = `key, system, description, schema, agents, enabled, kind, exec,
 // startup — that's what keeps page edits from being wiped every restart. Use
 // UpsertToolForce for an explicit "reset to code default".
 func (d *DB) SeedTool(key, desc string, schema, agents json.RawMessage) error {
-	if len(schema) == 0 {
-		schema = json.RawMessage("{}")
-	}
-	if len(agents) == 0 {
-		agents = json.RawMessage("[]")
-	}
-	_, err := d.Exec(`
-INSERT INTO tools(key, system, description, schema, agents, enabled)
-VALUES ($1, true, $2, $3, $4, true)
-ON CONFLICT (key) DO NOTHING`, key, desc, schema, agents)
-	return err
+	return d.ToolSeeds().SeedTool(key, desc, schema, agents)
 }
 
 // AddAgentToToolBinding adds an agent key to the given tools' `agents` arrays if
 // not already present (idempotent). Used to give the built-in Auto agent its
 // default toolset on existing DBs.
 func (d *DB) AddAgentToToolBinding(agentKey string, keys []string) error {
-	for _, k := range keys {
-		if _, err := d.Exec(`UPDATE tools SET agents = agents || to_jsonb($1::text) WHERE key=$2 AND NOT (agents ? $1)`, agentKey, k); err != nil {
-			return err
-		}
-	}
-	return nil
+	return d.ToolSeeds().AddAgentToToolBinding(agentKey, keys)
 }
 
 // RemoveAgentFromToolBindings strips an agent key from every tool's `agents`
@@ -66,8 +51,7 @@ func (d *DB) RemoveAgentFromToolBindings(agentKey string) error {
 // used by one-time migrations that change a tool's default binding on existing DBs
 // (SeedTool is first-insert-only, so a changed default never reaches a seeded row).
 func (d *DB) RemoveAgentFromTool(agentKey, toolKey string) error {
-	_, err := d.Exec(`UPDATE tools SET agents = agents - $1 WHERE key=$2 AND agents ? $1`, agentKey, toolKey)
-	return err
+	return d.ToolSeeds().RemoveAgentFromTool(agentKey, toolKey)
 }
 
 // UpsertToolForce overwrites a tool row with the given code-default values (used by
@@ -83,11 +67,7 @@ func (d *DB) UpsertToolForce(key, desc string, schema, agents json.RawMessage) e
 // parameter added in code otherwise never reaches an already-seeded row). No-op for
 // custom tools or unknown keys.
 func (d *DB) RefreshToolDefaults(key, desc string, schema json.RawMessage) error {
-	if len(schema) == 0 {
-		schema = json.RawMessage("{}")
-	}
-	_, err := d.Exec(`UPDATE tools SET description=$2, schema=$3, updated_at=now() WHERE key=$1 AND system`, key, desc, schema)
-	return err
+	return d.ToolSeeds().RefreshToolDefaults(key, desc, schema)
 }
 
 func scanTool(rows interface{ Scan(...any) error }) (*Tool, error) {
@@ -134,20 +114,7 @@ func (d *DB) DeleteCustomTool(key string) error {
 
 // ListCustomTools returns only the user-defined (system=false) tools.
 func (d *DB) ListCustomTools() ([]*Tool, error) {
-	rows, err := d.Query(`SELECT ` + toolCols + ` FROM tools WHERE system=false ORDER BY key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*Tool
-	for rows.Next() {
-		t, err := scanTool(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return d.Tools().ListCustomTools()
 }
 
 // UpdateTool saves the page-editable fields. key is never changed (it is welded to

@@ -45,6 +45,61 @@ func (_m *MockActivityStore) EXPECT() *MockActivityStore_Expecter {
 	return &MockActivityStore_Expecter{mock: &_m.Mock}
 }
 
+// LastActivityAll provides a mock function for the type MockActivityStore
+func (_mock *MockActivityStore) LastActivityAll() (map[int64]int64, error) {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for LastActivityAll")
+	}
+
+	var r0 map[int64]int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func() (map[int64]int64, error)); ok {
+		return returnFunc()
+	}
+	if returnFunc, ok := ret.Get(0).(func() map[int64]int64); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[int64]int64)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func() error); ok {
+		r1 = returnFunc()
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockActivityStore_LastActivityAll_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LastActivityAll'
+type MockActivityStore_LastActivityAll_Call struct {
+	*mock.Call
+}
+
+// LastActivityAll is a helper method to define mock.On call
+func (_e *MockActivityStore_Expecter) LastActivityAll() *MockActivityStore_LastActivityAll_Call {
+	return &MockActivityStore_LastActivityAll_Call{Call: _e.mock.On("LastActivityAll")}
+}
+
+func (_c *MockActivityStore_LastActivityAll_Call) Run(run func()) *MockActivityStore_LastActivityAll_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockActivityStore_LastActivityAll_Call) Return(int64ToInt64 map[int64]int64, err error) *MockActivityStore_LastActivityAll_Call {
+	_c.Call.Return(int64ToInt64, err)
+	return _c
+}
+
+func (_c *MockActivityStore_LastActivityAll_Call) RunAndReturn(run func() (map[int64]int64, error)) *MockActivityStore_LastActivityAll_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListCommands provides a mock function for the type MockActivityStore
 func (_mock *MockActivityStore) ListCommands(n *int64, s string, n1 int, n2 int) ([]db.CommandRecord, int, error) {
 	ret := _mock.Called(n, s, n1, n2)

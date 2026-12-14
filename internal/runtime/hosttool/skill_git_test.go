@@ -1,4 +1,4 @@
-package server
+package hosttool
 
 import (
 	"context"
@@ -46,7 +46,7 @@ func TestPushSkillToolKeepsPublicationSeparateFromSync(t *testing.T) {
 				}
 				return dto.SkillPushResult{Published: true, Commit: "new"}, nil
 			}
-			s := testServer(&Runtime{ctx: t.Context(), skillSync: stub})
+			s := Skills{Context: t.Context(), Sync: stub}
 			res, err := s.toolPushSkillChanges().Call(t.Context(), json.RawMessage(`{"base_commit":"base","message":"change","files":[{"path":"example/SKILL.md","content":"new"}]}`), nil)
 			if err != nil || res.IsError != conflict {
 				t.Fatalf("result=%+v error=%v", res, err)
@@ -60,7 +60,7 @@ func TestPushSkillToolKeepsPublicationSeparateFromSync(t *testing.T) {
 }
 
 func TestSkillGitSourceToolUsesOneSnapshot(t *testing.T) {
-	s := testServer(&Runtime{skillSync: &skillSourceStub{root: "newer-root", status: dto.SkillSyncStatus{SkillRoot: "captured-root", Current: &dto.SkillSnapshot{Commit: "captured-commit"}}}})
+	s := Skills{Sync: &skillSourceStub{root: "newer-root", status: dto.SkillSyncStatus{SkillRoot: "captured-root", Current: &dto.SkillSnapshot{Commit: "captured-commit"}}}}
 	result, err := s.toolGetSkillGitSource().Call(t.Context(), json.RawMessage(`{}`), nil)
 	if err != nil || result.IsError {
 		t.Fatalf("result=%+v error=%v", result, err)
@@ -79,7 +79,7 @@ func TestSkillGitManagedWritesAndReads(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "example", "SKILL.md"), []byte("snapshot content"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	s := testServer(&Runtime{skillDir: t.TempDir(), skillSync: &skillSourceStub{root: root, status: dto.SkillSyncStatus{Managed: true}}})
+	s := Skills{Sync: &skillSourceStub{root: root, status: dto.SkillSyncStatus{Managed: true}}}
 	for _, tool := range []struct {
 		name  string
 		input string

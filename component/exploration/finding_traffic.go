@@ -38,7 +38,7 @@ func (s *service) FindingTrafficAccess(ctx context.Context, id int64, contextTas
 		if !ok {
 			return apperrors.New(apperrors.NotFound, "context task not found")
 		}
-		_, inherited, allowed := findingProvenance(task, row.TaskID)
+		_, inherited, allowed := FindingProvenance(task, row.TaskID)
 		if !allowed {
 			return apperrors.New(apperrors.NotFound, "finding not available in task context")
 		}

@@ -1,24 +1,79 @@
-package server
+package startup
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"log"
-	"strconv"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/traffic"
-	actool "github.com/Autumn-27/norma/tool"
 )
 
-func (s *Orchestrator) seedFindingWorkflowTools() {
+// Add only new optional properties; preserve edited descriptions, existing
+// properties, agent bindings and disabled flags. The one-time flag also keeps
+// subsequent user unbinding of the evidence reader intact.
+func (s *toolSeeds) seedFindingTrafficTools() {
+	const flag = "finding_traffic_tools_v1"
+	if v, _, _ := s.settings.GetSetting(flag); v == "true" {
+		return
+	}
+	for _, key := range []string{"report_finding", "update_finding_report"} {
+		var schema any
+		if key == "update_finding_report" {
+			for _, t := range s.defaults {
+				if t.Key == key {
+					schema = t.Schema
+					break
+				}
+			}
+		} else {
+			for _, seed := range agent.BuiltinToolSeeds() {
+				if seed.Key == key {
+					schema = seed.Schema
+					break
+				}
+			}
+		}
+		raw, err := json.Marshal(schema)
+		if err != nil {
+			log.Printf("[evidence] tool schema: %v", err)
+			return
+		}
+		var obj map[string]json.RawMessage
+		if err = json.Unmarshal(raw, &obj); err != nil {
+			return
+		}
+		// BuiltinToolSeeds stores Schema as RawMessage; both forms marshal as JSON.
+		var properties map[string]json.RawMessage
+		if err = json.Unmarshal(obj["properties"], &properties); err != nil {
+			return
+		}
+		name := "traffic_refs"
+		if key == "update_finding_report" {
+			name = "evidence_version"
+		}
+		if len(properties[name]) == 0 {
+			return
+		}
+		err = s.tools.AddSystemToolSchemaProperty(context.Background(), key, name, properties[name])
+		if err != nil {
+			log.Printf("[evidence] upgrade tool %s: %v", key, err)
+			return
+		}
+	}
+	if reporter, _ := s.agents.GetAgentByKey("reporter"); reporter != nil {
+		if err := s.tools.AddAgentToToolBinding("reporter", []string{"get_finding_traffic"}); err != nil {
+			return
+		}
+	}
+	_ = s.settings.SetSetting(flag, "true")
+}
+
+func (s *toolSeeds) seedFindingWorkflowTools() {
 	ctx := context.Background()
-	tools := s.pg.Tools()
+	tools := s.tools
 	const hostSearchDescriptionFlag = "finding_workflow_tools_v3_host_search_description"
-	if value, _, _ := s.pg.GetSetting(hostSearchDescriptionFlag); value != "true" {
+	if value, _, _ := s.settings.GetSetting(hostSearchDescriptionFlag); value != "true" {
 		// Only replace the original built-in text. A user-edited description is
 		// authoritative and must survive upgrades.
 		legacy := "查询记录代理已抓取的目标流量（必须指定 host，可再按 URL 子串或正文关键词过滤）。body_contains 会在已抓取的请求/响应头与正文中做全文搜索，支持任意子串和中文（至少 3 个字符），可用来找响应里的密码、密钥、报错、内网地址等。仅返回极轻量索引(id/method/url/status/resp_len)，不含任何响应内容。默认只返回 3 条、每页最多 10 条；结果多时用 page 翻页（page=0 起）；要看某条的请求/响应原文用 traffic_get(id)。回看已访问资源、找端点先用它，避免重复 curl 同一 URL。"
@@ -28,15 +83,15 @@ func (s *Orchestrator) seedFindingWorkflowTools() {
 			// migration below — the two are independent.
 			log.Printf("[evidence] upgrade traffic_search description: %v", err)
 		} else {
-			_ = s.pg.SetSetting(hostSearchDescriptionFlag, "true")
+			_ = s.settings.SetSetting(hostSearchDescriptionFlag, "true")
 		}
 	}
 	const flag = "finding_workflow_tools_v2_reporter"
-	if value, _, _ := s.pg.GetSetting(flag); value == "true" {
+	if value, _, _ := s.settings.GetSetting(flag); value == "true" {
 		return
 	}
 	for _, key := range []string{"report_finding", "add_hint", "add_task_hint"} {
-		row, err := s.pg.GetTool(key)
+		row, err := s.tools.GetTool(ctx, key)
 		if err != nil {
 			log.Printf("[evidence] load %s: %v", key, err)
 			return
@@ -71,7 +126,7 @@ func (s *Orchestrator) seedFindingWorkflowTools() {
 				items["type"] = "object"
 			}
 			itemProps := objectProperty(items, "properties")
-			for name, value := range map[string]any{"text": strParam("提示内容"), "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": agent.HintTrafficSchema()} {
+			for name, value := range map[string]any{"text": map[string]any{"type": "string", "description": "提示内容"}, "asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}, "traffic_refs": agent.HintTrafficSchema()} {
 				if _, exists := itemProps[name]; !exists {
 					itemProps[name] = value
 				}
@@ -102,10 +157,10 @@ func (s *Orchestrator) seedFindingWorkflowTools() {
 	if err := tools.ReplaceSystemToolBindings(ctx, "bind_finding_traffic", [][]string{{"worker", "planner", "mainagent", "auto", "pentest"}}, []string{"reporter"}); err != nil {
 		return
 	}
-	if err := s.pg.AddAgentToToolBinding("reporter", []string{"bind_finding_traffic"}); err != nil {
+	if err := s.tools.AddAgentToToolBinding("reporter", []string{"bind_finding_traffic"}); err != nil {
 		return
 	}
-	_ = s.pg.SetSetting(flag, "true")
+	_ = s.settings.SetSetting(flag, "true")
 }
 
 func objectProperty(parent map[string]any, key string) map[string]any {
@@ -115,60 +170,4 @@ func objectProperty(parent map[string]any, key string) map[string]any {
 		parent[key] = value
 	}
 	return value
-}
-
-func (s *Orchestrator) agentFindingTrafficAccess(ctx context.Context, id int64, write bool) error {
-	if id <= 0 {
-		return errors.New("finding_id 必须为独立漏洞记录 ID；不是探索节点 ID")
-	}
-	f, err := s.pg.GetFinding(id)
-	if err != nil {
-		return err
-	}
-	if f == nil {
-		return fmt.Errorf("%w：finding_id=%d。证据工具使用独立漏洞记录 ID，请从 list_task_findings / get_task_node_detail 的 finding_id 字段读取；不要传 id / finding_node_id", db.ErrFindingNotFound, id)
-	}
-	if ri := agent.RunInfoFrom(ctx); ri.TaskID > 0 {
-		task := taskHandle(s.taskRegistry().Resolve(strconv.FormatInt(ri.TaskID, 10)))
-		if task == nil {
-			return errors.New("任务不存在")
-		}
-		_, inherited, allowed := findingProvenanceInTask(task, f.TaskID)
-		if !allowed {
-			return errors.New("当前任务不可读取该漏洞")
-		}
-		if write && inherited {
-			return errors.New("继承漏洞的流量证据只读，请到来源任务修改")
-		}
-	}
-	return nil
-}
-
-func (s *Orchestrator) toolBindFindingTraffic() actool.CoreTool {
-	return wrTool("bind_finding_traffic", "为已登记漏洞补绑经核实的真实 HTTP 流量。finding_id 使用独立漏洞记录 ID；不要传探索节点 ID。同批引用全部成功或全部失败，重复引用不覆盖已有说明。补绑会使已有报告标记待更新；不要为补包重新探测或重复创建漏洞。",
-		objSchema(map[string]any{"finding_id": strParam("独立漏洞记录 ID，从 list_task_findings / get_task_node_detail 的 finding_id 字段读取"), "traffic_refs": agent.HintTrafficSchema()}, "finding_id", "traffic_refs"),
-		func(ctx context.Context, raw json.RawMessage) (actool.Result, error) {
-			if !s.pg.GetBool(settingAgentTrafficBinding, false) {
-				return actool.Errorf("Agent 自动绑定流量已关闭；请在系统设置开启，或使用页面人工绑定。"), nil
-			}
-			var args struct {
-				FindingID json.RawMessage `json:"finding_id"`
-				Refs      []db.TrafficRef `json:"traffic_refs"`
-			}
-			if err := json.Unmarshal(raw, &args); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			id := parseProfileID(args.FindingID)
-			if err := s.agentFindingTrafficAccess(ctx, id, true); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			if len(args.Refs) == 0 {
-				return actool.Errorf("补绑需要至少一条已核实的 traffic_refs；无流量无需调用此工具"), nil
-			}
-			list, err := s.evidence.Bind(ctx, id, args.Refs)
-			if err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			return jsonResult(trafficSummary(list))
-		})
 }

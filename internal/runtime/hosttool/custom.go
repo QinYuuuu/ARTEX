@@ -1,4 +1,4 @@
-package server
+package hosttool
 
 import (
 	"bytes"
@@ -13,12 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	toolcomponent "github.com/Autumn-27/artex/component/tool"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -28,9 +29,12 @@ import (
 // stdin=参数 JSON + env TOOL_*、用配置的解释器)、http(原生请求+可设代理)。这些工具
 // 像流量/编排工具一样 seed 不需要(它们本就在 tools 表),经 hostTools 注入、按绑定过滤。
 
-var reToolKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+type CustomRunner struct {
+	Dir   string
+	Proxy trafficruntime.AgentProxy
+}
 
-func (s customToolRunner) pythonInterpreter() string {
+func (s CustomRunner) pythonInterpreter() string {
 	return toolcomponent.NewInterpreter().Resolve()
 }
 
@@ -63,28 +67,29 @@ func timeoutOr(ms, def int) time.Duration {
 
 // ---------- 通用工具构造 ----------
 
-// customTools builds CoreTools for every user-defined (system=false) tool row.
-// shell-kind tools are environment hints only — they surface in the Bash tool
-// description via ToolResolve and do NOT create callable tool entries here.
-func (s *Orchestrator) customTools() ([]actool.CoreTool, error) {
-	rows, err := s.pg.ListCustomTools()
+// Tools reads a single catalog snapshot so callable tools and deferred
+// bindings cannot come from different revisions.
+func (s CustomRunner) Tools(store db.ToolStore) ([]actool.CoreTool, map[string][]string, error) {
+	rows, err := store.ListCustomTools()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	runner := s.customToolRunner()
 	out := make([]actool.CoreTool, 0, len(rows))
+	deferred := map[string][]string{}
 	for _, t := range rows {
-		if t.Kind == "shell" {
-			continue // shell hints are handled by ToolResolve → Bash description
+		if t.Kind != "shell" {
+			out = append(out, s.buildCustomTool(t))
 		}
-		out = append(out, runner.buildCustomTool(t))
+		if t.Deferred && t.Enabled {
+			deferred[t.Key] = t.Agents
+		}
 	}
-	return out, nil
+	return out, deferred, nil
 }
 
 // buildCustomTool turns one custom-tool row into a CoreTool. Empty schema → a thin
 // {args:string} (薄壳工具), so command/http templates can use {args}.
-func (s customToolRunner) buildCustomTool(t *db.Tool) actool.CoreTool {
+func (s CustomRunner) buildCustomTool(t *db.Tool) actool.CoreTool {
 	schema := ensureSchema(t.Schema)
 	key, kind, execRaw := t.Key, t.Kind, t.Exec
 	run := func(ctx context.Context, in json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
@@ -115,21 +120,6 @@ func (s customToolRunner) buildCustomTool(t *db.Tool) actool.CoreTool {
 	})
 }
 
-// hasSchemaProps reports whether raw is a JSON-Schema object with ≥1 property.
-// http tools require an explicit schema (the auto {args} shell can't name the
-// {param} placeholders in URL/headers/body), so an empty schema is rejected.
-func hasSchemaProps(raw json.RawMessage) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil {
-		return false
-	}
-	props, _ := m["properties"].(map[string]any)
-	return len(props) > 0
-}
-
 // ensureSchema returns the tool's schema, or a thin {args:string} when none given.
 func ensureSchema(raw json.RawMessage) map[string]any {
 	var m map[string]any
@@ -150,7 +140,7 @@ func ensureSchema(raw json.RawMessage) map[string]any {
 
 // ---------- command:渲染命令 → 复用 Bash 底层 run ----------
 
-func (s customToolRunner) runCommandTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s CustomRunner) runCommandTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec commandExec
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Command) == "" {
@@ -170,7 +160,7 @@ func (s customToolRunner) runCommandTool(ctx context.Context, execRaw json.RawMe
 
 // ---------- script(仅 Python):临时文件 + stdin JSON + env ----------
 
-func (s customToolRunner) runScriptTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s CustomRunner) runScriptTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec scriptExec
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Code) == "" {
@@ -180,7 +170,7 @@ func (s customToolRunner) runScriptTool(ctx context.Context, key string, execRaw
 	if interp == "" {
 		return actool.Errorf("未配置且未检测到 python 解释器(在系统配置里设置)"), nil
 	}
-	workDir := s.dir
+	workDir := s.Dir
 	var sessionEnv []string
 	if tc != nil {
 		if tc.WorkingDir != "" {
@@ -239,7 +229,7 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 
 // ---------- http:原生请求 + 代理 ----------
 
-func (s customToolRunner) runHTTPTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s CustomRunner) runHTTPTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec httpExec
 	_ = json.Unmarshal(execRaw, &spec)
 	method := strings.ToUpper(strings.TrimSpace(spec.Method))
@@ -280,11 +270,11 @@ func (s customToolRunner) runHTTPTool(ctx context.Context, execRaw json.RawMessa
 
 // httpProxyTransport builds a Transport for the http tool's proxy config, or nil
 // (direct). use_recording_proxy routes through the recording proxy + trusts its CA.
-func (s customToolRunner) httpProxyTransport(spec httpExec) *http.Transport {
+func (s CustomRunner) httpProxyTransport(spec httpExec) *http.Transport {
 	proxyStr := strings.TrimSpace(spec.Proxy)
 	var caFile string
 	if spec.UseRecordingProxy {
-		if addr, cert := s.proxy.Snapshot(); addr != "" {
+		if addr, cert := s.Proxy.Snapshot(); addr != "" {
 			proxyStr = "http://" + addr
 			caFile = cert
 		}
@@ -350,4 +340,18 @@ func scalarStr(v any) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func (s CustomRunner) Test(ctx context.Context, in dto.ToolTestInput) dto.ToolTestResult {
+	tc := &actool.ToolContext{WorkingDir: s.Dir}
+	var result actool.Result
+	switch in.Kind {
+	case "command":
+		result, _ = s.runCommandTool(ctx, in.Exec, in.Params, tc)
+	case "script":
+		result, _ = s.runScriptTool(ctx, "test", in.Exec, in.Params, tc)
+	case "http":
+		result, _ = s.runHTTPTool(ctx, in.Exec, in.Params, tc)
+	}
+	return dto.ToolTestResult{Output: result.Flatten(), IsError: result.IsError}
 }

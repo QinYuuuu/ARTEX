@@ -1,29 +1,24 @@
-package server
+package hosttool
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
-	skillcomponent "github.com/Autumn-27/artex/component/skill"
-
+	toolcomponent "github.com/Autumn-27/artex/component/tool"
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-// 平台操作工具(给内置 Auto agent 用):建/改 skill、自定义工具、MCP。都是 host 工具,
-// seed 进 tools 表、默认绑定 auto,经 hostTools 注入。复用现有 db/文件系统逻辑。
+type Platform struct {
+	Catalog db.ToolStore
+	MCP     db.MCPStore
+	Assets  db.AssetStore
+}
 
-func (s *Orchestrator) platformTools() []actool.CoreTool {
+func (s Platform) Tools() []actool.CoreTool {
 	return []actool.CoreTool{
-		s.toolCreateSkill(),
-		s.toolUpdateSkillFile(),
-		s.toolGetSkillGitSource(),
-		s.toolSyncSkillGitSource(),
-		s.toolPushSkillChanges(),
 		s.toolCreateCustomTool(),
 		s.toolUpdateCustomTool(),
 		s.toolCreateMCP(),
@@ -32,20 +27,11 @@ func (s *Orchestrator) platformTools() []actool.CoreTool {
 	}
 }
 
-// platformToolKeys are the tool keys the Auto agent gets bound by default.
-var platformToolKeys = []string{
-	"create_skill", "update_skill_file",
-	"get_skill_git_source", "sync_skill_git_source", "push_skill_changes",
-	"create_custom_tool", "update_custom_tool",
-	"create_mcp", "update_mcp",
-	"delete_assets_by_host",
-}
-
 // ---- assets ----
 
 // toolDeleteAssetsByHost hard-deletes every asset tied to one host (exact match).
 // Platform-level (not a per-task tool): operates on the global, cross-task asset库.
-func (s *Orchestrator) toolDeleteAssetsByHost() actool.CoreTool {
+func (s Platform) toolDeleteAssetsByHost() actool.CoreTool {
 	return wrTool("delete_assets_by_host",
 		"按 host 精确删除资产：删掉该 host 的域名/子域名，以及其下的服务(service)、接口(endpoint)。\n"+
 			"host 完全匹配(小写、去空格)，不是模糊/通配。\n"+
@@ -55,10 +41,10 @@ func (s *Orchestrator) toolDeleteAssetsByHost() actool.CoreTool {
 			"host": strParam("要删除的 host：域名/子域名/IP。完全匹配，如 example.com 或 a.example.com 或 1.2.3.4"),
 		}, "host"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if s.pg == nil {
+			if s.Assets == nil {
 				return actool.Errorf("资产库未初始化"), nil
 			}
-			as := s.pg.Assets()
+			as := s.Assets
 			var a struct {
 				Host string `json:"host"`
 			}
@@ -82,96 +68,9 @@ func (s *Orchestrator) toolDeleteAssetsByHost() actool.CoreTool {
 		})
 }
 
-// ---- skills ----
-
-func (s *Orchestrator) toolCreateSkill() actool.CoreTool {
-	return wrTool("create_skill",
-		"创建一个新 skill(写 SKILL.md，agentskills.io 规范)。name 小写字母/数字/连字符。",
-		objSchema(map[string]any{
-			"name":         strParam("skill 名(小写字母开头，字母/数字/连字符)"),
-			"description":  strParam("skill 描述(必填，说明它做什么/何时用)"),
-			"instructions": strParam("Markdown 正文说明(可选)"),
-		}, "name", "description"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			var a struct{ Name, Description, Instructions string }
-			if s.managedSkills() {
-				return actool.Errorf(managedSkillMessage), nil
-			}
-			_ = json.Unmarshal(in, &a)
-			if !skillcomponent.ValidName(a.Name) {
-				return actool.Errorf("skill 名不合法(小写字母开头，仅字母/数字/连字符，≤64)"), nil
-			}
-			if strings.TrimSpace(a.Description) == "" {
-				return actool.Errorf("description 必填"), nil
-			}
-			path := filepath.Join(s.skillDir, a.Name)
-			if _, err := os.Stat(path); err == nil {
-				return actool.Errorf("skill 已存在: " + a.Name), nil
-			}
-			if err := os.MkdirAll(path, 0o755); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			var b strings.Builder
-			b.WriteString("---\n")
-			fmt.Fprintf(&b, "name: %s\n", a.Name)
-			fmt.Fprintf(&b, "description: %s\n", a.Description)
-			b.WriteString("---\n")
-			if strings.TrimSpace(a.Instructions) != "" {
-				b.WriteString(a.Instructions)
-			} else {
-				fmt.Fprintf(&b, "## %s\n\n1. \n2. \n3. \n", a.Name)
-			}
-			if err := os.WriteFile(filepath.Join(path, "SKILL.md"), []byte(b.String()), 0o644); err != nil {
-				_ = os.RemoveAll(path)
-				return actool.Errorf(err.Error()), nil
-			}
-			return actool.Text("skill created: " + a.Name), nil
-		})
-}
-
-func (s *Orchestrator) toolUpdateSkillFile() actool.CoreTool {
-	return wrTool("update_skill_file",
-		"写/覆盖某个 skill 内的一个文件(默认 SKILL.md)。用于修改技能内容或加脚本/引用。",
-		objSchema(map[string]any{
-			"name":    strParam("skill 名"),
-			"file":    strParam("相对路径(可选，默认 SKILL.md，如 scripts/run.py)"),
-			"content": strParam("文件完整内容"),
-		}, "name", "content"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			var a struct{ Name, File, Content string }
-			if s.managedSkills() {
-				return actool.Errorf(managedSkillMessage), nil
-			}
-			_ = json.Unmarshal(in, &a)
-			if !skillcomponent.ValidName(a.Name) {
-				return actool.Errorf("skill 名不合法"), nil
-			}
-			skillPath := filepath.Join(s.skillDir, a.Name)
-			if _, err := os.Stat(skillPath); os.IsNotExist(err) {
-				return actool.Errorf("skill 不存在: " + a.Name), nil
-			}
-			rel := strings.TrimSpace(a.File)
-			if rel == "" {
-				rel = "SKILL.md"
-			}
-			clean, msg := skillcomponent.RelativePath(rel)
-			if msg != "" {
-				return actool.Errorf("非法路径: " + msg), nil
-			}
-			full := filepath.Join(skillPath, clean)
-			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			if err := os.WriteFile(full, []byte(a.Content), 0o644); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			return actool.Text("skill file written: " + a.Name + "/" + clean), nil
-		})
-}
-
 // ---- custom tools ----
 
-type customToolToolInput struct {
+type customToolInput struct {
 	Key         string          `json:"key"`
 	Description string          `json:"description"`
 	Kind        string          `json:"kind"`
@@ -195,7 +94,7 @@ func customToolSchema(keyDesc string) map[string]any {
 	}, "key", "kind")
 }
 
-func toDBTool(a customToolToolInput) *db.Tool {
+func toDBTool(a customToolInput) *db.Tool {
 	enabled := true
 	if a.Enabled != nil {
 		enabled = *a.Enabled
@@ -206,49 +105,49 @@ func toDBTool(a customToolToolInput) *db.Tool {
 	}
 }
 
-func (s *Orchestrator) toolCreateCustomTool() actool.CoreTool {
+func (s Platform) toolCreateCustomTool() actool.CoreTool {
 	return wrTool("create_custom_tool", "【重要】当安装一些平台没有的工具时，调用该工具将安装的工具放入平台中，让平台可以调用！创建一个自定义工具(shell/command/script/http)。shell=bash 环境声明，只需 key+description+agents，无需 exec/schema。",
 		customToolSchema("工具 key(小写字母开头，字母/数字/下划线)"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			var a customToolToolInput
+			var a customToolInput
 			_ = json.Unmarshal(in, &a)
 			a.Key = strings.TrimSpace(a.Key)
-			if !reToolKey.MatchString(a.Key) {
+			if !toolcomponent.ValidCustomKey(a.Key) {
 				return actool.Errorf("key 需小写字母开头，仅含小写字母/数字/下划线"), nil
 			}
-			if a.Kind != "shell" && a.Kind != "command" && a.Kind != "script" && a.Kind != "http" {
+			if !toolcomponent.ValidCustomKind(a.Kind) {
 				return actool.Errorf("kind 需为 shell / command / script / http"), nil
 			}
-			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
+			if a.Kind == "http" && !toolcomponent.HasSchemaProps(a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
 			}
-			if exist, _ := s.pg.GetTool(a.Key); exist != nil {
+			if exist, _ := s.Catalog.GetTool(context.Background(), a.Key); exist != nil {
 				return actool.Errorf("该 key 已存在: " + a.Key), nil
 			}
-			if err := s.pg.CreateCustomTool(toDBTool(a)); err != nil {
+			if err := s.Catalog.CreateCustomTool(context.Background(), toDBTool(a)); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("custom tool created: " + a.Key), nil
 		})
 }
 
-func (s *Orchestrator) toolUpdateCustomTool() actool.CoreTool {
+func (s Platform) toolUpdateCustomTool() actool.CoreTool {
 	return wrTool("update_custom_tool", "修改一个已有的自定义工具(按 key)。",
 		customToolSchema("要修改的自定义工具 key"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			var a customToolToolInput
+			var a customToolInput
 			_ = json.Unmarshal(in, &a)
-			existing, _ := s.pg.GetTool(a.Key)
+			existing, _ := s.Catalog.GetTool(context.Background(), a.Key)
 			if existing == nil || existing.System {
 				return actool.Errorf("只能修改自定义工具: " + a.Key), nil
 			}
-			if a.Kind != "shell" && a.Kind != "command" && a.Kind != "script" && a.Kind != "http" {
+			if !toolcomponent.ValidCustomKind(a.Kind) {
 				return actool.Errorf("kind 需为 shell / command / script / http"), nil
 			}
-			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
+			if a.Kind == "http" && !toolcomponent.HasSchemaProps(a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
 			}
-			if err := s.pg.UpdateCustomTool(toDBTool(a)); err != nil {
+			if err := s.Catalog.UpdateCustomTool(context.Background(), toDBTool(a)); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("custom tool updated: " + a.Key), nil
@@ -303,7 +202,7 @@ func (a mcpToolInput) toDB() *db.MCPServer {
 	}
 }
 
-func (s *Orchestrator) toolCreateMCP() actool.CoreTool {
+func (s Platform) toolCreateMCP() actool.CoreTool {
 	return wrTool("create_mcp", "创建一个 MCP 服务器(stdio/http/sse)。创建后其工具需按 agent 可见性授权。",
 		mcpSchema(false),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -313,7 +212,7 @@ func (s *Orchestrator) toolCreateMCP() actool.CoreTool {
 			if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Transport) == "" {
 				return actool.Errorf("name / transport 必填"), nil
 			}
-			id, err := s.pg.SaveMCP(a.toDB())
+			id, err := s.MCP.Save(context.Background(), a.toDB())
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -321,7 +220,7 @@ func (s *Orchestrator) toolCreateMCP() actool.CoreTool {
 		})
 }
 
-func (s *Orchestrator) toolUpdateMCP() actool.CoreTool {
+func (s Platform) toolUpdateMCP() actool.CoreTool {
 	return wrTool("update_mcp", "修改一个已有的 MCP 服务器(按 id)。",
 		mcpSchema(true),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -330,7 +229,7 @@ func (s *Orchestrator) toolUpdateMCP() actool.CoreTool {
 			if a.ID == 0 {
 				return actool.Errorf("id 必填"), nil
 			}
-			if _, err := s.pg.SaveMCP(a.toDB()); err != nil {
+			if _, err := s.MCP.Save(context.Background(), a.toDB()); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text(fmt.Sprintf("mcp updated: id=%d", a.ID)), nil

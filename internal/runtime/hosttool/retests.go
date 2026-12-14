@@ -1,23 +1,34 @@
-package server
+package hosttool
 
 import (
 	"context"
 	"encoding/json"
 	"strconv"
 
-	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
+type ConstraintsReader interface {
+	Constraints(taskruntime.Handle) ([]db.Constraint, error)
+}
+
+type Retests struct {
+	Registry *taskruntime.Registry
+	Records  db.FindingStore
+	Store    db.FindingRetestStore
+	Reader   ConstraintsReader
+}
+
 // Both tools derive the finding from server-owned conversation context. Tool
 // arguments cannot redirect a result into a different finding or conversation.
-func (s *Orchestrator) findingRetestTools() []actool.CoreTool {
+func (s Retests) Tools() []actool.CoreTool {
 	return []actool.CoreTool{
 		roTool("get_finding_retest_context", "读取当前复测会话关联的漏洞证据快照、复测状态、补充说明与当前任务约束。无参数，只能读取本会话。",
 			objSchema(map[string]any{}), func(ctx context.Context, _ json.RawMessage) (actool.Result, error) {
-				r, err := s.pg.FindingRetestForConversation(ctx, interceptruntime.ConvIDFromContext(ctx))
+				r, err := s.Store.FindingRetestForConversation(ctx, interceptruntime.ConvIDFromContext(ctx))
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
@@ -25,13 +36,13 @@ func (s *Orchestrator) findingRetestTools() []actool.CoreTool {
 					return actool.Errorf("当前会话未关联复测记录，请从漏洞详情发起复测"), nil
 				}
 				var constraints []db.Constraint
-				f, err := s.pg.GetFinding(r.FindingID)
+				f, err := s.Records.GetFinding(r.FindingID)
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
 				if f != nil && f.TaskID != nil {
-					if task, ok := lookupTask(s.taskRegistry(), strconv.FormatInt(*f.TaskID, 10)); ok {
-						constraints, err = task.Store.ListConstraints()
+					if task, ok := s.Registry.LookupExact(strconv.FormatInt(*f.TaskID, 10)); ok {
+						constraints, err = s.Reader.Constraints(task)
 						if err != nil {
 							return actool.Errorf(err.Error()), nil
 						}
@@ -53,23 +64,10 @@ func (s *Orchestrator) findingRetestTools() []actool.CoreTool {
 				if err := json.Unmarshal(in, &a); err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
-				if err := s.pg.RecordFindingRetestResult(ctx, interceptruntime.ConvIDFromContext(ctx), a.Verdict, a.Summary, a.Evidence); err != nil {
+				if err := s.Store.RecordFindingRetestResult(ctx, interceptruntime.ConvIDFromContext(ctx), a.Verdict, a.Summary, a.Evidence); err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
 				return jsonResult(map[string]any{"saved": true, "verdict": a.Verdict})
 			}),
 	}
-}
-
-// Seed the editable agent atomically, without an automatic discovery trigger.
-// Once seeded, user edits/deletion survive restarts; a pre-existing key is kept.
-func (s *Orchestrator) seedFindingRetester() error {
-	for _, t := range s.findingRetestTools() {
-		schema, _ := json.Marshal(t.InputSchema())
-		bindings, _ := json.Marshal([]string{db.FindingRetestAgentKey})
-		if err := s.pg.SeedTool(t.Name(), t.Description(), schema, bindings); err != nil {
-			return err
-		}
-	}
-	return db.NewAgentStoreWithDB(s.pg).SeedFindingRetester(context.Background(), agent.RetesterDefaultPrompt)
 }

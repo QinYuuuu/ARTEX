@@ -7,8 +7,16 @@ import (
 	"github.com/uptrace/bun"
 )
 
+type toolSchemaStore interface {
+	UpdateSystemToolDescriptionIfMatch(context.Context, string, string, string) error
+	UpdateSystemToolSchemaIfMatch(context.Context, string, json.RawMessage, json.RawMessage) (bool, error)
+	AddSystemToolSchemaProperty(context.Context, string, string, json.RawMessage) error
+	ReplaceSystemToolBindings(context.Context, string, [][]string, []string) error
+}
+
 // ToolStore owns catalog persistence through the shared Bun connection pool.
 type ToolStore interface {
+	ListCustomTools() ([]*Tool, error)
 	ListTools(context.Context) ([]*Tool, error)
 	GetTool(context.Context, string) (*Tool, error)
 	UpdateTool(context.Context, string, string, json.RawMessage, json.RawMessage, bool) error
@@ -16,10 +24,7 @@ type ToolStore interface {
 	UpdateCustomTool(context.Context, *Tool) error
 	DeleteCustomTool(context.Context, string) error
 	UpsertToolForce(context.Context, string, string, json.RawMessage, json.RawMessage) error
-	UpdateSystemToolDescriptionIfMatch(context.Context, string, string, string) error
-	UpdateSystemToolSchemaIfMatch(context.Context, string, json.RawMessage, json.RawMessage) (bool, error)
-	AddSystemToolSchemaProperty(context.Context, string, string, json.RawMessage) error
-	ReplaceSystemToolBindings(context.Context, string, [][]string, []string) error
+	toolSchemaStore
 	SetSetting(string, string) error
 }
 type toolStore struct{ db *DB }
@@ -161,5 +166,80 @@ func (s *toolStore) ReplaceSystemToolBindings(ctx context.Context, key string, p
 		return q
 	})
 	_, err = query.Exec(ctx)
+	return err
+}
+
+func (s *toolStore) ListCustomTools() ([]*Tool, error) {
+	rows, err := s.db.Query(`SELECT ` + toolCols + ` FROM tools WHERE system=false ORDER BY key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Tool
+	for rows.Next() {
+		t, err := scanTool(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ToolSeedStore is the startup-only surface for installing and upgrading
+// built-in tools. It shares the catalog store's connection and conditional writes.
+type ToolSeedStore interface {
+	SeedTool(string, string, json.RawMessage, json.RawMessage) error
+	RefreshToolDefaults(string, string, json.RawMessage) error
+	AddAgentToToolBinding(string, []string) error
+	RemoveAgentFromTool(string, string) error
+	GetTool(context.Context, string) (*Tool, error)
+	toolSchemaStore
+}
+
+func NewToolSeedStore() ToolSeedStore {
+	return GetDB().ToolSeeds()
+}
+
+func (pg *DB) ToolSeeds() ToolSeedStore {
+	if pg == nil {
+		return nil
+	}
+	return &toolStore{db: pg}
+}
+
+func (s *toolStore) SeedTool(key, desc string, schema, agents json.RawMessage) error {
+	if len(schema) == 0 {
+		schema = json.RawMessage("{}")
+	}
+	if len(agents) == 0 {
+		agents = json.RawMessage("[]")
+	}
+	_, err := s.db.Exec(`
+INSERT INTO tools(key, system, description, schema, agents, enabled)
+VALUES ($1, true, $2, $3, $4, true)
+ON CONFLICT (key) DO NOTHING`, key, desc, schema, agents)
+	return err
+}
+
+func (s *toolStore) RefreshToolDefaults(key, desc string, schema json.RawMessage) error {
+	if len(schema) == 0 {
+		schema = json.RawMessage("{}")
+	}
+	_, err := s.db.Exec(`UPDATE tools SET description=$2, schema=$3, updated_at=now() WHERE key=$1 AND system`, key, desc, schema)
+	return err
+}
+
+func (s *toolStore) AddAgentToToolBinding(agentKey string, keys []string) error {
+	for _, k := range keys {
+		if _, err := s.db.Exec(`UPDATE tools SET agents = agents || to_jsonb($1::text) WHERE key=$2 AND NOT (agents ? $1)`, agentKey, k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *toolStore) RemoveAgentFromTool(agentKey, toolKey string) error {
+	_, err := s.db.Exec(`UPDATE tools SET agents = agents - $1 WHERE key=$2 AND agents ? $1`, agentKey, toolKey)
 	return err
 }
