@@ -39,7 +39,7 @@ func (r *Registry) Ordered() []Handle {
 	items := make([]item, len(tasks))
 	for i, task := range tasks {
 		id, _ := strconv.ParseInt(task.TaskID(), 10, 64)
-		items[i] = item{task, task.PinnedUnix(), id}
+		items[i] = item{task, task.Snapshot().Lifecycle.PinnedAt, id}
 	}
 	slices.SortFunc(items, func(a, b item) int {
 		return cmp.Or(cmp.Compare(b.pin, a.pin), cmp.Compare(b.id, a.id))
@@ -50,26 +50,20 @@ func (r *Registry) Ordered() []Handle {
 	return tasks
 }
 
-// DisplayState contains only the lifecycle and model flags used by the UI.
-// TerminalStatus is empty for non-terminal tasks.
-type DisplayState struct {
-	TerminalStatus                 string
-	Queued, Paused, ChainExhausted bool
-}
-
 func resolvedStatus(task Handle, engine EngineReader) string {
-	state := task.DisplayState()
+	state := task.LifecycleState()
+	chainExhausted := task.TaskLLMState().FailoverState == "chain_exhausted"
 	id := task.TaskID()
 	switch {
-	case state.TerminalStatus != "":
-		return state.TerminalStatus
+	case state.Terminal:
+		return state.Status
 	case state.Queued:
 		return "queued"
 	case state.Paused || (engine != nil && engine.IsPaused(id)):
 		return "paused"
 	case engine == nil:
 		return "created"
-	case state.ChainExhausted && engine.Started(id):
+	case chainExhausted && engine.Started(id):
 		// An exhausted chain does not end an already started task.
 		return "running"
 	case engine.ReadyForTask(task) && engine.Started(id):
@@ -80,20 +74,23 @@ func resolvedStatus(task Handle, engine EngineReader) string {
 }
 
 // Snapshot also serves task creation, which already has the new handle.
-func Snapshot(task Handle, engine EngineReader) dto.Task {
-	return task.TaskSnapshot(resolvedStatus(task, engine))
+func Snapshot(task Handle, engine EngineReader) TaskSnapshot {
+	status := resolvedStatus(task, engine)
+	out := task.Snapshot()
+	out.Status = status
+	return out
 }
 
-func (q *Queries) List() []dto.Task {
+func (q *Queries) List() []TaskSnapshot {
 	tasks := q.registry.Ordered()
-	out := make([]dto.Task, 0, len(tasks))
+	out := make([]TaskSnapshot, 0, len(tasks))
 	for _, task := range tasks {
 		out = append(out, Snapshot(task, q.engine))
 	}
 	return out
 }
 
-func (q *Queries) Get(id string) *dto.Task {
+func (q *Queries) Get(id string) *TaskSnapshot {
 	task := q.registry.exact(id)
 	if task == nil {
 		return nil
@@ -122,11 +119,6 @@ func (q *Queries) LastActivity(id string) int64 {
 	return q.engine.LastActivity(id)
 }
 
-type TaskInfo struct {
-	ID, Description, Goal string
-	ExplorationID         int64
-}
-
 type EngineState struct {
 	LastActivity int64
 	Paused       bool
@@ -138,7 +130,7 @@ type EngineState struct {
 // Observation stays bound to the same task while statistics are being read.
 type Observation interface {
 	TaskID() string
-	Info() TaskInfo
+	Info() dto.TaskInfo
 	Ready() bool
 	State() EngineState
 }
@@ -161,9 +153,8 @@ func (q *Queries) ResolveTask(id string) (Observation, bool) {
 // TaskID reads identity without collecting report data or accessing storage.
 func (o observation) TaskID() string { return o.task.TaskID() }
 
-func (o observation) Info() TaskInfo {
-	source := o.task.ReportSource()
-	return TaskInfo{ID: o.task.TaskID(), Description: source.Description, Goal: source.Goal, ExplorationID: source.ExplorationID}
+func (o observation) Info() dto.TaskInfo {
+	return o.task.Info()
 }
 
 func (o observation) Ready() bool {

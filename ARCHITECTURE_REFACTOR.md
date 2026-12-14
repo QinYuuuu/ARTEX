@@ -47,11 +47,15 @@ HTTP 入口已迁至 `api/`，原 `server.Manager` 和 `internal/compat/` 已移
 
 请求内操作遵循请求 context。已准入的后台轮次、周期工作和同步任务遵循各自的生命周期。客户端断开不能意外取消已交给后台的工作。
 
+独立会话的模型执行适配归 [模型运行模块](internal/runtime/llm/conversation.go)，借用应用准入与已有模型执行槽，保留先绑定、后发布模型的启动顺序及缓存共享；`server/conversation_runtime.go` 已移除。任务聊天与独立会话共用 [agent 附件消息拼接](agent/attachments.go)，`server/chat_attachments.go` 已移除，保留附件路径、消息格式和活动事件字段。
+
 ### 任务与存储
 
 - [Registry](internal/runtime/task/registry.go) 持有任务索引、当前选择及配套锁。精确 ID 查询与当前任务别名分开处理。一次请求固定首次选中的任务，组件读取独立快照。展示状态和持久化状态分开推导。
 - [生命周期写入](internal/runtime/task/writes.go) 按既有顺序取得状态锁、持久化、成功后发布内存状态。[taskStorage](server/task_storage.go) 负责存储适配和加载，启动与归档恢复复用同一加载逻辑。冲突可用 `errors.Is` 判断，保留原响应文案。
-- [任务运行状态](internal/runtime/task/state.go) 唯一持有每个任务的模型链、生命周期及原生命周期锁保护的元数据和继承范围，并管理两组配套锁。`server.Task` 直接使用运行模块的快照和更新方法，不保留字段副本或旧状态类型别名；[句柄适配](server/task_registry.go) 负责接口转发和展示状态组装，[加载适配](server/task_storage.go) 集中转换持久化记录。保留模型链版本检查、指针和切片深拷贝，以及纳秒级排队时间和秒级生命周期时间；状态提交、发布及外层锁顺序沿用既有流程。
+- [任务运行状态](internal/runtime/task/state.go) 唯一持有每个任务的模型链、生命周期及原生命周期锁保护的元数据和继承范围，并管理两组配套锁。`server.Task` 直接使用运行模块的快照和更新方法，不保留字段副本或旧状态类型别名；[句柄适配](server/task_registry.go) 负责必要的接口转发和执行资源适配，展示状态由运行查询统一推导，[加载适配](server/task_storage.go) 集中转换持久化记录。保留模型链版本检查、指针和切片深拷贝，以及纳秒级排队时间和秒级生命周期时间；状态提交、发布及外层锁顺序沿用既有流程。
+- [任务通知与触发状态](internal/runtime/task/notifications.go) 同样由 `State` 唯一持有通知通道、触发队列及配套锁，零值可用，通道只初始化一次且仅暴露接收端。`server.Task` 仅保留 `taskruntime.Handle` 所需的通知转发，其余通知及事件取出直接使用 `State`，触发详情使用 `common/dto.TaskTriggerEvent`。保留非阻塞唤醒、批量事件及通过运行状态检查后才取出事件的顺序；目标和提示切片入队时复制。通知通道不关闭，消费者仍由执行上下文取消退出，重复加载不重置现有句柄的待消费通知。
+- [任务基础信息](common/dto/task_info.go) 将身份、描述和创建时配置封装为纯值 `TaskInfo`，与 `server.Task` 的 Store、Guard 和运行状态分离。[运行快照](internal/runtime/task/snapshot.go) 返回基础信息、生命周期、模型链及解析后的状态；创建、列表和详情均由 [任务组件](component/tasks/snapshot.go) 组装最终 `dto.Task`，`server/task_snapshot.go` 已删除。`Handle` 只提供值读取与运行操作，不再要求任务响应、报告来源和探索结果的组装方法；报告与探索读取不再调用 Store。保留活动任务选择、展示状态优先级、时间单位、指针与切片隔离，以及 `source_task_ids` / `llm_profile_ids` 的空数组和 `company_ids` 的空值语义。 `SourceIDs`、`IsQueued` 和 `DisplayState` 的句柄方法已删除，查询直接复用快照、生命周期与模型状态。
 - 删除和归档共用准入屏障和 [Drain.Wait](internal/runtime/task/lifecycle.go)，等待受请求取消和 10 秒上限约束。提交前失败恢复屏障。删除提交后先移除句柄、来源引用和选中项，再停止执行并清缓存，清理失败通过 `cleanup_warning` 返回。[归档](internal/runtime/task/archive.go) 提交后先停止执行并清缓存，再移除句柄。
 - 组件定义原子性要求，Store 在 `db` 内完成事务和持久化错误转换。Bun 与 pgx 共用连接池，迁移查询优先使用 Bun，事务内复用当前执行器。跨 Store 的单库事务由 `db` 协调。
 - 数据库、内存和文件分别有自己的提交边界。保留文件暂存、失败逆序恢复、提交后清理和中断恢复顺序。目录迁移不同时改 schema、存储格式或调度策略。
@@ -60,7 +64,7 @@ HTTP 入口已迁至 `api/`，原 `server.Manager` 和 `internal/compat/` 已移
 
 | 工作 | 完成条件 |
 | --- | --- |
-| 拆分 [server.Task](server/task.go) | 继续分离业务快照、持久化记录和内部运行句柄。运行锁、通知通道和取消函数只由所属模块操作。保留状态发布、执行准入及退出语义。 |
+| 拆分 [server.Task](server/task.go) | 基础信息、运行快照和任务响应组装已分离；继续收敛执行侧对具体任务句柄及 Store、Guard 的依赖。运行锁、通知通道和取消函数只由所属模块操作。保留状态发布、执行准入及退出语义。 |
 | 迁移剩余编排 | `Server` 已无业务字段，剩余工作是把 `Orchestrator` 的跨任务、平台和证据工具按用例迁入组件或运行模块，逐步消除其中的直接数据库调用。启动、绑定、执行已有明确所有者；现有 `agent`、`guard` 等包先解耦再按需迁移。 |
 | 收敛存储边界 | 处理 `db` 对 `notify`、`sidequestion` 类型的依赖。逐步迁移剩余原生查询和资产范围规则，保留事务、约束、锁顺序及并发语义。 |
 | 完善自动验证 | 在 CI 中区分短测试、容器集成、竞态检测、依赖方向和 mock 一致性检查。前端、Docker 与发布构建纳入统一验证。 |

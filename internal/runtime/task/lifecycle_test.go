@@ -84,7 +84,7 @@ func TestCreationPublishesBeforeBootstrap(t *testing.T) {
 	events = nil
 	out, err := r.CreateTask(in)
 	require.NoError(t, err)
-	require.Equal(t, "7", out.ID)
+	require.Equal(t, "7", out.Info.ID)
 	require.Equal(t, []string{"insert", "begin", "prepare", "release", "admit"}, events)
 }
 

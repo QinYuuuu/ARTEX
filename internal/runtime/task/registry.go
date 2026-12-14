@@ -8,14 +8,15 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// Handle identifies a live task and exposes synchronized state publication.
-// The legacy server retains its task payload during migration.
+// Handle identifies a live task and exposes detached values and synchronized
+// state publication. Storage and execution resources stay with the implementing
+// owner; readers do not need a concrete server task or response DTO assembler.
 type Handle interface {
 	TaskID() string
-	PinnedUnix() int64
-	DisplayState() DisplayState
-	TaskSnapshot(status string) dto.Task
-	TaskExplorationID() int64
+	// Info returns identity and creation-time configuration by value.
+	Info() dto.TaskInfo
+	// Snapshot returns detached values; handles never assemble API results.
+	Snapshot() TaskSnapshot
 	// LifecycleState returns the live pause/queue/terminal flags used by control.
 	LifecycleState() LifecycleState
 	// Lifecycle returns the complete mutable lifecycle under the handle's lock.
@@ -28,19 +29,13 @@ type Handle interface {
 	// SetTaskLLMState publishes a committed chain; revision ordering is enforced
 	// by the handle.
 	SetTaskLLMState(LLMState)
-	// SourceIDs returns a detached snapshot under the handle's lifecycle lock.
-	SourceIDs() []int64
 	RemoveSource(int64)
-	TaskCoverageEnabled() bool
 	AuditSnapshot() (dto.TaskAudit, bool)
 	Notify()
 	NotifyCancelled(int64, string, string)
 	NotifyGoal([]string)
 	NotifyGoalEdited(oldText, newText string)
 	NotifyGoalDeleted(string)
-	ReportSource() dto.TaskReportSource
-	ExplorationSnapshot() dto.ExplorationTask
-	IsQueued() bool
 	SetMetadata(dto.TaskMetadata)
 	// UpdateCompanyIDs runs update under the handle's state lock. The callback
 	// must not retain the input slice or re-enter the handle or registry.
@@ -123,7 +118,7 @@ func (r *Registry) TaskSources(id string) []int64 {
 	if task == nil {
 		return nil
 	}
-	return task.SourceIDs()
+	return task.Snapshot().Lifecycle.SourceTaskIDs
 }
 
 // ExplorationID resolves only exact task IDs. Return the immutable value so
@@ -133,7 +128,7 @@ func (r *Registry) ExplorationID(id string) (int64, bool) {
 	if task == nil {
 		return 0, false
 	}
-	return task.TaskExplorationID(), true
+	return task.Info().ExplorationID, true
 }
 
 // LockStateChange orders a database commit and the following in-memory update.

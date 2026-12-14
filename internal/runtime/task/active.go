@@ -30,7 +30,8 @@ func (r *Registry) ReportSource(id string) (dto.TaskReportSource, bool) {
 	if task == nil {
 		return dto.TaskReportSource{}, false
 	}
-	return task.ReportSource(), true
+	info := task.Info()
+	return dto.TaskReportSource{Description: info.Description, Goal: info.Goal, ExplorationID: info.ExplorationID}, true
 }
 
 // ResolveExplorationTask selects once and releases the registry lock before
@@ -40,7 +41,11 @@ func (r *Registry) ResolveExplorationTask(id string) (dto.ExplorationTask, bool)
 	if task == nil {
 		return dto.ExplorationTask{}, false
 	}
-	return task.ExplorationSnapshot(), true
+	snapshot := task.Snapshot()
+	return dto.ExplorationTask{
+		ID: snapshot.Info.ID, ExplorationID: snapshot.Info.ExplorationID,
+		Description: snapshot.Info.Description, SourceTaskIDs: snapshot.Lifecycle.SourceTaskIDs,
+	}, true
 }
 
 // AuditSnapshot selects the task once and releases the registry lock before
@@ -82,5 +87,5 @@ func (r *Registry) TaskQueued(id string) (queued, exists bool) {
 	if task == nil {
 		return false, false
 	}
-	return task.IsQueued(), true
+	return task.LifecycleState().Queued, true
 }

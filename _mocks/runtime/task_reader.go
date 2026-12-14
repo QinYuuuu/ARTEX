@@ -5,7 +5,6 @@
 package mock_runtime
 
 import (
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/internal/runtime/task"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -47,19 +46,19 @@ func (_m *MockTaskReader) EXPECT() *MockTaskReader_Expecter {
 }
 
 // Get provides a mock function for the type MockTaskReader
-func (_mock *MockTaskReader) Get(s string) *dto.Task {
+func (_mock *MockTaskReader) Get(s string) *task.TaskSnapshot {
 	ret := _mock.Called(s)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Get")
 	}
 
-	var r0 *dto.Task
-	if returnFunc, ok := ret.Get(0).(func(string) *dto.Task); ok {
+	var r0 *task.TaskSnapshot
+	if returnFunc, ok := ret.Get(0).(func(string) *task.TaskSnapshot); ok {
 		r0 = returnFunc(s)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*dto.Task)
+			r0 = ret.Get(0).(*task.TaskSnapshot)
 		}
 	}
 	return r0
@@ -89,12 +88,12 @@ func (_c *MockTaskReader_Get_Call) Run(run func(s string)) *MockTaskReader_Get_C
 	return _c
 }
 
-func (_c *MockTaskReader_Get_Call) Return(task *dto.Task) *MockTaskReader_Get_Call {
-	_c.Call.Return(task)
+func (_c *MockTaskReader_Get_Call) Return(taskSnapshot *task.TaskSnapshot) *MockTaskReader_Get_Call {
+	_c.Call.Return(taskSnapshot)
 	return _c
 }
 
-func (_c *MockTaskReader_Get_Call) RunAndReturn(run func(s string) *dto.Task) *MockTaskReader_Get_Call {
+func (_c *MockTaskReader_Get_Call) RunAndReturn(run func(s string) *task.TaskSnapshot) *MockTaskReader_Get_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -202,19 +201,19 @@ func (_c *MockTaskReader_LastActivity_Call) RunAndReturn(run func(s string) int6
 }
 
 // List provides a mock function for the type MockTaskReader
-func (_mock *MockTaskReader) List() []dto.Task {
+func (_mock *MockTaskReader) List() []task.TaskSnapshot {
 	ret := _mock.Called()
 
 	if len(ret) == 0 {
 		panic("no return value specified for List")
 	}
 
-	var r0 []dto.Task
-	if returnFunc, ok := ret.Get(0).(func() []dto.Task); ok {
+	var r0 []task.TaskSnapshot
+	if returnFunc, ok := ret.Get(0).(func() []task.TaskSnapshot); ok {
 		r0 = returnFunc()
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]dto.Task)
+			r0 = ret.Get(0).([]task.TaskSnapshot)
 		}
 	}
 	return r0
@@ -237,12 +236,12 @@ func (_c *MockTaskReader_List_Call) Run(run func()) *MockTaskReader_List_Call {
 	return _c
 }
 
-func (_c *MockTaskReader_List_Call) Return(tasks []dto.Task) *MockTaskReader_List_Call {
-	_c.Call.Return(tasks)
+func (_c *MockTaskReader_List_Call) Return(taskSnapshots []task.TaskSnapshot) *MockTaskReader_List_Call {
+	_c.Call.Return(taskSnapshots)
 	return _c
 }
 
-func (_c *MockTaskReader_List_Call) RunAndReturn(run func() []dto.Task) *MockTaskReader_List_Call {
+func (_c *MockTaskReader_List_Call) RunAndReturn(run func() []task.TaskSnapshot) *MockTaskReader_List_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -12,7 +12,7 @@ type TaskRegistry interface {
 	BeginOperation(string) (release func(), ok bool)
 	Admit(string, string) (queued bool, err error)
 	RunTask(string)
-	CreateTask(dto.TaskCreate) (dto.Task, error)
+	CreateTask(dto.TaskCreate) (TaskSnapshot, error)
 	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 
 	// Execution control keeps live lifecycle, engine state, the deletion
@@ -57,11 +57,12 @@ type TaskRegistry interface {
 
 var _ TaskRegistry = (*Registry)(nil)
 
-// TaskReader provides task snapshots and live engine observations.
+// TaskReader provides detached runtime snapshots and live engine observations.
+// Task response DTOs are assembled by component/tasks.
 // Only ResolveTask accepts "" and "active" as aliases for the selected task.
 type TaskReader interface {
-	List() []dto.Task
-	Get(string) *dto.Task
+	List() []TaskSnapshot
+	Get(string) *TaskSnapshot
 	LastActivity(string) int64
 	IsDeleting(string) bool
 	TaskStatus(string) (string, bool)

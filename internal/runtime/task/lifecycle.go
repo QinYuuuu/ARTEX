@@ -91,15 +91,15 @@ func (r *Registry) CommitCreation(withCompanies bool, insert func() (Handle, err
 	return task, nil
 }
 
-func (r *Registry) CreateTask(in dto.TaskCreate) (dto.Task, error) {
+func (r *Registry) CreateTask(in dto.TaskCreate) (TaskSnapshot, error) {
 	if r.execution == nil {
-		return dto.Task{}, errExecutionUnavailable
+		return TaskSnapshot{}, errExecutionUnavailable
 	}
 	task, err := r.CommitCreation(len(in.CompanyIDs) > 0, func() (Handle, error) {
 		return r.execution.Storage.Insert(in)
 	})
 	if err != nil {
-		return dto.Task{}, err
+		return TaskSnapshot{}, err
 	}
 	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", task.TaskID(), in.Description, in.Goal)
 	r.execution.Admission.Launch(r.execution.Runner, task, in.Description+" "+in.Goal, in.SeedFirstIntent != nil && *in.SeedFirstIntent)

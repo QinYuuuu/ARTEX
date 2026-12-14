@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"sync"
 	"testing"
 	"time"
@@ -96,14 +97,14 @@ func TestSendPreservesAdmissionErrors(t *testing.T) {
 	})
 	t.Run("deleting task", func(t *testing.T) {
 		reader := mockruntime.NewMockTaskReader(t)
-		reader.EXPECT().Get("7").Return(&dto.Task{ID: "7"}).Once()
+		reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
 		reader.EXPECT().IsDeleting("7").Return(true).Once()
 		_, err := sendService(reader, &fakeExecution{}).Send(t.Context(), "7", dto.ChatInput{Message: "hi"})
 		require.EqualError(t, err, "任务正在删除，无法发送新消息")
 	})
 	t.Run("busy task", func(t *testing.T) {
 		reader := mockruntime.NewMockTaskReader(t)
-		reader.EXPECT().Get("7").Return(&dto.Task{ID: "7"}).Once()
+		reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
 		reader.EXPECT().IsDeleting("7").Return(false).Once()
 		s := sendService(reader, &fakeExecution{})
 		require.NoError(t, s.state.WithLock(func(turns *chatruntime.Locked) error {
@@ -115,7 +116,7 @@ func TestSendPreservesAdmissionErrors(t *testing.T) {
 	})
 	t.Run("server stopping", func(t *testing.T) {
 		reader := mockruntime.NewMockTaskReader(t)
-		reader.EXPECT().Get("7").Return(&dto.Task{ID: "7"}).Once()
+		reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
 		reader.EXPECT().IsDeleting("7").Return(false).Once()
 		s := sendService(reader, &fakeExecution{begin: func() (context.Context, func(), bool) {
 			return nil, nil, false
@@ -130,7 +131,7 @@ func TestSendPreservesAdmissionErrors(t *testing.T) {
 
 func TestSendRunsMainAgentDetached(t *testing.T) {
 	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Get("7").Return(&dto.Task{ID: "7"}).Once()
+	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
 	reader.EXPECT().IsDeleting("7").Return(false).Once()
 	ran := make(chan struct{})
 	var gotSeg int
@@ -162,7 +163,7 @@ func TestSendRunsMainAgentDetached(t *testing.T) {
 
 func TestSendReportsMainAgentFailure(t *testing.T) {
 	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Get("7").Return(&dto.Task{ID: "7"}).Once()
+	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
 	reader.EXPECT().IsDeleting("7").Return(false).Once()
 	execution := &fakeExecution{sender: fakeSender{run: func(context.Context, int, string, []dto.ChatAttachment) error {
 		return errTest
@@ -179,7 +180,7 @@ func TestSendReportsMainAgentFailure(t *testing.T) {
 
 func TestSendUsesFallbackWithoutMainAgent(t *testing.T) {
 	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Get("7").Return(&dto.Task{ID: "7"}).Once()
+	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
 	reader.EXPECT().IsDeleting("7").Return(false).Once()
 	execution := &fakeExecution{fallback: "已记录提示", segment: 2}
 	s := sendService(reader, execution)

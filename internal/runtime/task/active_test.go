@@ -12,7 +12,7 @@ type queueHandle struct {
 	queued func() bool
 }
 
-func (h queueHandle) IsQueued() bool { return h.queued() }
+func (h queueHandle) LifecycleState() LifecycleState { return LifecycleState{Queued: h.queued()} }
 
 func TestActiveSelectionAndQueueLookup(t *testing.T) {
 	var registry Registry
@@ -45,7 +45,10 @@ type explorationHandle struct {
 	snapshot func() dto.ExplorationTask
 }
 
-func (h explorationHandle) ExplorationSnapshot() dto.ExplorationTask { return h.snapshot() }
+func (h explorationHandle) Snapshot() TaskSnapshot {
+	value := h.snapshot()
+	return TaskSnapshot{Info: dto.TaskInfo{ID: value.ID, ExplorationID: value.ExplorationID, Description: value.Description}, Lifecycle: LifecycleSnapshot{SourceTaskIDs: value.SourceTaskIDs}}
+}
 
 func TestResolveExplorationTaskKeepsSelectedHandle(t *testing.T) {
 	var registry Registry
@@ -114,7 +117,10 @@ type reportHandle struct {
 	read func() dto.TaskReportSource
 }
 
-func (h reportHandle) ReportSource() dto.TaskReportSource { return h.read() }
+func (h reportHandle) Info() dto.TaskInfo {
+	value := h.read()
+	return dto.TaskInfo{ID: h.TaskID(), ExplorationID: value.ExplorationID, Description: value.Description, Goal: value.Goal}
+}
 
 func TestReportSourceRetainsSelectedHandleDuringSwitch(t *testing.T) {
 	var registry Registry

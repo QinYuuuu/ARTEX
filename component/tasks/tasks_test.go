@@ -3,6 +3,7 @@ package tasks
 import (
 	"encoding/json"
 	"errors"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestListAggregatesAndLiveHeartbeat(t *testing.T) {
 		80: {LastActivity: 30},
 	}, nil).Once()
 	archives.EXPECT().TaskArchiveBlockers().Return(map[int64]int64{7: 11}, nil).Once()
-	input := []dto.Task{{ID: "7", ExplorationID: 70}, {ID: "8", ExplorationID: 80}}
+	input := []taskruntime.TaskSnapshot{{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}}, {Info: dto.TaskInfo{ID: "8", ExplorationID: 80}}}
 	registry := mockruntime.NewMockTaskRegistry(t)
 	registry.EXPECT().ActiveID().Return("8")
 	queries := mockruntime.NewMockTaskReader(t)
@@ -53,11 +54,11 @@ func TestListAggregatesAndLiveHeartbeat(t *testing.T) {
 	require.Equal(t, 2, first.GoalsMet)
 	require.Equal(t, 3, first.InFlight)
 	require.Equal(t, dto.TaskFindingSeverity{Critical: 1, High: 2, Medium: 3, Low: 4}, first.Findings)
-	require.Empty(t, input[0].ArchiveBlockedBy, "aggregation must not mutate runtime snapshots")
+	require.Equal(t, dto.TaskInfo{ID: "7", ExplorationID: 70}, input[0].Info, "aggregation must not mutate runtime snapshots")
 }
 
 func TestListBestEffortAndEmptyArray(t *testing.T) {
-	for _, list := range [][]dto.Task{nil, {}, {{ID: "7"}}} {
+	for _, list := range [][]taskruntime.TaskSnapshot{nil, {}, {{Info: dto.TaskInfo{ID: "7"}}}} {
 		metrics := mockdb.NewMockTaskStore(t)
 		archives := mockdb.NewMockTaskArchiveStore(t)
 		metrics.EXPECT().TaskListMetricsAll().Return(nil, errors.New("metrics unavailable")).Once()
@@ -87,7 +88,7 @@ func TestGetExactIDAndArchiveBlocker(t *testing.T) {
 	archives := mockdb.NewMockTaskArchiveStore(t)
 	archives.EXPECT().TaskArchiveBlockers().Return(map[int64]int64{7: 11}, nil).Once()
 	queries := mockruntime.NewMockTaskReader(t)
-	queries.EXPECT().Get("7").Return(&dto.Task{ID: "7"}).Once()
+	queries.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
 	s := &service{archives: archives, queries: queries}
 	out, err := s.Get(t.Context(), "7")
 	require.NoError(t, err)
@@ -170,7 +171,7 @@ func TestMetadataPublishesStoreValuesBeforeSnapshot(t *testing.T) {
 			store := mockdb.NewMockTaskStore(t)
 			registry := mockruntime.NewMockTaskRegistry(t)
 			queries := mockruntime.NewMockTaskReader(t)
-			after := &dto.Task{ID: "7", Name: tc.row.Name, Pinned: tc.row.PinnedAt != nil, Status: "running"}
+			after := &taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}, Lifecycle: taskruntime.LifecycleSnapshot{Name: tc.row.Name, PinnedAt: tc.metadata.PinnedAt}, Status: "running"}
 			mock.InOrder(
 				registry.EXPECT().Exists("7").Return(true).Once(),
 				expectMetadataCommit(t, registry, &tc.metadata),
@@ -180,7 +181,9 @@ func TestMetadataPublishesStoreValuesBeforeSnapshot(t *testing.T) {
 			s := &service{tasks: store, queries: queries, registry: registry}
 			out, err := s.UpdateMetadata(t.Context(), "7", tc.patch)
 			require.NoError(t, err)
-			require.Equal(t, after, out)
+			require.Equal(t, tc.row.Name, out.Name)
+			require.Equal(t, tc.row.PinnedAt != nil, out.Pinned)
+			require.Equal(t, "running", out.Status)
 		})
 	}
 }

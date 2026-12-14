@@ -13,8 +13,12 @@ type workspaceHandle struct {
 	notify func()
 }
 
-func (h workspaceHandle) TaskCoverageEnabled() bool { return true }
-func (h workspaceHandle) Notify()                   { h.notify() }
+func (h workspaceHandle) Info() dto.TaskInfo {
+	info := h.fixtureHandle.Info()
+	info.CoverageEnabled = true
+	return info
+}
+func (h workspaceHandle) Notify() { h.notify() }
 
 func TestWorkspaceUsesExactIDsAndNotifiesAfterUnlock(t *testing.T) {
 	var registry Registry

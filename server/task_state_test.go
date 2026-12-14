@@ -1,10 +1,12 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
@@ -15,6 +17,7 @@ func TestTaskFromPGOwnsRuntimeState(t *testing.T) {
 	category, profile, active := int64(7), int64(8), int64(9)
 	row := &db.Task{
 		ID: 1, ExplorationID: 2, Name: "task", Description: "description", Goal: "goal",
+		ParentRef: "parent", TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: true,
 		CreatedAt: at, PinnedAt: &at, CategoryID: &category, CategoryName: "category",
 		Status: "running", Paused: true, Queued: true, QueuedAt: &at, QueueMode: "resume",
 		CompletedAt: &at, FirstRunAt: &at, DeadlineAt: &at,
@@ -23,6 +26,11 @@ func TestTaskFromPGOwnsRuntimeState(t *testing.T) {
 		LLMChainRevision: 10, LLMFailoverState: "ready", LLMFailoverReason: "reason",
 	}
 	task := taskFromPG(row, nil, nil)
+	info := task.Info()
+	require.Equal(t, dto.TaskInfo{
+		ID: "1", ExplorationID: 2, Description: "description", Goal: "goal", CreatedAt: at.Unix(),
+		ParentRef: "parent", TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: true,
+	}, info)
 	state, model := task.state.SnapshotLifecycle(), task.TaskLLMState()
 	require.Equal(t, "task", state.Name)
 	require.Equal(t, "running", state.Status)
@@ -42,19 +50,46 @@ func TestTaskFromPGOwnsRuntimeState(t *testing.T) {
 		ChainRevision: 10, FailoverState: "ready", FailoverReason: "reason",
 	}, model)
 	// Mutating the persistence record must not change the live owner.
+	row.Description, row.Goal, row.TimeoutSeconds = "edited", "edited", 1
+	require.Equal(t, info, task.Info())
 	category, profile, active = 99, 99, 99
 	row.SourceTaskIDs[0], row.CompanyIDs[0], row.LLMProfileIDs[0] = 99, 99, 99
 	require.Equal(t, state, task.state.SnapshotLifecycle())
 	require.Equal(t, model, task.TaskLLMState())
 
-	// DTOs retain their existing shape and do not share mutable runtime values.
-	snapshot := task.TaskSnapshot("paused")
-	require.Equal(t, "paused", snapshot.Status)
-	require.Equal(t, []string{"3"}, snapshot.SourceTaskIDs)
-	*snapshot.CategoryID, *snapshot.LLMProfileID, *snapshot.ActiveLLMProfileID = 99, 99, 99
-	snapshot.CompanyIDs[0], snapshot.LLMProfileIDs[0] = 99, 99
+	// Runtime snapshots do not share mutable state or persistence values.
+	snapshot := task.Snapshot()
+	require.Equal(t, "running", snapshot.Lifecycle.Status)
+	require.Equal(t, []int64{3}, snapshot.Lifecycle.SourceTaskIDs)
+	*snapshot.Lifecycle.CategoryID, *snapshot.LLM.ProfileID, *snapshot.LLM.ActiveID = 99, 99, 99
+	snapshot.Lifecycle.CompanyIDs[0], snapshot.LLM.ProfileIDs[0] = 99, 99
 	require.Equal(t, state, task.state.SnapshotLifecycle())
 	require.Equal(t, model, task.TaskLLMState())
+}
+
+func TestTaskInfoAndReadSnapshotsNeedNoStore(t *testing.T) {
+	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{
+		ID: "7", ExplorationID: 70, Description: "description", Goal: "goal", CreatedAt: 100,
+		ParentRef: "1", TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: true,
+	}}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{3}})
+	registry := registryForTest(map[string]*Task{"7": task}, "7")
+	source, ok := registry.ReportSource("active")
+	require.True(t, ok)
+	require.Equal(t, dto.TaskReportSource{ExplorationID: 70, Description: "description", Goal: "goal"}, source)
+	exploration, ok := registry.ResolveExplorationTask("active")
+	require.True(t, ok)
+	require.Equal(t, dto.ExplorationTask{ID: "7", ExplorationID: 70, Description: "description", SourceTaskIDs: []int64{3}}, exploration)
+	exploration.SourceTaskIDs[0] = 99
+	info := task.Info()
+	info.Description = "edited"
+	require.Equal(t, "description", task.Snapshot().Info.Description)
+	require.Equal(t, []int64{3}, task.Snapshot().Lifecycle.SourceTaskIDs)
+
+	// Embedding the value type preserves the legacy task JSON and excludes handles.
+	raw, err := json.Marshal(task)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"id":"7","exploration_id":70,"description":"description","goal":"goal",
+		"created_at":100,"parent_ref":"1","timeout_seconds":300,"plan_heartbeat_seconds":600,"coverage_enabled":true}`, string(raw))
 }
 
 type taskStateAdmissionStore struct {
@@ -70,7 +105,7 @@ func TestTaskRuntimeStatePublishesOnlyAfterCommit(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
 			before := taskruntime.LifecycleSnapshot{Name: "task", Status: "created", SourceTaskIDs: []int64{3}}
-			task := taskWithLifecycleForTest(&Task{ID: "7"}, before)
+			task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}, before)
 			registry := registryForTest(map[string]*Task{"7": task}, "7")
 			queuedAt := time.Unix(1_700_000_000, 123_456_789)
 			commitErr := errors.New("commit failed")

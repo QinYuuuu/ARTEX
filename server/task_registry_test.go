@@ -12,19 +12,19 @@ import (
 )
 
 func TestTaskRegistryWorkContextAndNotify(t *testing.T) {
-	task := &Task{ID: "7", ExpID: 70, CoverageEnabled: true, notify: make(chan struct{}, 1)}
+	task := &Task{TaskInfo: dto.TaskInfo{ID: "7", ExplorationID: 70, CoverageEnabled: true}}
 	registry := registryForTest(map[string]*Task{"7": task}, "7")
 	work, ok := registry.WorkContext("7")
 	require.True(t, ok)
 	require.Equal(t, dto.TaskWorkContext{ID: 7, ExplorationID: 70, CoverageEnabled: true}, work)
 	registry.Notify("7")
 	registry.Notify("7")
-	require.Len(t, task.notify, 1, "pending wakeups are coalesced")
+	require.Len(t, task.state.Wakeups(), 1, "pending wakeups are coalesced")
 }
 
 func TestServersShareRegistryWithoutResettingSelection(t *testing.T) {
-	first := &Task{ID: "1"}
-	second := taskWithLifecycleForTest(&Task{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}})
+	first := &Task{TaskInfo: dto.TaskInfo{ID: "1"}}
+	second := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "2"}}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}})
 	registry := registryForTest(map[string]*Task{"1": first, "2": second}, "1")
 	a := testServer(&Runtime{life: &Lifetime{}, registry: registry})
 	b := testServer(&Runtime{life: &Lifetime{}, registry: registry})
@@ -45,7 +45,9 @@ func TestServersShareRegistryWithoutResettingSelection(t *testing.T) {
 }
 
 func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
-	first := taskWithLifecycleForTest(&Task{ID: "1"}, taskruntime.LifecycleSnapshot{Name: "live"})
+	first := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "1"}}, taskruntime.LifecycleSnapshot{Name: "live"})
+	first.NotifyGoal([]string{"pending goal"})
+	wakeups := first.state.Wakeups()
 	registry := registryForTest(map[string]*Task{"1": first}, "1")
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ListTasks().Return([]*db.Task{
@@ -60,6 +62,9 @@ func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 	require.Equal(t, "live", taskHandle(registry.Resolve("1")).state.SnapshotLifecycle().Name)
 	require.Empty(t, storage.loadExisting(registry))
 	require.Same(t, loaded[0], registry.Resolve("2"))
+	require.Equal(t, wakeups, first.state.Wakeups())
+	require.Len(t, wakeups, 1)
+	require.Equal(t, []dto.TaskTriggerEvent{{Kind: "goal", Goals: []string{"pending goal"}}}, first.state.DrainTriggers())
 }
 
 func TestServerConcurrentRegistryInitialization(t *testing.T) {

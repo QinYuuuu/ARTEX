@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"errors"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestCategoryAssignmentReturnsPublishedSnapshot(t *testing.T) {
 			queries := mockruntime.NewMockTaskReader(t)
 			s := &service{queries: queries, registry: registry, categories: store}
 
-			after := &dto.Task{ID: "7", CategoryID: tc.id, CategoryName: tc.wantName, Status: "running"}
+			after := &taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}, Lifecycle: taskruntime.LifecycleSnapshot{CategoryID: tc.id, CategoryName: tc.wantName}, Status: "running"}
 			mock.InOrder(
 				registry.EXPECT().Exists("7").Return(true).Once(),
 				expectCategoryCommit(t, registry, tc.id, []string{"7"}, tc.wantName),
@@ -52,7 +53,9 @@ func TestCategoryAssignmentReturnsPublishedSnapshot(t *testing.T) {
 			)
 			out, err := s.UpdateCategory(t.Context(), "7", dto.TaskCategoryPatch{Present: true, CategoryID: tc.id})
 			require.NoError(t, err)
-			require.Equal(t, after, out)
+			require.Equal(t, tc.id, out.CategoryID)
+			require.Equal(t, tc.wantName, out.CategoryName)
+			require.Equal(t, "running", out.Status)
 		})
 	}
 }

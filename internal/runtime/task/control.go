@@ -271,7 +271,7 @@ func (r *Registry) LLMRecoveryTarget(id string) (int64, LLMState, bool) {
 	if task == nil || task.LifecycleState().Terminal {
 		return 0, LLMState{}, false
 	}
-	return task.TaskExplorationID(), task.TaskLLMState(), true
+	return task.Info().ExplorationID, task.TaskLLMState(), true
 }
 
 // TaskLLMState reads the live provider chain for one exact task.

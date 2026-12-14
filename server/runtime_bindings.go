@@ -112,7 +112,7 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 	if err := releases.add(chatruntime.Bind(&cfg, &s.chatTurns, s.chatExecution())); err != nil {
 		return nil, err
 	}
-	if err := releases.add(convruntime.Bind(&cfg, ctx, &s.conversationTurns, s.conversationExecution())); err != nil {
+	if err := releases.add(convruntime.Bind(&cfg, ctx, &s.conversationTurns, llmruntime.ConversationExecution{Admission: &life.users, Models: &s.agents.Execution})); err != nil {
 		return nil, err
 	}
 	triggerState, err := triggerruntime.New(ctx, &life.users)

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	companyhandler "github.com/Autumn-27/artex/api/handler/company"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -64,17 +66,17 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 
 	row, err := s.taskStore.CreateTaskWithOptions("company deletion dto", "goal", db.TaskCreateOptions{CompanyIDs: []int64{companyID}})
 	require.NoError(t, err)
-	task := taskWithLifecycleForTest(&Task{ID: i64s(row.ID)}, taskruntime.LifecycleSnapshot{CompanyIDs: []int64{companyID}})
+	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: strconv.FormatInt(row.ID, 10)}}, taskruntime.LifecycleSnapshot{CompanyIDs: []int64{companyID}})
 	registerTaskForTest(s, task)
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", bytes.NewBufferString(`{}`))
-	req.SetPathValue("id", i64s(companyID))
+	req.SetPathValue("id", strconv.FormatInt(companyID, 10))
 	rec := httptest.NewRecorder()
 	h.Delete(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete company status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if dto := task.TaskSnapshot("created"); len(dto.CompanyIDs) != 0 {
+	if dto := task.Snapshot().Lifecycle; len(dto.CompanyIDs) != 0 {
 		t.Fatalf("live task DTO retained deleted company: %+v", dto.CompanyIDs)
 	}
 	persisted, err := s.taskStore.GetTask(mustTaskID(t, task.ID))
@@ -168,7 +170,7 @@ func TestDeleteCompanyRejectsBadJSONAndReportsMissing(t *testing.T) {
 
 	for _, body := range []string{`{"delete_assets":`, `{}` + `{}`} {
 		req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", strings.NewReader(body))
-		req.SetPathValue("id", i64s(companyID))
+		req.SetPathValue("id", strconv.FormatInt(companyID, 10))
 		rec := httptest.NewRecorder()
 		h.Delete(rec, req)
 		if rec.Code != http.StatusBadRequest {

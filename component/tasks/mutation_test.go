@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
@@ -14,7 +15,7 @@ import (
 
 func TestCreateValidation(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
-	registry.EXPECT().CreateTask(mock.Anything).Return(dto.Task{ID: "7"}, nil).Once()
+	registry.EXPECT().CreateTask(mock.Anything).Return(taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}, nil).Once()
 	s := &service{registry: registry}
 
 	out, err := s.Create(t.Context(), dto.TaskCreate{})
@@ -50,10 +51,10 @@ func TestCreateValidation(t *testing.T) {
 		require.EqualError(t, err, tc.want, tc.name)
 	}
 
-	registry.EXPECT().CreateTask(mock.Anything).Return(dto.Task{}, db.ErrTaskCategoryNotFound).Once()
+	registry.EXPECT().CreateTask(mock.Anything).Return(taskruntime.TaskSnapshot{}, db.ErrTaskCategoryNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "任务分类不存在或无效")
-	registry.EXPECT().CreateTask(mock.Anything).Return(dto.Task{}, db.ErrTaskCompanyNotFound).Once()
+	registry.EXPECT().CreateTask(mock.Anything).Return(taskruntime.TaskSnapshot{}, db.ErrTaskCompanyNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "关联企业不存在或无效")
 }
@@ -69,7 +70,7 @@ func TestCreateNormalizesBeforeForwarding(t *testing.T) {
 	)
 	registry.EXPECT().CreateTask(mock.Anything).Run(func(in dto.TaskCreate) {
 		got = in
-	}).Return(dto.Task{ID: "7"}, nil).Once()
+	}).Return(taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}, nil).Once()
 	s := &service{registry: registry, profiles: profiles}
 	rule := dto.TaskAssetInterceptRuleInput{Kind: "exact_domain", Pattern: "  example.com  "}
 	_, err := s.Create(t.Context(), dto.TaskCreate{

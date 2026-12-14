@@ -16,9 +16,9 @@ func TestTaskAuditSelectionAndSnapshotIsolation(t *testing.T) {
 	first.Hooks().PreToolUse(t.Context(), "Read", []byte(`{"path":"fixture.txt"}`))
 	first.Hooks().PostToolUse(t.Context(), "Bash", input, []byte("audit"), false)
 	registry := registryForTest(map[string]*Task{
-		"7": {ID: "7", Guard: first},
-		"8": {ID: "8", Guard: second},
-		"9": {ID: "9"},
+		"7": {TaskInfo: dto.TaskInfo{ID: "7"}, Guard: first},
+		"8": {TaskInfo: dto.TaskInfo{ID: "8"}, Guard: second},
+		"9": {TaskInfo: dto.TaskInfo{ID: "9"}},
 	}, "7")
 	want := dto.TaskAudit{Entries: first.Audit(), Attributions: map[string]int{"ok": 1}}
 	for _, id := range []string{"", "active", "7"} {

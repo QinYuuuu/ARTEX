@@ -235,11 +235,13 @@ func unixNanoOrZero(t *time.Time) int64 {
 
 func taskFromPG(pt *db.Task, store db.ExplorationStore, ic component.InterceptPolicy) *Task {
 	t := &Task{
-		ID: strconv.FormatInt(pt.ID, 10), ExpID: pt.ExplorationID,
-		Description: pt.Description, Goal: pt.Goal, CreatedAt: pt.CreatedAt.Unix(), ParentRef: pt.ParentRef,
-		TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
-		CoverageEnabled: pt.CoverageEnabled,
-		Store:           store, Guard: guard.NewWithInterceptor(ic), notify: make(chan struct{}, 1),
+		TaskInfo: dto.TaskInfo{
+			ID: strconv.FormatInt(pt.ID, 10), ExplorationID: pt.ExplorationID,
+			Description: pt.Description, Goal: pt.Goal, CreatedAt: pt.CreatedAt.Unix(), ParentRef: pt.ParentRef,
+			TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
+			CoverageEnabled: pt.CoverageEnabled,
+		},
+		Store: store, Guard: guard.NewWithInterceptor(ic),
 	}
 	t.state.UpdateLifecycle(func(state *taskruntime.LifecycleSnapshot) {
 		*state = taskruntime.LifecycleSnapshot{

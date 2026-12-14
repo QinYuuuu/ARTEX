@@ -6,14 +6,12 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-func (t *Task) TaskID() string           { return t.ID }
-func (t *Task) TaskExplorationID() int64 { return t.ExpID }
-func (t *Task) SourceIDs() []int64 {
-	if t == nil {
-		return nil
-	}
-	return t.state.SnapshotLifecycle().SourceTaskIDs
-}
+var _ taskruntime.Handle = (*Task)(nil)
+
+func (t *Task) TaskID() string     { return t.ID }
+func (t *Task) Info() dto.TaskInfo { return t.TaskInfo }
+
+func (t *Task) Snapshot() taskruntime.TaskSnapshot { return t.state.Snapshot(t.Info()) }
 
 func (t *Task) LifecycleState() taskruntime.LifecycleState {
 	if t == nil {
@@ -55,8 +53,6 @@ func (t *Task) RemoveSource(id int64) {
 	}
 }
 
-func (t *Task) TaskCoverageEnabled() bool { return t.CoverageEnabled }
-
 func (t *Task) AuditSnapshot() (dto.TaskAudit, bool) {
 	g := t.Guard
 	if g == nil {
@@ -65,41 +61,9 @@ func (t *Task) AuditSnapshot() (dto.TaskAudit, bool) {
 	return dto.TaskAudit{Entries: g.Audit(), Attributions: g.Attributions()}, true
 }
 
-func (t *Task) ReportSource() dto.TaskReportSource {
-	return dto.TaskReportSource{Description: t.Description, Goal: t.Goal, ExplorationID: t.Store.ID()}
-}
-
-func (t *Task) ExplorationSnapshot() dto.ExplorationTask {
-	return dto.ExplorationTask{
-		ID:            t.ID,
-		ExplorationID: t.Store.ID(),
-		Description:   t.Description,
-		SourceTaskIDs: t.SourceIDs(),
-	}
-}
-
-func (t *Task) PinnedUnix() int64 {
-	if t == nil {
-		return 0
-	}
-	return t.state.SnapshotLifecycle().PinnedAt
-}
-
-func (t *Task) DisplayState() taskruntime.DisplayState {
-	lifecycle := t.state.SnapshotLifecycle()
-	state := taskruntime.DisplayState{Queued: lifecycle.Queued, Paused: lifecycle.Paused}
-	if db.IsTerminal(lifecycle.Status) {
-		state.TerminalStatus = lifecycle.Status
-	}
-	state.ChainExhausted = t.TaskLLMState().FailoverState == "chain_exhausted"
-	return state
-}
-
 func (e *Engine) ReadyForTask(handle taskruntime.Handle) bool {
 	return e.ReadyFor(taskHandle(handle))
 }
-
-func (t *Task) IsQueued() bool { return t != nil && t.state.SnapshotLifecycle().Queued }
 
 func (t *Task) SetMetadata(metadata dto.TaskMetadata) {
 	if t != nil {

@@ -1,4 +1,4 @@
-package server
+package agent
 
 import (
 	"fmt"
@@ -8,11 +8,11 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// composeAgentMessage appends an attachment manifest to the user's message so the agent
+// MessageWithAttachments appends an attachment manifest to the user's message so the agent
 // knows which files were uploaded and where to Read them. baseDir is the agent's working
 // dir (its CWD); we emit ABSOLUTE paths (baseDir + relative) so the agent can Read/Bash
 // them unambiguously regardless of how it interprets relative paths.
-func composeAgentMessage(msg string, atts []dto.ChatAttachment, baseDir string) string {
+func MessageWithAttachments(msg string, atts []dto.ChatAttachment, baseDir string) string {
 	if len(atts) == 0 {
 		return msg
 	}
