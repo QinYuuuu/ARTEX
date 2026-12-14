@@ -8,27 +8,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type snapshotHandle struct {
-	fixtureHandle
-	info  dto.TaskInfo
-	state *State
-}
-
-func (h snapshotHandle) Info() dto.TaskInfo     { return h.info }
-func (h snapshotHandle) Snapshot() TaskSnapshot { return h.state.Snapshot(h.info) }
-
 func TestTaskQuerySnapshotsOwnValuesWithoutServer(t *testing.T) {
-	var state State
 	category, profile, active := int64(3), int64(4), int64(5)
 	at := time.Unix(1_700_000_000, 123456789)
-	state.UpdateLifecycle(func(s *LifecycleSnapshot) {
-		*s = LifecycleSnapshot{CategoryID: &category, SourceTaskIDs: []int64{1}, CompanyIDs: []int64{2},
-			QueuedAt: at.UnixNano(), CompletedAt: at.Unix(), FirstRunAt: at.Unix(), DeadlineAt: at.Unix()}
-	})
-	state.SetLLMState(LLMState{ProfileID: &profile, ActiveID: &active, ProfileIDs: []int64{4, 5}, ChainRevision: 6})
+	lifecycle := LifecycleSnapshot{CategoryID: &category, SourceTaskIDs: []int64{1}, CompanyIDs: []int64{2},
+		QueuedAt: at.UnixNano(), CompletedAt: at.Unix(), FirstRunAt: at.Unix(), DeadlineAt: at.Unix()}
+	llm := LLMState{ProfileID: &profile, ActiveID: &active, ProfileIDs: []int64{4, 5}, ChainRevision: 6}
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70, Description: "description", Goal: "goal", CreatedAt: at.Unix(),
 		ParentRef: "1", CoverageEnabled: true, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600}
-	handle := snapshotHandle{fixtureHandle: "7", info: info, state: &state}
+	handle := NewHandle(info, lifecycle, llm, nil)
 	registry := &Registry{}
 	registry.Write(func(w Writer) { w.Put(handle) })
 	queries := Queries{registry: registry}

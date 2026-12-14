@@ -91,15 +91,16 @@ func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
 	return reason == harness.ReasonModelError && !llmruntime.IsTaskError(err)
 }
 
-// The engine only reads diagnostics and retry settings from the shared pool.
+// Engine operations bind an exploration to the shared pool for the duration of the work.
 type engineQueries interface {
+	Exploration(id int64) db.ExplorationStore
 	ExplorationDiag(expID int64) (exists bool, taskRefs int, maxID int64, err error)
 	LLMRetryPolicy() db.LLMRetryPolicy
 }
 
 type engineTaskStore interface {
 	taskruntime.LifecycleStore
-	loadExisting(*taskruntime.Registry) []*Task
+	loadExisting(*taskruntime.Registry) []taskruntime.Handle
 }
 
 // Engine drives the event-driven exploration loop with real LLM agents
@@ -172,7 +173,7 @@ type Engine struct {
 	// resolve returns a task's dedicated planner/worker (wired by the server as the
 	// authoritative task-router). nil,nil means this task is deliberately unavailable
 	// (for example an exhausted failover chain) — there is no global-pair fallback.
-	resolve func(t *Task) (*agent.Planner, *agent.Worker)
+	resolve func(t taskruntime.Handle) (*agent.Planner, *agent.Worker)
 	// readiness reports whether a global LLM provider is configured — the signal behind
 	// Ready()/the llm_configured indicator. Wired once at startup; nil → not ready.
 	readiness func() bool
@@ -233,7 +234,7 @@ func (e *Engine) AbortDelete(taskID string, keepPaused bool) {
 	}
 	e.deleteMu.Unlock()
 	if !keepPaused && e.registry != nil {
-		if t, ok := lookupTask(e.registry, taskID); ok {
+		if t, ok := e.registry.LookupExact(taskID); ok {
 			t.Notify()
 		}
 	}
@@ -347,7 +348,7 @@ func (e *Engine) cancelExec(taskID string, cause error) {
 
 // Resume un-pauses a task and nudges a fresh planning round. The next exec under
 // it gets a fresh (uncancelled) context.
-func (e *Engine) Resume(t *Task) {
+func (e *Engine) Resume(t taskruntime.Handle) {
 	// BeginDelete owns the pause barrier once deletion starts. A concurrent
 	// resume must never clear it and let a planner/worker re-enter while cleanup
 	// is waiting for task operations to drain.
@@ -356,10 +357,10 @@ func (e *Engine) Resume(t *Task) {
 	}
 	e.deleteMu.RLock()
 	defer e.deleteMu.RUnlock()
-	if e.IsDeleting(t.ID) {
+	if e.IsDeleting(t.TaskID()) {
 		return
 	}
-	e.paused.Delete(t.ID)
+	e.paused.Delete(t.TaskID())
 	t.Notify()
 }
 
@@ -683,8 +684,9 @@ func (e *Engine) Broadcaster() *explorationruntime.Broadcaster { return e.bc }
 
 // emitActivity persists one captured step AND fans it out to live subscribers,
 // from a single point so storage and the SSE stream never diverge.
-func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
-	id, err := e.appendActivity(t, r)
+func (e *Engine) emitActivity(t dto.TaskInfo, r db.Activity) db.Activity {
+	store := e.pg.Exploration(t.ExplorationID)
+	id, err := appendActivity(t.ID, store, r)
 	if err != nil {
 		// NO LONGER SILENT: dropping a record breaks command↔result pairing in the
 		// trace — a tool_use whose tool_result was lost shows as "执行中" forever, and
@@ -697,7 +699,7 @@ func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
 		// On the FK-parent failure (23503) probe the live DB so the log records WHY the
 		// exploration is unreachable (row gone / wrong expID) instead of just that it is.
 		if isFKViolation(err) {
-			storeID := t.Store.ID()
+			storeID := store.ID()
 			if exists, refs, maxID, dErr := e.pg.ExplorationDiag(storeID); dErr != nil {
 				diag = fmt.Sprintf(" | FK诊断查询失败(store.expID=%d task.ExplorationID=%d): %v", storeID, t.ExplorationID, dErr)
 			} else {
@@ -724,19 +726,19 @@ func (e *Engine) emitActivity(t *Task, r db.Activity) db.Activity {
 // occasionally fail; a couple of quick retries recover most. Crucially, every
 // failure is now LOGGED (it used to be swallowed by an `if err == nil`), so the
 // underlying DB error is finally visible for diagnosis.
-func (e *Engine) appendActivity(t *Task, r db.Activity) (int64, error) {
+func appendActivity(taskID string, store db.ExplorationStore, r db.Activity) (int64, error) {
 	var id int64
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
-		if id, err = t.Store.AppendActivity(r); err == nil {
+		if id, err = store.AppendActivity(r); err == nil {
 			if attempt > 1 {
 				log.Printf("[activity] task %s 写入第 %d 次重试成功 (worker=%s kind=%s tool=%s)",
-					t.ID, attempt, r.Worker, r.Kind, r.Tool)
+					taskID, attempt, r.Worker, r.Kind, r.Tool)
 			}
 			return id, nil
 		}
 		log.Printf("[activity] task %s 写入失败 (第 %d/3 次, worker=%s kind=%s tool=%s expID=%d): %v",
-			t.ID, attempt, r.Worker, r.Kind, r.Tool, t.Store.ID(), err)
+			taskID, attempt, r.Worker, r.Kind, r.Tool, store.ID(), err)
 		time.Sleep(time.Duration(attempt) * 25 * time.Millisecond)
 	}
 	return 0, err
@@ -749,14 +751,14 @@ func (e *Engine) SetReadiness(fn func() bool) { e.readiness = fn }
 // SetAuthoritativeAgentResolver installs a resolver whose nil result must not
 // fall through to the global provider. Task-level failover chains use this so a
 // fully exhausted chain cannot silently bypass its configured boundary.
-func (e *Engine) SetAuthoritativeAgentResolver(fn func(t *Task) (*agent.Planner, *agent.Worker)) {
+func (e *Engine) SetAuthoritativeAgentResolver(fn func(t taskruntime.Handle) (*agent.Planner, *agent.Worker)) {
 	e.resolve = fn
 }
 
 // snapshotFor returns the planner/worker a task should run on, from the task-router
 // resolver. nil,nil means the task is deliberately unavailable (e.g. an exhausted
 // failover chain); there is no global-pair fallback.
-func (e *Engine) snapshotFor(t *Task) (*agent.Planner, *agent.Worker) {
+func (e *Engine) snapshotFor(t taskruntime.Handle) (*agent.Planner, *agent.Worker) {
 	if e.resolve == nil {
 		return nil, nil
 	}
@@ -769,10 +771,10 @@ func (e *Engine) Ready() bool {
 	return e.readiness != nil && e.readiness()
 }
 
-// ReadyFor reports whether a specific task can resolve a planner/worker pair.
+// ReadyForTask reports whether a specific task can resolve a planner/worker pair.
 // An explicit task profile chain can be runnable even when no global default
 // provider is configured, so task status must not rely on Ready alone.
-func (e *Engine) ReadyFor(t *Task) bool {
+func (e *Engine) ReadyForTask(t taskruntime.Handle) bool {
 	p, w := e.snapshotFor(t)
 	return p != nil && w != nil
 }
@@ -780,25 +782,26 @@ func (e *Engine) ReadyFor(t *Task) bool {
 // Run starts the planner loop + N worker loops for a task. The loops always run
 // but no-op until an LLM is configured (so a task created while idle picks up
 // automatically once LLM is set from the UI).
-func (e *Engine) Run(ctx context.Context, t *Task) {
+func (e *Engine) Run(ctx context.Context, t taskruntime.Handle) {
+	info := t.Info()
 	workers := settingscomponent.New(e.resourceConfig).Workers()
 	e.deleteMu.RLock()
-	if e.IsDeleting(t.ID) {
+	if e.IsDeleting(info.ID) {
 		e.deleteMu.RUnlock()
 		return
 	}
-	if _, loaded := e.started.LoadOrStore(t.ID, true); loaded {
+	if _, loaded := e.started.LoadOrStore(info.ID, true); loaded {
 		e.deleteMu.RUnlock()
 		t.Notify() // already running — just nudge a planning round
 		return
 	}
-	rt := e.registerTaskRoutines(ctx, t.ID, 1+workers)
+	rt := e.registerTaskRoutines(ctx, info.ID, 1+workers)
 	e.deleteMu.RUnlock()
 	if rt == nil {
-		e.started.Delete(t.ID)
+		e.started.Delete(info.ID)
 		return
 	}
-	e.touch(t.ID)
+	e.touch(info.ID)
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
 	for i := 0; i < workers; i++ {
 		name := fmt.Sprintf("work#%d", i+1)
@@ -810,14 +813,14 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	// 首轮 planner,worker 直接领种子意图开跑,跑完由 NotifyDone/心跳唤醒 planner。
 	// ⚠️ 不能用 Frontier(只数 open):worker 领取(open→running)与本检查存在竞态,会误 kick。
 	// 重启自动恢复时也可能只剩 running 意图,同样应跳过。
-	if has, _ := t.Store.HasActiveIntent(); !has {
+	if has, _ := e.pg.Exploration(info.ExplorationID).HasActiveIntent(); !has {
 		t.Notify() // kick the first planning round (acted on once LLM is ready)
 	}
 }
 
 // plannerHeartbeatInterval 解析任务的 planner 心跳间隔。TaskStore.CreateTaskWithOptions 已归一
 // (低于 600 一律抬到 600);这里再兜一次底,防内存态异常值。
-func plannerHeartbeatInterval(t *Task) time.Duration {
+func plannerHeartbeatInterval(t dto.TaskInfo) time.Duration {
 	sec := t.PlanHeartbeatSeconds
 	if sec < db.MinPlanHeartbeatSeconds { // 下限=默认=600(10min)
 		sec = db.MinPlanHeartbeatSeconds
@@ -836,8 +839,10 @@ func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 	timer.Reset(d)
 }
 
-func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
-	interval := plannerHeartbeatInterval(t)
+func (e *Engine) plannerLoop(ctx context.Context, t taskruntime.Handle) {
+	info := t.Info()
+	store := e.pg.Exploration(info.ExplorationID)
+	interval := plannerHeartbeatInterval(info)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
 	// (Run 里 frontier 非空不 kick 首轮)、这里一直阻塞,心跳也会在「任务 start + interval」
 	// 触发第一轮规划。之后每次唤醒(边沿/心跳)都重臂 = 距上次任意规划触发的时长。
@@ -851,7 +856,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	drain:
 		for {
 			select {
-			case <-t.state.Wakeups():
+			case <-t.Wakeups():
 			case <-timer.C:
 				break drain
 			}
@@ -860,88 +865,88 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if planner == nil {
 			return // idle until LLM configured
 		}
-		if e.IsPaused(t.ID) {
+		if e.IsPaused(info.ID) {
 			return // user-paused: don't plan
 		}
-		if e.IsDeleting(t.ID) {
+		if e.IsDeleting(info.ID) {
 			return
 		}
 		// terminal task (goals all met → done, or failed): the run is over. A
 		// resume/nudge — e.g. auto-resume of the active task on restart — must NOT
 		// re-plan (it would burn an LLM round and re-confirm a settled result).
-		if db.IsTerminal(t.state.SnapshotLifecycle().Status) {
+		if t.LifecycleState().Terminal {
 			return
 		}
 		// 任务级超时收尾中:丢弃普通唤醒——worker 收尾写回、Resume 的 Notify 都不再
 		// 触发常规规划轮;终局那一轮由协调器(settleTask)直接驱动,不走这里。
-		if e.isSettling(t.ID) {
+		if e.isSettling(info.ID) {
 			return
 		}
 		// goalless（人工直投）分支：任务已无 open 目标时 planner 不跑——跑了会重判
 		// met→cancelExec 杀掉用户经主 agent 直投的意图。是否结束改由 frontier 决定：
 		// 还有 open/running 意图 → 保持 running、静默等待；意图已全部跑干 → 落 done。
 		// 整段纯 Go、不触发任何 LLM 调用，也不打规划轮 marker。
-		if open, err := t.Store.HasOpenGoal(); err == nil && !open {
-			t.state.DrainTriggers() // 丢弃累积的 done/finding 触发，避免 goalless 长会话里无界增长
-			if active, err := t.Store.HasActiveIntent(); err == nil && !active {
+		if open, err := store.HasOpenGoal(); err == nil && !open {
+			t.DrainTriggers() // 丢弃累积的 done/finding 触发，避免 goalless 长会话里无界增长
+			if active, err := store.HasActiveIntent(); err == nil && !active {
 				// frontier 抽干且无在跑意图 → 收尾。用 Guarded 版做 CAS，避免踩到并发的
 				// pause/delete/超时收尾的状态转换。
-				if won, err := taskruntime.SetStatusGuarded(e.registry, e.tasks, t.ID, "done"); err != nil {
-					log.Printf("[goalless] task %s 收尾落 done 失败: %v", t.ID, err)
+				if won, err := taskruntime.SetStatusGuarded(e.registry, e.tasks, info.ID, "done"); err != nil {
+					log.Printf("[goalless] task %s 收尾落 done 失败: %v", info.ID, err)
 				} else if won {
-					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+					e.emitActivity(info, db.Activity{Worker: "system", Kind: "text",
 						Summary: "目标已全部达成，直投意图已执行完毕，任务结束"})
 				}
 			}
 			return // goalless 分支永不进入 planner.Plan
 		}
-		if !e.beginTaskOperation(t.ID) {
+		if !e.beginTaskOperation(info.ID) {
 			return
 		}
-		defer e.decInflight(t.ID)
-		e.stampFirstRun(t) // 首次真正规划 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
-		e.touch(t.ID)
-		emit := func(r db.Activity) { e.emitActivity(t, r) }
-		ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
-		if ectx.Err() != nil || e.IsDeleting(t.ID) {
+		defer e.decInflight(info.ID)
+		e.stampFirstRun(info) // 首次真正规划 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
+		e.touch(info.ID)
+		emit := func(r db.Activity) { e.emitActivity(info, r) }
+		ectx := e.clockCtx(e.execContextFor(ctx, info.ID), t, false) // cancellable by Pause; 带任务 deadline
+		if ectx.Err() != nil || e.IsDeleting(info.ID) {
 			return
 		}
-		log.Printf("[planner] task %s 规划中…(%s 触发)", t.ID, src)
+		log.Printf("[planner] task %s 规划中…(%s 触发)", info.ID, src)
 		// round marker: each Plan() is one planner round; emit a boundary so the
 		// UI can separate rounds in the transcript (kind='round').
-		e.emitActivity(t, db.Activity{Worker: "planner", Kind: "round",
-			Summary: fmt.Sprintf("第 %d 轮规划", e.nextPlannerRound(t.ID))})
+		e.emitActivity(info, db.Activity{Worker: "planner", Kind: "round",
+			Summary: fmt.Sprintf("第 %d 轮规划", e.nextPlannerRound(info.ID))})
 		// what fired this round (worker done / finding; may be several — debounce
 		// coalesces a burst; empty for time/heartbeat wakes).
-		triggers := t.state.DrainTriggers()
-		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
-		e.BeginLLMCall(t.ID)
-		met, reason, err := planner.Plan(ectx, taskIDInt, e.assets, t.Store, t.Goal, triggers, emit)
-		e.EndLLMCall(t.ID)
+		triggers := t.DrainTriggers()
+		taskIDInt, _ := strconv.ParseInt(info.ID, 10, 64)
+		e.BeginLLMCall(info.ID)
+		met, reason, err := planner.Plan(ectx, taskIDInt, e.assets, store, info.Goal, triggers, emit)
+		e.EndLLMCall(info.ID)
 		switch {
 		case err != nil && ectx.Err() == nil:
-			log.Printf("[planner] task %s 规划出错: %v", t.ID, err)
+			log.Printf("[planner] task %s 规划出错: %v", info.ID, err)
 		case met:
-			log.Printf("[planner] task %s 判定目标达成: %s", t.ID, reason)
+			log.Printf("[planner] task %s 判定目标达成: %s", info.ID, reason)
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
-			if err := taskruntime.SetStatus(e.registry, e.tasks, t.ID, "done"); err != nil {
-				log.Printf("[planner] task %s 标记完成落库失败: %v", t.ID, err)
+			if err := taskruntime.SetStatus(e.registry, e.tasks, info.ID, "done"); err != nil {
+				log.Printf("[planner] task %s 标记完成落库失败: %v", info.ID, err)
 			}
 			// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
 			// 下一轮 worker 循环撞终态门就不再领新意图;被取消的这批走下方"任务已完成"分支
 			// 归为 stopped(而非 blocked)。
-			e.cancelExec(t.ID, agent.AbortGoalMet)
+			e.cancelExec(info.ID, agent.AbortGoalMet)
 		default:
-			log.Printf("[planner] task %s 规划完成", t.ID)
+			log.Printf("[planner] task %s 规划完成", info.ID)
 		}
-		e.touch(t.ID)
+		e.touch(info.ID)
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.state.Wakeups():
+		case <-t.Wakeups():
 			runRound("edge") // worker 结束 / finding / kill / resume / seed 首轮
 		case <-heartbeat.C:
 			// 周期兜底:死锁兜底 + 唤醒去监督飞行中的 worker(steer/kill) + 周期复查。
@@ -952,7 +957,8 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	}
 }
 
-func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
+func (e *Engine) workerLoop(ctx context.Context, t taskruntime.Handle, name string) {
+	id := t.TaskID()
 	for {
 		select {
 		case <-ctx.Done():
@@ -966,32 +972,32 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 			}
 			continue
 		}
-		if e.IsPaused(t.ID) {
+		if e.IsPaused(id) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
 				return
 			}
 			continue // user-paused: don't claim/execute intents
 		}
-		if e.IsDeleting(t.ID) {
+		if e.IsDeleting(id) {
 			return
 		}
-		if e.isSettling(t.ID) {
+		if e.isSettling(id) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
 				return
 			}
 			continue // 任务超时收尾中:不再领新意图(在跑的自行收尾,协调器等其 drain)
 		}
-		if db.IsTerminal(e.registry.LifecycleStatus(t.ID)) {
+		if dto.IsTaskTerminal(e.registry.LifecycleStatus(id)) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
 				return
 			}
 			continue // 任务已终态(done/failed/timeout):停止领取遗留意图,别在完成后空跑 frontier
 		}
-		if !e.beginTaskOperation(t.ID) {
+		if !e.beginTaskOperation(id) {
 			return
 		}
 		claimed := e.runWorkerStep(ctx, t, name, worker)
-		e.decInflight(t.ID)
+		e.decInflight(id)
 		if !claimed && sleepCtx(ctx, 800*time.Millisecond) {
 			return
 		}
@@ -1001,12 +1007,12 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 // runWorkerStep claims one intent from the frontier and fully settles it via
 // runIntent. Returns false when nothing was claimable. The pool worker loop is its
 // only caller.
-func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker *agent.Worker) bool {
-	intent := e.claimNext(t, name)
+func (e *Engine) runWorkerStep(ctx context.Context, t taskruntime.Handle, name string, worker *agent.Worker) bool {
+	intent := claimNext(e.pg.Exploration(t.Info().ExplorationID), name)
 	if intent == nil {
 		return false
 	}
-	log.Printf("[worker %s] task %s 领取意图 #%d", name, t.ID, intent.ID)
+	log.Printf("[worker %s] task %s 领取意图 #%d", name, t.TaskID(), intent.ID)
 	return e.runIntent(ctx, t, name, worker, intent, "", "")
 }
 
@@ -1018,15 +1024,17 @@ func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker
 // transcript marker that dedups re-injection across model_error retries. The caller
 // must already hold one task-operation admission for the whole sequence so a delete
 // cannot observe quiescence between the LLM return and the final DB writes.
-func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *agent.Worker, intent *db.Node, requestID, message string) bool {
+func (e *Engine) runIntent(ctx context.Context, t taskruntime.Handle, name string, worker *agent.Worker, intent *db.Node, requestID, message string) bool {
+	info := t.Info()
+	store := e.pg.Exploration(info.ExplorationID)
 	hasChatMessage := message != ""
-	e.stampFirstRun(t) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
-	e.touch(t.ID)
-	emit := func(r db.Activity) { e.emitActivity(t, r) }
-	ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
-	if ectx.Err() != nil || e.IsDeleting(t.ID) {
-		if err := transitionIntentState(t.Store, intent.ID, "running", "open"); err != nil {
-			log.Printf("[worker %s] task %s 意图 #%d 领取后回退失败: %v", name, t.ID, intent.ID, err)
+	e.stampFirstRun(info) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
+	e.touch(info.ID)
+	emit := func(r db.Activity) { e.emitActivity(info, r) }
+	ectx := e.clockCtx(e.execContextFor(ctx, info.ID), t, false) // cancellable by Pause; 带任务 deadline
+	if ectx.Err() != nil || e.IsDeleting(info.ID) {
+		if err := transitionIntentState(store, intent.ID, "running", "open"); err != nil {
+			log.Printf("[worker %s] task %s 意图 #%d 领取后回退失败: %v", name, info.ID, intent.ID, err)
 		}
 		return true
 	}
@@ -1042,46 +1050,48 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		emit(a)
 	}
 	label := fmt.Sprintf("%s · #%d", name, iid)
-	workCtx = interceptruntime.WithTaskContext(workCtx, t.ID, label, func(a dto.Activity) { taskEmit(db.Activity{Kind: a.Kind, Summary: a.Summary, Detail: a.Detail}) })
+	workCtx = interceptruntime.WithTaskContext(workCtx, info.ID, label, func(a dto.Activity) { taskEmit(db.Activity{Kind: a.Kind, Summary: a.Summary, Detail: a.Detail}) })
 	// nudges 有意建在 model_error 重跑循环之外:空转续跑的上限是「这条意图」的总量，
 	// 重跑一轮不该把额度清零重来。
 	hooks := steerHooks{
-		inner:  t.Guard.Hooks(),
 		drain:  func() (string, bool) { return e.drainSteer(iid) },
 		nudges: &atomic.Int64{},
 		limit:  e.emptyTurnNudgeLimit(),
 		label:  label,
 	}
-	wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
-	e.BeginLLMCall(t.ID)
+	if runner := t.Hooks(); runner != nil {
+		hooks.inner = runner
+	}
+	wTaskID, _ := strconv.ParseInt(info.ID, 10, 64)
+	e.BeginLLMCall(info.ID)
 	var reason harness.TerminalReason
 	var wrote agent.WriteCounts
 	var err error
 	if hasChatMessage {
-		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, t.Store, intent, hooks, emit, e.enrich, t.state.NotifyFinding, requestID, message)
+		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, store, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
 	} else {
-		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, t.Store, intent, hooks, emit, e.enrich, t.state.NotifyFinding)
+		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, store, intent, hooks, emit, e.enrich, t.NotifyFinding)
 	}
-	e.EndLLMCall(t.ID)
+	e.EndLLMCall(info.ID)
 	// model_error 收场 → 额外重跑几次（退避后再试）。仅在意图仍属本 work、任务
 	// 未暂停/未终止/未取消【且未进入收尾】时重试；否则让位给对应分支处理(收尾期不
 	// 再重试,避免退避挤占其他 worker 的优雅收尾窗口)。
 	maxRetries, retryBackoff := e.modelErrorRetryPolicy()
 	for attempt := 1; attempt <= maxRetries &&
 		retryableWorkerModelError(reason, err) &&
-		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID); attempt++ {
+		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(info.ID) && !e.isSettling(info.ID); attempt++ {
 		log.Printf("[worker %s] task %s 意图 #%d model_error 收场，%v 后重试 (%d/%d)",
-			name, t.ID, intent.ID, retryBackoff, attempt, maxRetries)
+			name, info.ID, intent.ID, retryBackoff, attempt, maxRetries)
 		if sleepCtx(workCtx, retryBackoff) {
 			break // 退避期间被取消（终止/暂停）→ 交给下方分支处理
 		}
-		e.BeginLLMCall(t.ID)
+		e.BeginLLMCall(info.ID)
 		if hasChatMessage {
-			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, t.Store, intent, hooks, emit, e.enrich, t.state.NotifyFinding, requestID, message)
+			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, store, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
 		} else {
-			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, t.Store, intent, hooks, emit, e.enrich, t.state.NotifyFinding)
+			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, store, intent, hooks, emit, e.enrich, t.NotifyFinding)
 		}
-		e.EndLLMCall(t.ID)
+		e.EndLLMCall(info.ID)
 	}
 	// Capture kill state before detachWork cancels workCtx. kill = this work's
 	// ctx was cancelled (planner kill_work) while the TASK ctx kept running; a
@@ -1105,64 +1115,64 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	var controlErr error
 	defer func() { completeWork(controlErr) }()
 	if action == "pause" {
-		controlErr = transitionIntentState(t.Store, intent.ID, "running", "paused")
+		controlErr = transitionIntentState(store, intent.ID, "running", "paused")
 		if controlErr != nil {
-			log.Printf("[worker %s] task %s 意图 #%d 暂停状态落库失败: %v", name, t.ID, intent.ID, controlErr)
+			log.Printf("[worker %s] task %s 意图 #%d 暂停状态落库失败: %v", name, info.ID, intent.ID, controlErr)
 			return true
 		}
-		log.Printf("[worker %s] task %s 意图 #%d 已暂停", name, t.ID, intent.ID)
-		e.touch(t.ID)
+		log.Printf("[worker %s] task %s 意图 #%d 已暂停", name, info.ID, intent.ID)
+		e.touch(info.ID)
 		return true
 	}
 	if action == "cancel" {
 		// Park the stopped run in paused before handing cleanup to the API. If the
 		// request disconnects after cancellation, the intent remains recoverable and
 		// a later cancel can finish cleanup instead of leaving a phantom running row.
-		controlErr = transitionIntentState(t.Store, intent.ID, "running", "paused")
+		controlErr = transitionIntentState(store, intent.ID, "running", "paused")
 		if controlErr != nil {
-			log.Printf("[worker %s] task %s 意图 #%d 取消栅栏落库失败: %v", name, t.ID, intent.ID, controlErr)
+			log.Printf("[worker %s] task %s 意图 #%d 取消栅栏落库失败: %v", name, info.ID, intent.ID, controlErr)
 			return true
 		}
-		log.Printf("[worker %s] task %s 意图 #%d 已停止，等待取消清理", name, t.ID, intent.ID)
-		e.touch(t.ID)
+		log.Printf("[worker %s] task %s 意图 #%d 已停止，等待取消清理", name, info.ID, intent.ID)
+		e.touch(info.ID)
 		return true
 	}
 	// if a pause cancelled this run mid-flight, return the intent to the frontier
 	// so it is re-claimed on resume — the worker will resume the prior LLM
 	// conversation from its transcript instead of restarting from scratch.
 	if ectx.Err() != nil && taskExecutionPaused(context.Cause(ectx)) {
-		if err := transitionIntentState(t.Store, intent.ID, "running", "open"); err != nil {
-			log.Printf("[worker %s] task %s 意图 #%d 任务暂停回退失败: %v", name, t.ID, intent.ID, err)
+		if err := transitionIntentState(store, intent.ID, "running", "open"); err != nil {
+			log.Printf("[worker %s] task %s 意图 #%d 任务暂停回退失败: %v", name, info.ID, intent.ID, err)
 		}
 		return true
 	}
 	// 任务超时收尾的硬兜底 cancel(非 pause、非 kill)取消了本 run → 归为 exhausted(已收尾),
 	// 不要误标 blocked。此时 worker 通常已在 settlement 阶段把结果写回。
-	if ectx.Err() != nil && e.isSettling(t.ID) {
-		if err := transitionIntentState(t.Store, intent.ID, "running", "exhausted"); err != nil {
-			log.Printf("[worker %s] task %s 意图 #%d 超时收尾状态落库失败: %v", name, t.ID, intent.ID, err)
+	if ectx.Err() != nil && e.isSettling(info.ID) {
+		if err := transitionIntentState(store, intent.ID, "running", "exhausted"); err != nil {
+			log.Printf("[worker %s] task %s 意图 #%d 超时收尾状态落库失败: %v", name, info.ID, intent.ID, err)
 		}
-		log.Printf("[worker %s] task %s 意图 #%d 因任务超时收尾结束(exhausted)，写回 %s", name, t.ID, intent.ID, wrote)
-		e.touch(t.ID)
+		log.Printf("[worker %s] task %s 意图 #%d 因任务超时收尾结束(exhausted)，写回 %s", name, info.ID, intent.ID, wrote)
+		e.touch(info.ID)
 		return true
 	}
 	// 任务已判完成(done via 常规路径)→ 上面 cancelExec 取消了本 run。意图结果已无意义,
 	// 标 stopped(不是 blocked),别污染已完成任务的意图状态。
-	if ectx.Err() != nil && db.IsTerminal(e.registry.LifecycleStatus(t.ID)) {
-		if err := transitionIntentState(t.Store, intent.ID, "running", "stopped"); err != nil {
-			log.Printf("[worker %s] task %s 意图 #%d 终态停止落库失败: %v", name, t.ID, intent.ID, err)
+	if ectx.Err() != nil && dto.IsTaskTerminal(e.registry.LifecycleStatus(info.ID)) {
+		if err := transitionIntentState(store, intent.ID, "running", "stopped"); err != nil {
+			log.Printf("[worker %s] task %s 意图 #%d 终态停止落库失败: %v", name, info.ID, intent.ID, err)
 		}
-		log.Printf("[worker %s] task %s 意图 #%d 因任务已完成而取消(stopped)", name, t.ID, intent.ID)
-		e.touch(t.ID)
+		log.Printf("[worker %s] task %s 意图 #%d 因任务已完成而取消(stopped)", name, info.ID, intent.ID)
+		e.touch(info.ID)
 		return true
 	}
 	// killed by the planner: mark stopped (don't write back results, don't auto-reclaim).
 	if killed {
-		if err := transitionIntentState(t.Store, intent.ID, "running", "stopped"); err != nil {
-			log.Printf("[worker %s] task %s 意图 #%d planner 停止落库失败: %v", name, t.ID, intent.ID, err)
+		if err := transitionIntentState(store, intent.ID, "running", "stopped"); err != nil {
+			log.Printf("[worker %s] task %s 意图 #%d planner 停止落库失败: %v", name, info.ID, intent.ID, err)
 		}
-		log.Printf("[worker %s] task %s 意图 #%d 被终止(stopped)", name, t.ID, intent.ID)
-		e.touch(t.ID)
+		log.Printf("[worker %s] task %s 意图 #%d 被终止(stopped)", name, info.ID, intent.ID)
+		e.touch(info.ID)
 		t.Notify()
 		return true
 	}
@@ -1183,15 +1193,15 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		log.Printf("[worker %s] intent %d 运行超时(exhausted)，收尾后写回 %s", name, intent.ID, wrote)
 	}
 	if state == "blocked" && llmruntime.IsChainExhausted(err) {
-		_ = t.Store.SetIntentBlockedReason(intent.ID, db.IntentBlockedLLMQuota)
+		_ = store.SetIntentBlockedReason(intent.ID, db.IntentBlockedLLMQuota)
 	} else {
-		if stateErr := transitionIntentState(t.Store, intent.ID, "running", state); stateErr != nil {
-			log.Printf("[worker %s] task %s 意图 #%d 终态 %s 落库失败: %v", name, t.ID, intent.ID, state, stateErr)
+		if stateErr := transitionIntentState(store, intent.ID, "running", state); stateErr != nil {
+			log.Printf("[worker %s] task %s 意图 #%d 终态 %s 落库失败: %v", name, info.ID, intent.ID, state, stateErr)
 		}
 	}
-	log.Printf("[worker %s] task %s 意图 #%d 结束: %s (写回 %s)", name, t.ID, intent.ID, state, wrote)
-	e.touch(t.ID)
-	t.state.NotifyDone(intent.ID) // results changed the graph -> wake the planner (with the just-finished intent id)
+	log.Printf("[worker %s] task %s 意图 #%d 结束: %s (写回 %s)", name, info.ID, intent.ID, state, wrote)
+	e.touch(info.ID)
+	t.NotifyDone(intent.ID) // results changed the graph -> wake the planner (with the just-finished intent id)
 	return true
 }
 
@@ -1207,7 +1217,8 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 // server root, never the HTTP request, so a disconnect cannot strand the run while
 // task pause/delete/shutdown still stops it). Returns an error if the run could not
 // be started; the intent is left untouched in that case.
-func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64, requestID, message, agentMessage string) error {
+func (e *Engine) runDetachedIntent(ctx context.Context, t taskruntime.Handle, intentID int64, requestID, message, agentMessage string) error {
+	info := t.Info()
 	// Keep the existing task context as the execution parent: a short-lived
 	// operation must not cancel the shared execution context when it finishes.
 	var finish func()
@@ -1226,27 +1237,28 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 			finish()
 		}
 	}()
-	if !e.beginTaskOperation(t.ID) {
+	if !e.beginTaskOperation(info.ID) {
 		return fmt.Errorf("task is being deleted")
 	}
 	release := true
 	defer func() {
 		if release {
-			e.decInflight(t.ID)
+			e.decInflight(info.ID)
 		}
 	}()
 	_, worker := e.snapshotFor(t)
 	if worker == nil {
 		return fmt.Errorf("worker 尚未就绪")
 	}
-	node, err := t.Store.GetNode(intentID)
+	store := e.pg.Exploration(info.ExplorationID)
+	node, err := store.GetNode(intentID)
 	if err != nil {
 		return err
 	}
 	if node == nil || node.Kind != db.KindIntent {
 		return fmt.Errorf("intent not found")
 	}
-	changed, err := t.Store.CompareAndSetIntentState(intentID, "paused", "running")
+	changed, err := store.CompareAndSetIntentState(intentID, "paused", "running")
 	if err != nil {
 		return err
 	}
@@ -1259,12 +1271,12 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	// Keep the UI copy concise; ExecuteWithMessage writes the server-resolved
 	// reference snapshot into the intent transcript as the LLM input.
 	uid := intentID
-	e.emitActivity(t, db.Activity{NodeID: &uid, Worker: "user", Kind: "user", Summary: message, Detail: message})
+	e.emitActivity(info, db.Activity{NodeID: &uid, Worker: "user", Kind: "user", Summary: message, Detail: message})
 	release = false // ownership of the admission passes to the goroutine
 	detached = true
 	go func() {
 		defer finish()
-		defer e.decInflight(t.ID)
+		defer e.decInflight(info.ID)
 		e.runIntent(ctx, t, "chat", worker, node, requestID, agentMessage)
 	}()
 	return nil
@@ -1293,10 +1305,10 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 	}
 }
 
-func (e *Engine) claimNext(t *Task, name string) *db.Node {
-	fr, _ := t.Store.Frontier(20)
+func claimNext(store db.ExplorationStore, name string) *db.Node {
+	fr, _ := store.Frontier(20)
 	for _, in := range fr {
-		if ok, _ := t.Store.ClaimIntent(in.ID, name); ok {
+		if ok, _ := store.ClaimIntent(in.ID, name); ok {
 			return in
 		}
 	}

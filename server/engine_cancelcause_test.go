@@ -168,11 +168,11 @@ func TestResumeYieldsFreshContext(t *testing.T) {
 
 func TestTaskPauseCauseSurvivesImmediateResume(t *testing.T) {
 	e := newEngine()
-	task := &Task{TaskInfo: dto.TaskInfo{ID: "t1"}}
-	old := e.execContextFor(context.Background(), task.ID)
-	e.Pause(task.ID, agent.AbortPausedByUser)
+	task := newTestHandle(dto.TaskInfo{ID: "t1"})
+	old := e.execContextFor(context.Background(), task.TaskID())
+	e.Pause(task.TaskID(), agent.AbortPausedByUser)
 	e.Resume(task)
-	if e.IsPaused(task.ID) {
+	if e.IsPaused(task.TaskID()) {
 		t.Fatal("resume did not clear the task pause flag")
 	}
 	if old.Err() == nil || !taskExecutionPaused(context.Cause(old)) {
@@ -194,11 +194,11 @@ func TestDeleteCancellationReturnsRunningIntentToFrontier(t *testing.T) {
 
 func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
 	e := newEngine()
-	task := &Task{TaskInfo: dto.TaskInfo{ID: "t1"}}
-	e.paused.Store(task.ID, true)
-	e.deleting.Store(task.ID, true)
+	task := newTestHandle(dto.TaskInfo{ID: "t1"})
+	e.paused.Store(task.TaskID(), true)
+	e.deleting.Store(task.TaskID(), true)
 	e.Resume(task)
-	if !e.IsPaused(task.ID) {
+	if !e.IsPaused(task.TaskID()) {
 		t.Fatal("resume cleared the pause barrier owned by task deletion")
 	}
 }
@@ -209,13 +209,13 @@ func TestBootstrapAdmissionClearsQueuedPauseBarrier(t *testing.T) {
 	e := s.buildEngine()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	task := &Task{TaskInfo: dto.TaskInfo{ID: "t1"}}
+	task := newTestHandle(dto.TaskInfo{ID: "t1"})
 	s.engine = e
 	s.ctx = ctx
-	e.Pause(task.ID, agent.AbortPausedByUser)
+	e.Pause(task.TaskID(), agent.AbortPausedByUser)
 
 	s.startAdmittedTask(task, "bootstrap")
-	if e.IsPaused(task.ID) {
+	if e.IsPaused(task.TaskID()) {
 		t.Fatal("bootstrap admission left the queued task behind the pause barrier")
 	}
 }

@@ -1,6 +1,6 @@
 # ARTEX 后端分层重构
 
-2026 年 12 月 14 日 · HTTP 入口已迁至 `api/`，`server.Manager`、`server.Orchestrator` 和 `internal/compat/` 已移除。剩余工作集中在任务执行、存储边界和 CI。
+2026 年 12 月 14 日 · HTTP 入口已迁至 `api/`，`server.Manager`、`server.Orchestrator` 和 `internal/compat/` 已移除。任务执行已切换到内部运行句柄，剩余工作集中在存储边界和 CI。
 
 ## 当前架构
 
@@ -11,13 +11,14 @@
 | [cmd/artex](cmd/artex/main.go) · [server](server/server.go) | 入口管理应用生命周期。Server 负责装配，Runtime 管共享资源，TaskCoordinator 管准入和删除屏障，Engine 管执行循环。 |
 | [db](db/) · [builder](builder/) | 同属基础设施层。`db` 保留在根目录，管理 PostgreSQL 和 Store。`builder` 封装外部协议、文件和 SQLite。 |
 | [internal](internal/) | 运行模块各自持有可变状态、锁和取消句柄。模型客户端、限流和健康状态按配置 ID 隔离。 |
-| [宿主工具](internal/runtime/hosttool/) | 按任务、证据、复测、技能、平台和自定义执行拆分。[执行适配](server/task_tool_adapter.go) 访问具体句柄，[启动模块](server/startup/) 负责恢复、首次播种和历史升级。 |
+| [宿主工具](internal/runtime/hosttool/) | 按任务、证据、复测、技能、平台和自定义执行拆分。[执行适配](server/task_tool_adapter.go) 按运行句柄提供的探索 ID 获取 Store，[启动模块](server/startup/) 负责恢复、首次播种和历史升级。 |
 
 完整分层、构造和测试规范见 [AGENTS.md](AGENTS.md)。每次迁移一个业务功能，按路由和装配一起切换或回退。每条写路径只保留一个实现。
 
 ## 运行时与一致性
 
 - **启动与退出**　`InitDB`、`MigrateDB` 完成 schema 和 seed 后才发布共享连接。`GetDB` 只读，初始化失败可重试。重复构造组件不得重置状态或启动后台任务。请求取消不影响已准入的后台工作。退出时先停止接收请求，再由 [Lifetime](server/lifetime.go) 取消并等待使用者、刷盘和解除绑定，最后由入口关闭数据库。
+- **任务边界**　[存储适配](server/task_storage.go) 将 [db.Task](db/tasks.go) 转换为创建时的 [TaskInfo](common/dto/task_info.go)、生命周期和模型链初值。创建和恢复使用同一[句柄构造函数](internal/runtime/task/handle.go)，每个句柄独立持有状态和审计钩子。执行侧按句柄的 `ExplorationID` 从共享连接池获取 Store，注册表不保存 Store。
 - **任务状态**　[Registry](internal/runtime/task/registry.go) 管索引、选中项和锁，单次请求固定首次选择。[State](internal/runtime/task/state.go) 管生命周期、模型链、通知和触发队列。[任务组件](component/tasks/snapshot.go) 从独立快照组装响应。保留模型链版本检查、非阻塞唤醒和批量取出顺序。排队时间用纳秒，生命周期时间用秒。
 - **写入与恢复**　沿用锁顺序，事务内复用当前执行器，跨 Store 事务由 `db` 协调。[生命周期写入](internal/runtime/task/writes.go) 提交后才发布内存状态。文件独立暂存，失败时逆序恢复，提交后清理。父任务引用在句柄发布前填好，发布后、执行前尽力持久化。
 - **删除与归档**　共用[准入屏障](internal/runtime/task/lifecycle.go)，等待可取消，上限 10 秒。提交前失败恢复屏障。删除提交后先移除句柄、来源引用和选中项，再停止执行并清缓存，清理失败返回 `cleanup_warning`。[归档](internal/runtime/task/archive.go) 提交后先停止执行并清缓存，再移除句柄。
@@ -25,9 +26,8 @@
 
 ## 剩余工作与验收
 
-1. 减少执行侧对 [server.Task](server/task.go)、Store、Guard 的直接依赖，保持准入、状态发布和退出顺序。
-2. 解除 `db` 对 `notify`、`sidequestion` 类型的依赖。逐步将资产范围规则迁入组件，原生查询优先迁至 Bun。
-3. CI 分开检查短测试、容器集成、竞态、依赖方向和 Mock 一致性，补齐前端、Docker 与发布构建验证。
+1. 解除 `db` 对 `notify`、`sidequestion` 类型的依赖。逐步将资产范围规则迁入组件，原生查询优先迁至 Bun。
+2. CI 分开检查短测试、容器集成、竞态、依赖方向和 Mock 一致性，补齐前端、Docker 与发布构建验证。
 
 迁移须保持 HTTP 路径、方法、权限、状态码、错误、JSON 字段、空数组与 `null`、时间单位、SSE、配置和归档格式兼容。目录迁移不改变 schema、存储格式或调度策略。更新功能待评估是否移除，暂不扩展。
 

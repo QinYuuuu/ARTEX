@@ -19,30 +19,30 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourceID := mustTaskID(t, source.ID)
+	sourceID := mustTaskID(t, source.TaskID())
 	current, err := s.createTaskWithOptions("detail current", "current goal", db.TaskCreateOptions{SourceTaskIDs: []int64{sourceID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		s.deleteTestTask(current.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(source.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(current.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(source.TaskID(), dto.TaskDeleteOptions{})
 	})
 
-	plannerStep, err := source.Store.AppendActivity(db.Activity{
+	plannerStep, err := s.pg.Exploration(source.Info().ExplorationID).AppendActivity(db.Activity{
 		Worker: "planner", Kind: "text", Summary: "private planner", Detail: "private planner detail",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	intentID, err := source.Store.AddIntent(map[string]any{"summary": "completed source work"}, 1, nil, "planner")
+	intentID, err := s.pg.Exploration(source.Info().ExplorationID).AddIntent(map[string]any{"summary": "completed source work"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := source.Store.SetIntentState(intentID, "done"); err != nil {
+	if err := s.pg.Exploration(source.Info().ExplorationID).SetIntentState(intentID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	workerStep, err := source.Store.AppendActivity(db.Activity{
+	workerStep, err := s.pg.Exploration(source.Info().ExplorationID).AppendActivity(db.Activity{
 		NodeID: &intentID, Worker: "worker", Kind: "result", Summary: "shared result", Detail: "shared worker detail",
 	})
 	if err != nil {
@@ -52,7 +52,7 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 	h, token := newTestRouter(t, s)
 	fetchDetail := func(stepID int64) string {
 		req := httptest.NewRequest(http.MethodGet,
-			fmt.Sprintf("/api/exploration/activity/%d?task=%s", stepID, current.ID), nil)
+			fmt.Sprintf("/api/exploration/activity/%d?task=%s", stepID, current.TaskID()), nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -74,15 +74,15 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		t.Fatalf("terminal inherited worker detail missing: %q", got)
 	}
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/tasks/"+source.ID, nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/tasks/"+source.TaskID(), nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("delete source: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	currentAfter, ok := lookupTask(s.taskRegistry(), current.ID)
-	if !ok || len(currentAfter.state.SnapshotLifecycle().SourceTaskIDs) != 0 {
+	currentAfter, ok := s.taskRegistry().LookupExact(current.TaskID())
+	if !ok || len(currentAfter.SnapshotLifecycle().SourceTaskIDs) != 0 {
 		t.Fatalf("deleted source remained in live task DTO state: %+v", currentAfter)
 	}
 }

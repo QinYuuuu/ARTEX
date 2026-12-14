@@ -35,7 +35,7 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	if err != nil {
 		t.Fatal(err)
 	}
-	tid, _ := strconv.ParseInt(task.ID, 10, 64)
+	tid, _ := strconv.ParseInt(task.TaskID(), 10, 64)
 	t.Cleanup(func() {
 		s.pg.Exec(`DELETE FROM task_archives WHERE task_id=$1`, tid)
 		s.taskStore.DeleteTaskCascadePrepared(tid, false, false, false, nil)
@@ -54,7 +54,7 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 		h.ServeHTTP(w, r)
 		return w
 	}
-	input := db.RecordFindingInput{TaskID: tid, ExplorationID: task.ExplorationID, Worker: "test", VulnClass: "TEST", Summary: "bound evidence", Name: "Evidence API", Severity: "low"}
+	input := db.RecordFindingInput{TaskID: tid, ExplorationID: task.Info().ExplorationID, Worker: "test", VulnClass: "TEST", Summary: "bound evidence", Name: "Evidence API", Severity: "low"}
 	f, err := s.evidence.Record(context.Background(), input, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -263,9 +263,9 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sid, _ := strconv.ParseInt(sharedTask.ID, 10, 64)
+	sid, _ := strconv.ParseInt(sharedTask.TaskID(), 10, 64)
 	defer s.taskStore.DeleteTaskCascadePrepared(sid, false, false, false, nil)
-	shared, err := s.evidence.Record(ctx, db.RecordFindingInput{TaskID: sid, ExplorationID: sharedTask.ExplorationID, Summary: "shared", Severity: "low"}, []db.TrafficRef{{TrafficID: "original"}})
+	shared, err := s.evidence.Record(ctx, db.RecordFindingInput{TaskID: sid, ExplorationID: sharedTask.Info().ExplorationID, Summary: "shared", Severity: "low"}, []db.TrafficRef{{TrafficID: "original"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,10 +415,10 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cid, _ := strconv.ParseInt(child.ID, 10, 64)
+	cid, _ := strconv.ParseInt(child.TaskID(), 10, 64)
 	defer s.taskStore.DeleteTaskCascadePrepared(cid, false, false, false, nil)
 	base := fmt.Sprintf("/api/exploration/findings/%d/traffic", f.FindingID)
-	suffix := "?context_task=" + child.ID
+	suffix := "?context_task=" + child.TaskID()
 	if w := req("GET", base+suffix, ""); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}

@@ -10,10 +10,10 @@ import (
 )
 
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
-	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{
-		"1": {TaskInfo: dto.TaskInfo{ID: "1"}},
-		"2": taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "2"}}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}}),
-	}, "2")})
+	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("2",
+		newTestHandle(dto.TaskInfo{ID: "1"}),
+		taskWithLifecycleForTest(dto.TaskInfo{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}}),
+	)})
 	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)

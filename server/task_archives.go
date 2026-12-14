@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/component/taskarchive"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -34,28 +33,28 @@ func (s *TaskCoordinator) startTaskArchiveWorker(cfg *config.Config) {
 // pause and deadline state under the application's lifetime.
 func (e *Engine) RestoreTask(ctx context.Context, taskID int64) {
 	id := strconv.FormatInt(taskID, 10)
-	var restored *Task
+	var restored taskruntime.Handle
 	if e.tasks != nil && e.registry != nil {
 		for _, task := range e.tasks.loadExisting(e.registry) {
-			if task.ID == id {
+			if task.TaskID() == id {
 				restored = task
 				break
 			}
 		}
 	}
 	if restored == nil && e.registry != nil {
-		if task, ok := lookupTask(e.registry, id); ok {
+		if task, ok := e.registry.LookupExact(id); ok {
 			restored = task
 		}
 	}
 	if restored == nil {
 		return
 	}
-	lifecycle := restored.state.SnapshotLifecycle()
+	lifecycle := restored.LifecycleState()
 	if lifecycle.Paused {
 		e.Pause(id, agent.AbortPausedOnReload)
 	}
-	if !db.IsTerminal(lifecycle.Status) {
+	if !lifecycle.Terminal {
 		e.startDeadlineCoordinator(ctx, restored)
 	}
 }

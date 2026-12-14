@@ -54,6 +54,16 @@ func cloneLifecycle(state LifecycleSnapshot) LifecycleSnapshot {
 	return state
 }
 
+// LifecycleState reads only the control flags without copying inherited scope.
+func (s *State) LifecycleState() LifecycleState {
+	s.lifecycleMu.RLock()
+	defer s.lifecycleMu.RUnlock()
+	return LifecycleState{
+		Status: s.lifecycle.Status, Paused: s.lifecycle.Paused, Queued: s.lifecycle.Queued,
+		Terminal: dto.IsTaskTerminal(s.lifecycle.Status),
+	}
+}
+
 func (s *State) SnapshotLifecycle() LifecycleSnapshot {
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()

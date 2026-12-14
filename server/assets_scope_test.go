@@ -66,7 +66,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 
 	row, err := s.taskStore.CreateTaskWithOptions("company deletion dto", "goal", db.TaskCreateOptions{CompanyIDs: []int64{companyID}})
 	require.NoError(t, err)
-	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: strconv.FormatInt(row.ID, 10)}}, taskruntime.LifecycleSnapshot{CompanyIDs: []int64{companyID}})
+	task := taskWithLifecycleForTest(dto.TaskInfo{ID: strconv.FormatInt(row.ID, 10)}, taskruntime.LifecycleSnapshot{CompanyIDs: []int64{companyID}})
 	registerTaskForTest(s, task)
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/companies/1", bytes.NewBufferString(`{}`))
@@ -79,7 +79,7 @@ func TestDeleteCompanyRefreshesLiveTaskCompanyIDs(t *testing.T) {
 	if dto := task.Snapshot().Lifecycle; len(dto.CompanyIDs) != 0 {
 		t.Fatalf("live task DTO retained deleted company: %+v", dto.CompanyIDs)
 	}
-	persisted, err := s.taskStore.GetTask(mustTaskID(t, task.ID))
+	persisted, err := s.taskStore.GetTask(mustTaskID(t, task.TaskID()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestCompanyScopeSystemFailureIsHTTP500(t *testing.T) {
 func companyHTTPFixture(t *testing.T) (*Server, *companyhandler.Handler) {
 	t.Helper()
 	pg := tests.InitSharedTestDB(t)
-	s := testServer(&Runtime{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest(make(map[string]*Task), "")})
+	s := testServer(&Runtime{life: &Lifetime{}, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest("")})
 	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
@@ -68,13 +69,14 @@ func (e *Engine) inflightCount(taskID string) int64 {
 // taskDeadline returns the task's absolute deadline (unix). Prefers the in-process
 // map (stamped this session); falls back to the DB-loaded value (restart), seeding
 // the map. 0 = no timeout / not yet stamped.
-func (e *Engine) taskDeadline(t *Task) int64 {
-	if v, ok := e.deadline.Load(t.ID); ok {
+func (e *Engine) taskDeadline(t taskruntime.Handle) int64 {
+	id := t.TaskID()
+	if v, ok := e.deadline.Load(id); ok {
 		return v.(int64)
 	}
-	deadlineAt := t.state.SnapshotLifecycle().DeadlineAt
+	deadlineAt := t.SnapshotLifecycle().DeadlineAt
 	if deadlineAt > 0 {
-		e.deadline.Store(t.ID, deadlineAt)
+		e.deadline.Store(id, deadlineAt)
 		return deadlineAt
 	}
 	return 0
@@ -82,7 +84,7 @@ func (e *Engine) taskDeadline(t *Task) int64 {
 
 // resetTimeoutRevival clears only the per-run timeout state after PostgreSQL has
 // atomically committed timeout -> running and reset first_run_at/deadline_at. The
-// configured TimeoutSeconds remains on Task, so the next real Planner/Worker run
+// configured TimeoutSeconds remains in TaskInfo, so the next real Planner/Worker run
 // stamps a fresh full budget. coordStarted is reset because the coordinator that
 // produced the timeout has already completed (or is in its final return path).
 func (e *Engine) resetTimeoutRevival(taskID string) {
@@ -94,7 +96,7 @@ func (e *Engine) resetTimeoutRevival(taskID string) {
 
 // stampFirstRun records first_run_at + deadline_at on the FIRST real run (LLM ready)
 // of a timeout task, once per process. No-op when the task has no timeout.
-func (e *Engine) stampFirstRun(t *Task) {
+func (e *Engine) stampFirstRun(t dto.TaskInfo) {
 	if t.TimeoutSeconds <= 0 {
 		return
 	}
@@ -116,7 +118,7 @@ func (e *Engine) stampFirstRun(t *Task) {
 // clockCtx layers the task's TaskClock (absolute deadline) onto a run's context so
 // worker/planner can clamp their wall-clock budget and pick per-run vs task-timeout
 // wrap-up words. final marks the coordinator-driven terminal planner round.
-func (e *Engine) clockCtx(base context.Context, t *Task, final bool) context.Context {
+func (e *Engine) clockCtx(base context.Context, t taskruntime.Handle, final bool) context.Context {
 	dl := e.taskDeadline(t)
 	if dl <= 0 && !final {
 		return base // no timeout → unchanged behavior
@@ -129,23 +131,24 @@ func (e *Engine) clockCtx(base context.Context, t *Task, final bool) context.Con
 // startDeadlineCoordinator launches the per-task deadline timer once (idempotent).
 // Called from Run() and from the restart reload path, so non-active timeout tasks
 // still get settled after their deadline even without live planner/worker loops.
-func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
-	if t == nil || t.TimeoutSeconds <= 0 {
+func (e *Engine) startDeadlineCoordinator(ctx context.Context, t taskruntime.Handle) {
+	if t == nil || t.Info().TimeoutSeconds <= 0 {
 		return
 	}
+	id := t.TaskID()
 	e.deleteMu.RLock()
-	if e.IsDeleting(t.ID) {
+	if e.IsDeleting(id) {
 		e.deleteMu.RUnlock()
 		return
 	}
-	if _, loaded := e.coordStarted.LoadOrStore(t.ID, true); loaded {
+	if _, loaded := e.coordStarted.LoadOrStore(id, true); loaded {
 		e.deleteMu.RUnlock()
 		return
 	}
-	rt := e.registerTaskRoutines(ctx, t.ID, 1)
+	rt := e.registerTaskRoutines(ctx, id, 1)
 	e.deleteMu.RUnlock()
 	if rt == nil {
-		e.coordStarted.Delete(t.ID)
+		e.coordStarted.Delete(id)
 		return
 	}
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.deadlineCoordinator(loopCtx, t) })
@@ -153,14 +156,14 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 
 // deadlineCoordinator waits until the task's absolute deadline, then runs the settle
 // sequence. Absolute wall-clock: it keeps counting through pauses.
-func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
+func (e *Engine) deadlineCoordinator(ctx context.Context, t taskruntime.Handle) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		default:
 		}
-		if db.IsTerminal(e.registry.LifecycleStatus(t.ID)) {
+		if dto.IsTaskTerminal(e.registry.LifecycleStatus(t.TaskID())) {
 			return // already finished (goals met / failed) — nothing to time out
 		}
 		dl := e.taskDeadline(t)
@@ -186,19 +189,20 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 }
 
 // settleTask runs the ordered settle sequence once (§4 steps ①–⑥).
-func (e *Engine) settleTask(ctx context.Context, t *Task) {
-	if !e.markSettling(t.ID) {
+func (e *Engine) settleTask(ctx context.Context, t taskruntime.Handle) {
+	id := t.TaskID()
+	if !e.markSettling(id) {
 		return
 	}
-	log.Printf("[deadline] task %s 到达超时上限,进入收尾时序", t.ID)
+	log.Printf("[deadline] task %s 到达超时上限,进入收尾时序", id)
 
 	// ④ 等在跑 worker/planner drain(在跑 run 因夹逼的 MaxDuration 自行进收尾);
 	// 超过 grace 仍未清空 → 硬 cancel 该任务 exec ctx(settling-aware 分支正确归类)。
 	hardStop := time.Now().Add(settleDrainGrace)
-	for e.inflightCount(t.ID) > 0 {
+	for e.inflightCount(id) > 0 {
 		if time.Now().After(hardStop) {
-			log.Printf("[deadline] task %s drain 超时(%s),硬取消在跑 run", t.ID, settleDrainGrace)
-			e.cancelExec(t.ID, agent.AbortSettleDrainTimeout)
+			log.Printf("[deadline] task %s drain 超时(%s),硬取消在跑 run", id, settleDrainGrace)
+			e.cancelExec(id, agent.AbortSettleDrainTimeout)
 			_ = sleepCtx(ctx, 3*time.Second) // 给 worker 分支一点时间落库/归类
 			break
 		}
@@ -209,10 +213,10 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 
 	// ⑤ 终局一轮 planner(任务超时词,最后目标判定,不产新意图)。
 	met := e.runFinalPlannerRound(ctx, t)
-	if !e.beginTaskOperation(t.ID) {
+	if !e.beginTaskOperation(id) {
 		return
 	}
-	defer e.decInflight(t.ID)
+	defer e.decInflight(id)
 
 	// ⑥ 定终态(带守卫):met → done(completed);否则 timeout。若常规路径已先落 done,
 	// 守卫(SetTaskStatusGuarded)会拒绝覆盖,保留 completed 语义。
@@ -220,22 +224,23 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 	if met {
 		status = "done"
 	}
-	won, err := taskruntime.SetStatusGuarded(e.registry, e.tasks, t.ID, status)
+	won, err := taskruntime.SetStatusGuarded(e.registry, e.tasks, id, status)
 	switch {
 	case err != nil:
-		log.Printf("[deadline] task %s 落终态失败: %v", t.ID, err)
+		log.Printf("[deadline] task %s 落终态失败: %v", id, err)
 	case won:
-		log.Printf("[deadline] task %s 收尾完成,终态=%s", t.ID, status)
+		log.Printf("[deadline] task %s 收尾完成,终态=%s", id, status)
 	default:
-		log.Printf("[deadline] task %s 收尾时已是终态,保留原状态", t.ID)
+		log.Printf("[deadline] task %s 收尾时已是终态,保留原状态", id)
 	}
 }
 
 // runFinalPlannerRound drives exactly ONE terminal planner round with the
 // task-timeout planner words (final goal judgment; no new intents). Waits for the
 // LLM to be ready (bounded by ctx) so a completable task isn't mis-judged timeout.
-func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
-	if e.IsDeleting(t.ID) {
+func (e *Engine) runFinalPlannerRound(ctx context.Context, t taskruntime.Handle) (met bool) {
+	info := t.Info()
+	if e.IsDeleting(info.ID) {
 		return false
 	}
 	planner, _ := e.snapshotFor(t)
@@ -243,31 +248,31 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
 		if sleepCtx(ctx, deadlinePollInterval) {
 			return false
 		}
-		if db.IsTerminal(e.registry.LifecycleStatus(t.ID)) {
+		if dto.IsTaskTerminal(e.registry.LifecycleStatus(info.ID)) {
 			return false
 		}
-		if e.IsDeleting(t.ID) {
+		if e.IsDeleting(info.ID) {
 			return false
 		}
 		planner, _ = e.snapshotFor(t)
 	}
 	// 独立 ctx(不挂 execCancel,避免 pause/硬 cancel 打断这最后一轮),带 Final 注入任务超时词。
 	fctx := e.clockCtx(ctx, t, true)
-	if !e.beginTaskOperation(t.ID) {
+	if !e.beginTaskOperation(info.ID) {
 		return false
 	}
-	defer e.decInflight(t.ID)
-	emit := func(r db.Activity) { e.emitActivity(t, r) }
-	e.emitActivity(t, db.Activity{Worker: "planner", Kind: "round",
-		Summary: fmt.Sprintf("任务超时收尾·终局判定(第 %d 轮)", e.nextPlannerRound(t.ID))})
-	tTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
-	e.BeginLLMCall(t.ID)
-	met, reason, err := planner.Plan(fctx, tTaskID, e.assets, t.Store, t.Goal, t.state.DrainTriggers(), emit)
-	e.EndLLMCall(t.ID)
+	defer e.decInflight(info.ID)
+	emit := func(r db.Activity) { e.emitActivity(info, r) }
+	e.emitActivity(info, db.Activity{Worker: "planner", Kind: "round",
+		Summary: fmt.Sprintf("任务超时收尾·终局判定(第 %d 轮)", e.nextPlannerRound(info.ID))})
+	tTaskID, _ := strconv.ParseInt(info.ID, 10, 64)
+	e.BeginLLMCall(info.ID)
+	met, reason, err := planner.Plan(fctx, tTaskID, e.assets, e.pg.Exploration(info.ExplorationID), info.Goal, t.DrainTriggers(), emit)
+	e.EndLLMCall(info.ID)
 	if err != nil {
-		log.Printf("[deadline] task %s 终局规划出错: %v", t.ID, err)
+		log.Printf("[deadline] task %s 终局规划出错: %v", info.ID, err)
 	} else if met {
-		log.Printf("[deadline] task %s 终局判定目标达成: %s", t.ID, reason)
+		log.Printf("[deadline] task %s 终局判定目标达成: %s", info.ID, reason)
 	}
 	return met
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 )
@@ -203,9 +204,8 @@ func (t *Task) AfterScanRow(context.Context) error {
 }
 
 // IsTerminal reports whether a task status is a terminal (finished) state.
-// 单一真源，替换散落各处的 done/failed 硬编码判定。
 func IsTerminal(status string) bool {
-	return status == "done" || status == "failed" || status == "timeout"
+	return dto.IsTaskTerminal(status)
 }
 
 // MinPlanHeartbeatSeconds 是 planner 心跳间隔的下限 = 默认 = 10min。

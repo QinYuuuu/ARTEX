@@ -243,7 +243,7 @@ func TestInitializationFailureLeavesBorrowedDatabaseOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	var app Lifetime
-	s := testServer(&Runtime{life: &app, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest(nil, "")})
+	s := testServer(&Runtime{life: &app, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest("")})
 	require.Error(t, s.initRuntimeResources(&appconfig.Config{DataDir: path}))
 	require.NoError(t, pg.PingContext(t.Context()))
 }

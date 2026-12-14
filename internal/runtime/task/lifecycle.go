@@ -35,7 +35,7 @@ type Storage interface {
 
 type Runner interface {
 	BeginOperation(string) (release func(), ok bool)
-	RunHandle(context.Context, Handle)
+	Run(context.Context, Handle)
 	StopTask(string)
 	RestoreTask(context.Context, int64)
 }
@@ -70,7 +70,7 @@ func (r *Registry) RunTask(id string) {
 		return
 	}
 	if task := r.exact(id); task != nil {
-		r.execution.Runner.RunHandle(r.execution.Context, task)
+		r.execution.Runner.Run(r.execution.Context, task)
 	}
 }
 

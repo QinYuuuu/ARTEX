@@ -20,12 +20,12 @@ func testServer(rt *Runtime) *Server {
 	return s
 }
 
-func (s *Server) createTaskWithOptions(description, goal string, opts db.TaskCreateOptions) (*Task, error) {
+func (s *Server) createTaskWithOptions(description, goal string, opts db.TaskCreateOptions) (taskruntime.Handle, error) {
 	return s.createTaskWithParent(description, goal, "", opts)
 }
 
 // createTestTask keeps the fixture shorthand out of the production API.
-func createTestTask(s *Server, description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (*Task, error) {
+func createTestTask(s *Server, description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (taskruntime.Handle, error) {
 	var ids []int64
 	if llmProfileID != nil {
 		ids = []int64{*llmProfileID}
@@ -72,13 +72,10 @@ func startTestServer(t *testing.T, s *Server) {
 	}
 }
 
-func registryForTest(tasks map[string]*Task, active string) *taskruntime.Registry {
+func registryForTest(active string, tasks ...taskruntime.Handle) *taskruntime.Registry {
 	registry := &taskruntime.Registry{}
 	registry.Write(func(entries taskruntime.Writer) {
-		for id, task := range tasks {
-			if task.ID == "" {
-				task.ID = id
-			}
+		for _, task := range tasks {
 			entries.Put(task)
 		}
 		entries.SetActive(active)
@@ -86,7 +83,7 @@ func registryForTest(tasks map[string]*Task, active string) *taskruntime.Registr
 	return registry
 }
 
-func registerTaskForTest(s *Server, task *Task) {
+func registerTaskForTest(s *Server, task taskruntime.Handle) {
 	s.taskRegistry().Write(func(entries taskruntime.Writer) { entries.Put(task) })
 }
 

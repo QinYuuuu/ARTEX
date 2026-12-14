@@ -28,14 +28,14 @@ func (c taskEngineControl) Pause(id string, cause taskruntime.PauseCause) {
 	c.s.engine.Pause(id, agent.AbortPausedByUser)
 }
 
-func (c taskEngineControl) Resume(h taskruntime.Handle) { c.s.engine.Resume(taskHandle(h)) }
+func (c taskEngineControl) Resume(h taskruntime.Handle) { c.s.engine.Resume(h) }
 
 func (c taskEngineControl) ControlWork(ctx context.Context, intentID int64, action string) error {
 	return c.s.engine.ControlWork(ctx, intentID, action)
 }
 
 func (c taskEngineControl) RunDetachedIntent(ctx context.Context, h taskruntime.Handle, intentID int64, requestID, message, agentMessage string) error {
-	return c.s.engine.runDetachedIntent(ctx, taskHandle(h), intentID, requestID, message, agentMessage)
+	return c.s.engine.runDetachedIntent(ctx, h, intentID, requestID, message, agentMessage)
 }
 
 func (c taskEngineControl) CancelWorkerSide(taskID string, expID, iid int64) {
@@ -61,7 +61,7 @@ func (e *Engine) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.
 		Detail:   a.Detail,
 		Metadata: a.Metadata,
 	}
-	return activity.FromRecord(e.emitActivity(taskHandle(h), record))
+	return activity.FromRecord(e.emitActivity(h.Info(), record))
 }
 
 // taskScheduler serializes control against the shared admission lock and

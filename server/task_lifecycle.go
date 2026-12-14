@@ -26,10 +26,6 @@ func (s *TaskCoordinator) taskExecution(ctx context.Context) taskruntime.Executi
 	}
 }
 
-func (e *Engine) RunHandle(ctx context.Context, h taskruntime.Handle) {
-	e.Run(ctx, taskHandle(h))
-}
-
 func (s *TaskCoordinator) taskDrain() taskruntime.Drain {
 	return taskruntime.Drain{
 		CancelChat: func(id string) { s.chatTurns.Cancel(id, agent.AbortTaskDeleted) },
@@ -47,18 +43,14 @@ func (s *TaskCoordinator) taskDrain() taskruntime.Drain {
 func (s *TaskCoordinator) taskAdmission() taskruntime.Admission {
 	return taskruntime.Admission{
 		Prepare: func(h taskruntime.Handle, text string, first bool) {
-			task := taskHandle(h)
-			s.seed(task, text)
+			info := h.Info()
+			s.seed(info, text)
 			if first {
-				s.seedFirstIntent(task)
+				s.seedFirstIntent(info)
 			}
 		},
-		Admit: func(h taskruntime.Handle, mode string) (bool, error) {
-			return s.admitTask(taskHandle(h), mode)
-		},
-		ResumePaused: func(h taskruntime.Handle) (bool, error) {
-			return s.admitPausedTask(taskHandle(h))
-		},
+		Admit:        s.admitTask,
+		ResumePaused: s.admitPausedTask,
 	}
 }
 
@@ -72,19 +64,10 @@ func (e *Engine) BeginOperation(id string) (func(), bool) {
 
 // createTaskWithParent commits one task and publishes its handle atomically
 // with the active selection. Company association uses the shared company lock.
-func (s *TaskCoordinator) createTaskWithParent(description, goal, parent string, opts db.TaskCreateOptions) (*Task, error) {
-	handle, err := s.taskRegistry().CommitCreation(len(opts.CompanyIDs) > 0, func() (taskruntime.Handle, error) {
-		h, err := s.taskStorage().insert(description, goal, opts)
-		if err != nil {
-			return nil, err
-		}
-		// Info() may be read as soon as the registry publishes the handle.
-		if parent != "" {
-			taskHandle(h).ParentRef = parent
-		}
-		return h, nil
+func (s *TaskCoordinator) createTaskWithParent(description, goal, parent string, opts db.TaskCreateOptions) (taskruntime.Handle, error) {
+	return s.taskRegistry().CommitCreation(len(opts.CompanyIDs) > 0, func() (taskruntime.Handle, error) {
+		return s.taskStorage().insert(description, goal, parent, opts)
 	})
-	return taskHandle(handle), err
 }
 
 // beginTaskDelete serializes the delete barrier with pause, resume, admission,
@@ -110,8 +93,8 @@ func (s *TaskCoordinator) abortTaskDelete(taskID string) {
 	if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && s.taskStore != nil {
 		if persisted, getErr := s.taskStore.GetTask(id); getErr == nil && persisted != nil {
 			keepPaused = persisted.Paused || persisted.Queued
-		} else if task, ok := lookupTask(s.taskRegistry(), taskID); ok {
-			state := task.state.SnapshotLifecycle()
+		} else if task, ok := s.taskRegistry().LookupExact(taskID); ok {
+			state := task.LifecycleState()
 			keepPaused = state.Paused || state.Queued
 			if getErr != nil {
 				log.Printf("[task-delete] task %s 读取持久状态失败，使用内存状态恢复屏障: %v", taskID, getErr)

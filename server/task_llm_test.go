@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,105 +18,33 @@ import (
 	"github.com/Autumn-27/norma/llm"
 )
 
-func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
-	t.Parallel()
-	task := &Task{TaskInfo: dto.TaskInfo{ID: "7"}}
-	engine := newEngine()
-	var wg sync.WaitGroup
-	for writer := 0; writer < 2; writer++ {
-		wg.Add(1)
-		go func(offset int) {
-			defer wg.Done()
-			for i := 0; i < 500; i++ {
-				id := int64(offset*1000 + i + 1)
-				task.SetTaskLLMState(taskruntime.LLMState{ProfileID: &id, ActiveID: &id, ProfileIDs: []int64{id, id + 1}, ChainRevision: int64(i), FailoverState: "ready"})
-			}
-		}(writer)
-	}
-	for reader := 0; reader < 4; reader++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 500; i++ {
-				state := task.TaskLLMState()
-				if len(state.ProfileIDs) > 0 {
-					state.ProfileIDs[0] = -1
-				}
-				_ = taskruntime.Snapshot(task, engine)
-			}
-		}()
-	}
-	wg.Wait()
-	state := task.TaskLLMState()
-	if len(state.ProfileIDs) != 2 || state.ProfileIDs[0] <= 0 {
-		t.Fatalf("snapshot mutation leaked into task state: %+v", state)
-	}
-}
-
-func TestTaskLLMStateRejectsOlderRevision(t *testing.T) {
-	t.Parallel()
-	task := &Task{TaskInfo: dto.TaskInfo{ID: "7"}}
-	current := int64(22)
-	stale := int64(11)
-	task.SetTaskLLMState(taskruntime.LLMState{
-		ProfileID: &current, ActiveID: &current, ProfileIDs: []int64{current}, ChainRevision: 2, FailoverState: "ready",
-	})
-	task.SetTaskLLMState(taskruntime.LLMState{
-		ProfileID: &stale, ActiveID: &stale, ProfileIDs: []int64{stale}, ChainRevision: 1, FailoverState: "ready", FailoverReason: "stale",
-	})
-	state := task.TaskLLMState()
-	if state.ChainRevision != 2 || state.ActiveID == nil || *state.ActiveID != current ||
-		len(state.ProfileIDs) != 1 || state.ProfileIDs[0] != current || state.FailoverReason != "" {
-		t.Fatalf("older LLM snapshot overwrote current state: %+v", state)
-	}
-}
-
 func TestEngineReadyForTaskOverride(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
 	if e.Ready() {
 		t.Fatal("engine without a global provider must not be globally ready")
 	}
-	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
+	e.SetAuthoritativeAgentResolver(func(taskruntime.Handle) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	})
-	if !e.ReadyFor(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}) {
+	if !e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
 		t.Fatal("task-specific provider chain must make that task ready")
-	}
-}
-
-func TestResolvedTaskStatusKeepsExhaustedStartedTaskRunning(t *testing.T) {
-	t.Parallel()
-	engine := newEngine()
-	engine.started.Store("7", true)
-	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}, taskruntime.LifecycleSnapshot{Status: "running"})
-	profileID := int64(11)
-	task.SetTaskLLMState(taskruntime.LLMState{
-		ProfileID: &profileID, ProfileIDs: []int64{profileID}, ChainRevision: 1,
-		FailoverState: "chain_exhausted", FailoverReason: "quota exhausted",
-	})
-	if got := taskruntime.Snapshot(task, engine).Status; got != "running" {
-		t.Fatalf("exhausted started status=%q, want running", got)
-	}
-	task.state.UpdateLifecycle(func(state *taskruntime.LifecycleSnapshot) { state.Paused = true })
-	if got := taskruntime.Snapshot(task, engine).Status; got != "paused" {
-		t.Fatalf("paused exhausted status=%q, want paused", got)
 	}
 }
 
 func TestAuthoritativeTaskResolverDoesNotFallBackWhenChainUnavailable(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
-	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
+	e.SetAuthoritativeAgentResolver(func(taskruntime.Handle) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	})
-	if !e.ReadyFor(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}) {
+	if !e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
 		t.Fatal("an available authoritative chain should make the task ready")
 	}
-	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
+	e.SetAuthoritativeAgentResolver(func(taskruntime.Handle) (*agent.Planner, *agent.Worker) {
 		return nil, nil
 	})
-	if e.ReadyFor(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}) {
+	if e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
 		t.Fatal("unavailable authoritative task chain must not fall back to global provider")
 	}
 }
@@ -149,15 +76,15 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 		_ = s.pg.DeleteProfile(profileID)
 	})
 
-	intentID, err := task.Store.AddIntent(map[string]any{"action": "retry after fallback"}, 1, nil, "planner")
+	intentID, err := s.pg.Exploration(task.Info().ExplorationID).AddIntent(map[string]any{"action": "retry after fallback"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskID := mustTaskID(t, task.ID)
+	taskID := mustTaskID(t, task.TaskID())
 	persisted, err := s.taskStore.GetTask(taskID)
 	if err != nil {
 		t.Fatal(err)
@@ -165,10 +92,10 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if transition, err := s.taskStore.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskID, profileID, persisted.LLMChainRevision, "insufficient_quota"); err != nil || !transition.ChainExhausted {
 		t.Fatalf("exhaust task chain: transition=%+v err=%v", transition, err)
 	}
-	if err := task.Store.SetIntentBlockedReason(intentID, db.IntentBlockedLLMQuota); err != nil {
+	if err := s.pg.Exploration(task.Info().ExplorationID).SetIntentBlockedReason(intentID, db.IntentBlockedLLMQuota); err != nil {
 		t.Fatal(err)
 	}
-	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), task.ID); err != nil {
+	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), task.TaskID()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -183,8 +110,8 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if err := s.agents.Apply(llmruntime.ConfigFrom(dto.LLMConfig{Provider: "openai", Model: "fallback", APIKey: "test-key", BaseURL: local.URL}), ""); err != nil {
 		t.Fatal(err)
 	}
-	before := s.agents.AgentsForTask(task.ID)
-	if before != s.agents.AgentsForTask(task.ID) {
+	before := s.agents.AgentsForTask(task.TaskID())
+	if before != s.agents.AgentsForTask(task.TaskID()) {
 		t.Fatal("task agents were rebuilt before profile deletion")
 	}
 	// A real exhausted selection must be recognized through wrapping by the engine.
@@ -203,17 +130,17 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 		t.Fatal(err)
 	}
 
-	if before == s.agents.AgentsForTask(task.ID) {
+	if before == s.agents.AgentsForTask(task.TaskID()) {
 		t.Fatal("profile deletion did not invalidate the engine's cached task agents")
 	}
-	node, err := task.Store.GetNode(intentID)
+	node, err := s.pg.Exploration(task.Info().ExplorationID).GetNode(intentID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if node == nil || node.State != "open" || node.BlockedReason != "" {
 		t.Fatalf("quota-blocked intent was not reopened: %+v", node)
 	}
-	if !task.state.SnapshotLifecycle().Paused {
+	if !task.SnapshotLifecycle().Paused {
 		t.Fatal("profile deletion must not resume a paused task")
 	}
 	state := task.TaskLLMState()

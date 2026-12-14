@@ -113,15 +113,15 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 	// Every task uses a stable task router. An empty explicit chain is resolved by
 	// that router through Agent bindings and then the global provider, so adding a
 	// first chain to a running task takes effect on its very next LLM call.
-	s.engine.SetAuthoritativeAgentResolver(func(t *Task) (*agent.Planner, *agent.Worker) {
+	s.engine.SetAuthoritativeAgentResolver(func(t taskruntime.Handle) (*agent.Planner, *agent.Worker) {
 		if t == nil || !models.TaskAvailable(t.TaskLLMState(), "planner", "worker") {
 			return nil, nil
 		}
-		b := models.AgentsForTask(t.ID)
+		b := models.AgentsForTask(t.TaskID())
 		return b.Planner, b.Worker
 	})
 	// Global readiness (Ready()/llm_configured): a global active LLM provider is
-	// installed. Task-level runnability is separate (ReadyFor → the resolver above).
+	// installed. Task-level runnability is separate (ReadyForTask → the resolver above).
 	s.engine.SetReadiness(models.Ready)
 	if s.pg != nil {
 		wireAgentAugment(s.pg, s.skillDir, hostTools(s.TaskCoordinator), s.skillRoot) // capture a skill snapshot for each run
@@ -183,18 +183,18 @@ func (s *TaskCoordinator) restoreTaskRuntimes() {
 	// reload tasks persisted on disk so the task list survives a restart, and
 	// restore persisted paused state (so a task paused before restart stays paused).
 	for _, t := range s.taskStorage().loadExisting(s.taskRegistry()) {
-		lifecycle := t.state.SnapshotLifecycle()
+		lifecycle := t.LifecycleState()
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
-		if n, _ := t.Store.ResetRunningIntents(); n > 0 {
-			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.ID, n)
+		if n, _ := s.pg.Exploration(t.Info().ExplorationID).ResetRunningIntents(); n > 0 {
+			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.TaskID(), n)
 		}
 		if lifecycle.Paused {
-			s.engine.Pause(t.ID, agent.AbortPausedOnReload)
+			s.engine.Pause(t.TaskID(), agent.AbortPausedOnReload)
 		}
 		// 任务级超时:为每个未终态、带 timeout 的任务起 deadline 协调器,独立于 planner/worker
 		// loop——非活跃任务重启后也能在到点后被收尾(deadline 已过则立即走收尾时序)。
-		if !db.IsTerminal(lifecycle.Status) {
+		if !lifecycle.Terminal {
 			s.engine.startDeadlineCoordinator(s.ctx, t)
 		}
 	}
@@ -202,9 +202,9 @@ func (s *TaskCoordinator) restoreTaskRuntimes() {
 	// only the active UI task left other non-queued tasks counted as concurrency
 	// occupants without live loops, which could permanently block the persistent
 	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
-	for _, t := range taskHandles(s.taskRegistry().Ordered()) {
-		lifecycle := t.state.SnapshotLifecycle()
-		if !lifecycle.Queued && !db.IsTerminal(lifecycle.Status) {
+	for _, t := range s.taskRegistry().Ordered() {
+		lifecycle := t.LifecycleState()
+		if !lifecycle.Queued && !lifecycle.Terminal {
 			s.engine.Run(s.ctx, t)
 		}
 	}
@@ -276,7 +276,7 @@ func (s *Runtime) llmHost() string {
 	return ""
 }
 
-func (s *TaskCoordinator) seed(t *Task, text string) {
+func (s *TaskCoordinator) seed(t dto.TaskInfo, text string) {
 	scheme, host, port, ok := parseTarget(text)
 	if !ok {
 		log.Printf("[seed] task %s: 未能从 %q 解析出目标 host/IP，不创建站点（请手动配置 scope）", t.ID, text)
@@ -309,8 +309,9 @@ func (s *TaskCoordinator) seed(t *Task, text string) {
 	// anchor the seeded assets to this task's begin root as lineage/provenance
 	// (the asset graph is global and shared; anchoring no longer gates reads).
 	if rootID > 0 {
-		if begin, _ := t.Store.OriginFactID(); begin > 0 {
-			_ = t.Store.Anchor(begin, rootID)
+		store := s.pg.Exploration(t.ExplorationID)
+		if begin, _ := store.OriginFactID(); begin > 0 {
+			_ = store.Anchor(begin, rootID)
 		}
 	}
 	log.Printf("[seed] task %s: 目标站点 %s", t.ID, u)
@@ -324,31 +325,33 @@ func (s *TaskCoordinator) seed(t *Task, text string) {
 // waiting a planner round. Mirrors a planner top-level intent: it links from the
 // origin fact (RelDerivedFrom) so it still traces back to a fact node. Best-effort —
 // a failure just falls back to the normal planner-driven flow.
-func (s *TaskCoordinator) seedFirstIntent(t *Task) {
+func (s *TaskCoordinator) seedFirstIntent(t dto.TaskInfo) {
 	summary := fmt.Sprintf("完成任务目标：%s（任务：%s）", t.Goal, t.Description)
-	id, err := t.Store.AddIntent(map[string]any{"summary": summary}, 8, nil, "seed")
+	store := s.pg.Exploration(t.ExplorationID)
+	id, err := store.AddIntent(map[string]any{"summary": summary}, 8, nil, "seed")
 	if err != nil {
 		log.Printf("[seed] task %s: 下发种子意图失败: %v", t.ID, err)
 		return
 	}
-	if origin, _ := t.Store.OriginFactID(); origin > 0 {
-		_ = t.Store.Link(origin, db.RelDerivedFrom, id)
+	if origin, _ := store.OriginFactID(); origin > 0 {
+		_ = store.Link(origin, db.RelDerivedFrom, id)
 	}
 	log.Printf("[seed] task %s: 已下发种子意图 #%d", t.ID, id)
 }
 
 // fallbackChat is the no-LLM human-steering handler: simple命令 + 态势摘要.
-func (s *TaskCoordinator) fallbackChat(t *Task, msg string) string {
+func (s *TaskCoordinator) fallbackChat(t dto.TaskInfo, msg string) string {
+	store := s.pg.Exploration(t.ExplorationID)
 	m := strings.TrimSpace(msg)
 	lower := strings.ToLower(m)
 	switch {
 	case strings.HasPrefix(m, "意图") || strings.HasPrefix(lower, "intent"):
 		text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(m, "意图"), "intent"))
-		_, _ = t.Store.AddIntent(map[string]any{"summary": text}, 9, nil, "human")
+		_, _ = store.AddIntent(map[string]any{"summary": text}, 9, nil, "human")
 		return "已注入一条高优先级意图：" + text
 	case strings.HasPrefix(m, "提示") || strings.HasPrefix(lower, "hint"):
 		text := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(m, "提示"), "hint"))
-		_, _ = t.Store.AddNode(db.KindHint, map[string]any{"text": text}, 0, "active", "human", nil)
+		_, _ = store.AddNode(db.KindHint, map[string]any{"text": text}, 0, "active", "human", nil)
 		return "已记录提示，规划者下次会读到：" + text
 	default:
 		assetCounts, _ := s.assets.CountsByType()
@@ -356,8 +359,8 @@ func (s *TaskCoordinator) fallbackChat(t *Task, msg string) string {
 		for _, c := range assetCounts {
 			assets += c
 		}
-		fnd, _ := t.Store.ListByKind(db.KindFinding, 1000)
-		fr, _ := t.Store.Frontier(1000)
+		fnd, _ := store.ListByKind(db.KindFinding, 1000)
+		fr, _ := store.Frontier(1000)
 		return fmt.Sprintf("（规则模式，未配置 LLM）当前态势：资产 %d，待领意图 %d，确认发现 %d。\n可用指令：以\"意图 ...\"注入意图，\"提示 ...\"给规划者提示。", assets, len(fr), len(fnd))
 	}
 }

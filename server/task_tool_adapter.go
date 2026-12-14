@@ -11,14 +11,13 @@ import (
 // taskToolActions is the boundary between task tools and live execution handles.
 type taskToolActions struct{ tasks *TaskCoordinator }
 
-func (a taskToolActions) ToolSet(handle taskruntime.Handle) *agent.ToolSet {
-	t := taskHandle(handle)
-	tools := agent.NewToolSet(t.Store, "orchestrator")
+func (a taskToolActions) ToolSet(t taskruntime.Handle) *agent.ToolSet {
+	tools := agent.NewToolSet(a.tasks.pg.Exploration(t.Info().ExplorationID), "orchestrator")
 	if assets := a.tasks.assets; assets != nil {
 		tools.SetAssetStore(assets, assets.Companies())
 	}
 	tools.SetNotify(t.Notify)
-	tools.SetNotifyHint(t.state.NotifyHint)
+	tools.SetNotifyHint(t.NotifyHint)
 	return tools
 }
 
@@ -35,12 +34,12 @@ func (a taskToolActions) Launch(description, goal, parent string, opts db.TaskCr
 	}
 	if parent != "" {
 		// Parent persistence remains best effort after task creation.
-		if id, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+		if id, err := strconv.ParseInt(t.TaskID(), 10, 64); err == nil {
 			_ = s.taskStore.SetParentRef(id, parent)
 		}
 	}
 	s.taskAdmission().Launch(s.engine, t, description+" "+goal, first)
-	return t.ID, nil
+	return t.TaskID(), nil
 }
 
 func (a taskToolActions) Pause(id string) error {
@@ -48,10 +47,4 @@ func (a taskToolActions) Pause(id string) error {
 	exec := s.taskExecution(s.ctx)
 	_, err := taskruntime.PauseTask(s.taskRegistry(), &exec, id, taskruntime.PauseByOrchestrator)
 	return err
-}
-
-type taskConstraints struct{}
-
-func (taskConstraints) Constraints(h taskruntime.Handle) ([]db.Constraint, error) {
-	return taskHandle(h).Store.ListConstraints()
 }
