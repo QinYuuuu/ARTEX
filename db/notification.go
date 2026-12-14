@@ -188,16 +188,20 @@ func (s *notificationStore) DeleteChannel(ctx context.Context, id int64) error {
 
 // Stats 在同一条查询中统计渠道与投递，积压时间以毫秒为单位。
 func (s *notificationStore) Stats(ctx context.Context) (*dto.NotifyStats, error) {
+	core := s.db.Core
+	channels := core.NewSelect().Table("notification_channels").
+		ColumnExpr("count(*) AS channels").
+		ColumnExpr("count(*) FILTER (WHERE enabled) AS channels_on")
+	deliveries := core.NewSelect().Table("notification_deliveries").
+		ColumnExpr("count(*) FILTER (WHERE state IN (?, ?)) AS pending", NotifyStatePending, NotifyStateSending).
+		ColumnExpr("count(*) FILTER (WHERE state = ?) AS failed", NotifyStateFailed).
+		ColumnExpr("count(*) FILTER (WHERE state = ? AND sent_at >= date_trunc('day', now())) AS sent_today", NotifyStateSent).
+		ColumnExpr(`COALESCE(EXTRACT(EPOCH FROM (now() - min(created_at) FILTER (WHERE state = ?))) * 1000, 0)::bigint AS backlog_age_ms`, NotifyStatePending)
+
 	var stats dto.NotifyStats
-	if err := s.db.QueryRowContext(ctx, `SELECT
-    (SELECT count(*) FROM notification_channels),
-    (SELECT count(*) FROM notification_channels WHERE enabled),
-    (SELECT count(*) FROM notification_deliveries WHERE state IN ($1,$2)),
-    (SELECT count(*) FROM notification_deliveries WHERE state=$3),
-    (SELECT count(*) FROM notification_deliveries WHERE state=$4 AND sent_at >= date_trunc('day', now())),
-    COALESCE((SELECT EXTRACT(EPOCH FROM (now() - min(created_at))) * 1000 FROM notification_deliveries WHERE state=$1), 0)::bigint`,
-		NotifyStatePending, NotifyStateSending, NotifyStateFailed, NotifyStateSent).
-		Scan(&stats.Channels, &stats.ChannelsOn, &stats.Pending, &stats.Failed, &stats.SentToday, &stats.BacklogAgeMS); err != nil {
+	err := core.NewSelect().TableExpr("(?) AS c", channels).
+		Join("CROSS JOIN (?) AS d", deliveries).Scan(ctx, &stats)
+	if err != nil {
 		return nil, err
 	}
 	return &stats, nil

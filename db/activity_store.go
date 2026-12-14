@@ -387,8 +387,8 @@ func (s *explorationActivityStore) ActivityByIDsForTerminalIntents(expID int64, 
 	return readActivityDetails(s.terminalActivities(expID), ids)
 }
 
-func resultTokens(core bun.IDB) *bun.SelectQuery {
-	return core.NewSelect().TableExpr("activity AS a").Where("a.kind = 'result'").
+func resultTokens(q *bun.SelectQuery) *bun.SelectQuery {
+	return q.TableExpr("activity AS a").Where("a.kind = 'result'").
 		ColumnExpr("COALESCE(SUM(a.input_tokens),0) AS input_tokens").
 		ColumnExpr("COALESCE(SUM(a.output_tokens),0) AS output_tokens").
 		ColumnExpr("COALESCE(SUM(a.cache_read_tokens),0) AS cache_read_tokens").
@@ -399,7 +399,7 @@ func resultTokens(core bun.IDB) *bun.SelectQuery {
 // total). Same source as TokenStatsByWorker (kind='result' rows), just ungrouped.
 func (s *explorationActivityStore) TokenTotal(expID int64) (TokenUsage, error) {
 	var u TokenUsage
-	err := resultTokens(s.db.Core).Where("a.exploration_id = ?", expID).Scan(context.Background(), &u)
+	err := s.db.Core.NewSelect().Apply(resultTokens).Where("a.exploration_id = ?", expID).Scan(context.Background(), &u)
 	return u, err
 }
 
@@ -411,7 +411,7 @@ func (d *DB) TokenTotalsAll() (map[int64]TokenUsage, error) {
 		ExplorationID int64
 		TokenUsage
 	}
-	err := resultTokens(d.Core).Column("a.exploration_id").Group("a.exploration_id").Scan(context.Background(), &rows)
+	err := d.Core.NewSelect().Apply(resultTokens).Column("a.exploration_id").Group("a.exploration_id").Scan(context.Background(), &rows)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +434,7 @@ func (d *DB) LastActivityAll() (map[int64]int64, error) {
 // kind='result' records that carry usage). Used by the per-agent token display.
 func (s *explorationActivityStore) TokenStatsByWorker(expID int64) ([]TokenUsage, error) {
 	out := []TokenUsage{}
-	err := resultTokens(s.db.Core).Column("a.worker").Where("a.exploration_id = ?", expID).
+	err := s.db.Core.NewSelect().Apply(resultTokens).Column("a.worker").Where("a.exploration_id = ?", expID).
 		Group("a.worker").Order("a.worker").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err
@@ -447,7 +447,7 @@ func (s *explorationActivityStore) TokenStatsByWorker(expID int64) ([]TokenUsage
 // their intent node id, even when a different work#N process handled a retry.
 func (s *explorationActivityStore) TokenStatsBySession(expID int64) ([]SessionTokenUsage, error) {
 	out := []SessionTokenUsage{}
-	err := resultTokens(s.db.Core).ColumnExpr(`CASE
+	err := s.db.Core.NewSelect().Apply(resultTokens).ColumnExpr(`CASE
 			WHEN a.worker = 'mainagent' THEN 'main:' || COALESCE(a.main_seg,0)::text
 			WHEN a.worker = 'planner' THEN 'plan'
 			WHEN n.id IS NOT NULL THEN 'intent:' || n.id::text

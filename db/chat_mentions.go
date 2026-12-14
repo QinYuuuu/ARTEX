@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/uptrace/bun"
 )
 
 var ErrChatMentionUnavailable = errors.New("管理后台数据源(PostgreSQL)未连接")
@@ -29,18 +31,11 @@ func NewChatMentionStore() ChatMentionStore { return GetDB().ChatMentions() }
 // ChatMentions borrows this connection; it does not open or close its pool.
 func (d *DB) ChatMentions() ChatMentionStore { return &chatMentionStore{db: d} }
 
-func (s *chatMentionStore) Search(ctx context.Context, kind, query, cursor string) (ChatMentionPage, error) {
-	if s.db == nil {
-		return ChatMentionPage{}, ErrChatMentionUnavailable
-	}
-	return s.db.SearchChatMentionsPage(ctx, kind, query, cursor)
-}
-
 func (s *chatMentionStore) Finding(id int64) (*DBFinding, error) {
 	if s.db == nil {
 		return nil, ErrChatMentionUnavailable
 	}
-	return s.db.GetFinding(id)
+	return NewFindingStoreWithDB(s.db).GetFinding(id)
 }
 
 func (s *chatMentionStore) Assets(ids []int64) ([]*Asset, error) {
@@ -95,16 +90,12 @@ func ValidChatMentionKind(kind string) bool {
 	return false
 }
 
-// SearchChatMentions searches the shared catalog, just like the asset/finding
-// pages. Values remain SQL parameters; %, _ and backslash are literal search text.
-func (d *DB) SearchChatMentions(ctx context.Context, kind, query string) ([]ChatMention, error) {
-	page, err := d.SearchChatMentionsPage(ctx, kind, query, "")
-	return page.Items, err
-}
+const chatMentionPageSize = 20
 
-// SearchChatMentionsPage uses the last result's stable sort key rather than an
-// offset, so loading later pages does not repeatedly skip all earlier results.
-func (d *DB) SearchChatMentionsPage(ctx context.Context, kind, query, cursor string) (ChatMentionPage, error) {
+func (s *chatMentionStore) Search(ctx context.Context, kind, query, cursor string) (ChatMentionPage, error) {
+	if s.db == nil {
+		return ChatMentionPage{}, ErrChatMentionUnavailable
+	}
 	page := ChatMentionPage{Items: make([]ChatMention, 0)}
 	if kind != "" && !ValidChatMentionKind(kind) {
 		return page, fmt.Errorf("不支持的引用类型")
@@ -120,49 +111,79 @@ func (d *DB) SearchChatMentionsPage(ctx context.Context, kind, query, cursor str
 			return page, ErrInvalidChatMentionCursor
 		}
 	}
-	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(query) + "%"
-	rows, err := d.QueryContext(ctx, `
-SELECT kind, id, left(label, 160), left(description, 240) FROM (
- (SELECT 'finding' AS kind, id, COALESCE(NULLIF(name,''), vulnclass) AS label,
-         concat_ws(' · ', severity, status, left(summary, 160)) AS description
-  FROM findings WHERE ($1='' OR $1='finding') AND
-    ($2='' OR id::text=$2 OR concat_ws(' ',name,vulnclass,summary) ILIKE $3)
-    AND ($4::bigint=0 OR (id::text=$2)<$6 OR ((id::text=$2)=$6 AND (id<$4 OR (id=$4 AND 'finding'>$5))))
-  ORDER BY (id::text=$2) DESC, id DESC LIMIT 21)
- UNION ALL
- (SELECT 'company', id, name, nkey FROM companies
-  WHERE ($1='' OR $1='company') AND ($2='' OR id::text=$2 OR name ILIKE $3 OR nkey ILIKE $3)
-    AND ($4::bigint=0 OR (id::text=$2)<$6 OR ((id::text=$2)=$6 AND (id<$4 OR (id=$4 AND 'company'>$5))))
-  ORDER BY (id::text=$2) DESC, id DESC LIMIT 21)
- UNION ALL
- (SELECT type, id,
-    CASE WHEN type='endpoint' THEN concat_ws(' ',NULLIF(method,''),url)
-         ELSE COALESCE(NULLIF(app_name,''),NULLIF(url,''),NULLIF(domain,''),NULLIF(ip,''),NULLIF(bundle_id,''),'资产 #'||id::text) END,
-    concat_ws(' · ',type,NULLIF(page_title,''),NULLIF(service_name,''),NULLIF(bundle_id,''),NULLIF(ip,''),port::text)
-  FROM assets WHERE ($1='' OR $1='asset' OR type=$1) AND
-    ($2='' OR id::text=$2 OR concat_ws(' ',domain,root_domain,ip,url,app_name,bundle_id,page_title,service_name,method) ILIKE $3)
-    AND ($4::bigint=0 OR (id::text=$2)<$6 OR ((id::text=$2)=$6 AND (id<$4 OR (id=$4 AND type>$5))))
-  ORDER BY (id::text=$2) DESC, id DESC LIMIT 21)
-) matches ORDER BY (id::text=$2) DESC, id DESC, kind LIMIT 21`, kind, query, pattern, after.ID, after.Kind, after.Exact)
-	if err != nil {
+	if err := postgresTextError(query); err != nil {
 		return page, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var item ChatMention
-		if err := rows.Scan(&item.Kind, &item.ID, &item.Label, &item.Description); err != nil {
-			return page, err
-		}
-		page.Items = append(page.Items, item)
-	}
-	if err := rows.Err(); err != nil {
+
+	matches := s.chatMentionMatches(kind, query, after)
+	q := s.db.Core.NewSelect().TableExpr("(?) AS matches", matches).
+		Column("kind", "id").ColumnExpr("left(label, 160) AS label, left(description, 240) AS description")
+	if err := limitChatMentions(q).Scan(ctx, &page.Items); err != nil {
 		return page, err
 	}
-	if len(page.Items) > 20 {
-		page.Items = page.Items[:20]
-		last := page.Items[19]
+	if len(page.Items) > chatMentionPageSize {
+		page.Items = page.Items[:chatMentionPageSize]
+		last := page.Items[len(page.Items)-1]
 		blob, _ := json.Marshal(chatMentionCursor{last.ID, last.Kind, fmt.Sprint(last.ID) == query, kind, query})
 		page.NextCursor = base64.RawURLEncoding.EncodeToString(blob)
 	}
 	return page, nil
+}
+
+// Each source and the merged page use the same order and one lookahead row.
+func limitChatMentions(q *bun.SelectQuery) *bun.SelectQuery {
+	return q.Order("exact DESC", "id DESC", "kind").Limit(chatMentionPageSize + 1)
+}
+
+func (s *chatMentionStore) chatMentionMatches(kind, query string, after chatMentionCursor) *bun.SelectQuery {
+	core := s.db.Core
+	pattern := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(query) + "%"
+	var matches *bun.SelectQuery
+	add := func(source *bun.SelectQuery) {
+		source.ColumnExpr("id::text = ? AS exact", query)
+		q := core.NewSelect().TableExpr("(?) AS candidates", source)
+		if after.ID > 0 {
+			// Only kind sorts ascending. IDs may coincide across tables.
+			q.Where("(exact, id) < (?, ?) OR (exact = ? AND id = ? AND kind > ?)",
+				after.Exact, after.ID, after.Exact, after.ID, after.Kind)
+		}
+		if matches == nil {
+			matches = limitChatMentions(q)
+		} else {
+			matches.UnionAll(limitChatMentions(q))
+		}
+	}
+
+	if kind == "" || kind == "finding" {
+		q := core.NewSelect().Table("findings").
+			ColumnExpr("'finding' AS kind, id, COALESCE(NULLIF(name,''), vulnclass) AS label").
+			ColumnExpr("concat_ws(' · ', severity, status, left(summary, 160)) AS description")
+		if query != "" {
+			q.Where("id::text = ? OR concat_ws(' ', name, vulnclass, summary) ILIKE ?", query, pattern)
+		}
+		add(q)
+	}
+	if kind == "" || kind == "company" {
+		q := core.NewSelect().Table("companies").
+			ColumnExpr("'company' AS kind, id, name AS label, nkey AS description")
+		if query != "" {
+			q.Where("id::text = ? OR name ILIKE ? OR nkey ILIKE ?", query, pattern, pattern)
+		}
+		add(q)
+	}
+	if kind != "finding" && kind != "company" {
+		q := core.NewSelect().Table("assets").ColumnExpr("type AS kind, id").
+			ColumnExpr(`CASE WHEN type='endpoint' THEN concat_ws(' ',NULLIF(method,''),url)
+				ELSE COALESCE(NULLIF(app_name,''),NULLIF(url,''),NULLIF(domain,''),NULLIF(ip,''),NULLIF(bundle_id,''),'资产 #'||id::text)
+				END AS label`).
+			ColumnExpr(`concat_ws(' · ',type,NULLIF(page_title,''),NULLIF(service_name,''),NULLIF(bundle_id,''),NULLIF(ip,''),port::text) AS description`)
+		if kind != "" && kind != "asset" {
+			q.Where("type = ?", kind)
+		}
+		if query != "" {
+			q.Where("id::text = ? OR concat_ws(' ',domain,root_domain,ip,url,app_name,bundle_id,page_title,service_name,method) ILIKE ?", query, pattern)
+		}
+		add(q)
+	}
+	return matches
 }

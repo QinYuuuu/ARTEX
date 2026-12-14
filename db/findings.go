@@ -344,6 +344,13 @@ func (d *findingStore) ListFindingsForExport(f FindingFilter, ids []int64) ([]*D
 // list (severity 白名单外/为空的记录不计入任一档)。
 type FindingSeverityCounts struct{ Critical, High, Medium, Low int }
 
+func findingSeverityColumns(q *bun.SelectQuery) *bun.SelectQuery {
+	return q.ColumnExpr("COUNT(*) FILTER (WHERE severity='critical') AS critical").
+		ColumnExpr("COUNT(*) FILTER (WHERE severity='high') AS high").
+		ColumnExpr("COUNT(*) FILTER (WHERE severity='medium') AS medium").
+		ColumnExpr("COUNT(*) FILTER (WHERE severity='low') AS low")
+}
+
 // FindingStats is the whole-table aggregate powering the 发现 page's stat cards
 // and vuln-class filter — computed server-side so it stays exact regardless of
 // pagination.
@@ -379,10 +386,7 @@ func (d *statisticsStoreImpl) FindingStats() (*FindingStats, error) {
 	st := &FindingStats{VulnClasses: []string{}, Tasks: []FindingTaskOption{}}
 	err := d.db.Core.NewSelect().Table("findings").ColumnExpr("COUNT(*) AS total").
 		ColumnExpr("COUNT(*) FILTER (WHERE status='pending') AS pending").
-		ColumnExpr("COUNT(*) FILTER (WHERE severity='critical') AS critical").
-		ColumnExpr("COUNT(*) FILTER (WHERE severity='high') AS high").
-		ColumnExpr("COUNT(*) FILTER (WHERE severity='medium') AS medium").
-		ColumnExpr("COUNT(*) FILTER (WHERE severity='low') AS low").Scan(ctx, st)
+		Apply(findingSeverityColumns).Scan(ctx, st)
 	if err != nil {
 		return nil, err
 	}

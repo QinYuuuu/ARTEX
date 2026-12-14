@@ -3,6 +3,7 @@ package db_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/common/tests"
@@ -117,6 +118,9 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 		require.NotEmpty(t, page.Items)
 		require.Equal(t, id, page.Items[0].ID)
 		require.Equal(t, kind, page.Items[0].Kind)
+		if kind == "endpoint" {
+			require.Equal(t, "GET https://endpoint.mention.example/path", page.Items[0].Label)
+		}
 		assets, err := store.Assets([]int64{id})
 		require.NoError(t, err)
 		require.Len(t, assets, 1)
@@ -137,8 +141,57 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 	finding, err = store.Finding(9223372036854775807)
 	require.NoError(t, err)
 	require.Nil(t, finding)
-	// Wildcards are literal input, rather than a whole-table match.
 	page, err := store.Search(t.Context(), "company", "%", "")
 	require.NoError(t, err)
 	require.Empty(t, page.Items)
+
+	// Literal LIKE metacharacters and multibyte display limits survive the union.
+	const literal = `a'b%_\c`
+	name := literal + strings.Repeat("企", 160)
+	nkey := strings.Repeat("名", 241)
+	_, err = pg.Exec(`INSERT INTO companies(name,nkey) VALUES ($1,$2), ('a''bxxc','decoy')`, name, nkey)
+	require.NoError(t, err)
+	page, err = store.Search(t.Context(), "", literal, "")
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	require.Equal(t, string([]rune(name)[:160]), page.Items[0].Label)
+	require.Equal(t, strings.Repeat("名", 240), page.Items[0].Description)
+	_, err = store.Search(t.Context(), "company", "\x00", "")
+	require.ErrorContains(t, err, "22021")
+}
+
+func TestChatMentionCrossTableCursor(t *testing.T) {
+	pg := tests.InitTestDB(t)
+	store := pg.ChatMentions()
+	ctx := t.Context()
+	// 精确 ID 优先，随后 18 条文本匹配让第 20 条落在三个同 ID 结果之间。
+	_, err := pg.Exec(`INSERT INTO companies(id,name,nkey) VALUES (42,'exact','exact'), (100,'item 42','company')`)
+	require.NoError(t, err)
+	_, err = pg.Exec(`INSERT INTO findings(id,name) SELECT n,'item 42' FROM generate_series(100,118) AS n`)
+	require.NoError(t, err)
+	_, err = pg.Exec(`INSERT INTO assets(id,type,app_name) VALUES (100,'app','item 42')`)
+	require.NoError(t, err)
+
+	first, err := store.Search(ctx, "", "42", "")
+	require.NoError(t, err)
+	require.Len(t, first.Items, 20)
+	require.Equal(t, int64(42), first.Items[0].ID)
+	require.Equal(t, "app", first.Items[19].Kind)
+	require.Equal(t, int64(100), first.Items[19].ID)
+	require.NotEmpty(t, first.NextCursor)
+	_, err = store.Search(ctx, "asset", "42", first.NextCursor)
+	require.ErrorIs(t, err, db.ErrInvalidChatMentionCursor)
+
+	second, err := store.Search(ctx, "", "42", first.NextCursor)
+	require.NoError(t, err)
+	require.Empty(t, second.NextCursor)
+	require.Len(t, second.Items, 2)
+	require.Equal(t, "company", second.Items[0].Kind)
+	require.Equal(t, "finding", second.Items[1].Kind)
+	for _, item := range second.Items {
+		require.Equal(t, int64(100), item.ID)
+	}
+	assets, err := store.Search(ctx, "asset", "", "")
+	require.NoError(t, err)
+	require.Equal(t, []db.ChatMention{first.Items[19]}, assets.Items)
 }
