@@ -284,11 +284,11 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 }
 
 // buildDomainReg builds a name→CoreTool registry from a server-level ToolSet
-// (real AssetStore, nil ExplorationStore, taskID=0). Used by ToolResolve to inject
+// (real AssetStore, nil Blackboard, taskID=0). Used by ToolResolve to inject
 // domain tools into agents (Auto, custom) that don't own a per-task ToolSet.
 // nil as → returns nil (no injection, graceful degradation).
 //
-// The nil ExplorationStore is deliberate — these instances are task-less by
+// The nil Blackboard is deliberate — these instances are task-less by
 // construction — so every tool here must tolerate it. Asset/company tools do
 // (they only need the AssetStore); the exploration-graph tools refuse with a
 // clear message via ToolSet.needExploration. Binding one of them to a task-less

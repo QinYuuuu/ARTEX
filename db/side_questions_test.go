@@ -438,7 +438,7 @@ func TestSideConcurrentStartAndStoppedIntent(t *testing.T) {
 	d, _ := initTestDB(t)
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("side", "history", TaskCreateOptions{})
 	require.NoError(t, err)
-	es := d.Exploration(task.ExplorationID)
+	es := d.ExplorationNodes(task.ExplorationID)
 	intent, err := es.AddIntent(nil, 1, nil, "planner")
 	require.NoError(t, err)
 	store := &sideRequestStore{db: d}

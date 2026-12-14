@@ -12,7 +12,7 @@ import (
 type taskToolActions struct{ tasks *TaskCoordinator }
 
 func (a taskToolActions) ToolSet(t taskruntime.Handle) *agent.ToolSet {
-	tools := agent.NewToolSet(a.tasks.pg.Exploration(t.Info().ExplorationID), "orchestrator")
+	tools := agent.NewToolSet(agent.NewBlackboard(t.Info().ExplorationID), "orchestrator")
 	if assets := a.tasks.assets; assets != nil {
 		tools.SetAssetStore(assets, assets.Companies())
 	}

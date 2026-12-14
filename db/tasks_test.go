@@ -72,7 +72,7 @@ func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	// populate the exploration subgraph
-	es := d.Exploration(tk.ExplorationID)
+	es := d.ExplorationNodes(tk.ExplorationID)
 	if _, err := es.AddIntent(map[string]any{"summary": "x"}, 5, nil, "planner"); err != nil {
 		t.Fatal(err)
 	}
@@ -166,11 +166,11 @@ func TestTaskDeleteCascadeAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstOrigin, err := d.Exploration(first.ExplorationID).OriginFactID()
+	firstOrigin, err := d.ExplorationNodes(first.ExplorationID).OriginFactID()
 	if err != nil || firstOrigin == 0 {
 		t.Fatalf("first origin: id=%d err=%v", firstOrigin, err)
 	}
-	if err := d.Exploration(first.ExplorationID).Anchor(firstOrigin, anchorOnlyID); err != nil {
+	if err := d.ExplorationAnchors(first.ExplorationID).Anchor(firstOrigin, anchorOnlyID); err != nil {
 		t.Fatal(err)
 	}
 	protectedDomain := fmt.Sprintf("other-anchor-%d.example.test", first.ID)
@@ -178,11 +178,11 @@ func TestTaskDeleteCascadeAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondOrigin, err := d.Exploration(second.ExplorationID).OriginFactID()
+	secondOrigin, err := d.ExplorationNodes(second.ExplorationID).OriginFactID()
 	if err != nil || secondOrigin == 0 {
 		t.Fatalf("second origin: id=%d err=%v", secondOrigin, err)
 	}
-	if err := d.Exploration(second.ExplorationID).Anchor(secondOrigin, protectedID); err != nil {
+	if err := d.ExplorationAnchors(second.ExplorationID).Anchor(secondOrigin, protectedID); err != nil {
 		t.Fatal(err)
 	}
 

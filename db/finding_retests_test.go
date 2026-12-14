@@ -251,9 +251,9 @@ func TestFindingBunRetestSnapshotScope(t *testing.T) {
 	other, err := tasks.CreateTaskWithOptions("other", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
 	d := &DB{Operator: pg.Operator}
-	_, err = d.Exploration(task.ExplorationID).AddConstraint("allow", "local", "human")
+	_, err = d.TaskConstraints(task.ExplorationID).AddConstraint("allow", "local", "human")
 	require.NoError(t, err)
-	_, err = d.Exploration(other.ExplorationID).AddConstraint("allow", "foreign", "human")
+	_, err = d.TaskConstraints(other.ExplorationID).AddConstraint("allow", "foreign", "human")
 	require.NoError(t, err)
 	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "local.invalid"})
 	require.NoError(t, err)

@@ -72,7 +72,7 @@ func (s *service) AssetRefs(ctx context.Context, id string, assetID int64) (dto.
 	if err != nil {
 		return dto.TaskAssetRefs{}, err
 	}
-	store := s.explorations(work.ExplorationID)
+	store := s.anchors(work.ExplorationID)
 	if store == nil {
 		return dto.TaskAssetRefs{}, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
 	}

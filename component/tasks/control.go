@@ -103,7 +103,7 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 	if !ok {
 		return out, fmt.Errorf("task not found")
 	}
-	store, err := s.explorationStore(expID)
+	store, err := s.nodeStore(expID)
 	if err != nil {
 		return out, err
 	}
@@ -218,7 +218,7 @@ func (s *service) RerunIntent(ctx context.Context, id, iidRaw string) (dto.Inten
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
 	defer release()
-	store, err := s.taskExplorationStore(id)
+	store, err := s.taskNodes(id)
 	if err != nil {
 		return dto.IntentRerunResult{}, err
 	}
@@ -254,7 +254,7 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
 	defer release()
-	store, err := s.taskExplorationStore(id)
+	store, err := s.taskNodes(id)
 	if err != nil {
 		return dto.IntentRerunResult{}, err
 	}
@@ -329,7 +329,7 @@ func (s *service) SendWorkerMessage(ctx context.Context, id string, iid int64, i
 	if !ok {
 		return dto.WorkerMessageResult{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	store, err := s.explorationStore(expID)
+	store, err := s.nodeStore(expID)
 	if err != nil {
 		return dto.WorkerMessageResult{}, err
 	}

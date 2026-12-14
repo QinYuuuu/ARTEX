@@ -112,7 +112,7 @@ func TestTaskAssetAttachDetachPreservesGlobalAssetAndAnchors(t *testing.T) {
 		t.Fatalf("unexpected provenance: %+v", assets[0])
 	}
 
-	intentID, err := d.Exploration(task.ExplorationID).AddIntent(map[string]any{"summary": "test asset"}, 5, []int64{assetID}, "human")
+	intentID, err := d.ExplorationNodes(task.ExplorationID).AddIntent(map[string]any{"summary": "test asset"}, 5, []int64{assetID}, "human")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,11 +150,11 @@ func TestIntentAssetsIncludesDirectSourceProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	intentID, err := d.Exploration(source.ExplorationID).AddIntent(map[string]any{"summary": "source worker"}, 5, []int64{assetID}, "planner")
+	intentID, err := d.ExplorationNodes(source.ExplorationID).AddIntent(map[string]any{"summary": "source worker"}, 5, []int64{assetID}, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Exploration(source.ExplorationID).SetNodeState(intentID, "done"); err != nil {
+	if err := d.ExplorationNodes(source.ExplorationID).SetNodeState(intentID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	nodeID := intentID

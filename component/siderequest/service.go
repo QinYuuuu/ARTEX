@@ -25,7 +25,7 @@ type service struct {
 	tasks         db.TaskStore
 	registry      taskruntime.TaskRegistry
 	queries       taskruntime.TaskReader
-	explorations  func(int64) db.ExplorationStore
+	nodes         func(int64) db.ExplorationNodeStore
 }
 
 // New borrows the initialized database, model resources and run state.
@@ -51,7 +51,7 @@ func New(cfg *config.Config) (component.SideRequest, error) {
 		executor: &execution{store: store, models: models, outputTokens: cfg.SideRequestOutputTokens}, runs: requests, mentions: mentions, store: store,
 		conversations: db.NewConversationStore(), tasks: db.NewTaskStore(),
 		registry: queries.Registry(), queries: queries,
-		explorations: db.NewExplorationStore,
+		nodes: db.NewExplorationNodeStore,
 	}, nil
 }
 

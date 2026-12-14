@@ -32,7 +32,7 @@ type worker struct {
 	runtime      taskruntime.ArchiveLifecycle
 	notifyWorker func()
 	traffic      *traffic.Traffic
-	explorations func(int64) pgdb.ExplorationStore
+	activity     func(int64) pgdb.ExplorationActivityStore
 }
 
 // NewWorker constructs a stateless archive processor; the lifecycle owner
@@ -53,7 +53,7 @@ func NewWorker(cfg *config.Config, dir string) (component.TaskArchiveWorker, err
 	return &worker{
 		dir: dir, store: pgdb.NewTaskArchiveStore(), tasks: pgdb.NewTaskStore(),
 		snapshots: New(), evidence: evidence, runtime: runtime, notifyWorker: signal.NotifyWorker,
-		traffic: source.Recorder, explorations: pgdb.NewExplorationStore,
+		traffic: source.Recorder, activity: pgdb.NewExplorationActivityStore,
 	}, nil
 }
 
@@ -314,7 +314,7 @@ func (w *worker) restoreTaskArchivePayload(ctx context.Context, job *pgdb.TaskAr
 		log.Printf("[task-archive] restored task %d with warning: %s", job.TaskID, warning)
 	}
 	if len(warnings) > 0 {
-		if _, err := w.explorations(snapshot.ExplorationID).AppendActivity(pgdb.Activity{
+		if _, err := w.activity(snapshot.ExplorationID).AppendActivity(pgdb.Activity{
 			Worker: "system", Kind: "system", Summary: "任务还原完成，但部分关联已降级", Detail: strings.Join(warnings, "\n"),
 		}); err != nil {
 			log.Printf("[task-archive] persist restore warnings for task %d: %v", job.TaskID, err)

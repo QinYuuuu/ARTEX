@@ -1138,7 +1138,7 @@ func TestAssetReadsBunOnly(t *testing.T) {
 		'123',200,5000000000,$3,ARRAY['Example'],ARRAY['{"type":"fixture"}'::jsonb],'GET',
 		ARRAY['{"name":"key"}'::jsonb],'{"ok":true}') RETURNING id,last_seen::text`, company, task.ID, title).Scan(&id, &seen)
 	require.NoError(t, err)
-	node, err := d.Exploration(task.ExplorationID).AddNode(KindFact, map[string]any{"summary": "fixture"}, 0, "confirmed", "worker", []int64{id})
+	node, err := d.ExplorationNodes(task.ExplorationID).AddNode(KindFact, map[string]any{"summary": "fixture"}, 0, "confirmed", "worker", []int64{id})
 	require.NoError(t, err)
 	require.NoError(t, d.Assets().SetTaskAssetSource(task.ID, id, "manual", "fixture", &node))
 	port, status, size := 443, 200, int64(5000000000)

@@ -79,7 +79,7 @@ func TestTaskEngineModes(t *testing.T) {
 		{"recent heartbeat", taskruntime.EngineState{Ready: true, Started: true, LastActivity: time.Now().Unix()}, "running", "idle", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := mockdb.NewMockExplorationStore(t)
+			store := mockdb.NewMockExplorationNodeStore(t)
 			store.EXPECT().Stats().Return(map[string]int{"goal": 2}, nil).Once()
 			store.EXPECT().ListByKind(db.KindIntent, 100000).Return([]*db.Node{{State: tc.intentState}}, nil).Once()
 			store.EXPECT().ListByKind(db.KindGoal, 10000).Return([]*db.Node{{State: "met"}, {State: "open"}}, nil).Once()
@@ -89,7 +89,7 @@ func TestTaskEngineModes(t *testing.T) {
 				info: dto.TaskInfo{ID: "42", Description: "task", Goal: "goal", ExplorationID: 17}, state: tc.state,
 			}, true).Once()
 			s := &service{
-				store:   func(id int64) db.ExplorationStore { require.EqualValues(t, 17, id); return store },
+				store:   func(id int64) db.ExplorationNodeStore { require.EqualValues(t, 17, id); return store },
 				runtime: reader,
 			}
 			out, err := s.Stats(context.Background(), "42")
@@ -120,14 +120,14 @@ func TestStatsQueryFailuresPreserveNullAndOmission(t *testing.T) {
 	failure := errors.New("query failed")
 	assets := mockdb.NewMockAssetStore(t)
 	assets.EXPECT().CountsByType().Return(nil, failure).Once()
-	store := mockdb.NewMockExplorationStore(t)
+	store := mockdb.NewMockExplorationNodeStore(t)
 	store.EXPECT().Stats().Return(nil, failure).Once()
 	store.EXPECT().ListByKind(db.KindIntent, 100000).Return(nil, failure).Once()
 	store.EXPECT().ListByKind(db.KindGoal, 10000).Return(nil, failure).Once()
 	reader := mockruntime.NewMockTaskReader(t)
 	reader.EXPECT().Ready().Return(false).Once()
 	reader.EXPECT().ResolveTask("42").Return(testTask{info: dto.TaskInfo{ID: "42"}}, true).Once()
-	s := &service{assets: assets, store: func(int64) db.ExplorationStore { return store }, runtime: reader}
+	s := &service{assets: assets, store: func(int64) db.ExplorationNodeStore { return store }, runtime: reader}
 	out, err := s.Stats(context.Background(), "42")
 	require.NoError(t, err)
 	body, err := json.Marshal(out)

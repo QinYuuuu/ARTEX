@@ -21,8 +21,8 @@ func constraintRegistry(t *testing.T) *mockruntime.MockTaskRegistry {
 }
 
 func TestConstraintOperationsUseTaskExploration(t *testing.T) {
-	store := mockdb.NewMockExplorationStore(t)
-	s := &service{registry: constraintRegistry(t), explorations: func(expID int64) db.ExplorationStore {
+	store := mockdb.NewMockTaskConstraintStore(t)
+	s := &service{registry: constraintRegistry(t), constraints: func(expID int64) db.TaskConstraintStore {
 		require.EqualValues(t, 70, expID)
 		return store
 	}}
@@ -83,14 +83,14 @@ func TestConstraintValidationAndAdmission(t *testing.T) {
 }
 
 func TestConstraintStoreErrors(t *testing.T) {
-	s := &service{registry: constraintRegistry(t), explorations: func(int64) db.ExplorationStore { return nil }}
+	s := &service{registry: constraintRegistry(t), constraints: func(int64) db.TaskConstraintStore { return nil }}
 	_, err := s.ListConstraints(t.Context(), "7")
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Unavailable, app.Kind)
 
-	store := mockdb.NewMockExplorationStore(t)
-	s.explorations = func(int64) db.ExplorationStore { return store }
+	store := mockdb.NewMockTaskConstraintStore(t)
+	s.constraints = func(int64) db.TaskConstraintStore { return store }
 	failure := errors.New("store failed")
 	in := dto.ConstraintInput{Text: "text", Kind: "allow"}
 	store.EXPECT().ListConstraints().Return(nil, failure).Once()

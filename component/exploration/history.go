@@ -94,11 +94,11 @@ func parseActivitySession(sess string) (db.ActivitySessionFilter, bool) {
 	return db.ActivitySessionFilter{}, false
 }
 
-func activitySessionStore(store db.ExplorationStore, filter db.ActivitySessionFilter) (db.ExplorationActivityStore, int64, error) {
+func (s *service) activitySessionStore(expID int64, filter db.ActivitySessionFilter) (db.ExplorationActivityStore, int64, error) {
 	if filter.NodeID == nil {
-		return store, 0, nil
+		return s.activity(expID), 0, nil
 	}
-	node, err := store.GetNodeWithSources(*filter.NodeID)
+	node, err := s.nodes(expID).GetNodeWithSources(*filter.NodeID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -106,18 +106,18 @@ func activitySessionStore(store db.ExplorationStore, filter db.ActivitySessionFi
 		return nil, 0, nil
 	}
 	if !node.Inherited {
-		return store, 0, nil
+		return s.activity(expID), 0, nil
 	}
 	if !inheritedIntentResult(node.State) {
 		return nil, 0, nil
 	}
-	sources, err := store.DirectSources()
+	sources, err := s.store(expID).DirectSources()
 	if err != nil {
 		return nil, 0, err
 	}
 	for _, source := range sources {
 		if source.TaskID == node.SourceTaskID {
-			return store.ForExploration(source.ExplorationID), source.TaskID, nil
+			return s.activity(source.ExplorationID), source.TaskID, nil
 		}
 	}
 	return nil, 0, nil

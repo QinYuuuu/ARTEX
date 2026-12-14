@@ -94,11 +94,11 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		}
 	}
 	for range 6 {
-		if _, err := s.pg.Exploration(task.Info().ExplorationID).AddNode(db.KindFact, map[string]any{"summary": "ID separation"}, 0, "confirmed", "test", nil); err != nil {
+		if _, err := s.pg.ExplorationNodes(task.Info().ExplorationID).AddNode(db.KindFact, map[string]any{"summary": "ID separation"}, 0, "confirmed", "test", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ts := agent.NewToolSet(s.pg.Exploration(task.Info().ExplorationID), "planner")
+	ts := agent.NewToolSet(agent.NewBlackboard(task.Info().ExplorationID), "planner")
 	ts.SetTaskID(*f.TaskID)
 	ts.SetFindingRecorder(s.evidence)
 	notices := 0

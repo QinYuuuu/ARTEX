@@ -185,7 +185,7 @@ func (s *TaskCoordinator) restoreTaskRuntimes() {
 		lifecycle := t.LifecycleState()
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
-		if n, _ := s.pg.Exploration(t.Info().ExplorationID).ResetRunningIntents(); n > 0 {
+		if n, _ := s.pg.ExplorationNodes(t.Info().ExplorationID).ResetRunningIntents(); n > 0 {
 			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.TaskID(), n)
 		}
 		if lifecycle.Paused {
@@ -308,9 +308,9 @@ func (s *TaskCoordinator) seed(t dto.TaskInfo, text string) {
 	// anchor the seeded assets to this task's begin root as lineage/provenance
 	// (the asset graph is global and shared; anchoring no longer gates reads).
 	if rootID > 0 {
-		store := s.pg.Exploration(t.ExplorationID)
+		store := s.pg.ExplorationNodes(t.ExplorationID)
 		if begin, _ := store.OriginFactID(); begin > 0 {
-			_ = store.Anchor(begin, rootID)
+			_ = s.pg.ExplorationAnchors(t.ExplorationID).Anchor(begin, rootID)
 		}
 	}
 	log.Printf("[seed] task %s: 目标站点 %s", t.ID, u)
@@ -326,21 +326,21 @@ func (s *TaskCoordinator) seed(t dto.TaskInfo, text string) {
 // a failure just falls back to the normal planner-driven flow.
 func (s *TaskCoordinator) seedFirstIntent(t dto.TaskInfo) {
 	summary := fmt.Sprintf("完成任务目标：%s（任务：%s）", t.Goal, t.Description)
-	store := s.pg.Exploration(t.ExplorationID)
+	store := s.pg.ExplorationNodes(t.ExplorationID)
 	id, err := store.AddIntent(map[string]any{"summary": summary}, 8, nil, "seed")
 	if err != nil {
 		log.Printf("[seed] task %s: 下发种子意图失败: %v", t.ID, err)
 		return
 	}
 	if origin, _ := store.OriginFactID(); origin > 0 {
-		_ = store.Link(origin, db.RelDerivedFrom, id)
+		_ = s.pg.ExplorationEdges(t.ExplorationID).Link(origin, db.RelDerivedFrom, id)
 	}
 	log.Printf("[seed] task %s: 已下发种子意图 #%d", t.ID, id)
 }
 
 // fallbackChat is the no-LLM human-steering handler: simple命令 + 态势摘要.
 func (s *TaskCoordinator) fallbackChat(t dto.TaskInfo, msg string) string {
-	store := s.pg.Exploration(t.ExplorationID)
+	store := s.pg.ExplorationNodes(t.ExplorationID)
 	m := strings.TrimSpace(msg)
 	lower := strings.ToLower(m)
 	switch {

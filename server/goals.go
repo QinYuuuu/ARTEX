@@ -31,7 +31,7 @@ func (s *TaskCoordinator) resumeAdmissionMode(t taskruntime.Handle) string {
 		return "bootstrap"
 	}
 	if lifecycle.FirstRunAt == 0 {
-		goals, err := s.pg.Exploration(t.Info().ExplorationID).ListByKind(db.KindGoal, 1)
+		goals, err := s.pg.ExplorationNodes(t.Info().ExplorationID).ListByKind(db.KindGoal, 1)
 		if err == nil && len(goals) == 0 {
 			return "bootstrap"
 		}
@@ -388,11 +388,11 @@ func (s *TaskCoordinator) createGoals(ctx context.Context, t taskruntime.Handle,
 	// splitter (which shredded URLs / made meaningless 2-way splits).
 	var specs []goalSpec
 	info := t.Info()
-	store := s.pg.Exploration(info.ExplorationID)
+	store := s.pg.ExplorationNodes(info.ExplorationID)
 	taskID, _ := strconv.ParseInt(info.ID, 10, 64)
 	s.engine.BeginLLMCall(info.ID)
 	goalRuntime := s.agents.AgentsForTask(info.ID).Goals
-	decomposed := goalRuntime.Decompose(ctx, s.dir, info.Goal, info.Description, s.assets, store, taskID, emit)
+	decomposed := goalRuntime.Decompose(ctx, s.dir, info.Goal, info.Description, s.assets, agent.NewBlackboard(info.ExplorationID), taskID, emit)
 	s.engine.EndLLMCall(info.ID)
 	for _, g := range decomposed {
 		if strings.TrimSpace(g.Text) != "" {
@@ -408,7 +408,7 @@ func (s *TaskCoordinator) createGoals(ctx context.Context, t taskruntime.Handle,
 			origin, _ := store.OriginFactID()
 			id, _ := store.AddNode(db.KindGoal, map[string]any{"text": g}, 0, "open", "system", nil)
 			if origin > 0 && id > 0 {
-				_ = store.Link(origin, db.RelSpawns, id) // goal descends from the task root (origin fact)
+				_ = s.pg.ExplorationEdges(info.ExplorationID).Link(origin, db.RelSpawns, id) // goal descends from the task root (origin fact)
 			}
 			specs = []goalSpec{{Text: g}}
 		}

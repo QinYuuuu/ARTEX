@@ -36,7 +36,7 @@ func goalActionVerb(action string) string {
 }
 
 func (s *service) ListGoals(ctx context.Context, id string) ([]dto.Goal, error) {
-	store, err := s.taskExplorationStore(id)
+	store, err := s.taskNodes(id)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (s *service) AddGoal(ctx context.Context, id string, in dto.GoalInput) (dto
 	if !ok {
 		return dto.Goal{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	store, err := s.explorationStore(expID)
+	store, err := s.nodeStore(expID)
 	if err != nil {
 		return dto.Goal{}, err
 	}
@@ -74,7 +74,7 @@ func (s *service) AddGoal(ctx context.Context, id string, in dto.GoalInput) (dto
 	}
 	// Linking is best effort. Legacy explorations may have no origin fact.
 	if origin, _ := store.OriginFactID(); origin > 0 && gid > 0 {
-		_ = store.Link(origin, db.RelSpawns, gid)
+		_ = s.edges(expID).Link(origin, db.RelSpawns, gid)
 	}
 	publish(text)
 	node, _ := store.GetNode(gid)
@@ -125,7 +125,7 @@ func (s *service) DeleteGoal(ctx context.Context, id string, gid int64) error {
 }
 
 func (s *service) goalForMutation(expID, gid int64) (db.ExplorationNodeStore, string, error) {
-	store, err := s.explorationStore(expID)
+	store, err := s.nodeStore(expID)
 	if err != nil {
 		return nil, "", err
 	}

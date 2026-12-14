@@ -31,7 +31,7 @@ func TestDeleteFinding(t *testing.T) {
 	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(tk.ID, false, false, false, nil)
 
 	// seed a finding node in the task's exploration graph, then a findings row on it
-	es := d.Exploration(tk.ExplorationID)
+	es := d.ExplorationNodes(tk.ExplorationID)
 	nodeID, err := es.AddNode(KindFinding, map[string]any{"summary": "x", "severity": "high"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -435,7 +435,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	defer d.Exec(`DELETE FROM assets WHERE id=$1`, assetID)
 
 	store := d.Exploration(task.ExplorationID)
-	findingNodeID, err := store.AddNode(KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", []int64{assetID})
+	findingNodeID, err := d.ExplorationNodes(task.ExplorationID).AddNode(KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", []int64{assetID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,7 +462,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	if audit.ID <= 0 || audit.NodeID == nil || *audit.NodeID != intentID || audit.CreatedAt.IsZero() || audit.Summary != expectedAuditSummary {
 		t.Fatalf("persisted audit mismatch: %+v", audit)
 	}
-	node, err := store.GetNode(intentID)
+	node, err := d.ExplorationNodes(task.ExplorationID).GetNode(intentID)
 	if err != nil || node == nil {
 		t.Fatalf("GetNode: node=%+v err=%v", node, err)
 	}
@@ -754,7 +754,7 @@ func TestFindingStoreMirrorsEditsAndDeletesOriginAtomically(t *testing.T) {
 	tasks := NewTaskStoreWithDB(pg)
 	task, err := tasks.CreateTaskWithOptions("fixture", "stored record", TaskCreateOptions{})
 	require.NoError(t, err)
-	exploration := pg.Exploration(task.ExplorationID)
+	exploration := pg.ExplorationNodes(task.ExplorationID)
 	node, err := exploration.AddNode(KindFinding, map[string]any{"severity": "low", "summary": "fixture"}, 0, "confirmed", "fixture", nil)
 	require.NoError(t, err)
 	id, err := pg.AddFinding(task.ID, node, "fixture", "name", "low", "summary", "evidence", "fixture", nil)
@@ -867,7 +867,7 @@ func TestFindingBunEvidenceBorrowsCallerTransaction(t *testing.T) {
 	ctx := t.Context()
 	task, err := NewTaskStoreWithDB(pg).CreateTaskWithOptions("transaction", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
-	intent, err := pg.Exploration(task.ExplorationID).AddIntent(nil, 1, nil, "")
+	intent, err := pg.ExplorationNodes(task.ExplorationID).AddIntent(nil, 1, nil, "")
 	require.NoError(t, err)
 	in := RecordFindingInput{TaskID: task.ID, ExplorationID: task.ExplorationID, IntentID: intent,
 		Name: "owner's ?0", VulnClass: "fixture", Summary: "fixture", Severity: SeverityMedium}
@@ -927,7 +927,7 @@ func TestFindingBunEvidenceBorrowsCallerTransaction(t *testing.T) {
 		row, err := pg.GetFinding(recorded.FindingID)
 		require.NoError(t, err)
 		require.Nil(t, row)
-		node, err := pg.Exploration(task.ExplorationID).GetNode(recorded.NodeID)
+		node, err := pg.ExplorationNodes(task.ExplorationID).GetNode(recorded.NodeID)
 		require.NoError(t, err)
 		require.Nil(t, node)
 		for _, table := range []string{"notification_events", "traffic_evidence_snapshots", "finding_traffic_bindings"} {

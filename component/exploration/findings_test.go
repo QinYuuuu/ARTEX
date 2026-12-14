@@ -43,14 +43,18 @@ func TestFindingPaginationAndFilters(t *testing.T) {
 
 func TestFindingTaskListPreservesOwnersAndMetadataFailure(t *testing.T) {
 	store := mockdb.NewMockFindingStore(t)
-	local, source := mockdb.NewMockExplorationStore(t), mockdb.NewMockExplorationStore(t)
-	s := testService(t, local)
+	s := testService(t)
+	nodes := mockdb.NewMockExplorationNodeStore(t)
+	sourceNodes := mockdb.NewMockExplorationNodeStore(t)
+	s.nodes = scopedStore(t, map[int64]db.ExplorationNodeStore{2: nodes, 103: sourceNodes})
+	root := mockdb.NewMockExplorationStore(t)
+	s.store = scopedStore(t, map[int64]db.ExplorationStore{2: root})
+
 	s.findings = store
-	local.EXPECT().ListByKind(db.KindFinding, 200).Return([]*db.Node{{ID: 10, Payload: json.RawMessage(`{"severity":"low","summary":"local"}`)}}, nil).Once()
+	nodes.EXPECT().ListByKind(db.KindFinding, 200).Return([]*db.Node{{ID: 10, Payload: json.RawMessage(`{"severity":"low","summary":"local"}`)}}, nil).Once()
 	store.EXPECT().FindingMetaByNodeID(int64(1)).Return(map[int64]db.FindingMeta{10: {ID: 100, Status: "confirmed", TrafficCount: 2}}, nil).Once()
-	local.EXPECT().DirectSources().Return([]db.TaskSource{{TaskID: 3, ExplorationID: 103, Description: "source"}}, nil).Once()
-	local.EXPECT().ForExploration(int64(103)).Return(source).Once()
-	source.EXPECT().ListByKind(db.KindFinding, 200).Return([]*db.Node{{ID: 11}}, nil).Once()
+	root.EXPECT().DirectSources().Return([]db.TaskSource{{TaskID: 3, ExplorationID: 103, Description: "source"}}, nil).Once()
+	sourceNodes.EXPECT().ListByKind(db.KindFinding, 200).Return([]*db.Node{{ID: 11}}, nil).Once()
 	store.EXPECT().FindingMetaByNodeID(int64(3)).Return(nil, errors.New("metadata unavailable")).Once()
 	out, err := s.Findings(t.Context(), dto.FindingQuery{Task: "active", Paged: true})
 	require.NoError(t, err)
@@ -366,13 +370,14 @@ func findingWithOrigin(id int64) *db.DBFinding {
 	return &db.DBFinding{ID: id, TaskID: &taskID, NodeID: &nodeID}
 }
 
-func deepenService(t *testing.T, findings db.FindingStore, exp db.ExplorationStore,
+func deepenService(t *testing.T, findings db.FindingStore, exp db.ExplorationStore, nodes db.ExplorationNodeStore,
 	registry *mockruntime.MockTaskRegistry, stream *fakeActivityStream) *service {
 	t.Helper()
 	return &service{
 		findings:   findings,
 		registry:   registry,
 		activities: stream,
+		nodes:      scopedStore(t, map[int64]db.ExplorationNodeStore{11: nodes}),
 		store: func(id int64) db.ExplorationStore {
 			require.EqualValues(t, 11, id)
 			return exp
@@ -414,6 +419,7 @@ func TestDeepenFindingReturnsConflictForUnavailableOrigin(t *testing.T) {
 func TestDeepenFindingPublishesCommittedIntentOnly(t *testing.T) {
 	store := mockdb.NewMockFindingStore(t)
 	exp := mockdb.NewMockExplorationStore(t)
+	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
 	stream := &fakeActivityStream{}
 	committed := db.Activity{ID: 55, Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary,
@@ -430,9 +436,9 @@ func TestDeepenFindingPublishesCommittedIntentOnly(t *testing.T) {
 		Return(int64(21), committed, nil).Once()
 	registry.EXPECT().Admit("7", "resume").Return(false, nil).Once()
 	registry.EXPECT().Touch("7").Once()
-	exp.EXPECT().GetNode(int64(21)).Return(&db.Node{ID: 21, State: "open"}, nil).Once()
+	nodes.EXPECT().GetNode(int64(21)).Return(&db.Node{ID: 21, State: "open"}, nil).Once()
 
-	s := deepenService(t, store, exp, registry, stream)
+	s := deepenService(t, store, exp, nodes, registry, stream)
 	out, err := s.DeepenFinding(t.Context(), dto.FindingDeepen{FindingID: 3, Description: "  chain it  "})
 	require.NoError(t, err)
 	require.Equal(t, dto.FindingDeepenResult{TaskID: "7", IntentID: "21", State: "open"}, out)
@@ -444,6 +450,7 @@ func TestDeepenFindingPublishesCommittedIntentOnly(t *testing.T) {
 func TestDeepenFindingDiscardsIntentWhenAdmissionFails(t *testing.T) {
 	store := mockdb.NewMockFindingStore(t)
 	exp := mockdb.NewMockExplorationStore(t)
+	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
 	stream := &fakeActivityStream{}
 
@@ -454,9 +461,9 @@ func TestDeepenFindingDiscardsIntentWhenAdmissionFails(t *testing.T) {
 		Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary, Detail: "dig"}).
 		Return(int64(21), db.Activity{}, nil).Once()
 	registry.EXPECT().Admit("7", "resume").Return(false, errors.New("admission rejected")).Once()
-	exp.EXPECT().DiscardOpenIntent(int64(21)).Return(nil).Once()
+	nodes.EXPECT().DiscardOpenIntent(int64(21)).Return(nil).Once()
 
-	_, err := deepenService(t, store, exp, registry, stream).DeepenFinding(t.Context(),
+	_, err := deepenService(t, store, exp, nodes, registry, stream).DeepenFinding(t.Context(),
 		dto.FindingDeepen{FindingID: 3, Description: "dig"})
 	require.ErrorContains(t, err, "admission rejected")
 	require.Empty(t, stream.published)
@@ -465,6 +472,7 @@ func TestDeepenFindingDiscardsIntentWhenAdmissionFails(t *testing.T) {
 func TestDeepenFindingMapsUnavailableNodeAndBusyTask(t *testing.T) {
 	store := mockdb.NewMockFindingStore(t)
 	exp := mockdb.NewMockExplorationStore(t)
+	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
 	store.EXPECT().GetFinding(int64(3)).Return(findingWithOrigin(3), nil).Twice()
 	registry.EXPECT().ExplorationID("7").Return(int64(11), true).Twice()
@@ -475,7 +483,7 @@ func TestDeepenFindingMapsUnavailableNodeAndBusyTask(t *testing.T) {
 	// The second attempt stops at the busy execution gate.
 	registry.EXPECT().BeginOperation("7").Return(nil, false).Once()
 
-	s := deepenService(t, store, exp, registry, &fakeActivityStream{})
+	s := deepenService(t, store, exp, nodes, registry, &fakeActivityStream{})
 	_, err := s.DeepenFinding(t.Context(), dto.FindingDeepen{FindingID: 3, Description: "dig"})
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)

@@ -16,10 +16,12 @@ import (
 
 type activityQueries struct {
 	engineQueries
-	stores map[int64]db.ExplorationStore
+	stores map[int64]db.ExplorationActivityStore
 }
 
-func (q activityQueries) Exploration(id int64) db.ExplorationStore { return q.stores[id] }
+func (q activityQueries) ExplorationActivities(id int64) db.ExplorationActivityStore {
+	return q.stores[id]
+}
 
 func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	// A caller can wrap a handle without depending on its private implementation.
@@ -28,9 +30,9 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	other := newTestHandle(dto.TaskInfo{ID: "8", ExplorationID: 80})
 	engine := newEngine()
 	engine.registry = registryForTest("7", task, other)
-	store := mockdb.NewMockExplorationStore(t)
+	store := mockdb.NewMockExplorationActivityStore(t)
 	store.EXPECT().AppendActivity(db.Activity{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
-	engine.pg = activityQueries{stores: map[int64]db.ExplorationStore{70: store}}
+	engine.pg = activityQueries{stores: map[int64]db.ExplorationActivityStore{70: store}}
 	events, unsubscribe := engine.Broadcaster().Subscribe("7")
 	defer unsubscribe()
 	captured := engine.registry.Resolve("active")

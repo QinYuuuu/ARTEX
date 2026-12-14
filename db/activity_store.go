@@ -14,6 +14,14 @@ import (
 
 // ExplorationActivityStore reads and writes activity for one exploration.
 type ExplorationActivityStore interface {
+	ID() int64
+	ActivityTraceWithSources(nodeID int64, limit int) ([]Activity, error)
+	ActivityListWithSources(nodeID, sinceID int64, limit int) ([]Activity, int64, error)
+	ActivityDetailWithSources(id int64) (string, error)
+	ActivityTraceSearchWithSources(nodeID int64, q string, limit int) ([]Activity, error)
+	ActivityTraceSearchAllWithSources(excludeNodeID int64, q string, limit int) ([]Activity, error)
+	ActivityByIDsWithSources(ids []int64) ([]Activity, error)
+
 	AppendActivity(a Activity) (int64, error)
 	ActivityList(nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error)
 	ActivityListForTerminalIntent(nodeID, sinceID int64, limit int) ([]Activity, int64, error)
@@ -35,7 +43,21 @@ type ExplorationActivityStore interface {
 	TokenStatsBySession() ([]SessionTokenUsage, error)
 }
 
-type explorationActivityStore struct{ *explorationScope }
+type explorationActivityStore struct{ explorationScope }
+
+// NewExplorationActivityStore uses the initialized shared pool.
+func NewExplorationActivityStore(id int64) ExplorationActivityStore {
+	return GetDB().ExplorationActivities(id)
+}
+
+func (d *DB) ExplorationActivities(id int64) ExplorationActivityStore {
+	if d == nil {
+		return nil
+	}
+	return &explorationActivityStore{explorationScope{db: d, expID: id}}
+}
+
+func (s *explorationActivityStore) ID() int64 { return s.expID }
 
 // Activity is one worker execution step (= old task_activity).
 type Activity struct {
@@ -84,13 +106,13 @@ type SessionTokenUsage struct {
 
 // AppendActivity records one worker step and returns its id.
 func (s *explorationActivityStore) AppendActivity(a Activity) (int64, error) {
-	q := s.activityInsert(s.db.Core, a)
+	q := activityInsert(s.db.Core, s.expID, a)
 	var id int64
 	err := q.Returning("id").Scan(context.Background(), &id)
 	return id, err
 }
 
-func (s *explorationActivityStore) activityInsert(core bun.IDB, a Activity) *bun.InsertQuery {
+func activityInsert(core bun.IDB, expID int64, a Activity) *bun.InsertQuery {
 	q := core.NewInsert().Table("activity")
 	metadata := string(a.Metadata)
 	if metadata == "" {
@@ -100,7 +122,7 @@ func (s *explorationActivityStore) activityInsert(core bun.IDB, a Activity) *bun
 		return q.Err(err)
 	}
 	values := map[string]any{
-		"exploration_id":     s.expID,
+		"exploration_id":     expID,
 		"node_id":            a.NodeID,
 		"worker":             bun.NullZero(utf8Clean(a.Worker)),
 		"kind":               bun.NullZero(utf8Clean(a.Kind)),

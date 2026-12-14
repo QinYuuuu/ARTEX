@@ -139,7 +139,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := s.pg.Exploration(task.Info().ExplorationID)
+	store := s.pg.ExplorationNodes(task.Info().ExplorationID)
 	findingNodeID, err := store.AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if state.Status != "running" || state.Paused || state.Queued {
 		t.Fatalf("task was not revived through admission: %+v", task)
 	}
-	activity, _, err := store.ActivityList(&intentID, 0, 50)
+	activity, _, err := s.pg.ExplorationActivities(task.Info().ExplorationID).ActivityList(&intentID, 0, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 		_, _ = s.pg.Exec(`UPDATE tasks SET deleted_at=NULL WHERE id=$1`, taskID)
 		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 	}()
-	findingNodeID, err := s.pg.Exploration(task.Info().ExplorationID).AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
+	findingNodeID, err := s.pg.ExplorationNodes(task.Info().ExplorationID).AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := s.pg.Exploration(task.Info().ExplorationID).ListByKind(db.KindIntent, 1000)
+	before, err := s.pg.ExplorationNodes(task.Info().ExplorationID).ListByKind(db.KindIntent, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	after, err := s.pg.Exploration(task.Info().ExplorationID).ListByKind(db.KindIntent, 1000)
+	after, err := s.pg.ExplorationNodes(task.Info().ExplorationID).ListByKind(db.KindIntent, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

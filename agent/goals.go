@@ -96,7 +96,7 @@ type GoalSpec struct {
 // straight into it (the same managed tool the main agent uses to add goals at
 // runtime). The returned specs are read back from the store so callers can emit
 // per-goal activity and detect the "LLM produced nothing" case for their fallback.
-func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as db.AssetStore, ts db.ExplorationStore, taskID int64, emit func(db.Activity)) []GoalSpec {
+func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as db.AssetStore, ts *Blackboard, taskID int64, emit func(db.Activity)) []GoalSpec {
 	if prov == nil {
 		return nil
 	}
@@ -115,7 +115,7 @@ type GoalAgent struct {
 	GoalProvider
 }
 
-func (g GoalAgent) Decompose(ctx context.Context, dataDir, goalText, desc string, as db.AssetStore, ts db.ExplorationStore, taskID int64, emit func(db.Activity)) []GoalSpec {
+func (g GoalAgent) Decompose(ctx context.Context, dataDir, goalText, desc string, as db.AssetStore, ts *Blackboard, taskID int64, emit func(db.Activity)) []GoalSpec {
 	if g.GoalProvider == nil {
 		return nil
 	}
@@ -126,11 +126,11 @@ func (g GoalAgent) Decompose(ctx context.Context, dataDir, goalText, desc string
 // ordered provider chain. It preserves the same tools and write behavior while
 // letting the caller own provider selection/failover. maxTokens is the profile's
 // per-reply output cap (0 = send none).
-func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as db.AssetStore, ts db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as db.AssetStore, ts *Blackboard, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
 	return (GoalAgent{}).decompose(ctx, prov, dataDir, goalText, desc, as, ts, taskID, nonStreaming, maxTokens, emit)
 }
 
-func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as db.AssetStore, ts db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as db.AssetStore, ts *Blackboard, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
 	if prov == nil {
 		return nil
 	}
@@ -141,7 +141,7 @@ func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, go
 	// 显式挂一个稳定 id：同一探索的拆解请求共享它（利于命中缓存），且命名与
 	// planner/worker 不冲突，能被 llmrec.parseSession 正确归因。
 	if ts != nil {
-		ctx = transcript.WithSessionID(ctx, fmt.Sprintf("exp%d-goals", ts.ID()))
+		ctx = transcript.WithSessionID(ctx, fmt.Sprintf("exp%d-goals", ts.id))
 	}
 	// worker="goals" tags the goal nodes' provenance; ts/taskID let set_goals link
 	// each goal under the task root. This is the catalog's real set_goals tool, so a
@@ -189,7 +189,7 @@ func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, go
 	if ts == nil {
 		return nil
 	}
-	nodes, _ := ts.ListByKind(db.KindGoal, 10000)
+	nodes, _ := ts.nodes().ListByKind(db.KindGoal, 10000)
 	var out []GoalSpec
 	for _, n := range nodes {
 		var p struct {

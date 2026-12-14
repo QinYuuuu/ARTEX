@@ -73,7 +73,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	if err != nil {
 		// The intent was committed before admission; discard it so a failed
 		// admission cannot leave work the task will never own.
-		if rollbackErr := store.DiscardOpenIntent(intentID); rollbackErr != nil {
+		if rollbackErr := s.nodes(explorationID).DiscardOpenIntent(intentID); rollbackErr != nil {
 			err = errors.Join(err, fmt.Errorf("discard follow-up intent %d: %w", intentID, rollbackErr))
 		}
 		return dto.FindingDeepenResult{}, err
@@ -89,7 +89,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	// task-level queued flag remains separate because a queued task intentionally
 	// keeps its Worker intent open until it receives a concurrency slot.
 	state := "open"
-	if current, err := store.GetNode(intentID); err == nil && current != nil {
+	if current, err := s.nodes(explorationID).GetNode(intentID); err == nil && current != nil {
 		state = current.State
 	}
 	return dto.FindingDeepenResult{TaskID: taskID, IntentID: i64s(intentID), State: state, Queued: queued}, nil

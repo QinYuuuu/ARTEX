@@ -378,8 +378,8 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 			_, _ = d.Exec(`DELETE FROM tasks WHERE id=$1`, task.ID)
 			_, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, exp)
 		})
-		es := d.Exploration(exp)
-		intent, err := es.AddIntent(map[string]any{"summary": "do not parse agent label"}, 1, nil, "planner")
+		es := d.ExplorationActivities(exp)
+		intent, err := d.ExplorationNodes(exp).AddIntent(map[string]any{"summary": "do not parse agent label"}, 1, nil, "planner")
 		if err != nil {
 			t.Fatal(err)
 		}

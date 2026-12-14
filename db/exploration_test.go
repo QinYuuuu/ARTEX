@@ -16,19 +16,25 @@ func bunExploration(t *testing.T) (*DB, ExplorationStore) {
 	return d, d.Exploration(id)
 }
 
+func TestExplorationStoreIsIndependent(t *testing.T) {
+	root := (&DB{}).Exploration(1)
+	require.NotImplements(t, (*ExplorationNodeStore)(nil), root)
+	require.NotImplements(t, (*ExplorationEdgeStore)(nil), root)
+	require.NotImplements(t, (*ExplorationAnchorStore)(nil), root)
+	require.NotImplements(t, (*ExplorationActivityStore)(nil), root)
+	require.NotImplements(t, (*MainSessionStore)(nil), root)
+	require.NotImplements(t, (*TaskConstraintStore)(nil), root)
+}
+
 func TestExplorationFlow(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	expID, err := d.CreateExploration("test", "拿下测试目标")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) // cascades nodes/edges/activity
-	es := d.Exploration(expID)
+	es := d.ExplorationNodes(expID)
 
 	// goal node + two intents
 	goal, err := es.AddGoal(map[string]any{"text": "getadmin", "vulnclass": "authz"}, "human")
@@ -67,10 +73,10 @@ func TestExplorationFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := es.Link(i2, "yields", find); err != nil {
+	if err := d.ExplorationEdges(expID).Link(i2, "yields", find); err != nil {
 		t.Fatal(err)
 	}
-	if err := es.Link(find, "proves", goal); err != nil {
+	if err := d.ExplorationEdges(expID).Link(find, "proves", goal); err != nil {
 		t.Fatal(err)
 	}
 	if err := es.SetNodeState(goal, "met"); err != nil {
@@ -80,7 +86,7 @@ func TestExplorationFlow(t *testing.T) {
 	// lineage: ancestors of the finding traced backward — here {i2, find} joined by
 	// the yields edge. The proves→goal edge is DOWNSTREAM (goal must be excluded),
 	// and the unrelated intent i1 is not on any path to the finding (excluded too).
-	lnNodes, lnEdges, err := es.FindingLineage(find)
+	lnNodes, lnEdges, err := d.ExplorationEdges(expID).FindingLineage(find)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,23 +105,23 @@ func TestExplorationFlow(t *testing.T) {
 	}
 
 	// activity poll by id cursor
-	id1, err := es.AppendActivity(Activity{Worker: "worker-1", Kind: "tool_use", Tool: "Bash", Summary: "ran curl", Detail: "full output"})
+	id1, err := d.ExplorationActivities(expID).AppendActivity(Activity{Worker: "worker-1", Kind: "tool_use", Tool: "Bash", Summary: "ran curl", Detail: "full output"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, cursor, err := es.ActivityList(nil, 0, 100)
+	items, cursor, err := d.ExplorationActivities(expID).ActivityList(nil, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(items) != 1 || cursor != id1 {
 		t.Fatalf("activity list: items=%d cursor=%d", len(items), cursor)
 	}
-	det, _ := es.ActivityDetail(id1)
+	det, _ := d.ExplorationActivities(expID).ActivityDetail(id1)
 	if det != "full output" {
 		t.Fatalf("detail want 'full output', got %q", det)
 	}
 	// incremental: nothing new after cursor
-	items2, _, _ := es.ActivityList(nil, cursor, 100)
+	items2, _, _ := d.ExplorationActivities(expID).ActivityList(nil, cursor, 100)
 	if len(items2) != 0 {
 		t.Fatalf("incremental poll should be empty, got %d", len(items2))
 	}
@@ -136,7 +142,7 @@ func TestExplorationStoreSharesPoolAndDirectSources(t *testing.T) {
 	require.NoError(t, err)
 	task, err := tasks.CreateTaskWithOptions("current", "query fixture", TaskCreateOptions{SourceTaskIDs: []int64{source.ID}})
 	require.NoError(t, err)
-	sourceStore := pg.Exploration(source.ExplorationID)
+	sourceStore := pg.ExplorationNodes(source.ExplorationID)
 	nodeID, err := sourceStore.AddNode(KindFact, map[string]any{"summary": "historical fixture"}, 0, "confirmed", "fixture", nil)
 	require.NoError(t, err)
 	reader := NewExplorationStoreWithDB(pg, task.ExplorationID)
@@ -148,8 +154,8 @@ func TestExplorationStoreSharesPoolAndDirectSources(t *testing.T) {
 	require.Equal(t, source.Description, sources[0].Description)
 	require.Equal(t, source.Goal, sources[0].Goal)
 	require.Equal(t, source.Status, sources[0].Status)
-	require.Equal(t, source.ExplorationID, reader.ForExploration(sources[0].ExplorationID).ID())
-	nodes, err := reader.ForExploration(sources[0].ExplorationID).Nodes(2000)
+	require.Equal(t, source.ExplorationID, pg.Exploration(sources[0].ExplorationID).ID())
+	nodes, err := pg.ExplorationNodes(sources[0].ExplorationID).Nodes(2000)
 	require.NoError(t, err)
 	found := false
 	for _, n := range nodes {
@@ -158,30 +164,30 @@ func TestExplorationStoreSharesPoolAndDirectSources(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-	// Source handles expose the same store contract, with no query facade.
-	sourceSession, err := reader.ForExploration(sources[0].ExplorationID).NewMainSession()
+	// Source sessions share the pool and remain isolated from the owner.
+	sourceSession, err := pg.MainSessions(sources[0].ExplorationID).NewMainSession()
 	require.NoError(t, err)
-	segment, err := sourceStore.CurrentMainSeg()
+	segment, err := pg.MainSessions(source.ExplorationID).CurrentMainSeg()
 	require.NoError(t, err)
 	require.Equal(t, sourceSession.Seq, segment)
 	// A second handle observes writes committed through the original pool.
-	activityID, err := pg.Exploration(task.ExplorationID).AppendActivity(Activity{Kind: "fixture", Summary: "read fixture"})
+	activityID, err := pg.ExplorationActivities(task.ExplorationID).AppendActivity(Activity{Kind: "fixture", Summary: "read fixture"})
 	require.NoError(t, err)
-	second := NewExplorationStoreWithDB(pg, task.ExplorationID)
+	second := pg.ExplorationActivities(task.ExplorationID)
 	rows, cursor, err := second.ActivityList(nil, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, activityID, cursor)
-	detail, err := reader.ActivityDetailWithSources(activityID)
+	detail, err := pg.ExplorationActivities(task.ExplorationID).ActivityDetailWithSources(activityID)
 	require.NoError(t, err)
 	require.Empty(t, detail)
-	sessions, err := reader.ListMainSessions()
+	sessions, err := pg.MainSessions(task.ExplorationID).ListMainSessions()
 	require.NoError(t, err)
 	require.Len(t, sessions, 1)
 	require.Zero(t, sessions[0].Seq)
-	session, err := second.NewMainSession()
+	session, err := pg.MainSessions(task.ExplorationID).NewMainSession()
 	require.NoError(t, err)
-	sessions, err = reader.ListMainSessions()
+	sessions, err = pg.MainSessions(task.ExplorationID).ListMainSessions()
 	require.NoError(t, err)
 	require.Equal(t, session.Seq, sessions[0].Seq)
 	// Relations are resolved on each call; removed sources are not cached.
@@ -195,55 +201,57 @@ func TestExplorationStoreSharesPoolAndDirectSources(t *testing.T) {
 
 func TestExplorationBunScopedWrites(t *testing.T) {
 	d, s := bunExploration(t)
+	constraintStore := d.TaskConstraints(s.ID())
+	nodeStore := d.ExplorationNodes(s.ID())
 	otherID, err := d.CreateExploration("other", "other")
 	require.NoError(t, err)
-	other := s.ForExploration(otherID)
-	deny, err := s.AddConstraint("deny", "first", "")
+	other := d.TaskConstraints(otherID)
+	deny, err := constraintStore.AddConstraint("deny", "first", "")
 	require.NoError(t, err)
-	allow, err := s.AddConstraint("allow", "second", "human")
+	allow, err := constraintStore.AddConstraint("allow", "second", "human")
 	require.NoError(t, err)
-	require.NoError(t, s.UpdateConstraint(deny, "deny", "owner's ?0"))
+	require.NoError(t, constraintStore.UpdateConstraint(deny, "deny", "owner's ?0"))
 	require.EqualError(t, other.UpdateConstraint(deny, "allow", "other"), "约束不存在")
 	require.EqualError(t, other.DeleteConstraint(allow), "约束不存在")
-	constraints, err := s.ListConstraints()
+	constraints, err := constraintStore.ListConstraints()
 	require.NoError(t, err)
 	require.Len(t, constraints, 2)
 	require.Equal(t, allow, constraints[0].ID)
 	require.Equal(t, "owner's ?0", constraints[1].Text)
 	require.Equal(t, "system", constraints[1].Origin)
-	require.NoError(t, s.DeleteConstraint(allow))
+	require.NoError(t, constraintStore.DeleteConstraint(allow))
 
-	goal, err := s.AddGoal(nil, "human")
+	goal, err := nodeStore.AddGoal(nil, "human")
 	require.NoError(t, err)
-	require.NoError(t, s.SetNodeState(goal, "met"))
-	require.EqualError(t, other.DeleteGoal(goal), "目标不存在")
+	require.NoError(t, nodeStore.SetNodeState(goal, "met"))
+	require.EqualError(t, d.ExplorationNodes(otherID).DeleteGoal(goal), "目标不存在")
 	counts, err := d.GoalCountsAll()
 	require.NoError(t, err)
 	require.Equal(t, map[int64]GoalCounts{s.ID(): {Total: 1, Met: 1}}, counts)
 
-	intent, err := s.AddIntent(nil, 1, nil, "")
+	intent, err := nodeStore.AddIntent(nil, 1, nil, "")
 	require.NoError(t, err)
-	require.NoError(t, s.SetIntentBlockedReason(intent, IntentBlockedLLMQuota))
-	n, err := other.ReopenIntentsByBlockedReason(IntentBlockedLLMQuota)
+	require.NoError(t, nodeStore.SetIntentBlockedReason(intent, IntentBlockedLLMQuota))
+	n, err := d.ExplorationNodes(otherID).ReopenIntentsByBlockedReason(IntentBlockedLLMQuota)
 	require.NoError(t, err)
 	require.Zero(t, n)
-	n, err = s.ReopenIntentsByBlockedReason(IntentBlockedLLMQuota)
+	n, err = nodeStore.ReopenIntentsByBlockedReason(IntentBlockedLLMQuota)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)
-	_, err = s.SoftDeleteIntent(intent, "bad\x00reason")
+	_, err = nodeStore.SoftDeleteIntent(intent, "bad\x00reason")
 	require.Error(t, err)
-	node, err := s.GetNode(intent)
+	node, err := nodeStore.GetNode(intent)
 	require.NoError(t, err)
 	require.NotNil(t, node)
 	require.Equal(t, "open", node.State)
 	require.Empty(t, node.BlockedReason)
 }
 
-func TestForExplorationIsolatesTableStores(t *testing.T) {
+func TestExplorationTableStoresIsolateIDs(t *testing.T) {
 	d, original := bunExploration(t)
 	id, err := d.CreateExploration("other", "other")
 	require.NoError(t, err)
-	other := original.ForExploration(id)
+	other := d.ExplorationNodes(id)
 
 	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "scope.invalid"})
 	require.NoError(t, err)
@@ -251,35 +259,35 @@ func TestForExplorationIsolatesTableStores(t *testing.T) {
 	require.NoError(t, err)
 	fact, err := other.AddNode(KindFact, nil, 0, "confirmed", "worker", nil)
 	require.NoError(t, err)
-	require.NoError(t, other.Link(intent, RelYields, fact))
-	_, err = other.AppendActivity(Activity{Kind: "text", NodeID: &intent})
+	require.NoError(t, d.ExplorationEdges(id).Link(intent, RelYields, fact))
+	_, err = d.ExplorationActivities(id).AppendActivity(Activity{Kind: "text", NodeID: &intent})
 	require.NoError(t, err)
-	_, err = other.NewMainSession()
+	_, err = d.MainSessions(id).NewMainSession()
 	require.NoError(t, err)
-	_, err = other.AddConstraint("allow", "scoped", "human")
+	_, err = d.TaskConstraints(id).AddConstraint("allow", "scoped", "human")
 	require.NoError(t, err)
 
 	// Check the original handle and a fresh reader for the second exploration.
 	for _, tc := range []struct {
-		store ExplorationStore
+		expID int64
 		want  int
-	}{{original, 0}, {d.Exploration(id), 1}} {
-		nodes, err := tc.store.NodesByIDs([]int64{intent})
+	}{{original.ID(), 0}, {id, 1}} {
+		nodes, err := d.ExplorationNodes(tc.expID).NodesByIDs([]int64{intent})
 		require.NoError(t, err)
 		require.Len(t, nodes, tc.want)
-		edges, err := tc.store.Edges(10)
+		edges, err := d.ExplorationEdges(tc.expID).Edges(10)
 		require.NoError(t, err)
 		require.Len(t, edges, tc.want)
-		anchors, err := tc.store.NodeAssets([]int64{intent})
+		anchors, err := d.ExplorationAnchors(tc.expID).NodeAssets([]int64{intent})
 		require.NoError(t, err)
 		require.Len(t, anchors[intent], tc.want)
-		steps, _, err := tc.store.ActivityList(nil, 0, 10)
+		steps, _, err := d.ExplorationActivities(tc.expID).ActivityList(nil, 0, 10)
 		require.NoError(t, err)
 		require.Len(t, steps, tc.want)
-		seg, err := tc.store.CurrentMainSeg()
+		seg, err := d.MainSessions(tc.expID).CurrentMainSeg()
 		require.NoError(t, err)
 		require.Equal(t, tc.want, seg)
-		constraints, err := tc.store.ListConstraints()
+		constraints, err := d.TaskConstraints(tc.expID).ListConstraints()
 		require.NoError(t, err)
 		require.Len(t, constraints, tc.want)
 	}

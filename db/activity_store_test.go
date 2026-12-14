@@ -16,13 +16,13 @@ func TestTokenStatsBySessionUsesCompleteIntentHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	store := d.Exploration(expID)
+	store := d.ExplorationActivities(expID)
 
-	intentID, err := store.AddIntent(map[string]any{"summary": "worker session"}, 1, nil, "planner")
+	intentID, err := d.ExplorationNodes(expID).AddIntent(map[string]any{"summary": "worker session"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	factID, err := store.AddNode(KindFact, map[string]any{"summary": "not a worker"}, 0, "confirmed", "worker", nil)
+	factID, err := d.ExplorationNodes(expID).AddNode(KindFact, map[string]any{"summary": "not a worker"}, 0, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestTokenStatsBySessionUsesCompleteIntentHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, otherExpID)
-	foreignIntentID, err := d.Exploration(otherExpID).AddIntent(map[string]any{"summary": "foreign worker"}, 1, nil, "planner")
+	foreignIntentID, err := d.ExplorationNodes(otherExpID).AddIntent(map[string]any{"summary": "foreign worker"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,24 +132,20 @@ func assertTokenUsage(t *testing.T, got TokenUsage, input, output, read, write i
 // history added for the SSE remediation: Main/Plan/Worker filtering, before-cursor
 // paging without gaps/overlap, hasMore, and the task-level snapshot cursor.
 func TestActivityHistoryPaginationBySession(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	expID, err := d.CreateExploration("test", "分页历史")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
-	es := d.Exploration(expID)
+	es := d.ExplorationActivities(expID)
 
-	intentA, err := es.AddIntent(map[string]any{"summary": "intent A"}, 5, nil, "planner")
+	intentA, err := d.ExplorationNodes(expID).AddIntent(map[string]any{"summary": "intent A"}, 5, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	intentB, err := es.AddIntent(map[string]any{"summary": "intent B"}, 5, nil, "planner")
+	intentB, err := d.ExplorationNodes(expID).AddIntent(map[string]any{"summary": "intent B"}, 5, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,17 +248,19 @@ func TestActivityHistoryPaginationBySession(t *testing.T) {
 
 func TestExplorationBunActivityProjectionsAndRollback(t *testing.T) {
 	d, s := bunExploration(t)
-	intent, err := s.AddIntent(nil, 1, nil, "")
+	activityStore := d.ExplorationActivities(s.ID())
+	nodeStore := d.ExplorationNodes(s.ID())
+	intent, err := nodeStore.AddIntent(nil, 1, nil, "")
 	require.NoError(t, err)
 	tokenCount := 7
 	input := Activity{NodeID: &intent, Worker: "worker's ?0", Kind: "result", ToolUseID: "call", IsError: true,
 		Summary: "a\x00b\xff", Detail: "detail's ?0", Metadata: json.RawMessage(`{"x":"?0"}`), InputTokens: &tokenCount}
-	id, err := s.AppendActivity(input)
+	id, err := activityStore.AppendActivity(input)
 	require.NoError(t, err)
-	require.NoError(t, s.SetIntentState(intent, "done"))
+	require.NoError(t, nodeStore.SetIntentState(intent, "done"))
 	// Discard deletes activity first, then observes that the intent is no longer open.
-	require.Error(t, s.DiscardOpenIntent(intent))
-	rows, cursor, err := s.ActivityList(&intent, 0, 10)
+	require.Error(t, nodeStore.DiscardOpenIntent(intent))
+	rows, cursor, err := activityStore.ActivityList(&intent, 0, 10)
 	require.NoError(t, err)
 	require.Equal(t, id, cursor)
 	require.Len(t, rows, 1)
@@ -273,21 +271,21 @@ func TestExplorationBunActivityProjectionsAndRollback(t *testing.T) {
 	require.JSONEq(t, string(input.Metadata), string(rows[0].Metadata))
 	require.Nil(t, rows[0].OutputTokens)
 	require.Equal(t, &tokenCount, rows[0].InputTokens)
-	inherited, more, err := s.ActivityPageForTerminalIntent(intent, 0, 10)
+	inherited, more, err := activityStore.ActivityPageForTerminalIntent(intent, 0, 10)
 	require.NoError(t, err)
 	require.False(t, more)
 	rows[0].Metadata = nil
 	require.Equal(t, rows, inherited)
-	trace, err := s.ActivityTraceSearch(nil, "detail's ?0", 0)
+	trace, err := activityStore.ActivityTraceSearch(nil, "detail's ?0", 0)
 	require.NoError(t, err)
 	require.Len(t, trace, 1)
 	require.Empty(t, trace[0].Detail)
 	require.Nil(t, trace[0].InputTokens)
-	details, err := s.ActivityByIDs([]int64{id, id})
+	details, err := activityStore.ActivityByIDs([]int64{id, id})
 	require.NoError(t, err)
 	require.Len(t, details, 1)
 	require.Equal(t, input.Detail, details[0].Detail)
-	empty, err := s.ActivityByIDs([]int64{-1})
+	empty, err := activityStore.ActivityByIDs([]int64{-1})
 	require.NoError(t, err)
 	require.Equal(t, []Activity{}, empty)
 	totals, err := d.TokenTotalsAll()
@@ -296,10 +294,10 @@ func TestExplorationBunActivityProjectionsAndRollback(t *testing.T) {
 	last, err := d.LastActivityAll()
 	require.NoError(t, err)
 	require.Positive(t, last[s.ID()])
-	cleanup, err := s.CancelIntent(intent)
+	cleanup, err := nodeStore.CancelIntent(intent)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), cleanup.Activities)
-	after, err := s.TokenTotal()
+	after, err := activityStore.TokenTotal()
 	require.NoError(t, err)
 	require.Equal(t, totals[s.ID()], after)
 }

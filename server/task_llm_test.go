@@ -80,7 +80,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 		_ = s.pg.DeleteProfile(profileID)
 	})
 
-	intentID, err := s.pg.Exploration(task.Info().ExplorationID).AddIntent(map[string]any{"action": "retry after fallback"}, 1, nil, "planner")
+	intentID, err := s.pg.ExplorationNodes(task.Info().ExplorationID).AddIntent(map[string]any{"action": "retry after fallback"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if transition, err := s.taskStore.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskID, profileID, persisted.LLMChainRevision, "insufficient_quota"); err != nil || !transition.ChainExhausted {
 		t.Fatalf("exhaust task chain: transition=%+v err=%v", transition, err)
 	}
-	if err := s.pg.Exploration(task.Info().ExplorationID).SetIntentBlockedReason(intentID, db.IntentBlockedLLMQuota); err != nil {
+	if err := s.pg.ExplorationNodes(task.Info().ExplorationID).SetIntentBlockedReason(intentID, db.IntentBlockedLLMQuota); err != nil {
 		t.Fatal(err)
 	}
 	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), task.TaskID()); err != nil {
@@ -133,7 +133,7 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 	if before == s.agents.AgentsForTask(task.TaskID()) {
 		t.Fatal("profile deletion did not invalidate the engine's cached task agents")
 	}
-	node, err := s.pg.Exploration(task.Info().ExplorationID).GetNode(intentID)
+	node, err := s.pg.ExplorationNodes(task.Info().ExplorationID).GetNode(intentID)
 	if err != nil {
 		t.Fatal(err)
 	}
