@@ -542,25 +542,41 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 func TestNotificationStatsSnapshot(t *testing.T) {
 	d, store := notifyFixture(t)
 	ctx := t.Context()
-	newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
-	addTestEvent(t, d, dto.NotifyEventFindingCreated, 9001, dto.NotifySnapshot{Severity: "high"})
-	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
-		t.Fatal(err)
-	}
 	stats, err := store.Stats(ctx)
-	if err != nil {
-		t.Fatalf("统计失败: %v", err)
-	}
-	if stats.Channels < 1 || stats.ChannelsOn < 1 {
-		t.Fatalf("渠道计数不对: %+v", stats)
-	}
-	if stats.Pending < 1 {
-		t.Fatalf("应统计到待发投递: %+v", stats)
-	}
-	// 刚建的投递积压年龄应接近 0，而不是负数或巨大值。
-	if stats.BacklogAgeMS < 0 || stats.BacklogAgeMS > int64(time.Hour/time.Millisecond) {
-		t.Fatalf("积压年龄不合法: %d ms", stats.BacklogAgeMS)
-	}
+	require.NoError(t, err)
+	require.Equal(t, &dto.NotifyStats{}, stats)
+
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
+	off := newTestChannel(t, store, "dingtalk", NotifyModeDigest, `{}`)
+	require.NoError(t, store.SetChannelEnabled(ctx, off.ID, false))
+	event := addTestEvent(t, d, dto.NotifyEventFindingCreated, 9001, dto.NotifySnapshot{})
+	_, _, err = store.FanOutPendingEvents(ctx, 100, matchAllNotifications)
+	require.NoError(t, err)
+	_, err = d.ExecContext(ctx, `INSERT INTO notification_deliveries(event_id, channel_id, state, created_at, sent_at) VALUES
+		($1, $2, 'pending', now() - interval '2 minutes', NULL),
+		($1, $2, 'sending', now() - interval '1 hour', NULL),
+		($1, $2, 'failed', now(), NULL),
+		($1, $2, 'skipped', now(), NULL),
+		($1, $2, 'sent', now(), now()),
+		($1, $2, 'sent', now() - interval '1 day', date_trunc('day', now()) - interval '1 second')`, event, ch.ID)
+	require.NoError(t, err)
+	stats, err = store.Stats(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, stats.Channels)
+	require.Equal(t, 1, stats.ChannelsOn)
+	require.Equal(t, 3, stats.Pending)
+	require.Equal(t, 1, stats.Failed)
+	require.Equal(t, 1, stats.SentToday)
+	// sending 计入待发总数，但积压时间只看最老的 pending。
+	require.GreaterOrEqual(t, stats.BacklogAgeMS, (2 * time.Minute).Milliseconds())
+	require.Less(t, stats.BacklogAgeMS, (3 * time.Minute).Milliseconds())
+
+	_, err = d.ExecContext(ctx, `DELETE FROM notification_deliveries WHERE state = 'pending'`)
+	require.NoError(t, err)
+	stats, err = store.Stats(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Pending)
+	require.Zero(t, stats.BacklogAgeMS)
 }
 
 func TestNotificationChannelCRUDRoundTrip(t *testing.T) {

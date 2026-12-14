@@ -30,6 +30,10 @@ func TestTaskStoreUninitialized(t *testing.T) {
 					_, err := store.ListTasks()
 					return err
 				},
+				"metrics": func() error {
+					_, err := store.TaskListMetricsAll()
+					return err
+				},
 				"profiles": func() error {
 					_, err := store.TaskLLMProfiles(1)
 					return err
@@ -1258,45 +1262,51 @@ func TestTaskQueuePreservesBootstrapAndFIFOPosition(t *testing.T) {
 
 func TestTaskListMetricsAll(t *testing.T) {
 	d, _ := initTestDB(t)
+	store := NewTaskStoreWithDB(&DB{Operator: d.Operator})
+	all, err := store.TaskListMetricsAll()
+	require.NoError(t, err)
+	require.Equal(t, map[int64]TaskListMetrics{}, all)
 
-	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("task-list-metrics", "goal", TaskCreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil) })
+	// Keep task IDs distinct from exploration IDs to catch incorrect join keys.
+	_, err = d.Exec(`INSERT INTO explorations(goal) VALUES ('standalone')`)
+	require.NoError(t, err)
+	task, err := store.CreateTaskWithOptions("task-list-metrics", "goal", TaskCreateOptions{})
+	require.NoError(t, err)
+	empty, err := store.CreateTaskWithOptions("empty", "goal", TaskCreateOptions{})
+	require.NoError(t, err)
+	deleted, err := store.CreateTaskWithOptions("deleted", "goal", TaskCreateOptions{})
+	require.NoError(t, err)
+	_, err = d.Exec(`UPDATE tasks SET deleted_at = now() WHERE id = $1`, deleted.ID)
+	require.NoError(t, err)
 
-	resultAt := time.Now().Add(-time.Second).Truncate(time.Second)
-	latestAt := resultAt.Add(time.Second)
-	if _, err := d.Exec(`
-INSERT INTO activity(
-    exploration_id, kind, input_tokens, output_tokens,
-    cache_read_tokens, cache_write_tokens, created_at
-) VALUES ($1,'result',11,7,3,2,$2), ($1,'tool_result',999,999,999,999,$3)`,
-		task.ExplorationID, resultAt, latestAt); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.Exec(`
-INSERT INTO exploration_nodes(exploration_id, kind, payload, state)
-VALUES ($1,'goal','{}','met'), ($1,'goal','{}','open')`, task.ExplorationID); err != nil {
-		t.Fatal(err)
-	}
+	latestAt := time.Now().Truncate(time.Second)
+	_, err = d.Exec(`INSERT INTO activity(
+		exploration_id, kind, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at
+	) VALUES ($1,'tool_result',999,999,999,999,$2),
+	         ($1,'result',11,7,3,2,$3), ($1,'result',1,2,NULL,3,$3)`,
+		task.ExplorationID, latestAt, latestAt.Add(-time.Second))
+	require.NoError(t, err)
+	_, err = d.Exec(`INSERT INTO exploration_nodes(exploration_id, kind, state) VALUES
+		($1,'goal','met'), ($1,'goal','open'), ($1,'goal','abandoned'),
+		($1,'intent','running'), ($1,'intent','paused'), ($1,'intent','done')`, task.ExplorationID)
+	require.NoError(t, err)
+	_, err = d.Exec(`INSERT INTO findings(task_id, severity) VALUES
+		($1,'critical'), ($1,'high'), ($1,'high'), ($1,'medium'), ($1,'low'), ($1,'unknown')`, task.ID)
+	require.NoError(t, err)
 
-	all, err := NewTaskStoreWithDB(d).TaskListMetricsAll()
-	if err != nil {
-		t.Fatal(err)
-	}
-	metrics, ok := all[task.ExplorationID]
-	if !ok {
-		t.Fatalf("metrics for exploration %d missing", task.ExplorationID)
-	}
-	if metrics.Tokens.InputTokens != 11 || metrics.Tokens.OutputTokens != 7 ||
-		metrics.Tokens.CacheReadTokens != 3 || metrics.Tokens.CacheWriteTokens != 2 {
-		t.Fatalf("unexpected token metrics: %+v", metrics.Tokens)
-	}
-	if metrics.LastActivity != latestAt.Unix() {
-		t.Fatalf("last activity=%d, want %d", metrics.LastActivity, latestAt.Unix())
-	}
-	if metrics.Goals.Total != 2 || metrics.Goals.Met != 1 {
-		t.Fatalf("unexpected goal metrics: %+v", metrics.Goals)
-	}
+	counter := new(taskQueryCounter)
+	d.BunDB.AddQueryHook(counter)
+	all, err = store.TaskListMetricsAll()
+	require.NoError(t, err)
+	require.Equal(t, 1, counter.count)
+	require.Equal(t, map[int64]TaskListMetrics{
+		task.ExplorationID: {
+			Tokens:         TokenUsage{InputTokens: 12, OutputTokens: 9, CacheReadTokens: 3, CacheWriteTokens: 5},
+			LastActivity:   latestAt.Unix(),
+			Goals:          GoalCounts{Total: 3, Met: 1},
+			RunningIntents: 1,
+			Findings:       FindingSeverityCounts{Critical: 1, High: 2, Medium: 1, Low: 1},
+		},
+		empty.ExplorationID: {},
+	}, all)
 }

@@ -43,41 +43,23 @@ func (s *logStore) Append(ctx context.Context, level, tag, text string) (int64, 
 }
 
 func (s *logStore) Recent(ctx context.Context, limit int) ([]*DBLog, error) {
-	return s.read(ctx, 0, limit, false)
+	return s.read(ctx, nil, limit)
 }
 
 func (s *logStore) Before(ctx context.Context, before int64, limit int) ([]*DBLog, error) {
-	return s.read(ctx, before, limit, true)
+	return s.read(ctx, &before, limit)
 }
 
-func (s *logStore) read(ctx context.Context, before int64, limit int, filter bool) ([]*DBLog, error) {
-	query := "SELECT id, created_at, level, tag, text FROM server_logs"
-	args := []any{}
-	if filter {
-		query += " WHERE id < ?"
-		args = append(args, before)
+func (s *logStore) read(ctx context.Context, before *int64, limit int) ([]*DBLog, error) {
+	q := s.db.Core.NewSelect().Table("server_logs").Column("id", "created_at", "level", "tag", "text")
+	if before != nil {
+		q.Where("id < ?", *before)
 	}
-	// Keep PostgreSQL LIMIT semantics for zero and negative values; Bun's Limit(0)
-	// omits the clause, which would change the existing HTTP contract.
-	query += " ORDER BY id DESC LIMIT ?"
-	args = append(args, limit)
+	// Bun omits non-positive Limit values. Let PostgreSQL handle zero and negative limits.
 	var rows []*DBLog
-	if err := s.db.Core.NewRaw(query, args...).Scan(ctx, &rows); err != nil {
+	if err := q.OrderExpr("id DESC LIMIT ?", limit).Scan(ctx, &rows); err != nil {
 		return nil, err
 	}
 	slices.Reverse(rows)
 	return rows, nil
-}
-
-// Legacy callers delegate to the same Store implementation.
-func (d *DB) InsertLog(level, tag, text string) (int64, error) {
-	return NewLogStoreWithDB(d).Append(context.Background(), level, tag, text)
-}
-
-func (d *DB) RecentLogs(limit int) ([]*DBLog, error) {
-	return NewLogStoreWithDB(d).Recent(context.Background(), limit)
-}
-
-func (d *DB) ListLogsBefore(before int64, limit int) ([]*DBLog, error) {
-	return NewLogStoreWithDB(d).Before(context.Background(), before, limit)
 }
