@@ -1,19 +1,21 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 const (
 	MaxTaskAssetMutationCount = 100
 	MaxTaskAssetSummaryRunes  = 500
 	defaultTaskAssetSource    = "system"
-	manualTaskScopeSummary    = "用户在测试资产页手工新增"
 )
 
 var (
@@ -28,17 +30,6 @@ type TaskAssetMutation struct {
 	Requested int `json:"requested"`
 	Attached  int `json:"attached"`
 	Existing  int `json:"existing"`
-}
-
-// TaskAssetScopeMutation summarizes one free-form scope registration. Domain
-// and IP entries create or reuse global assets; every entry also becomes an
-// idempotent task_scope row.
-type TaskAssetScopeMutation struct {
-	Requested      int `json:"requested"`
-	AssetsLinked   int `json:"assets_linked"`
-	AssetsExisting int `json:"assets_existing"`
-	ScopesAdded    int `json:"scopes_added"`
-	ScopesExisting int `json:"scopes_existing"`
 }
 
 // IntentAsset describes an asset explicitly anchored to a worker intent.
@@ -127,32 +118,19 @@ SET source=EXCLUDED.source,
 	return nil
 }
 
-// RegisterTaskAssetScopes accepts the same structured scope rules as enterprise
-// assets. The entire request is atomic: invalid input or any storage failure
-// leaves both global assets and task scope unchanged.
-func (s *assetStoreImpl) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) (TaskAssetScopeMutation, error) {
-	mutation := TaskAssetScopeMutation{Requested: len(inputs)}
-	if taskID <= 0 {
-		return mutation, fmt.Errorf("%w: task id must be positive", ErrTaskAssetInvalid)
-	}
-	if len(inputs) == 0 {
+// RegisterTaskAssetScopes writes normalized rules, associated assets and
+// provenance on the same connection under the attribution lock.
+func (s *assetStoreImpl) RegisterTaskAssetScopes(scopes []dto.TaskScope) (dto.TaskAssetScopeMutation, error) {
+	mutation := dto.TaskAssetScopeMutation{Requested: len(scopes)}
+	if len(scopes) == 0 {
 		return mutation, fmt.Errorf("%w: scope is required", ErrTaskAssetInvalid)
 	}
-	if err := ValidateCompanyScopeInputBounds(inputs); err != nil {
-		return mutation, fmt.Errorf("%w: %v", ErrTaskAssetInvalid, err)
-	}
-	parsed := make([]ParsedScope, 0, len(inputs))
-	for index, input := range inputs {
-		rule, err := ParseScopeInput(input)
-		if err != nil {
-			return mutation, fmt.Errorf("%w: 第 %d 条范围无效: %v", ErrTaskAssetInvalid, index+1, err)
+	taskID := scopes[0].TaskID
+	for _, scope := range scopes {
+		if scope.TaskID != taskID {
+			return mutation, fmt.Errorf("%w: scopes must belong to one task", ErrTaskAssetInvalid)
 		}
-		parsed = append(parsed, rule)
 	}
-	if err := validateParsedScopeBounds(parsed); err != nil {
-		return mutation, fmt.Errorf("%w: %v", ErrTaskAssetInvalid, err)
-	}
-
 	tx, err := s.db.Begin()
 	if err != nil {
 		return mutation, err
@@ -170,24 +148,18 @@ func (s *assetStoreImpl) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInp
 	}
 
 	scoped := &assetStoreImpl{db: s.db, company: s.company, tx: tx}
-	for _, rule := range parsed {
-		taskScope := TaskScope{
-			TaskID: taskID,
-			Source: "manual",
-			Reason: manualTaskScopeSummary,
-		}
+	scopeStore := scoped.TaskScopes()
+	for _, scope := range scopes {
 		var assetID int64
-		switch rule.Kind {
-		case "domain":
-			taskScope.Kind = "root_domain"
-			taskScope.Domain = rule.Domain
+		switch scope.Kind {
+		case "root_domain":
 			var alreadyLinked bool
-			err := tx.QueryRow(`SELECT id, $2=ANY(task_ids) FROM assets WHERE type='root_domain' AND domain=$1`, rule.Domain, taskID).
+			err := tx.QueryRow(`SELECT id, $2=ANY(task_ids) FROM assets WHERE type='root_domain' AND domain=$1`, scope.Domain, taskID).
 				Scan(&assetID, &alreadyLinked)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return mutation, err
 			}
-			assetID, err = scoped.UpsertRootDomain(UpsertRootDomainReq{Domain: rule.Domain, TaskID: taskID})
+			assetID, err = scoped.UpsertRootDomain(UpsertRootDomainReq{Domain: scope.Domain, TaskID: taskID})
 			if err != nil {
 				return mutation, err
 			}
@@ -197,11 +169,9 @@ func (s *assetStoreImpl) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInp
 				mutation.AssetsLinked++
 			}
 		case "ip":
-			taskScope.Kind = "ip"
-			taskScope.Net = rule.Net
-			ip, _, parseErr := net.ParseCIDR(rule.Net)
+			ip, _, parseErr := net.ParseCIDR(scope.Net)
 			if parseErr != nil {
-				return mutation, fmt.Errorf("%w: 无效 IP: %s", ErrTaskAssetInvalid, rule.Raw)
+				return mutation, fmt.Errorf("%w: 无效 IP: %s", ErrTaskAssetInvalid, scope.Net)
 			}
 			ipValue := ip.String()
 			var alreadyLinked bool
@@ -219,22 +189,18 @@ func (s *assetStoreImpl) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInp
 			} else {
 				mutation.AssetsLinked++
 			}
-		case "cidr":
-			taskScope.Kind = "cidr"
-			taskScope.Net = rule.Net
-		case "icp", "keyword":
-			taskScope.Kind = rule.Kind
-			taskScope.Value = rule.Value
+		case "cidr", "icp", "keyword":
+			// These scopes have no corresponding global asset row.
 		default:
-			return mutation, fmt.Errorf("%w: unsupported scope kind %q", ErrTaskAssetInvalid, rule.Kind)
+			return mutation, fmt.Errorf("%w: unsupported scope kind %q", ErrTaskAssetInvalid, scope.Kind)
 		}
 
 		if assetID > 0 {
-			if err := scoped.SetTaskAssetSource(taskID, assetID, "manual", manualTaskScopeSummary, nil); err != nil {
+			if err := scoped.SetTaskAssetSource(taskID, assetID, scope.Source, scope.Reason, nil); err != nil {
 				return mutation, err
 			}
 		}
-		inserted, err := scoped.upsertTaskScopeResult(taskScope)
+		inserted, err := scopeStore.Upsert(context.Background(), scope)
 		if err != nil {
 			return mutation, err
 		}

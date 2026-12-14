@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // cleanup helpers to remove test data
@@ -63,21 +65,21 @@ func TestCreateCompanyWithScopeRejectsNormalizedDuplicate(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	name := fmt.Sprintf("Strict Company %d", stamp)
-	id, added, _, _, validationErrors, err := cs.CreateCompanyWithScope(name, "", []ScopeInput{
-		{Kind: "domain", Value: fmt.Sprintf("strict-%d.example", stamp)},
+	id, added, _, err := cs.CreateCompanyWithScope(name, "", []dto.ParsedScope{
+		{Kind: "domain", Domain: fmt.Sprintf("strict-%d.example", stamp)},
 	}, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanupCompany(d, id)
-	if added != 1 || len(validationErrors) != 0 {
-		t.Fatalf("initial scope: added=%d errors=%v", added, validationErrors)
+	if added != 1 {
+		t.Fatalf("initial scope: added=%d", added)
 	}
 
-	_, _, _, _, _, err = cs.CreateCompanyWithScope(
+	_, _, _, err = cs.CreateCompanyWithScope(
 		"  "+strings.ToUpper(strings.ReplaceAll(name, " ", "   "))+"  ",
 		"",
-		[]ScopeInput{{Kind: "domain", Value: fmt.Sprintf("replacement-%d.example", stamp)}},
+		[]dto.ParsedScope{{Kind: "domain", Domain: fmt.Sprintf("replacement-%d.example", stamp)}},
 		"test",
 	)
 	if !errors.Is(err, ErrCompanyNameConflict) {
@@ -97,7 +99,7 @@ func TestCreateCompanyWithScopeRollsBackOnScopeWriteFailure(t *testing.T) {
 	cs := d.Companies()
 
 	name := fmt.Sprintf("Atomic Create %d", time.Now().UnixNano())
-	_, _, _, _, _, err := cs.CreateCompanyWithScope(name, "", []ScopeInput{
+	_, _, _, err := cs.CreateCompanyWithScope(name, "", []dto.ParsedScope{
 		{Kind: "keyword", Value: "invalid\x00postgres-text"},
 	}, "test")
 	if err == nil {
@@ -123,19 +125,19 @@ func TestCompanyScope(t *testing.T) {
 	}
 	defer cleanupCompany(d, id)
 
-	lines := []string{"example.com", "192.168.1.0/24", "10.0.0.1"}
-	added, skipped, invalid, errs := cs.AddScope(id, lines, "test")
+	lines := []dto.ParsedScope{{Kind: "domain", Domain: "example.com"}, {Kind: "cidr", Net: "192.168.1.0/24"}, {Kind: "ip", Net: "10.0.0.1/32"}}
+	added, skipped, errs := cs.AddScope(id, lines, "test")
 	if added != 3 {
 		t.Errorf("want 3 added, got %d (errs: %v)", added, errs)
 	}
-	if skipped != 0 || invalid != 0 {
-		t.Errorf("unexpected skipped=%d invalid=%d", skipped, invalid)
+	if skipped != 0 || errs != nil {
+		t.Errorf("unexpected skipped=%d error=%v", skipped, errs)
 	}
 
 	// Adding again should skip (duplicate)
-	added2, skipped2, invalid2, _ := cs.AddScope(id, lines, "test")
-	if added2 != 0 || skipped2 != 3 {
-		t.Errorf("want 0 added 3 skipped, got %d added %d skipped %d invalid", added2, skipped2, invalid2)
+	added2, skipped2, err := cs.AddScope(id, lines, "test")
+	if added2 != 0 || skipped2 != 3 || err != nil {
+		t.Errorf("want 0 added 3 skipped, got %d added %d skipped err=%v", added2, skipped2, err)
 	}
 
 	scope, err := cs.GetScope(id)
@@ -144,31 +146,6 @@ func TestCompanyScope(t *testing.T) {
 	}
 	if len(scope) != 3 {
 		t.Errorf("want 3 scope rules, got %d", len(scope))
-	}
-}
-
-func TestCompanyScopeInvalid(t *testing.T) {
-	d, _ := initTestDB(t)
-	cs := d.Companies()
-
-	id, _, err := cs.UpsertCompany("InvalidScopeCorp", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanupCompany(d, id)
-
-	// Explicitly typed TLD-only domains and overly broad CIDRs should be
-	// rejected. Untyped plain text is intentionally classified as a keyword.
-	inputs := []ScopeInput{
-		{Kind: "domain", Value: "com"},
-		{Kind: "cidr", Value: "1.2.3.4/8"},
-	}
-	added, _, invalid, _ := cs.AddScopeInputs(id, inputs, "test")
-	if added != 0 {
-		t.Errorf("want 0 added for invalid lines, got %d", added)
-	}
-	if invalid != 2 {
-		t.Errorf("want 2 invalid, got %d", invalid)
 	}
 }
 
@@ -182,7 +159,7 @@ func TestResolveCompany(t *testing.T) {
 	}
 	defer cleanupCompany(d, id)
 
-	cs.AddScope(id, []string{"resolve-test.io", "10.20.0.0/16"}, "test")
+	cs.AddScope(id, []dto.ParsedScope{{Kind: "domain", Domain: "resolve-test.io"}, {Kind: "cidr", Net: "10.20.0.0/16"}}, "test")
 
 	// domain match
 	cid, err := cs.ResolveCompany("resolve-test.io", "")
@@ -219,12 +196,12 @@ func TestUpdateScope(t *testing.T) {
 	}
 	defer cleanupCompany(d, id)
 
-	cs.AddScope(id, []string{"old-domain.com"}, "initial")
+	cs.AddScope(id, []dto.ParsedScope{{Kind: "domain", Domain: "old-domain.com", Raw: "old-domain.com"}}, "initial")
 
 	// UpdateScope replaces
-	added, invalid, errs := cs.UpdateScope(id, []string{"new-domain.com"}, "replacement")
-	if added != 1 || invalid != 0 || len(errs) != 0 {
-		t.Errorf("UpdateScope: added=%d invalid=%d errs=%v", added, invalid, errs)
+	added, errs := cs.ReplaceScope(id, []dto.ParsedScope{{Kind: "domain", Domain: "new-domain.com", Raw: "new-domain.com"}}, "replacement")
+	if added != 1 || errs != nil {
+		t.Errorf("ReplaceScope: added=%d err=%v", added, errs)
 	}
 
 	scope, _ := cs.GetScope(id)
@@ -232,22 +209,6 @@ func TestUpdateScope(t *testing.T) {
 		t.Errorf("UpdateScope: expected new-domain.com only, got %+v", scope)
 	}
 
-	// Invalid replacement input must not turn a partial validation response into
-	// a destructive replacement of the existing rules.
-	added, invalid, validationErrors, err := cs.UpdateScopeInputsChecked(id, []ScopeInput{
-		{Kind: "domain", Value: "co.uk"},
-	}, "invalid replacement")
-	var validationErr *CompanyScopeValidationError
-	if added != 0 || invalid != 1 || len(validationErrors) != 1 || !errors.As(err, &validationErr) {
-		t.Fatalf("invalid replacement: added=%d invalid=%d validation=%v err=%v", added, invalid, validationErrors, err)
-	}
-	scope, err = cs.GetScope(id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(scope) != 1 || scope[0].Domain != "new-domain.com" {
-		t.Fatalf("invalid replacement changed existing scope: %+v", scope)
-	}
 }
 
 func TestUpdateScopeRollsBackOnInsertFailure(t *testing.T) {
@@ -261,16 +222,16 @@ func TestUpdateScopeRollsBackOnInsertFailure(t *testing.T) {
 	}
 	defer cleanupCompany(d, id)
 	oldDomain := fmt.Sprintf("old-%d.example", time.Now().UnixNano())
-	added, _, invalid, addErrors := cs.AddScopeInputs(id, []ScopeInput{{Kind: "domain", Value: oldDomain}}, "initial")
-	if added != 1 || invalid != 0 || len(addErrors) != 0 {
-		t.Fatalf("seed scope: added=%d invalid=%d errors=%v", added, invalid, addErrors)
+	added, _, addErrors := cs.AddScope(id, []dto.ParsedScope{{Kind: "domain", Domain: oldDomain}}, "initial")
+	if added != 1 || addErrors != nil {
+		t.Fatalf("seed scope: added=%d err=%v", added, addErrors)
 	}
 
-	added, invalid, updateErrors := cs.UpdateScopeInputs(id, []ScopeInput{
+	added, updateErrors := cs.ReplaceScope(id, []dto.ParsedScope{
 		{Kind: "keyword", Value: "invalid\x00postgres-text"},
 	}, "replacement")
-	if added != 0 || invalid != 0 || len(updateErrors) == 0 {
-		t.Fatalf("failed update result: added=%d invalid=%d errors=%v", added, invalid, updateErrors)
+	if added != 0 || updateErrors == nil {
+		t.Fatalf("failed update result: added=%d err=%v", added, updateErrors)
 	}
 	scope, err := cs.GetScope(id)
 	if err != nil {
@@ -289,7 +250,7 @@ func TestDeleteCompany(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs.AddScope(id, []string{"deletetest.com"}, "test")
+	cs.AddScope(id, []dto.ParsedScope{{Kind: "domain", Domain: "deletetest.com", Raw: "deletetest.com"}}, "test")
 
 	if err := cs.DeleteCompany(id); err != nil {
 		t.Fatal(err)
@@ -375,7 +336,7 @@ func TestRecomputeAttribution(t *testing.T) {
 	}
 
 	// add scope and recompute
-	cs.AddScope(id, []string{"attr-test.com"}, "test")
+	cs.AddScope(id, []dto.ParsedScope{{Kind: "domain", Domain: "attr-test.com", Raw: "attr-test.com"}}, "test")
 	if err := cs.RecomputeAttribution(); err != nil {
 		t.Fatal(err)
 	}

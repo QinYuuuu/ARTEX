@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -25,9 +27,8 @@ func callReadJSON(t *testing.T, tool actool.CoreTool, input string) any {
 	return out
 }
 
-func TestGraphOverviewExpandsAssociatedCompanyScope(t *testing.T) {
+func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	d := testDB(t)
-	defer d.Close()
 
 	companies := d.Companies()
 	companyID, _, err := companies.UpsertCompany(fmt.Sprintf("overview-scope-%d", time.Now().UnixNano()), "")
@@ -41,16 +42,20 @@ func TestGraphOverviewExpandsAssociatedCompanyScope(t *testing.T) {
 	cidr := fmt.Sprintf("2001:db8:%x:1::/64", companyID%0xffff)
 	icp := fmt.Sprintf("京 ICP 备 %d 号", companyID)
 	keyword := fmt.Sprintf("Scope Company %d", companyID)
-	inputs := []db.ScopeInput{
+	inputs := []dto.CompanyScopeInput{
 		{Kind: "domain", Value: domain},
 		{Kind: "ip", Value: ip},
 		{Kind: "cidr", Value: cidr},
 		{Kind: "icp", Value: icp},
 		{Kind: "keyword", Value: keyword},
 	}
-	added, skipped, invalid, scopeErrors := companies.AddScopeInputs(companyID, inputs, "task context test")
-	if added != len(inputs) || skipped != 0 || invalid != 0 || len(scopeErrors) != 0 {
-		t.Fatalf("add company scope: added=%d skipped=%d invalid=%d errors=%v", added, skipped, invalid, scopeErrors)
+	rules, invalid, err := assetscope.Company(inputs, false)
+	if err != nil || len(invalid) != 0 {
+		t.Fatalf("parse rules: %v, %v", invalid, err)
+	}
+	added, skipped, err := companies.AddScope(companyID, rules, "task context test")
+	if added != len(inputs) || skipped != 0 || err != nil {
+		t.Fatalf("add scope: added=%d skipped=%d err=%v", added, skipped, err)
 	}
 	assets := d.Assets()
 	assetID, err := assets.UpsertRootDomain(db.UpsertRootDomainReq{Domain: domain})
@@ -82,26 +87,28 @@ func TestGraphOverviewExpandsAssociatedCompanyScope(t *testing.T) {
 	if !ok {
 		t.Fatalf("coverage missing: %#v", overview["coverage"])
 	}
-	scopeRows, ok := coverage["scope"].([]map[string]any)
-	if !ok || len(scopeRows) != 1 {
-		t.Fatalf("task scope missing: %#v", coverage["scope"])
+	if _, exists := coverage["scope"]; exists {
+		t.Fatalf("compact overview unexpectedly included scope: %#v", coverage["scope"])
 	}
-	companyScope, ok := scopeRows[0]["company_scope"].([]map[string]any)
-	if !ok || len(companyScope) != len(inputs) {
-		t.Fatalf("company scope not expanded: %#v", scopeRows[0])
+	scopeRows, err := assets.TaskScopes().List(t.Context(), task.ID)
+	if err != nil || len(scopeRows) != 1 || scopeRows[0].Kind != "company" || scopeRows[0].CompanyID == nil || *scopeRows[0].CompanyID != companyID {
+		t.Fatalf("associated task scope: rows=%+v err=%v", scopeRows, err)
+	}
+	companyScope, err := companies.GetScope(companyID)
+	if err != nil || len(companyScope) != len(inputs) {
+		t.Fatalf("company scope: rows=%+v err=%v", companyScope, err)
 	}
 	kinds := make(map[string]string, len(companyScope))
 	for _, rule := range companyScope {
-		kinds[fmt.Sprint(rule["kind"])] = fmt.Sprint(rule["value"])
+		kinds[rule.Kind] = rule.Raw
+		if rule.Kind == "keyword" && rule.Value != strings.ToLower(keyword) {
+			t.Errorf("normalized keyword = %q", rule.Value)
+		}
 	}
 	for _, input := range inputs {
 		if kinds[input.Kind] != input.Value {
 			t.Errorf("scope %s=%q want %q", input.Kind, kinds[input.Kind], input.Value)
 		}
-	}
-	keywords, ok := scopeRows[0]["company_keywords"].([]string)
-	if !ok || len(keywords) != 1 || keywords[0] != keyword {
-		t.Fatalf("company keywords missing: %#v", scopeRows[0]["company_keywords"])
 	}
 	if hc, _ := coverage["host_count"].(int); hc < 1 {
 		t.Fatalf("company asset host not counted in agent context: %#v", coverage["host_count"])

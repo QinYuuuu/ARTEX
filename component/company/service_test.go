@@ -9,6 +9,7 @@ import (
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -26,14 +27,14 @@ func TestCreateValidationAndPartialResults(t *testing.T) {
 	s := &service{store: store}
 	_, err := s.Create(t.Context(), dto.CompanyCreate{Name: "  \t "})
 	requireKind(t, err, apperrors.Invalid)
-	_, err = s.Create(t.Context(), dto.CompanyCreate{Name: "Acme", Scope: []dto.CompanyScopeInput{{Value: strings.Repeat("界", db.MaxCompanyScopeRawRunes+1)}}})
+	_, err = s.Create(t.Context(), dto.CompanyCreate{Name: "Acme", Scope: []dto.CompanyScopeInput{{Value: strings.Repeat("界", assetscope.MaxRuleRunes+1)}}})
 	requireKind(t, err, apperrors.Invalid)
-	inputs := []db.ScopeInput{{Value: "example.com"}, {Kind: "ip", Value: "bad"}}
-	store.EXPECT().CreateCompanyWithScope("Acme", "logo", inputs, "api").Return(int64(7), 1, 0, 1, []string{"bad rule"}, nil).Once()
+	inputs := []dto.ParsedScope{{Kind: "domain", Domain: "example.com", Raw: "example.com"}}
+	store.EXPECT().CreateCompanyWithScope("Acme", "logo", inputs, "api").Return(int64(7), 1, 0, nil).Once()
 	out, err := s.Create(t.Context(), dto.CompanyCreate{Name: " \tAcme \n", Logo: "logo", Scope: []dto.CompanyScopeInput{{Value: "example.com"}, {Kind: "ip", Value: "bad"}}})
 	require.NoError(t, err)
-	require.Equal(t, dto.CompanyCreateResult{ID: 7, Created: true, Added: 1, Invalid: 1, Errors: []string{"bad rule"}}, out)
-	store.EXPECT().CreateCompanyWithScope("Acme", "", []db.ScopeInput(nil), "api").Return(int64(0), 0, 0, 0, nil, db.ErrCompanyNameConflict).Once()
+	require.Equal(t, dto.CompanyCreateResult{ID: 7, Created: true, Added: 1, Invalid: 1, Errors: []string{"bad: 无法识别为有效域名/IP/CIDR: bad"}}, out)
+	store.EXPECT().CreateCompanyWithScope("Acme", "", []dto.ParsedScope(nil), "api").Return(int64(0), 0, 0, db.ErrCompanyNameConflict).Once()
 	_, err = s.Create(t.Context(), dto.CompanyCreate{Name: "Acme"})
 	requireKind(t, err, apperrors.Conflict)
 	require.EqualError(t, err, "企业名称已存在")
@@ -44,14 +45,17 @@ func TestScopeMutationAndPostCommitWarnings(t *testing.T) {
 		for _, warningErr := range []error{nil, errors.New("warning query failed")} {
 			store := mocks.NewMockCompanyStore(t)
 			s := &service{store: store}
-			inputs := []db.ScopeInput{{Kind: "keyword", Value: "Acme"}}
+			inputs := []dto.ParsedScope{{Kind: "keyword", Value: "acme", Raw: "Acme"}}
+			req := dto.CompanyScopeUpdate{Scope: []dto.CompanyScopeInput{{Kind: "keyword", Value: "Acme"}}, Reason: "manual", Reset: reset}
 			if reset {
-				store.EXPECT().UpdateScopeInputsChecked(int64(7), inputs, "manual").Return(1, 0, nil, nil).Once()
+				store.EXPECT().ReplaceScope(int64(7), inputs, "manual").Return(1, nil).Once()
 			} else {
-				store.EXPECT().AddScopeInputsChecked(int64(7), inputs, "manual").Return(1, 2, 1, []string{"bad rule"}, nil).Once()
+				inputs = append(inputs, inputs[0], inputs[0])
+				req.Scope = append(req.Scope, req.Scope[0], req.Scope[0], dto.CompanyScopeInput{Kind: "ip", Value: "bad"})
+				store.EXPECT().AddScope(int64(7), inputs, "manual").Return(1, 2, nil).Once()
 			}
 			store.EXPECT().MalformedIPAssetWarning().Return("bad IP", warningErr).Once()
-			out, err := s.UpdateScope(t.Context(), 7, dto.CompanyScopeUpdate{Scope: []dto.CompanyScopeInput{{Kind: "keyword", Value: "Acme"}}, Reason: "manual", Reset: reset})
+			out, err := s.UpdateScope(t.Context(), 7, req)
 			require.NoError(t, err)
 			require.Equal(t, 1, out.Added)
 			if reset {
@@ -68,24 +72,19 @@ func TestScopeMutationAndPostCommitWarnings(t *testing.T) {
 			}
 		}
 	}
-	for _, tc := range []struct {
-		err  error
-		kind apperrors.Kind
-	}{
-		{db.ErrCompanyNotFound, apperrors.NotFound}, {&db.CompanyScopeValidationError{Message: "invalid replacement"}, apperrors.Invalid},
-	} {
-		store := mocks.NewMockCompanyStore(t)
-		s := &service{store: store}
-		store.EXPECT().UpdateScopeInputsChecked(int64(7), []db.ScopeInput(nil), "").Return(0, 0, nil, tc.err).Once()
-		_, err := s.UpdateScope(t.Context(), 7, dto.CompanyScopeUpdate{Reset: true})
-		requireKind(t, err, tc.kind)
-	}
+
 	store := mocks.NewMockCompanyStore(t)
 	s := &service{store: store}
-	_, err := s.UpdateScope(t.Context(), 7, dto.CompanyScopeUpdate{Scope: []dto.CompanyScopeInput{{Value: strings.Repeat("界", 1025)}}})
+	store.EXPECT().ReplaceScope(int64(7), []dto.ParsedScope(nil), "").Return(0, db.ErrCompanyNotFound).Once()
+	_, err := s.UpdateScope(t.Context(), 7, dto.CompanyScopeUpdate{Reset: true})
+	requireKind(t, err, apperrors.NotFound)
+	_, err = s.UpdateScope(t.Context(), 7, dto.CompanyScopeUpdate{Reset: true, Scope: []dto.CompanyScopeInput{{Value: "example.com"}, {Kind: "domain", Value: "co.uk"}}})
+	requireKind(t, err, apperrors.Invalid)
+	require.EqualError(t, err, "企业范围包含 1 条无效规则，未覆盖原有范围")
+	_, err = s.UpdateScope(t.Context(), 7, dto.CompanyScopeUpdate{Scope: []dto.CompanyScopeInput{{Value: strings.Repeat("界", 1025)}}})
 	requireKind(t, err, apperrors.Invalid)
 	failure := errors.New("transaction failed")
-	store.EXPECT().AddScopeInputsChecked(int64(7), []db.ScopeInput(nil), "").Return(0, 0, 0, nil, failure).Once()
+	store.EXPECT().AddScope(int64(7), []dto.ParsedScope(nil), "").Return(0, 0, failure).Once()
 	_, err = s.UpdateScope(t.Context(), 7, dto.CompanyScopeUpdate{})
 	require.ErrorIs(t, err, failure)
 }

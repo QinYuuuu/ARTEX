@@ -24,11 +24,12 @@
 - **删除与归档**　共用[准入屏障](internal/runtime/task/lifecycle.go)，等待可取消，上限 10 秒。提交前失败恢复屏障。删除提交后先移除句柄、来源引用和选中项，再停止执行并清缓存，清理失败返回 `cleanup_warning`。[归档](internal/runtime/task/archive.go) 提交后先停止执行并清缓存，再移除句柄。
 - **[旁路提问](docs/siderequest/README.md)**　[运行时](internal/runtime/siderequest/)捕获主 Agent 的结构化快照并绑定实际模型。[组件](component/siderequest/)负责上下文预算、历史摘要和独立回答。[Store](db/side_questions.go) 通过共享 DTO 读写快照与请求。
 - **通知**　[组件](component/notify/)管理渠道配置、事件匹配和投递重试，[传输适配](builder/notify/)负责渲染与发送。[Store](db/notification.go) 分别提供管理和后台投递接口。漏洞写入事务通过保存点登记[事件快照](common/dto/notify.go)，分派事务调用组件的纯匹配函数，把投递写入和事件标记一起提交。
+- **资产范围**　[范围组件](component/assetscope/)统一解析企业和任务范围。企业创建与追加允许部分成功，替换和任务批量登记在写入前校验整批。[企业 Store](db/companies.go) 在归属锁内更新规则并重算归属。[任务范围 Store](db/task_scope.go) 在[批量登记](db/task_assets.go)时复用资产事务，范围、资产和来源一起提交。
 - **工具目录**　[重置目录](internal/runtime/hosttool/catalog.go) 只保存元数据。保留首次绑定与手动重置的差异、各升级标志的重试语义和复测工具的独立初始化。每轮从同一份自定义工具记录生成可调用项和延迟绑定。
 
 ## 剩余工作与验收
 
-1. 逐步将资产范围规则迁入组件，原生查询优先迁至 Bun。
+1. 按业务模块逐步将原生查询迁至 Bun，保留事务执行器与锁顺序。
 2. CI 分开检查短测试、容器集成、竞态、依赖方向和 Mock 一致性，补齐前端、Docker 与发布构建验证。
 
 迁移须保持 HTTP 路径、方法、权限、状态码、错误、JSON 字段、空数组与 `null`、时间单位、SSE、配置和归档格式兼容。目录迁移不改变 schema、存储格式或调度策略。更新功能待评估是否移除，暂不扩展。
@@ -43,8 +44,11 @@ go test -short ./api/handler/taskcategory ./component/taskcategory
 go test -race ./component/siderequest ./internal/runtime/siderequest ./api/handler/siderequest ./internal/runtime/llm
 go test -race -short ./internal/lifecycle ./internal/runtime/task ./internal/runtime/hosttool ./server/... ./cmd/artex
 go test -race ./api/handler/notify ./component/notify ./builder/notify ./internal/notifyruntime
+go test -race ./component/assetscope ./component/company ./component/tasks ./component/assetsync ./api/handler/company ./api/handler/tasks
 
 # PostgreSQL 集成
+go test -race ./db -run 'Company|Scope|TaskAsset|RecomputeAttribution|IntentAssets|ExplorationDirectSourceReadView'
+go test -race ./server ./agent -run '^Test(InsertAssets|GraphOverview.*CompanyScope|BlackboardToolsReadDirectSources|CreateCompany|DeleteCompany|CompanyScope)'
 go test -race ./db ./server -run 'Notify|Notification|FanOut|Claim|DigestBatch|DeliveryState|DeleteChannelCascades|FinishFindingRetestEmits'
 go test -race ./db ./component/taskarchive -run '^Test(Side|TaskArchive)'
 go test ./db -run 'TaskCategory|TasksCategory|MissingCategory|ToolStore|ReadStores'

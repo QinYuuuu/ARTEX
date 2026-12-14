@@ -14,6 +14,7 @@ import (
 	companyhandler "github.com/Autumn-27/artex/api/handler/company"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
@@ -24,8 +25,8 @@ func TestCreateCompanyRejectsNormalizedDuplicateWithoutChangingScope(t *testing.
 
 	stamp := time.Now().UnixNano()
 	name := fmt.Sprintf("HTTP Strict Company %d", stamp)
-	companyID, _, _, _, _, err := s.pg.Companies().CreateCompanyWithScope(name, "", []db.ScopeInput{
-		{Kind: "domain", Value: fmt.Sprintf("existing-%d.example", stamp)},
+	companyID, _, _, err := s.pg.Companies().CreateCompanyWithScope(name, "", []dto.ParsedScope{
+		{Kind: "domain", Domain: fmt.Sprintf("existing-%d.example", stamp)},
 	}, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +107,7 @@ func TestCompanyScopeHTTPErrorClassificationAndBounds(t *testing.T) {
 		body, err := json.Marshal(map[string]any{
 			"name": "Oversized Scope",
 			"scope": []map[string]string{{
-				"kind": "keyword", "value": strings.Repeat("界", db.MaxCompanyScopeRawRunes+1),
+				"kind": "keyword", "value": strings.Repeat("界", assetscope.MaxRuleRunes+1),
 			}},
 		})
 		if err != nil {

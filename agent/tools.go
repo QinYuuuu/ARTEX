@@ -819,7 +819,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		}
 
 		if t.as != nil {
-			if scopeRows, err := t.as.ListTaskScope(source.TaskID); err == nil && len(scopeRows) > 0 {
+			if scopeRows, err := t.as.TaskScopes().List(context.Background(), source.TaskID); err == nil && len(scopeRows) > 0 {
 				scopeCount := len(scopeRows)
 				if len(scopeRows) > relatedOverviewMaxScopePerSource {
 					scopeRows = scopeRows[:relatedOverviewMaxScopePerSource]
