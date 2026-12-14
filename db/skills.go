@@ -2,11 +2,10 @@ package db
 
 import (
 	"context"
-	"database/sql"
-	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/uptrace/bun"
 )
 
 // SkillStore owns the persistent part of skill management.
@@ -92,87 +91,31 @@ type SkillStat = dto.SkillStat
 // that were never invoked are absent — callers merge against the skill list on disk.
 // Only resolved calls count; misses are reported separately by MissingSkillStats.
 func (d *statisticsStoreImpl) SkillStats() ([]SkillStat, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
-	}
-	// agent keys come back as one comma-joined string rather than text[]: the pgx
-	// stdlib driver has no database/sql Scan target for arrays, and agent keys are
-	// [a-z0-9_-] so a comma join is unambiguous.
-	rows, err := d.db.Query(`
-SELECT skill, COUNT(*) AS calls,
-       COUNT(DISTINCT task_id) AS tasks,
-       COALESCE(STRING_AGG(DISTINCT agent_key, ','), '') AS agents,
-       MAX(ts) AS last_used
-FROM skill_usage
-WHERE found
-GROUP BY skill
-ORDER BY COUNT(*) DESC, skill`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []SkillStat{}
-	for rows.Next() {
-		var s SkillStat
-		var agents string
-		var lastUsed sql.NullTime
-		if err := rows.Scan(&s.Skill, &s.Calls, &s.Tasks, &agents, &lastUsed); err != nil {
-			return nil, err
-		}
-		s.Agents = []string{}
-		if agents != "" {
-			s.Agents = strings.Split(agents, ",")
-		}
-		if lastUsed.Valid {
-			t := lastUsed.Time
-			s.LastUsed = &t
-		}
-		out = append(out, s)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return d.skillStats(true)
 }
 
-// MissingSkillStats returns the skill names agents asked for that do not exist,
-// most-requested first — the "wished it existed" gap list. Names come from the model
-// so they are shown as-is (already length-capped at insert time).
+// MissingSkillStats keeps unknown skill names separate from resolved calls.
 func (d *statisticsStoreImpl) MissingSkillStats() ([]SkillStat, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
+	return d.skillStats(false)
+}
+
+func skillUsageByName(core bun.IDB, found bool) *bun.SelectQuery {
+	return core.NewSelect().Table("skill_usage").Column("skill").
+		ColumnExpr("COUNT(*) AS calls, MAX(ts) AS last_used").
+		Where("found = ?", found).Group("skill").Order("calls DESC", "skill")
+}
+
+func (d *statisticsStoreImpl) skillStats(found bool) ([]SkillStat, error) {
+	if d.db == nil || d.db.Core == nil {
+		return nil, ErrDBUninitialized
 	}
-	rows, err := d.db.Query(`
-SELECT skill, COUNT(*) AS calls,
-       COALESCE(STRING_AGG(DISTINCT agent_key, ','), '') AS agents,
-       MAX(ts) AS last_used
-FROM skill_usage
-WHERE NOT found
-GROUP BY skill
-ORDER BY COUNT(*) DESC, skill`)
-	if err != nil {
-		return nil, err
+	q := skillUsageByName(d.db.Core, found).
+		ColumnExpr("COALESCE(jsonb_agg(DISTINCT agent_key ORDER BY agent_key) FILTER (WHERE agent_key IS NOT NULL), '[]'::jsonb) AS agents")
+	if found {
+		q.ColumnExpr("COUNT(DISTINCT task_id) AS tasks")
 	}
-	defer rows.Close()
 	out := []SkillStat{}
-	for rows.Next() {
-		var s SkillStat
-		var agents string
-		var lastUsed sql.NullTime
-		if err := rows.Scan(&s.Skill, &s.Calls, &agents, &lastUsed); err != nil {
-			return nil, err
-		}
-		s.Agents = []string{}
-		if agents != "" {
-			s.Agents = strings.Split(agents, ",")
-		}
-		if lastUsed.Valid {
-			t := lastUsed.Time
-			s.LastUsed = &t
-		}
-		out = append(out, s)
-	}
-	if err := rows.Err(); err != nil {
+	if err := q.Scan(context.Background(), &out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -195,31 +138,13 @@ func (d *DB) RecentSkillCalls(skill string, limit int) ([]SkillCall, error) {
 // SkillCallsByTask counts a task's skill loads, most-used first. Powers a per-task
 // view of which procedures its agents actually reached for.
 func (d *DB) SkillCallsByTask(taskID int64) ([]SkillStat, error) {
-	rows, err := d.Query(`
-SELECT skill, COUNT(*) AS calls, MAX(ts) AS last_used
-FROM skill_usage
-WHERE task_id = $1 AND found
-GROUP BY skill
-ORDER BY COUNT(*) DESC, skill`, taskID)
+	out := []SkillStat{}
+	err := skillUsageByName(d.Core, true).Where("task_id = ?", taskID).
+		ColumnExpr("'[]'::jsonb AS agents").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []SkillStat{}
-	for rows.Next() {
-		var s SkillStat
-		var lastUsed sql.NullTime
-		if err := rows.Scan(&s.Skill, &s.Calls, &lastUsed); err != nil {
-			return nil, err
-		}
-		s.Agents = []string{}
-		if lastUsed.Valid {
-			t := lastUsed.Time
-			s.LastUsed = &t
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // DeleteSkillVisibility removes visibility rows when a Skill is deleted.

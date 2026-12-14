@@ -43,10 +43,9 @@ func (d *DB) AddAgentToToolBinding(agentKey string, keys []string) error {
 
 // RemoveAgentFromToolBindings strips an agent key from every tool's `agents`
 // JSONB array — called when a custom agent is deleted so no tool keeps a dangling
-// binding. Uses jsonb `-` (remove array element) guarded by `?` (membership).
+// binding.
 func (d *DB) RemoveAgentFromToolBindings(agentKey string) error {
-	_, err := d.Exec(`UPDATE tools SET agents = agents - $1 WHERE agents ? $1`, agentKey)
-	return err
+	return removeToolBindings(d.Core, agentKey, nil)
 }
 
 // RemoveAgentFromTool strips one agent key from a SINGLE tool's `agents` array —
@@ -159,7 +158,19 @@ func (d *DB) Tools() ToolStore {
 }
 
 func (s *toolStore) ListTools(ctx context.Context) ([]*Tool, error) {
-	rows, err := s.db.Core.NewSelect().Table("tools").ColumnExpr(toolCols).OrderExpr("key").Rows(ctx)
+	return s.listTools(ctx, false)
+}
+
+func (s *toolStore) ListCustomTools() ([]*Tool, error) {
+	return s.listTools(context.Background(), true)
+}
+
+func (s *toolStore) listTools(ctx context.Context, customOnly bool) ([]*Tool, error) {
+	q := s.db.Core.NewSelect().Table("tools").ColumnExpr(toolCols).Order("key")
+	if customOnly {
+		q.Where("system = false")
+	}
+	rows, err := q.Rows(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -225,8 +236,7 @@ func (s *toolStore) DeleteCustomTool(ctx context.Context, key string) error {
 }
 
 func (s *toolStore) UpsertToolForce(ctx context.Context, key, desc string, schema, agents json.RawMessage) error {
-	values := map[string]any{"key": key, "system": true, "description": desc, "schema": toolJSON(schema, "{}"), "agents": toolJSON(agents, "[]"), "enabled": true}
-	_, err := s.db.Core.NewInsert().Model(&values).Table("tools").On("CONFLICT (key) DO UPDATE").
+	_, err := s.systemToolInsert(key, desc, schema, agents).On("CONFLICT (key) DO UPDATE").
 		Set("description = EXCLUDED.description").Set("schema = EXCLUDED.schema").Set("agents = EXCLUDED.agents").Set("enabled = true").Exec(ctx)
 	return err
 }
@@ -288,23 +298,6 @@ func (s *toolStore) ReplaceSystemToolBindings(ctx context.Context, key string, p
 	return err
 }
 
-func (s *toolStore) ListCustomTools() ([]*Tool, error) {
-	rows, err := s.db.Query(`SELECT ` + toolCols + ` FROM tools WHERE system=false ORDER BY key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*Tool
-	for rows.Next() {
-		t, err := scanTool(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
 // ToolSeedStore is the startup-only surface for installing and upgrading
 // built-in tools. It shares the catalog store's connection and conditional writes.
 type ToolSeedStore interface {
@@ -327,31 +320,45 @@ func (pg *DB) ToolSeeds() ToolSeedStore {
 	return &toolStore{db: pg}
 }
 
+func (s *toolStore) systemToolInsert(key, desc string, schema, agents json.RawMessage) *bun.InsertQuery {
+	values := map[string]any{
+		"key": key, "system": true, "description": desc, "enabled": true,
+		"schema": toolJSON(schema, "{}"), "agents": toolJSON(agents, "[]"),
+	}
+	q := s.db.Core.NewInsert().Table("tools").Model(&values)
+	if err := postgresTextError(key, desc, string(schema), string(agents)); err != nil {
+		return q.Err(err)
+	}
+	return q
+}
+
 func (s *toolStore) SeedTool(key, desc string, schema, agents json.RawMessage) error {
-	if len(schema) == 0 {
-		schema = json.RawMessage("{}")
-	}
-	if len(agents) == 0 {
-		agents = json.RawMessage("[]")
-	}
-	_, err := s.db.Exec(`
-INSERT INTO tools(key, system, description, schema, agents, enabled)
-VALUES ($1, true, $2, $3, $4, true)
-ON CONFLICT (key) DO NOTHING`, key, desc, schema, agents)
+	_, err := s.systemToolInsert(key, desc, schema, agents).
+		On("CONFLICT (key) DO NOTHING").Exec(context.Background())
 	return err
 }
 
 func (s *toolStore) RefreshToolDefaults(key, desc string, schema json.RawMessage) error {
-	if len(schema) == 0 {
-		schema = json.RawMessage("{}")
+	if err := postgresTextError(key, desc, string(schema)); err != nil {
+		return err
 	}
-	_, err := s.db.Exec(`UPDATE tools SET description=$2, schema=$3, updated_at=now() WHERE key=$1 AND system`, key, desc, schema)
+	_, err := s.db.Core.NewUpdate().Table("tools").
+		Set("description = ?", desc).Set("schema = ?", toolJSON(schema, "{}")).
+		Set("updated_at = now()").Where("key = ? AND system", key).Exec(context.Background())
 	return err
 }
 
 func (s *toolStore) AddAgentToToolBinding(agentKey string, keys []string) error {
-	for _, k := range keys {
-		if _, err := s.db.Exec(`UPDATE tools SET agents = agents || to_jsonb($1::text) WHERE key=$2 AND NOT (agents ? $1)`, agentKey, k); err != nil {
+	// Keep the startup migration's per-key commits and retry semantics.
+	for _, key := range keys {
+		if err := postgresTextError(agentKey, key); err != nil {
+			return err
+		}
+		_, err := s.db.Core.NewUpdate().Table("tools").
+			Set("agents = agents || to_jsonb(?::text)", agentKey).
+			Where("key = ?", key).Where("NOT jsonb_exists(agents, ?)", agentKey).
+			Exec(context.Background())
+		if err != nil {
 			return err
 		}
 	}
@@ -359,7 +366,22 @@ func (s *toolStore) AddAgentToToolBinding(agentKey string, keys []string) error 
 }
 
 func (s *toolStore) RemoveAgentFromTool(agentKey, toolKey string) error {
-	_, err := s.db.Exec(`UPDATE tools SET agents = agents - $1 WHERE key=$2 AND agents ? $1`, agentKey, toolKey)
+	return removeToolBindings(s.db.Core, agentKey, &toolKey)
+}
+
+func removeToolBindings(core bun.IDB, agentKey string, toolKey *string) error {
+	if err := postgresTextError(agentKey); err != nil {
+		return err
+	}
+	q := core.NewUpdate().Table("tools").Set("agents = agents - ?::text", agentKey).
+		Where("jsonb_exists(agents, ?)", agentKey)
+	if toolKey != nil {
+		if err := postgresTextError(*toolKey); err != nil {
+			return err
+		}
+		q.Where("key = ?", *toolKey)
+	}
+	_, err := q.Exec(context.Background())
 	return err
 }
 
@@ -392,28 +414,21 @@ func (s *usageStore) InsertToolUsage(u *ToolUsage) error {
 // ToolUsageCounts returns invocation totals keyed by catalog tool key. Entries
 // without calls are absent; API callers merge the result into the tools catalog.
 func (d *statisticsStoreImpl) ToolUsageCounts() (map[string]int, error) {
-	if err := d.initialized(); err != nil {
-		return nil, err
+	if d.db == nil || d.db.Core == nil {
+		return nil, ErrDBUninitialized
 	}
-	rows, err := d.db.Query(`
-SELECT tool_key, COUNT(*)
-FROM tool_usage
-GROUP BY tool_key`)
+	var rows []struct {
+		ToolKey string
+		Calls   int
+	}
+	err := d.db.Core.NewSelect().Table("tool_usage").Column("tool_key").
+		ColumnExpr("COUNT(*) AS calls").Group("tool_key").Scan(context.Background(), &rows)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]int{}
-	for rows.Next() {
-		var key string
-		var calls int
-		if err := rows.Scan(&key, &calls); err != nil {
-			return nil, err
-		}
-		out[key] = calls
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	out := make(map[string]int, len(rows))
+	for _, row := range rows {
+		out[row.ToolKey] = row.Calls
 	}
 	return out, nil
 }
