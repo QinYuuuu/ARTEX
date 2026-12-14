@@ -8,11 +8,12 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Autumn-27/artex/builder/notify"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
-	"github.com/Autumn-27/artex/notify"
 )
 
 // 全局设置键（存在 settings 键值表里，无需建表）。
@@ -29,6 +30,9 @@ const (
 )
 
 const (
+	// MaxNotifyAttempts 是单条投递的最大尝试次数，包含首次发送。
+	MaxNotifyAttempts = 3
+
 	// notifyLease 是领取投递时的租约时长。必须显著大于单次投递的最坏耗时
 	// （notify 包的 HTTP 客户端超时 15 秒），否则会出现同一行被两个
 	// dispatcher 同时投递。
@@ -61,7 +65,7 @@ const (
 )
 
 // notifyBackoff 是失败重试的退避序列，下标为已尝试次数。
-// 3 次机会（含首次）与 db.MaxNotifyAttempts 对应，两者必须一起改。
+// 3 次机会（含首次）与 MaxNotifyAttempts 对应，两者必须一起改。
 var notifyBackoff = []time.Duration{
 	time.Second,
 	5 * time.Second,
@@ -70,8 +74,9 @@ var notifyBackoff = []time.Duration{
 
 // delivery performs one round of notification work. It starts no workers.
 type delivery struct {
-	store db.NotificationDeliveryStore
-	state *notifyruntime.State
+	store    db.NotificationDeliveryStore
+	settings db.SettingsStore
+	state    *notifyruntime.State
 }
 
 var _ component.NotificationDelivery = (*delivery)(nil)
@@ -86,7 +91,7 @@ func NewDelivery(cfg *config.Config) (component.NotificationDelivery, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &delivery{store: store, state: state}, nil
+	return &delivery{store: store, settings: db.NewSettingsStore(), state: state}, nil
 }
 
 // DeliverPending 跑一轮：先分派新事件，再投递到期的任务。
@@ -97,11 +102,11 @@ func (n *delivery) DeliverPending(ctx context.Context) {
 	if !n.enabled() {
 		return
 	}
-	if _, _, err := n.store.FanOutPendingEvents(ctx, notifyFanOutPerTick); err != nil {
+	if _, _, err := n.store.FanOutPendingEvents(ctx, notifyFanOutPerTick, matchFilter); err != nil {
 		slog.Warn("分派通知事件失败", "error", err)
 		return
 	}
-	channels, err := n.store.ListNotificationChannels(ctx)
+	channels, err := n.store.Channels(ctx)
 	if err != nil {
 		slog.Warn("读取通知渠道失败", "error", err)
 		return
@@ -279,7 +284,7 @@ func (n *delivery) send(ctx context.Context, channel notify.Channel, cfg map[str
 		switch {
 		case permanent:
 			failIDs = append(failIDs, dl.ID)
-		case dl.Attempts >= db.MaxNotifyAttempts:
+		case dl.Attempts >= MaxNotifyAttempts:
 			exhaustedIDs = append(exhaustedIDs, dl.ID)
 		default:
 			delay := notifyBackoff[min(dl.Attempts, len(notifyBackoff)-1)]
@@ -293,7 +298,7 @@ func (n *delivery) send(ctx context.Context, channel notify.Channel, cfg map[str
 		}
 	}
 	if len(exhaustedIDs) > 0 {
-		reason := fmt.Sprintf("重试 %d 次后仍失败: %s", db.MaxNotifyAttempts, err)
+		reason := fmt.Sprintf("重试 %d 次后仍失败: %s", MaxNotifyAttempts, err)
 		if fErr := n.store.FailDeliveries(ctx, exhaustedIDs, reason); fErr != nil {
 			slog.Warn("标记失败状态出错", "kind", channel.Kind(), "ids", exhaustedIDs, "error", fErr)
 		}
@@ -396,8 +401,8 @@ func (n *delivery) renderBatch(ctx context.Context, deliveries []*db.Notificatio
 }
 
 // itemFor 把事件快照渲染成待推送条目，顺带解析资产名与详情回链。
-func (n *delivery) itemFor(ctx context.Context, snap notify.Snapshot, baseURL string) (notify.Item, error) {
-	assets, err := n.store.NotificationAssetNames(ctx, snap.AssetIDs)
+func (n *delivery) itemFor(ctx context.Context, snap dto.NotifySnapshot, baseURL string) (notify.Item, error) {
+	assets, err := n.assetNames(ctx, snap.AssetIDs)
 	if err != nil {
 		// 资产名解析失败不该阻止推送：读不到名字比收不到通知轻得多，
 		// 消息里少一行资产而已。
@@ -434,12 +439,12 @@ func (n *delivery) takeTokens(channelID int64, ratePerMin, want int, now time.Ti
 
 // enabled 读取总开关。
 func (n *delivery) enabled() bool {
-	return n.store.GetBool(settingNotifyEnabled, true)
+	return n.settings.GetBool(settingNotifyEnabled, true)
 }
 
 // publicBaseURL 返回回链用的外部地址，去掉尾部斜杠。
 func (n *delivery) publicBaseURL() string {
-	v, ok, err := n.store.GetSetting(settingNotifyPublicBaseURL)
+	v, ok, err := n.settings.GetSetting(settingNotifyPublicBaseURL)
 	if err != nil || !ok {
 		return ""
 	}
@@ -448,7 +453,7 @@ func (n *delivery) publicBaseURL() string {
 
 // digestInterval 返回汇总周期，非法或未配置时回落到默认值。
 func (n *delivery) digestInterval() time.Duration {
-	v, ok, err := n.store.GetSetting(settingNotifyDigestMinutes)
+	v, ok, err := n.settings.GetSetting(settingNotifyDigestMinutes)
 	if err != nil || !ok {
 		return time.Duration(notifyDefaultDigestMinutes) * time.Minute
 	}
@@ -460,8 +465,8 @@ func (n *delivery) digestInterval() time.Duration {
 }
 
 // parseSnapshot 解析投递对应事件的快照。
-func parseSnapshot(dl *db.NotificationDelivery) (notify.Snapshot, error) {
-	var snap notify.Snapshot
+func parseSnapshot(dl *db.NotificationDelivery) (dto.NotifySnapshot, error) {
+	var snap dto.NotifySnapshot
 	if len(dl.Snapshot) == 0 {
 		return snap, fmt.Errorf("投递 %d 的事件快照为空", dl.ID)
 	}

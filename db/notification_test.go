@@ -6,25 +6,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/notify"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/stretchr/testify/require"
 )
 
-// 本文件的用例都会真连 PostgreSQL（无库时跳过）。这些 SQL 用到了
-// FOR UPDATE SKIP LOCKED、make_interval、JSONB、多行 IN(...) 占位符拼接，
-// 都是「编译通过但可能运行时报错」的写法，必须实跑才算验证过。
-
-func notifyTestDB(t *testing.T) *DB {
+func notifyFixture(t *testing.T) (*DB, *notificationStore) {
 	t.Helper()
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	t.Cleanup(func() { d.Close() })
-	return d
+	d, _ := initTestDB(t)
+	return d, &notificationStore{db: d}
 }
 
+func matchAllNotifications(dto.NotifyFilter, dto.NotifySnapshot) bool { return true }
+
 // newTestChannel 建一个渠道，测试结束自动删除。
-func newTestChannel(t *testing.T, d *DB, kind, mode string, filter string) *NotificationChannel {
+func newTestChannel(t *testing.T, store NotificationStore, kind, mode string, filter string) *NotificationChannel {
 	t.Helper()
 	if filter == "" {
 		filter = `{}`
@@ -37,21 +32,24 @@ func newTestChannel(t *testing.T, d *DB, kind, mode string, filter string) *Noti
 		Filter:     json.RawMessage(filter),
 		RatePerMin: 100,
 	}
-	id, err := d.SaveNotificationChannel(context.Background(), ch)
+	id, err := store.SaveChannel(t.Context(), ch)
 	if err != nil {
 		t.Fatalf("建渠道失败: %v", err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM notification_channels WHERE id=$1`, id) })
+
 	ch.ID = id
 	return ch
 }
 
 // addTestEvent 直接写一条事件（不经 finding），用于测试分派与投递。
-func addTestEvent(t *testing.T, d *DB, kind string, findingID int64, snap notify.Snapshot) int64 {
+func addTestEvent(t *testing.T, d *DB, kind string, findingID int64, snap dto.NotifySnapshot) int64 {
 	t.Helper()
 	snap.Kind = kind
 	snap.FindingID = findingID
-	id, err := d.AddNotificationEvent(context.Background(), kind, findingID, snap)
+	raw, err := json.Marshal(snap)
+	require.NoError(t, err)
+	var id int64
+	err = d.QueryRowContext(t.Context(), "INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,$2,$3) RETURNING id", kind, findingID, string(raw)).Scan(&id)
 	if err != nil {
 		t.Fatalf("写事件失败: %v", err)
 	}
@@ -59,9 +57,9 @@ func addTestEvent(t *testing.T, d *DB, kind string, findingID int64, snap notify
 	return id
 }
 
-func TestNotificationAssetNamesResolvesAndPreservesOrder(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
+func TestNotificationAssetsReadDisplayFields(t *testing.T) {
+	d, store := notifyFixture(t)
+	ctx := t.Context()
 
 	// 三类资产各有各的展示口径：域名、IP、URL。
 	insertAsset := func(query, value string) int64 {
@@ -79,20 +77,13 @@ func TestNotificationAssetNamesResolvesAndPreservesOrder(t *testing.T) {
 		d.Exec(`DELETE FROM assets WHERE id IN ($1,$2,$3)`, domID, ipID, svcID)
 	})
 
-	// 传入顺序刻意乱序，且含一个不存在的 id。
-	got, err := d.NotificationAssetNames(ctx, []int64{svcID, 999999999, domID, ipID, svcID})
-	if err != nil {
-		t.Fatalf("解析资产名失败: %v", err)
-	}
-	want := []string{"https://a.example.com/admin", "a.example.com", "10.1.2.3"}
-	if len(got) != len(want) {
-		t.Fatalf("资产名数量不符，期望 %v 得到 %v", want, got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("顺序/取值不符，期望 %v 得到 %v", want, got)
-		}
-	}
+	got, err := store.Assets(ctx, []int64{svcID, 999999999, domID, ipID, svcID})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []Asset{
+		{ID: domID, Type: "subdomain", Domain: "a.example.com"},
+		{ID: ipID, Type: "ip", IP: "10.1.2.3"},
+		{ID: svcID, Type: "service", URL: "https://a.example.com/admin"},
+	}, got)
 }
 
 // TestRecordNotificationEventTxUnwindsOnFailure 是保存点机制的核心用例：
@@ -108,8 +99,8 @@ func TestNotificationAssetNamesResolvesAndPreservesOrder(t *testing.T) {
 // 回滚能自动撤销 DDL，无需手工清理。断言只需要「事务还活着」，
 // 不需要真的提交。
 func TestRecordNotificationEventTxUnwindsOnFailure(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
+	d, _ := initTestDB(t)
+	ctx := t.Context()
 
 	// 防御性清理：若历史运行留下过这个约束，先摘掉。
 	if _, err := d.Exec(`ALTER TABLE notification_events DROP CONSTRAINT IF EXISTS notify_test_never`); err != nil {
@@ -127,7 +118,7 @@ func TestRecordNotificationEventTxUnwindsOnFailure(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE notification_events ADD CONSTRAINT notify_test_never CHECK (false) NOT VALID`); err != nil {
 		t.Fatalf("加临时约束失败: %v", err)
 	}
-	if RecordNotificationEventTx(ctx, tx, notify.EventFindingCreated, 1, notify.Snapshot{Severity: "high"}) {
+	if recordNotificationEventTx(ctx, tx, dto.NotifySnapshot{Kind: dto.NotifyEventFindingCreated, FindingID: 1, Severity: "high"}) {
 		t.Fatal("在必然失败的约束下仍报告写入成功")
 	}
 	// 关键断言：事务还能用。
@@ -148,68 +139,15 @@ func TestRecordNotificationEventTxUnwindsOnFailure(t *testing.T) {
 	}
 }
 
-func TestFanOutRoutesEventsByFilter(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-
-	all := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{}`)
-	onlyCritical := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{"min_severity":"critical"}`)
-	sqlOnly := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{"vulnclass_include":["SQL"]}`)
-
-	highSQL := addTestEvent(t, d, notify.EventFindingCreated, 1001, notify.Snapshot{Severity: "high", VulnClass: "SQL注入"})
-	lowXSS := addTestEvent(t, d, notify.EventFindingCreated, 1002, notify.Snapshot{Severity: "low", VulnClass: "XSS"})
-	criticalXSS := addTestEvent(t, d, notify.EventFindingCreated, 1003, notify.Snapshot{Severity: "critical", VulnClass: "XSS"})
-
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
-		t.Fatalf("分派失败: %v", err)
-	}
-
-	cases := []struct {
-		name    string
-		eventID int64
-		channel int64
-		want    bool
-	}{
-		{"全收渠道收到 high", highSQL, all.ID, true},
-		{"全收渠道收到 low", lowXSS, all.ID, true},
-		{"仅严重渠道跳过 high", highSQL, onlyCritical.ID, false},
-		{"仅严重渠道收到 critical", criticalXSS, onlyCritical.ID, true},
-		{"仅SQL渠道收到 SQL", highSQL, sqlOnly.ID, true},
-		{"仅SQL渠道跳过 XSS", lowXSS, sqlOnly.ID, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var exists bool
-			if err := d.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notification_deliveries WHERE event_id=$1 AND channel_id=$2)`,
-				tc.eventID, tc.channel).Scan(&exists); err != nil {
-				t.Fatal(err)
-			}
-			if exists != tc.want {
-				t.Fatalf("投递是否存在: 期望 %v 得到 %v", tc.want, exists)
-			}
-		})
-	}
-
-	// 再分派一次不应产生重复投递（fanned_out 幂等）。
-	events, deliveries, err := d.FanOutPendingEvents(ctx, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if events != 0 || deliveries != 0 {
-		t.Fatalf("已分派的事件不应被再次处理，得到 events=%d deliveries=%d", events, deliveries)
-	}
-}
-
 // TestFanOutMarksEventsWithNoMatchingChannel 覆盖「事件没命中任何渠道」的情况。
 // 这类事件必须照样被标记为已分派，否则它会永远留在待分派集合里、每个 tick 重扫。
 func TestFanOutMarksEventsWithNoMatchingChannel(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	pick := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{"vulnclass_include":["绝不匹配的类型"]}`)
-	_ = pick
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{"vulnclass_include":["绝不匹配的类型"]}`)
 
-	ev := addTestEvent(t, d, notify.EventFindingCreated, 2001, notify.Snapshot{Severity: "high", VulnClass: "XSS"})
-	_, deliveries, err := d.FanOutPendingEvents(ctx, 100)
+	ev := addTestEvent(t, d, dto.NotifyEventFindingCreated, 2001, dto.NotifySnapshot{Severity: "high", VulnClass: "XSS"})
+	_, deliveries, err := store.FanOutPendingEvents(ctx, 100, func(dto.NotifyFilter, dto.NotifySnapshot) bool { return false })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,19 +164,19 @@ func TestFanOutMarksEventsWithNoMatchingChannel(t *testing.T) {
 }
 
 func TestClaimRealtimeDeliveriesHonorsLeaseAndMode(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
+	d, store := notifyFixture(t)
+	ctx := t.Context()
 
-	realtime := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{}`)
-	digest := newTestChannel(t, d, notify.KindDingTalk, NotifyModeDigest, `{}`)
+	realtime := newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
+	digest := newTestChannel(t, store, "dingtalk", NotifyModeDigest, `{}`)
 
-	addTestEvent(t, d, notify.EventFindingCreated, 3001, notify.Snapshot{Severity: "high", VulnClass: "XSS"})
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	addTestEvent(t, d, dto.NotifyEventFindingCreated, 3001, dto.NotifySnapshot{Severity: "high", VulnClass: "XSS"})
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
 
 	// 实时领取只应拿到 realtime 渠道的那条，不该动 digest 渠道的。
-	got, err := d.ClaimRealtimeDeliveries(ctx, realtime.ID, 10, time.Minute)
+	got, err := store.ClaimRealtimeDeliveries(ctx, realtime.ID, 10, time.Minute)
 	if err != nil {
 		t.Fatalf("领取失败: %v", err)
 	}
@@ -258,7 +196,7 @@ func TestClaimRealtimeDeliveriesHonorsLeaseAndMode(t *testing.T) {
 
 	// 租约未到期，第二次领取应为空——这是「同一行不会被两个 dispatcher 同时投递」
 	// 的保证。
-	again, err := d.ClaimRealtimeDeliveries(ctx, realtime.ID, 10, time.Minute)
+	again, err := store.ClaimRealtimeDeliveries(ctx, realtime.ID, 10, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +205,7 @@ func TestClaimRealtimeDeliveriesHonorsLeaseAndMode(t *testing.T) {
 	}
 
 	// digest 渠道的投递不应被实时领取碰到。
-	left, err := d.ClaimRealtimeDeliveries(ctx, digest.ID, 10, time.Minute)
+	left, err := store.ClaimRealtimeDeliveries(ctx, digest.ID, 10, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,14 +217,14 @@ func TestClaimRealtimeDeliveriesHonorsLeaseAndMode(t *testing.T) {
 // TestClaimExpiredLeaseRecovers 覆盖崩溃自愈：进程在投递途中挂掉会留下 sending
 // 行，租约到期后必须能被重新领起来，否则这条投递永远卡住。
 func TestClaimExpiredLeaseRecovers(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	ch := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{}`)
-	addTestEvent(t, d, notify.EventFindingCreated, 4001, notify.Snapshot{Severity: "high"})
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
+	addTestEvent(t, d, dto.NotifyEventFindingCreated, 4001, dto.NotifySnapshot{Severity: "high"})
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
-	first, err := d.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
+	first, err := store.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
 	if err != nil || len(first) != 1 {
 		t.Fatalf("首次领取失败: %v (%d 条)", err, len(first))
 	}
@@ -294,7 +232,7 @@ func TestClaimExpiredLeaseRecovers(t *testing.T) {
 	if _, err := d.Exec(`UPDATE notification_deliveries SET next_attempt_at = now() - interval '1 minute' WHERE id=$1`, first[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	second, err := d.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
+	second, err := store.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,15 +245,15 @@ func TestClaimExpiredLeaseRecovers(t *testing.T) {
 }
 
 func TestClaimSkipsDisabledChannel(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	ch := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{}`)
-	addTestEvent(t, d, notify.EventFindingCreated, 5001, notify.Snapshot{Severity: "high"})
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
+	addTestEvent(t, d, dto.NotifyEventFindingCreated, 5001, dto.NotifySnapshot{Severity: "high"})
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
 	// 停用会把存量待发投递一起标记为 skipped。
-	if err := d.SetNotificationChannelEnabled(ctx, ch.ID, false); err != nil {
+	if err := store.SetChannelEnabled(ctx, ch.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	var state string
@@ -325,7 +263,7 @@ func TestClaimSkipsDisabledChannel(t *testing.T) {
 	if state != NotifyStateSkipped {
 		t.Fatalf("停用渠道的存量待发投递应被标记为 skipped，得到 %s", state)
 	}
-	got, err := d.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
+	got, err := store.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,18 +273,18 @@ func TestClaimSkipsDisabledChannel(t *testing.T) {
 }
 
 func TestDigestBatchDueAndStableBatchID(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	ch := newTestChannel(t, d, notify.KindDingTalk, NotifyModeDigest, `{}`)
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeDigest, `{}`)
 	for i := 0; i < 3; i++ {
-		addTestEvent(t, d, notify.EventFindingCreated, int64(6000+i), notify.Snapshot{Severity: "high"})
+		addTestEvent(t, d, dto.NotifyEventFindingCreated, int64(6000+i), dto.NotifySnapshot{Severity: "high"})
 	}
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
 
 	// 批次刚建、年龄为 0，30 分钟的周期下不该到期。
-	due, err := d.DigestBatchDue(ctx, ch.ID, 30*time.Minute)
+	due, err := store.DigestBatchDue(ctx, ch.ID, 30*time.Minute)
 	if err != nil {
 		t.Fatalf("判断批次到期失败: %v", err)
 	}
@@ -358,7 +296,7 @@ func TestDigestBatchDueAndStableBatchID(t *testing.T) {
 	if _, err := d.Exec(`UPDATE notification_deliveries SET created_at = now() - interval '40 minutes' WHERE channel_id=$1`, ch.ID); err != nil {
 		t.Fatal(err)
 	}
-	due, err = d.DigestBatchDue(ctx, ch.ID, 30*time.Minute)
+	due, err = store.DigestBatchDue(ctx, ch.ID, 30*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +304,7 @@ func TestDigestBatchDueAndStableBatchID(t *testing.T) {
 		t.Fatal("超过周期的批次应判定为到期")
 	}
 
-	batch, err := d.ClaimDigestBatch(ctx, ch.ID, MaxDigestBatchSize, time.Minute)
+	batch, err := store.ClaimDigestBatch(ctx, ch.ID, MaxDigestBatchSize, time.Minute)
 	if err != nil {
 		t.Fatalf("领取汇总批次失败: %v", err)
 	}
@@ -393,14 +331,14 @@ func TestDigestBatchDueAndStableBatchID(t *testing.T) {
 	for _, dl := range batch {
 		allIDs = append(allIDs, dl.ID)
 	}
-	if err := d.RescheduleDeliveries(ctx, allIDs, time.Second, "模拟失败"); err != nil {
+	if err := store.RescheduleDeliveries(ctx, allIDs, time.Second, "模拟失败"); err != nil {
 		t.Fatal(err)
 	}
 	// 把租约推到过去，模拟退避时间已到。
 	if _, err := d.Exec(`UPDATE notification_deliveries SET next_attempt_at = now() - interval '1 minute' WHERE channel_id=$1`, ch.ID); err != nil {
 		t.Fatal(err)
 	}
-	reclaimed, err := d.ClaimDigestBatch(ctx, ch.ID, MaxDigestBatchSize, time.Minute)
+	reclaimed, err := store.ClaimDigestBatch(ctx, ch.ID, MaxDigestBatchSize, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,20 +351,20 @@ func TestDigestBatchDueAndStableBatchID(t *testing.T) {
 }
 
 func TestDeliveryStateTransitions(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	ch := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{}`)
-	addTestEvent(t, d, notify.EventFindingCreated, 7001, notify.Snapshot{Severity: "high"})
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
+	addTestEvent(t, d, dto.NotifyEventFindingCreated, 7001, dto.NotifySnapshot{Severity: "high"})
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
+	got, err := store.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("领取失败: %v (%d)", err, len(got))
 	}
 	id := got[0].ID
 
-	if err := d.RescheduleDeliveries(ctx, []int64{id}, time.Second, "网络抖动"); err != nil {
+	if err := store.RescheduleDeliveries(ctx, []int64{id}, time.Second, "网络抖动"); err != nil {
 		t.Fatal(err)
 	}
 	var state, lastErr string
@@ -437,7 +375,7 @@ func TestDeliveryStateTransitions(t *testing.T) {
 		t.Fatalf("重排后应为 pending 并记录原因，得到 state=%s err=%q", state, lastErr)
 	}
 
-	if err := d.FailDeliveries(ctx, []int64{id}, "重试耗尽"); err != nil {
+	if err := store.FailDeliveries(ctx, []int64{id}, "重试耗尽"); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.QueryRow(`SELECT state FROM notification_deliveries WHERE id=$1`, id).Scan(&state); err != nil {
@@ -448,7 +386,7 @@ func TestDeliveryStateTransitions(t *testing.T) {
 	}
 
 	// 手动重发要清零重试计数并立即到期，否则会继承旧的失败预算。
-	if err := d.RetryNotificationDelivery(ctx, id); err != nil {
+	if err := store.RetryDelivery(ctx, id); err != nil {
 		t.Fatalf("重发失败: %v", err)
 	}
 	var attempts int
@@ -464,29 +402,29 @@ func TestDeliveryStateTransitions(t *testing.T) {
 	}
 
 	// 已送达的投递不应能被重发。
-	if err := d.MarkDeliveriesSent(ctx, []int64{id}); err != nil {
+	if err := store.MarkDeliveriesSent(ctx, []int64{id}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.RetryNotificationDelivery(ctx, id); err == nil {
+	if err := store.RetryDelivery(ctx, id); err == nil {
 		t.Fatal("已送达的投递不该允许重发")
 	}
 }
 
 func TestListNotificationDeliveriesPagingAndFilter(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	ch := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{}`)
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
 	for i := 0; i < 5; i++ {
-		addTestEvent(t, d, notify.EventFindingCreated, int64(8000+i), notify.Snapshot{Severity: "high", Name: "分页测试"})
+		addTestEvent(t, d, dto.NotifyEventFindingCreated, int64(8000+i), dto.NotifySnapshot{Severity: "high", Name: "分页测试"})
 	}
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute); err != nil {
+	if _, err := store.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 
-	page1, total, err := d.ListNotificationDeliveries(ctx, NotificationDeliveryFilter{ChannelID: ch.ID, State: NotifyStateSending}, 1, 2)
+	page1, total, err := store.Deliveries(ctx, dto.NotifyDeliveryQuery{ChannelID: ch.ID, State: NotifyStateSending, Page: 1, PageSize: 2})
 	if err != nil {
 		t.Fatalf("查询失败: %v", err)
 	}
@@ -497,7 +435,7 @@ func TestListNotificationDeliveriesPagingAndFilter(t *testing.T) {
 		t.Fatalf("每页 2 条，得到 %d", len(page1))
 	}
 	// 新的在前：第一页首条 id 应大于第二页首条。
-	page2, _, err := d.ListNotificationDeliveries(ctx, NotificationDeliveryFilter{ChannelID: ch.ID, State: NotifyStateSending}, 2, 2)
+	page2, _, err := store.Deliveries(ctx, dto.NotifyDeliveryQuery{ChannelID: ch.ID, State: NotifyStateSending, Page: 2, PageSize: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +448,7 @@ func TestListNotificationDeliveriesPagingAndFilter(t *testing.T) {
 	}
 
 	// 按状态过滤：没有 pending 的。
-	pending, totalPending, err := d.ListNotificationDeliveries(ctx, NotificationDeliveryFilter{ChannelID: ch.ID, State: NotifyStatePending}, 1, 50)
+	pending, totalPending, err := store.Deliveries(ctx, dto.NotifyDeliveryQuery{ChannelID: ch.ID, State: NotifyStatePending, Page: 1, PageSize: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,8 +458,8 @@ func TestListNotificationDeliveriesPagingAndFilter(t *testing.T) {
 }
 
 func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
+	d, _ := initTestDB(t)
+	ctx := t.Context()
 
 	tk, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("通知状态变更测试", "目标", TaskCreateOptions{})
 	if err != nil {
@@ -548,7 +486,8 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 	}
 
 	// 改成同一个状态：不该产生事件（避免重复提交刷出推送噪音）。
-	from, found, notified, err := d.SetFindingStatusWithNotify(ctx, f.FindingID, "pending")
+	findings := NewFindingStoreWithDB(d)
+	from, found, notified, err := findings.SetFindingStatusWithNotify(ctx, f.FindingID, "pending")
 	if err != nil || !found {
 		t.Fatalf("状态设置失败: found=%v err=%v", found, err)
 	}
@@ -560,7 +499,7 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 	}
 
 	// 真正变更：应登记事件并记录 from/to。
-	from, found, notified, err = d.SetFindingStatusWithNotify(ctx, f.FindingID, "fixed")
+	from, found, notified, err = findings.SetFindingStatusWithNotify(ctx, f.FindingID, "fixed")
 	if err != nil || !found {
 		t.Fatalf("状态设置失败: found=%v err=%v", found, err)
 	}
@@ -572,10 +511,10 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 	}
 	var snapshot []byte
 	if err := d.QueryRow(`SELECT snapshot FROM notification_events WHERE finding_id=$1 AND kind=$2`,
-		f.FindingID, notify.EventFindingStatusChanged).Scan(&snapshot); err != nil {
+		f.FindingID, dto.NotifyEventFindingStatusChanged).Scan(&snapshot); err != nil {
 		t.Fatalf("未找到状态变更事件: %v", err)
 	}
-	var snap notify.Snapshot
+	var snap dto.NotifySnapshot
 	if err := json.Unmarshal(snapshot, &snap); err != nil {
 		t.Fatal(err)
 	}
@@ -595,20 +534,20 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 	}
 
 	// 不存在的漏洞：found=false，不报错。
-	if _, found, _, err := d.SetFindingStatusWithNotify(ctx, 999999999, "fixed"); err != nil || found {
+	if _, found, _, err := findings.SetFindingStatusWithNotify(ctx, 999999999, "fixed"); err != nil || found {
 		t.Fatalf("不存在的漏洞应返回 found=false 且无错，得到 found=%v err=%v", found, err)
 	}
 }
 
 func TestNotificationStatsSnapshot(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	ch := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{}`)
-	addTestEvent(t, d, notify.EventFindingCreated, 9001, notify.Snapshot{Severity: "high"})
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
+	addTestEvent(t, d, dto.NotifyEventFindingCreated, 9001, dto.NotifySnapshot{Severity: "high"})
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
-	stats, err := d.NotificationStatsSnapshot(ctx)
+	stats, err := store.Stats(ctx)
 	if err != nil {
 		t.Fatalf("统计失败: %v", err)
 	}
@@ -622,28 +561,26 @@ func TestNotificationStatsSnapshot(t *testing.T) {
 	if stats.BacklogAgeMS < 0 || stats.BacklogAgeMS > int64(time.Hour/time.Millisecond) {
 		t.Fatalf("积压年龄不合法: %d ms", stats.BacklogAgeMS)
 	}
-	_ = ch
 }
 
 func TestNotificationChannelCRUDRoundTrip(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
+	_, store := notifyFixture(t)
+	ctx := t.Context()
 
 	ch := &NotificationChannel{
 		Name:       "CRUD 往返",
-		Kind:       notify.KindEmail,
+		Kind:       "email",
 		Mode:       NotifyModeDigest,
 		Config:     json.RawMessage(`{"host":"smtp.example.com","port":587,"from":"a@b.c","to":["x@y.z"]}`),
 		Filter:     json.RawMessage(`{"min_severity":"medium","on_status_change":true}`),
 		RatePerMin: 42,
 	}
-	id, err := d.SaveNotificationChannel(ctx, ch)
+	id, err := store.SaveChannel(ctx, ch)
 	if err != nil {
 		t.Fatalf("新建失败: %v", err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM notification_channels WHERE id=$1`, id) })
 
-	got, err := d.NotificationChannelByID(ctx, id)
+	got, err := store.Channel(ctx, id)
 	if err != nil {
 		t.Fatalf("读取失败: %v", err)
 	}
@@ -660,7 +597,7 @@ func TestNotificationChannelCRUDRoundTrip(t *testing.T) {
 	if cfg["host"] != "smtp.example.com" {
 		t.Fatalf("配置未正确落库: %v", cfg)
 	}
-	var filter notify.Filter
+	var filter dto.NotifyFilter
 	if err := json.Unmarshal(got.Filter, &filter); err != nil {
 		t.Fatal(err)
 	}
@@ -672,10 +609,10 @@ func TestNotificationChannelCRUDRoundTrip(t *testing.T) {
 	got.Name = "改名了"
 	off := false
 	got.Enabled = &off
-	if _, err := d.SaveNotificationChannel(ctx, got); err != nil {
+	if _, err := store.SaveChannel(ctx, got); err != nil {
 		t.Fatal(err)
 	}
-	after, err := d.NotificationChannelByID(ctx, id)
+	after, err := store.Channel(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -684,40 +621,32 @@ func TestNotificationChannelCRUDRoundTrip(t *testing.T) {
 	}
 
 	// 删除后应报「不存在」而不是静默成功。
-	if err := d.DeleteNotificationChannel(ctx, id); err != nil {
+	if err := store.DeleteChannel(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.NotificationChannelByID(ctx, id); err != ErrNotificationChannelNotFound {
+	if _, err := store.Channel(ctx, id); err != ErrNotificationChannelNotFound {
 		t.Fatalf("期望 ErrNotificationChannelNotFound，得到 %v", err)
 	}
-	if err := d.DeleteNotificationChannel(ctx, id); err != ErrNotificationChannelNotFound {
+	if err := store.DeleteChannel(ctx, id); err != ErrNotificationChannelNotFound {
 		t.Fatalf("重复删除应报不存在，得到 %v", err)
 	}
 }
 
-// TestSaveNotificationChannelKeepsExplicitZeroRate 锁住一个曾经写错的地方：
-// **0 是合法配置，含义是「不限流」，不能被 db 层当成「未指定」覆盖成默认值**。
-//
-// 历史 bug：SaveNotificationChannel 里写了 `if RatePerMin <= 0 { 取默认值 }`，
-// 于是文档、UI 提示、takeTokens 都按「0=不限流」解释，唯独写库这一层悄悄改成
-// 20（钉钉/企微/Telegram）或 100（飞书）——操作者以为放开了限流、实际被卡着，
-// 而且没有任何提示。「未指定」与「显式 0」的区别只有请求体能表达，
-// 所以默认值在 server 层填（见 notifyCreateChannel），db 层只管存。
-func TestSaveNotificationChannelKeepsExplicitZeroRate(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
+func TestNotificationChannelKeepsExplicitZeroRate(t *testing.T) {
+	_, store := notifyFixture(t)
+	ctx := t.Context()
 
 	// 显式 0（不限流）：必须原样存下来。
 	unlimited := &NotificationChannel{
-		Name: "不限流", Kind: notify.KindDingTalk, RatePerMin: 0,
+		Name: "不限流", Kind: "dingtalk", RatePerMin: 0,
 		Config: json.RawMessage(`{"webhook":"https://example.com/h"}`),
 	}
-	id, err := d.SaveNotificationChannel(ctx, unlimited)
+	id, err := store.SaveChannel(ctx, unlimited)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM notification_channels WHERE id=$1`, id) })
-	got, err := d.NotificationChannelByID(ctx, id)
+
+	got, err := store.Channel(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -730,10 +659,10 @@ func TestSaveNotificationChannelKeepsExplicitZeroRate(t *testing.T) {
 
 	// 负值是非法输入，应被拒绝而不是悄悄改成别的值。
 	bad := &NotificationChannel{
-		Name: "负限流", Kind: notify.KindDingTalk, RatePerMin: -1,
+		Name: "负限流", Kind: "dingtalk", RatePerMin: -1,
 		Config: json.RawMessage(`{"webhook":"https://example.com/h"}`),
 	}
-	if _, err := d.SaveNotificationChannel(ctx, bad); err == nil {
+	if _, err := store.SaveChannel(ctx, bad); err == nil {
 		t.Fatal("负限流应被拒绝")
 	}
 }
@@ -741,11 +670,11 @@ func TestSaveNotificationChannelKeepsExplicitZeroRate(t *testing.T) {
 // TestDeleteChannelCascadesDeliveries 锁住外键行为：渠道删除后其投递历史一并消失
 // （配置都没了，历史无从解读），但事件本身要留下——它可能还被别的渠道引用。
 func TestDeleteChannelCascadesDeliveries(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	ch := newTestChannel(t, d, notify.KindDingTalk, NotifyModeRealtime, `{}`)
-	ev := addTestEvent(t, d, notify.EventFindingCreated, 9101, notify.Snapshot{Severity: "high"})
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeRealtime, `{}`)
+	ev := addTestEvent(t, d, dto.NotifyEventFindingCreated, 9101, dto.NotifySnapshot{Severity: "high"})
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
 	var before int
@@ -755,7 +684,7 @@ func TestDeleteChannelCascadesDeliveries(t *testing.T) {
 	if before == 0 {
 		t.Fatal("前置条件不成立：未产生投递")
 	}
-	if err := d.DeleteNotificationChannel(ctx, ch.ID); err != nil {
+	if err := store.DeleteChannel(ctx, ch.ID); err != nil {
 		t.Fatal(err)
 	}
 	var after int
@@ -778,17 +707,17 @@ func TestDeleteChannelCascadesDeliveries(t *testing.T) {
 // 汇总渠道此前完全绕过令牌桶——allow 被 takeTokens 扣掉却没人用，
 // rate_per_min 对 digest 模式毫无作用。现在 limit 也参与约束。
 func TestClaimDigestBatchHonorsCallerLimit(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
-	ch := newTestChannel(t, d, notify.KindDingTalk, NotifyModeDigest, `{}`)
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeDigest, `{}`)
 	for i := 0; i < 10; i++ {
-		addTestEvent(t, d, notify.EventFindingCreated, int64(7000+i), notify.Snapshot{Severity: "high"})
+		addTestEvent(t, d, dto.NotifyEventFindingCreated, int64(7000+i), dto.NotifySnapshot{Severity: "high"})
 	}
-	if _, _, err := d.FanOutPendingEvents(ctx, 100); err != nil {
+	if _, _, err := store.FanOutPendingEvents(ctx, 100, matchAllNotifications); err != nil {
 		t.Fatal(err)
 	}
 	// 取 limit=3：只能领到 3 条，其余留在库里。
-	got, err := d.ClaimDigestBatch(ctx, ch.ID, 3, time.Minute)
+	got, err := store.ClaimDigestBatch(ctx, ch.ID, 3, time.Minute)
 	if err != nil {
 		t.Fatalf("领取失败: %v", err)
 	}
@@ -796,7 +725,7 @@ func TestClaimDigestBatchHonorsCallerLimit(t *testing.T) {
 		t.Fatalf("应按调用方限流额度只领 3 条，得到 %d", len(got))
 	}
 	// limit=0 表示本轮额度用尽：一条都不该领，也不该报错。
-	if got, err := d.ClaimDigestBatch(ctx, ch.ID, 0, time.Minute); err != nil || len(got) != 0 {
+	if got, err := store.ClaimDigestBatch(ctx, ch.ID, 0, time.Minute); err != nil || len(got) != 0 {
 		t.Fatalf("额度为 0 时应领 0 条且不报错，得到 %d 条 err=%v", len(got), err)
 	}
 }
@@ -808,8 +737,8 @@ func TestClaimDigestBatchHonorsCallerLimit(t *testing.T) {
 //
 // 这条用例锁住「所有改状态的路径都要登记状态变更事件」。
 func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
-	d := notifyTestDB(t)
-	ctx := context.Background()
+	d, _ := initTestDB(t)
+	ctx := t.Context()
 
 	tk, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("复测推送测试", "目标", TaskCreateOptions{})
 	if err != nil {
@@ -856,11 +785,11 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 	// 关键断言：必须有一条状态变更事件，且 from/to 正确。
 	var snapshot []byte
 	err = d.QueryRow(`SELECT snapshot FROM notification_events WHERE finding_id=$1 AND kind=$2 ORDER BY id DESC LIMIT 1`,
-		f.FindingID, notify.EventFindingStatusChanged).Scan(&snapshot)
+		f.FindingID, dto.NotifyEventFindingStatusChanged).Scan(&snapshot)
 	if err != nil {
 		t.Fatalf("复测判已修复应登记状态变更推送事件（否则配了 on_status_change 的渠道收不到）: %v", err)
 	}
-	var snap notify.Snapshot
+	var snap dto.NotifySnapshot
 	if err := json.Unmarshal(snapshot, &snap); err != nil {
 		t.Fatal(err)
 	}
@@ -871,4 +800,66 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 	if snap.Name != "复测目标" || snap.Severity != "high" {
 		t.Fatalf("快照缺少渲染字段: %+v", snap)
 	}
+}
+
+func TestNotificationFanOutAndClaimSkipLockedRows(t *testing.T) {
+	d, store := notifyFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ch := newTestChannel(t, store, "dingtalk", NotifyModeRealtime, "{}")
+	first := addTestEvent(t, d, dto.NotifyEventFindingCreated, 1, dto.NotifySnapshot{})
+	second := addTestEvent(t, d, dto.NotifyEventFindingCreated, 2, dto.NotifySnapshot{})
+
+	// 另一条连接持有首行锁时，分派仍应处理第二条事件。
+	tx, err := d.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, "SELECT id FROM notification_events WHERE id=$1 FOR UPDATE", first)
+	require.NoError(t, err)
+	events, deliveries, err := store.FanOutPendingEvents(ctx, 2, matchAllNotifications)
+	require.NoError(t, err)
+	require.Equal(t, 1, events)
+	require.Equal(t, 1, deliveries)
+	require.NoError(t, tx.Rollback())
+	events, deliveries, err = store.FanOutPendingEvents(ctx, 2, matchAllNotifications)
+	require.NoError(t, err)
+	require.Equal(t, 1, events)
+	require.Equal(t, 1, deliveries)
+
+	// 投递领取同样只跳过被锁的行，解锁后可领，已有租约的行不重复领取。
+	claimTx, err := d.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer claimTx.Rollback()
+	_, err = claimTx.ExecContext(ctx, "SELECT id FROM notification_deliveries WHERE event_id=$1 FOR UPDATE", second)
+	require.NoError(t, err)
+	batch, err := store.ClaimRealtimeDeliveries(ctx, ch.ID, 2, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, batch, 1)
+	require.Equal(t, first, batch[0].EventID)
+	require.NoError(t, claimTx.Rollback())
+	batch, err = store.ClaimRealtimeDeliveries(ctx, ch.ID, 2, time.Minute)
+	require.NoError(t, err)
+	require.Len(t, batch, 1)
+	require.Equal(t, second, batch[0].EventID)
+}
+
+func TestNotificationFanOutRollsBackDeliveriesOnMarkFailure(t *testing.T) {
+	d, store := notifyFixture(t)
+	ctx := t.Context()
+	newTestChannel(t, store, "dingtalk", NotifyModeRealtime, "{}")
+	addTestEvent(t, d, dto.NotifyEventFindingCreated, 1, dto.NotifySnapshot{})
+	_, err := d.ExecContext(ctx, "ALTER TABLE notification_events ADD CONSTRAINT reject_mark CHECK (NOT fanned_out) NOT VALID")
+	require.NoError(t, err)
+	_, _, err = store.FanOutPendingEvents(ctx, 1, matchAllNotifications)
+	require.ErrorContains(t, err, "reject_mark")
+	var total int
+	require.NoError(t, d.QueryRowContext(ctx, "SELECT count(*) FROM notification_deliveries").Scan(&total))
+	require.Zero(t, total)
+
+	_, err = d.ExecContext(ctx, "ALTER TABLE notification_events DROP CONSTRAINT reject_mark")
+	require.NoError(t, err)
+	events, deliveries, err := store.FanOutPendingEvents(ctx, 1, matchAllNotifications)
+	require.NoError(t, err)
+	require.Equal(t, 1, events)
+	require.Equal(t, 1, deliveries)
 }

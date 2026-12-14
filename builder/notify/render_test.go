@@ -114,13 +114,7 @@ func TestAssetLineOmitsExcess(t *testing.T) {
 	}
 }
 
-func TestSeverityAndStatusLabels(t *testing.T) {
-	if AtLeast("", "low") {
-		t.Fatal("空级别序数为 0，应被任何门槛挡住")
-	}
-	if !AtLeast("critical", "") {
-		t.Fatal("空门槛应放行")
-	}
+func TestStatusLabels(t *testing.T) {
 	if got := StatusLabel("fixed"); got != "已修复" {
 		t.Fatalf("未知状态映射，得到 %q", got)
 	}

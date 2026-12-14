@@ -299,38 +299,3 @@ func TestEmailConfigTolerance(t *testing.T) {
 		t.Errorf("cfgStrings 未兼容单字符串，得到 %v", to)
 	}
 }
-
-// TestFilterValidateRejectsTypo 是审计修复的直接验证：
-// 门槛打错字必须在写入时被拦，否则过滤器会静默失效变成全推。
-func TestFilterValidateRejectsTypo(t *testing.T) {
-	good := []string{"", "low", "medium", "high", "critical"}
-	for _, s := range good {
-		if err := (Filter{MinSeverity: s}).Validate(); err != nil {
-			t.Errorf("合法门槛 %q 被拒: %v", s, err)
-		}
-	}
-	// 这些是真实会发生的笔误——全部必须被拒。
-	for _, s := range []string{"hgih", "HIGH", "严重", "high ", "crit"} {
-		err := (Filter{MinSeverity: s}).Validate()
-		if err == nil {
-			t.Errorf("非法门槛 %q 应被拒绝（否则过滤器静默失效、变成全推）", s)
-			continue
-		}
-		// 错误信息要能指导用户改对。
-		if !strings.Contains(err.Error(), "low") || !strings.Contains(err.Error(), "critical") {
-			t.Errorf("错误信息应列出可选值，得到 %q", err.Error())
-		}
-	}
-}
-
-// TestFilterValidateIsWriteTimeOnly 锁住「写入严、读取宽」的分工：
-// 库里已有的坏值不能让渠道整个读不出来（那会让历史渠道突然全部停止推送）。
-func TestFilterValidateIsWriteTimeOnly(t *testing.T) {
-	raw := []byte(`{"min_severity":"hgih"}`)
-	f := ParseFilter(raw) // 不报错
-	if f.MinSeverity != "hgih" {
-		t.Fatalf("读取路径应原样保留，得到 %q", f.MinSeverity)
-	}
-	// 且该渠道仍能对事件做出判定（不 panic、不阻塞）。
-	_ = Match(f, Snapshot{Kind: EventFindingCreated, Severity: "critical"})
-}

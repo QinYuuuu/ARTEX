@@ -1,28 +1,23 @@
 package notify
 
 import (
-	"github.com/Autumn-27/artex/common/tests"
 	"testing"
 	"time"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-// TestNotifyBackoffTableMatchesAttemptBudget 是防漂移断言。
-//
-// 重试预算（db.MaxNotifyAttempts）与退避序列表（notifyBackoff）分居两个包：
-// 前者是状态机的策略、后者是引擎的执行节拍。若只改其中一个——比如把预算提到 5
-// 次而忘了加退避档位——代码不会报错，只会让第 4、5 次重试沿用最后一档间隔，
-// 表现为「重试节奏莫名变慢」，排查时很难联想到是这里。
-// 断言两者长度一致，让这种漂移在 CI 里就暴露。
 func TestNotifyBackoffTableMatchesAttemptBudget(t *testing.T) {
-	if len(notifyBackoff) != db.MaxNotifyAttempts {
+	if len(notifyBackoff) != MaxNotifyAttempts {
 		t.Fatalf("退避档位数(%d)与最大尝试次数(%d)不一致——改一个必须同时改另一个",
-			len(notifyBackoff), db.MaxNotifyAttempts)
+			len(notifyBackoff), MaxNotifyAttempts)
 	}
 	// 退避间隔必须单调不减，否则重试会越试越急，反而加剧限流。
 	for i := 1; i < len(notifyBackoff); i++ {
@@ -137,22 +132,26 @@ func TestNotifyTickBudgetFitsWithinLease(t *testing.T) {
 
 func TestDeliveryChecksLimitBeforeClaiming(t *testing.T) {
 	store := mocks.NewMockNotificationDeliveryStore(t)
+	settings := mocks.NewMockSettingsStore(t)
 	state := &notifyruntime.State{}
 	state.TakeTokens(7, 1, 1, time.Now())
-	n := &delivery{store: store, state: state}
+	n := &delivery{store: store, settings: settings, state: state}
 	ctx := t.Context()
-	store.EXPECT().GetBool(settingNotifyEnabled, true).Return(true).Once()
-	store.EXPECT().FanOutPendingEvents(ctx, notifyFanOutPerTick).Return(0, 0, nil).Once()
-	store.EXPECT().ListNotificationChannels(ctx).Return([]*db.NotificationChannel{{ID: 7, Mode: db.NotifyModeRealtime, RatePerMin: 1, Enabled: ptr(true)}}, nil).Once()
-	store.EXPECT().GetSetting(settingNotifyPublicBaseURL).Return("", false, nil).Once()
+	settings.EXPECT().GetBool(settingNotifyEnabled, true).Return(true).Once()
+	store.EXPECT().FanOutPendingEvents(ctx, notifyFanOutPerTick, mock.MatchedBy(func(match db.NotificationMatcher) bool {
+		return match != nil && !match(dto.NotifyFilter{MinSeverity: "critical"}, dto.NotifySnapshot{Severity: "high"}) && match(dto.NotifyFilter{}, dto.NotifySnapshot{Severity: "high"})
+	})).Return(0, 0, nil).Once()
+	store.EXPECT().Channels(ctx).Return([]*db.NotificationChannel{{ID: 7, Mode: db.NotifyModeRealtime, RatePerMin: 1, Enabled: ptr(true)}}, nil).Once()
+	settings.EXPECT().GetSetting(settingNotifyPublicBaseURL).Return("", false, nil).Once()
 	// A claim would increment the attempt counter; the mock permits none.
 	n.DeliverPending(ctx)
 }
 
 func TestDisabledDeliveryDoesNotFanOut(t *testing.T) {
 	store := mocks.NewMockNotificationDeliveryStore(t)
-	store.EXPECT().GetBool(settingNotifyEnabled, true).Return(false).Once()
-	n := &delivery{store: store, state: &notifyruntime.State{}}
+	settings := mocks.NewMockSettingsStore(t)
+	settings.EXPECT().GetBool(settingNotifyEnabled, true).Return(false).Once()
+	n := &delivery{store: store, settings: settings, state: &notifyruntime.State{}}
 	n.DeliverPending(t.Context())
 }
 
@@ -177,4 +176,24 @@ func TestDeliveryRequiresInitializedDatabase(t *testing.T) {
 	require.Nil(t, delivery)
 	require.EqualError(t, err, "notification database is not initialized")
 	require.Nil(t, db.GetDB())
+}
+
+func TestNotificationAssetNamesPreserveSnapshotOrder(t *testing.T) {
+	store := mocks.NewMockNotificationDeliveryStore(t)
+	n := &delivery{store: store}
+	ctx := t.Context()
+	names, err := n.assetNames(ctx, nil)
+	require.NoError(t, err)
+	require.Nil(t, names)
+	ids := []int64{3, 99, 1, 2, 3, 4, 5}
+	store.EXPECT().Assets(ctx, ids).Return([]db.Asset{
+		{ID: 1, Type: "subdomain", Domain: "a.example.com"},
+		{ID: 2, Type: "ip", IP: "10.1.2.3"},
+		{ID: 3, Type: "service", URL: "https://a.example.com/admin", Domain: "a.example.com"},
+		{ID: 4, Type: "app", AppName: " ", BundleID: "com.example.app"},
+		{ID: 5, Type: "endpoint"},
+	}, nil).Once()
+	names, err = n.assetNames(ctx, ids)
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://a.example.com/admin", "a.example.com", "10.1.2.3", "com.example.app"}, names)
 }
