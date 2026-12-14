@@ -16,8 +16,8 @@ import (
 func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	pg := &db.DB{}
 	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{
-		"1": taskWithLifecycleForTest(&Task{ID: "1", Store: pg.Exploration(10), Description: "first"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{3}}),
-		"2": {ID: "2", Store: pg.Exploration(20)},
+		"1": taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "1", ExplorationID: 10, Description: "first"}, Store: pg.Exploration(10)}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{3}}),
+		"2": {TaskInfo: dto.TaskInfo{ID: "2", ExplorationID: 20}, Store: pg.Exploration(20)},
 	}, "1"), ctx: t.Context(), engine: newEngine()})
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)

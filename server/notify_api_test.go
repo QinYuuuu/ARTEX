@@ -78,7 +78,7 @@ func newNotifyFixture(t *testing.T) *notifyFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &notifyFixture{s: s, pg: pg, request: request, n: delivery, taskID: taskID, expID: task.ExpID, cleanupMark: mark}
+	f := &notifyFixture{s: s, pg: pg, request: request, n: delivery, taskID: taskID, expID: task.ExplorationID, cleanupMark: mark}
 	t.Cleanup(func() {
 		if _, err := pg.Exec(`DELETE FROM notification_events WHERE id > $1`, f.cleanupMark); err != nil {
 			t.Logf("清理通知事件失败: %v", err)

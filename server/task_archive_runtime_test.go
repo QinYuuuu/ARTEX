@@ -4,14 +4,15 @@ import (
 	"testing"
 
 	archivehandler "github.com/Autumn-27/artex/api/handler/taskarchive"
+	"github.com/Autumn-27/artex/common/dto"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{
-		"1": {ID: "1"},
-		"2": taskWithLifecycleForTest(&Task{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}}),
+		"1": {TaskInfo: dto.TaskInfo{ID: "1"}},
+		"2": taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "2"}}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}}),
 	}, "2")})
 	s.ctx = t.Context()
 	cfg, err := s.bindRuntime()

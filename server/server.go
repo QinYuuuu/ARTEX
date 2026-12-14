@@ -356,7 +356,7 @@ func findingProvenanceInTask(contextTask *Task, findingTaskID *int64) (sourceTas
 	}
 	for _, sourceID := range contextTask.state.SnapshotLifecycle().SourceTaskIDs {
 		if sourceID == *findingTaskID {
-			return i64s(sourceID), true, true
+			return strconv.FormatInt(sourceID, 10), true, true
 		}
 	}
 	return "", false, false

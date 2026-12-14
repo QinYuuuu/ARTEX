@@ -93,7 +93,7 @@ func TestBeginTaskDeleteSerializesWithLifecycleLock(t *testing.T) {
 }
 
 func TestDeletingRunningTaskKeepsConcurrencySlotUntilCommit(t *testing.T) {
-	task := taskWithLifecycleForTest(&Task{ID: "42"}, taskruntime.LifecycleSnapshot{Status: "running"})
+	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "42"}}, taskruntime.LifecycleSnapshot{Status: "running"})
 	s := testServer(&Runtime{engine: newEngine()})
 	if !s.engine.BeginDelete(task.ID) {
 		t.Fatal("install delete barrier")
@@ -105,7 +105,7 @@ func TestDeletingRunningTaskKeepsConcurrencySlotUntilCommit(t *testing.T) {
 }
 
 func TestTaskLifecycleRechecksDeleteBarrierAfterConcLock(t *testing.T) {
-	task := &Task{ID: "42", notify: make(chan struct{}, 1)}
+	task := &Task{TaskInfo: dto.TaskInfo{ID: "42"}}
 	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{task.ID: task}, "")})
 	s.engine = s.buildEngine()
 	tasks := taskComponentForTest(t, s)
@@ -285,7 +285,7 @@ func TestWaitTaskQuiescentHonorsContext(t *testing.T) {
 }
 
 func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
-	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")})
+	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": {TaskInfo: dto.TaskInfo{ID: "7"}}}, "")})
 	startChatForTest(t, s, "7", nil)
 	req := httptest.NewRequest(http.MethodGet, "/api/tasks/7/chat/status", nil)
 	req.SetPathValue("id", "7")
@@ -308,7 +308,7 @@ func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
 
 func TestTaskChatUploadRejectsDeleteBarrierBeforeCreatingDirectory(t *testing.T) {
 	dataDir := t.TempDir()
-	s := testServer(&Runtime{life: &Lifetime{}, dir: dataDir, registry: registryForTest(map[string]*Task{"7": {ID: "7"}}, "")})
+	s := testServer(&Runtime{life: &Lifetime{}, dir: dataDir, registry: registryForTest(map[string]*Task{"7": {TaskInfo: dto.TaskInfo{ID: "7"}}}, "")})
 	s.engine = s.buildEngine()
 	if !s.engine.BeginDelete("7") {
 		t.Fatal("delete barrier should be installed")

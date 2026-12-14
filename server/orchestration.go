@@ -167,8 +167,8 @@ func (s *Orchestrator) delegateToTask(ctx context.Context, in json.RawMessage, p
 	if s.assets != nil {
 		tsx.SetAssetStore(s.assets, s.assets.Companies())
 	}
-	tsx.SetNotify(t.Notify)         // 通用唤醒（无专用回调的写操作走它；读工具为 no-op）
-	tsx.SetNotifyHint(t.NotifyHint) // add_hint → 记一条「人新增了 N 条战略提示：…」触发并唤醒 planner
+	tsx.SetNotify(t.Notify)               // 通用唤醒（无专用回调的写操作走它；读工具为 no-op）
+	tsx.SetNotifyHint(t.state.NotifyHint) // add_hint → 记一条「人新增了 N 条战略提示：…」触发并唤醒 planner
 	return pick(tsx).Call(ctx, inner, nil)
 }
 
@@ -190,7 +190,7 @@ func (s *Orchestrator) toolListTasks() actool.CoreTool {
 			out := make([]map[string]any, 0)
 			for _, t := range taskHandles(s.taskRegistry().Ordered()) {
 				status := s.deriveTaskStatus(t)
-				end := lastAct[t.ExpID]
+				end := lastAct[t.ExplorationID]
 				if live := s.engine.LastActivity(t.ID); live > end {
 					end = live
 				}

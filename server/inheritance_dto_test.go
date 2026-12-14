@@ -3,11 +3,12 @@ package server
 import (
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 func TestFindingProvenanceInTask(t *testing.T) {
-	task := taskWithLifecycleForTest(&Task{ID: "10"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{7, 8}})
+	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "10"}}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{7, 8}})
 
 	local := int64(10)
 	if source, inherited, allowed := findingProvenanceInTask(task, &local); !allowed || inherited || source != "" {

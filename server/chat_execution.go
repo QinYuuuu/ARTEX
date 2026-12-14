@@ -83,7 +83,7 @@ func (r chatMainAgent) Run(ctx context.Context, seg int, message string, attachm
 	resume := func() { r.tasks.reviveTask(t) } // set_goals 新增目标 → 把任务拉回 running
 	// taskDir = agent 的工作目录(CWD),与 chatUpload 落盘、ensureRunDir 一致。
 	taskDir := filepath.Join(r.r.dir, "tasks", t.ID)
-	agentMsg := composeAgentMessage(message, attachments, taskDir)
+	agentMsg := agent.MessageWithAttachments(message, attachments, taskDir)
 	r.r.engine.BeginLLMCall(t.ID)
 	defer r.r.engine.EndLLMCall(t.ID)
 	_, err := r.main.Chat(ctx, maTaskID, seg, r.r.assets, t.Store, t.Goal, agentMsg,
@@ -91,6 +91,6 @@ func (r chatMainAgent) Run(ctx context.Context, seg int, message string, attachm
 			rec.MainSeg = &seg
 			r.r.engine.emitActivity(t, rec)
 		},
-		t.Notify, resume, t.NotifyGoal, t.NotifyHint)
+		t.Notify, resume, t.NotifyGoal, t.state.NotifyHint)
 	return err
 }

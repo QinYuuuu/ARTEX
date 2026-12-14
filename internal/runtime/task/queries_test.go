@@ -10,11 +10,17 @@ import (
 type queryHandle struct {
 	fixtureHandle
 	pin   int64
-	state DisplayState
+	state LifecycleState
+	llm   LLMState
 }
 
-func (h queryHandle) PinnedUnix() int64          { return h.pin }
-func (h queryHandle) DisplayState() DisplayState { return h.state }
+func (h queryHandle) Snapshot() TaskSnapshot {
+	out := h.fixtureHandle.Snapshot()
+	out.Lifecycle.PinnedAt = h.pin
+	return out
+}
+func (h queryHandle) LifecycleState() LifecycleState { return h.state }
+func (h queryHandle) TaskLLMState() LLMState         { return h.llm }
 
 type queryEngine struct {
 	readyFor        func(Handle) bool
@@ -33,28 +39,32 @@ func (e queryEngine) LastActivity(string) int64   { return e.last }
 func TestTaskDisplayStatusPrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string
-		state                  DisplayState
+		state                  LifecycleState
+		exhausted              bool
 		paused, started, ready bool
 		want                   string
 	}{
-		{"terminal", DisplayState{TerminalStatus: "timeout", Queued: true, Paused: true}, true, true, true, "timeout"},
-		{"queued", DisplayState{Queued: true, Paused: true}, true, true, true, "queued"},
-		{"paused", DisplayState{Paused: true}, false, true, true, "paused"},
-		{"engine paused", DisplayState{ChainExhausted: true}, true, true, true, "paused"},
-		{"exhausted but started", DisplayState{ChainExhausted: true}, false, true, false, "running"},
-		{"exhausted before start", DisplayState{ChainExhausted: true}, false, false, false, "created"},
-		{"started without model", DisplayState{}, false, true, false, "created"},
-		{"ready before start", DisplayState{}, false, false, true, "created"},
-		{"ready and started", DisplayState{}, false, true, true, "running"},
+		{"terminal", LifecycleState{Status: "timeout", Terminal: true, Queued: true, Paused: true}, false, true, true, true, "timeout"},
+		{"queued", LifecycleState{Queued: true, Paused: true}, false, true, true, true, "queued"},
+		{"paused", LifecycleState{Paused: true}, false, false, true, true, "paused"},
+		{"engine paused", LifecycleState{}, true, true, true, true, "paused"},
+		{"exhausted but started", LifecycleState{}, true, false, true, false, "running"},
+		{"exhausted before start", LifecycleState{}, true, false, false, false, "created"},
+		{"started without model", LifecycleState{}, false, false, true, false, "created"},
+		{"ready before start", LifecycleState{}, false, false, false, true, "created"},
+		{"ready and started", LifecycleState{}, false, false, true, true, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := &Registry{}
 			task := queryHandle{fixtureHandle: "7", state: tc.state}
+			if tc.exhausted {
+				task.llm.FailoverState = "chain_exhausted"
+			}
 			registry.Write(func(w Writer) { w.Put(task) })
 			engine := queryEngine{paused: tc.paused, started: tc.started, readyFor: func(h Handle) bool {
 				require.Equal(t, task, h)
-				require.Empty(t, tc.state.TerminalStatus)
-				require.False(t, tc.state.Queued || tc.state.Paused || tc.paused || (tc.state.ChainExhausted && tc.started))
+				require.False(t, tc.state.Terminal)
+				require.False(t, tc.state.Queued || tc.state.Paused || tc.paused || (tc.exhausted && tc.started))
 				require.True(t, registry.state().mu.TryLock(), "readiness must run outside the membership lock")
 				registry.state().mu.Unlock()
 				return tc.ready
@@ -72,7 +82,7 @@ func TestTaskDisplayStatusPrecedence(t *testing.T) {
 func TestTaskQueriesOrderingAndExactIDs(t *testing.T) {
 	r := &Registry{}
 	q := &Queries{registry: r}
-	require.Equal(t, []dto.Task{}, q.List())
+	require.Equal(t, []TaskSnapshot{}, q.List())
 	r.Write(func(w Writer) {
 		for id, pin := range map[string]int64{"2": 0, "10": 0, "4": 100, "11": 100, "1": 200} {
 			w.Put(queryHandle{fixtureHandle: fixtureHandle(id), pin: pin})
@@ -81,10 +91,10 @@ func TestTaskQueriesOrderingAndExactIDs(t *testing.T) {
 	})
 	var ids []string
 	for _, task := range q.List() {
-		ids = append(ids, task.ID)
+		ids = append(ids, task.Info.ID)
 	}
 	require.Equal(t, []string{"1", "11", "4", "10", "2"}, ids)
-	require.Equal(t, "1", q.Get("1").ID)
+	require.Equal(t, "1", q.Get("1").Info.ID)
 	_, ok := q.TaskStatus("1")
 	require.False(t, ok, "keep persisted status when the engine is unavailable")
 	q.engine = queryEngine{readyFor: func(Handle) bool { return true }}
@@ -142,7 +152,7 @@ func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 	require.True(t, obs.Ready())
 	r.Write(func(w Writer) { w.SetActive("8"); w.Delete("7") })
 	require.Equal(t, "7", obs.TaskID())
-	require.Equal(t, TaskInfo{ID: "7", Description: "7", ExplorationID: 70}, obs.Info())
+	require.Equal(t, dto.TaskInfo{ID: "7", Description: "7", ExplorationID: 70}, obs.Info())
 	require.Equal(t, EngineState{Ready: true, Started: true, LastActivity: 101, ActiveCalls: 2}, obs.State())
 	next, ok := q.ResolveTask("")
 	require.True(t, ok)

@@ -69,7 +69,8 @@ func (s *service) Create(_ context.Context, in dto.TaskCreate) (*dto.Task, error
 			return nil, err
 		}
 	}
-	return &out, nil
+	task := fromSnapshot(out)
+	return &task, nil
 }
 
 func normalizeTaskInterceptRules(in []dto.TaskAssetInterceptRuleInput) ([]dto.TaskAssetInterceptRuleInput, error) {

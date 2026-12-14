@@ -69,7 +69,8 @@ func (s *service) List(ctx context.Context) (dto.TaskList, error) {
 	metrics, _ := s.tasks.TaskListMetricsAll()
 	blockers, _ := s.archives.TaskArchiveBlockers()
 	out := dto.TaskList{Tasks: make([]dto.Task, 0, len(list)), Active: active}
-	for _, task := range list {
+	for _, snapshot := range list {
+		task := fromSnapshot(snapshot)
 		applyArchiveBlocker(&task, blockers)
 		metric := metrics[task.ExplorationID]
 		task.Tokens = dto.ExplorationTokenTotal{InputTokens: metric.Tokens.InputTokens, OutputTokens: metric.Tokens.OutputTokens, CacheReadTokens: metric.Tokens.CacheReadTokens, CacheWriteTokens: metric.Tokens.CacheWriteTokens}
@@ -115,7 +116,8 @@ func (s *service) snapshot(id string) (*dto.Task, error) {
 	if task == nil {
 		return nil, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	return task, nil
+	out := fromSnapshot(*task)
+	return &out, nil
 }
 
 func (s *service) Get(ctx context.Context, id string) (*dto.Task, error) {

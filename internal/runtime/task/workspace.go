@@ -12,10 +12,11 @@ func (r *Registry) WorkContext(id string) (dto.TaskWorkContext, bool) {
 	if task == nil {
 		return dto.TaskWorkContext{}, false
 	}
+	info := task.Info()
 	numeric, _ := strconv.ParseInt(task.TaskID(), 10, 64)
 	return dto.TaskWorkContext{
-		ID: numeric, ExplorationID: task.TaskExplorationID(),
-		CoverageEnabled: task.TaskCoverageEnabled(),
+		ID: numeric, ExplorationID: info.ExplorationID,
+		CoverageEnabled: info.CoverageEnabled,
 	}, true
 }
 
@@ -27,7 +28,7 @@ func (r *Registry) GoalAdditionTarget(id string) (explorationID int64, publish f
 		return 0, nil, false
 	}
 	admission := r.execution.Admission
-	return task.TaskExplorationID(), func(text string) {
+	return task.Info().ExplorationID, func(text string) {
 		task.NotifyGoal([]string{text})
 		admission.Revive(task)
 	}, true
@@ -41,7 +42,7 @@ func (r *Registry) GoalEditTarget(id string) (explorationID int64, publish func(
 		return 0, nil, false
 	}
 	admission := r.execution.Admission
-	return task.TaskExplorationID(), func(oldText, newText string) {
+	return task.Info().ExplorationID, func(oldText, newText string) {
 		task.NotifyGoalEdited(oldText, newText)
 		admission.Revive(task)
 	}, true
@@ -54,7 +55,7 @@ func (r *Registry) GoalDeletionTarget(id string) (explorationID int64, notify fu
 	if task == nil {
 		return 0, nil, false
 	}
-	return task.TaskExplorationID(), task.NotifyGoalDeleted, true
+	return task.Info().ExplorationID, task.NotifyGoalDeleted, true
 }
 
 // Notify looks up the handle after a successful write and releases the

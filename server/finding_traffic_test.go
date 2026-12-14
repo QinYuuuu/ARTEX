@@ -53,7 +53,7 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 		h.ServeHTTP(w, r)
 		return w
 	}
-	input := db.RecordFindingInput{TaskID: tid, ExplorationID: task.ExpID, Worker: "test", VulnClass: "TEST", Summary: "bound evidence", Name: "Evidence API", Severity: "low"}
+	input := db.RecordFindingInput{TaskID: tid, ExplorationID: task.ExplorationID, Worker: "test", VulnClass: "TEST", Summary: "bound evidence", Name: "Evidence API", Severity: "low"}
 	f, err := s.evidence.Record(context.Background(), input, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	}
 	sid, _ := strconv.ParseInt(sharedTask.ID, 10, 64)
 	defer s.taskStore.DeleteTaskCascadePrepared(sid, false, false, false, nil)
-	shared, err := s.evidence.Record(ctx, db.RecordFindingInput{TaskID: sid, ExplorationID: sharedTask.ExpID, Summary: "shared", Severity: "low"}, []db.TrafficRef{{TrafficID: "original"}})
+	shared, err := s.evidence.Record(ctx, db.RecordFindingInput{TaskID: sid, ExplorationID: sharedTask.ExplorationID, Summary: "shared", Severity: "low"}, []db.TrafficRef{{TrafficID: "original"}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -65,7 +65,7 @@ func TestDeleteTaskRestoresFilesAndTrafficWhenPostgresDeleteFails(t *testing.T) 
 		t.Fatal(err)
 	}
 	createDeleteFixture(t, dataDir, filepath.Join("tasks", task.ID), true)
-	transcriptPath := filepath.Join(dataDir, "transcripts", fmt.Sprintf("exp%d-main.jsonl", task.ExpID))
+	transcriptPath := filepath.Join(dataDir, "transcripts", fmt.Sprintf("exp%d-main.jsonl", task.ExplorationID))
 	createDeleteFixture(t, dataDir, filepath.Join("transcripts", filepath.Base(transcriptPath)), false)
 
 	tr := s.traffic

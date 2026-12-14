@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Autumn-27/artex/common/dto"
 	"testing"
 	"time"
 
@@ -17,12 +18,12 @@ import (
 )
 
 type testTask struct {
-	info  taskruntime.TaskInfo
+	info  dto.TaskInfo
 	state taskruntime.EngineState
 }
 
 func (t testTask) TaskID() string                 { return t.info.ID }
-func (t testTask) Info() taskruntime.TaskInfo     { return t.info }
+func (t testTask) Info() dto.TaskInfo             { return t.info }
 func (t testTask) Ready() bool                    { return t.state.Ready }
 func (t testTask) State() taskruntime.EngineState { return t.state }
 
@@ -85,7 +86,7 @@ func TestTaskEngineModes(t *testing.T) {
 			reader := mockruntime.NewMockTaskReader(t)
 			reader.EXPECT().Ready().Return(true).Once()
 			reader.EXPECT().ResolveTask("42").Return(testTask{
-				info: taskruntime.TaskInfo{ID: "42", Description: "task", Goal: "goal", ExplorationID: 17}, state: tc.state,
+				info: dto.TaskInfo{ID: "42", Description: "task", Goal: "goal", ExplorationID: 17}, state: tc.state,
 			}, true).Once()
 			s := &service{
 				store:   func(id int64) db.ExplorationStore { require.EqualValues(t, 17, id); return store },
@@ -125,7 +126,7 @@ func TestStatsQueryFailuresPreserveNullAndOmission(t *testing.T) {
 	store.EXPECT().ListByKind(db.KindGoal, 10000).Return(nil, failure).Once()
 	reader := mockruntime.NewMockTaskReader(t)
 	reader.EXPECT().Ready().Return(false).Once()
-	reader.EXPECT().ResolveTask("42").Return(testTask{info: taskruntime.TaskInfo{ID: "42"}}, true).Once()
+	reader.EXPECT().ResolveTask("42").Return(testTask{info: dto.TaskInfo{ID: "42"}}, true).Once()
 	s := &service{assets: assets, store: func(int64) db.ExplorationStore { return store }, runtime: reader}
 	out, err := s.Stats(context.Background(), "42")
 	require.NoError(t, err)

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,28 +19,9 @@ import (
 	"github.com/Autumn-27/norma/llm"
 )
 
-func TestTaskDTOUsesEmptyArrays(t *testing.T) {
-	t.Parallel()
-	dto := (&Task{ID: "7"}).TaskSnapshot("created")
-	raw, err := json.Marshal(dto)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{"source_task_ids", "llm_profile_ids"} {
-		value, ok := payload[field].([]any)
-		if !ok || len(value) != 0 {
-			t.Fatalf("%s must serialize as [], payload=%s", field, raw)
-		}
-	}
-}
-
 func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
 	t.Parallel()
-	task := &Task{ID: "7"}
+	task := &Task{TaskInfo: dto.TaskInfo{ID: "7"}}
 	engine := newEngine()
 	var wg sync.WaitGroup
 	for writer := 0; writer < 2; writer++ {
@@ -76,7 +56,7 @@ func TestTaskLLMStateSnapshotIsConcurrentAndDetached(t *testing.T) {
 
 func TestTaskLLMStateRejectsOlderRevision(t *testing.T) {
 	t.Parallel()
-	task := &Task{ID: "7"}
+	task := &Task{TaskInfo: dto.TaskInfo{ID: "7"}}
 	current := int64(22)
 	stale := int64(11)
 	task.SetTaskLLMState(taskruntime.LLMState{
@@ -101,7 +81,7 @@ func TestEngineReadyForTaskOverride(t *testing.T) {
 	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	})
-	if !e.ReadyFor(&Task{ID: "7"}) {
+	if !e.ReadyFor(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}) {
 		t.Fatal("task-specific provider chain must make that task ready")
 	}
 }
@@ -110,7 +90,7 @@ func TestResolvedTaskStatusKeepsExhaustedStartedTaskRunning(t *testing.T) {
 	t.Parallel()
 	engine := newEngine()
 	engine.started.Store("7", true)
-	task := taskWithLifecycleForTest(&Task{ID: "7"}, taskruntime.LifecycleSnapshot{Status: "running"})
+	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}, taskruntime.LifecycleSnapshot{Status: "running"})
 	profileID := int64(11)
 	task.SetTaskLLMState(taskruntime.LLMState{
 		ProfileID: &profileID, ProfileIDs: []int64{profileID}, ChainRevision: 1,
@@ -131,13 +111,13 @@ func TestAuthoritativeTaskResolverDoesNotFallBackWhenChainUnavailable(t *testing
 	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	})
-	if !e.ReadyFor(&Task{ID: "7"}) {
+	if !e.ReadyFor(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}) {
 		t.Fatal("an available authoritative chain should make the task ready")
 	}
 	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
 		return nil, nil
 	})
-	if e.ReadyFor(&Task{ID: "7"}) {
+	if e.ReadyFor(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}) {
 		t.Fatal("unavailable authoritative task chain must not fall back to global provider")
 	}
 }

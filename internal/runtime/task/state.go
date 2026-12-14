@@ -7,16 +7,23 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// State owns one task's mutable lifecycle and model chain together with their
-// locks. Its zero value is ready to use; it must not be copied after first use.
+// State owns one task's mutable lifecycle, model chain and notifications together
+// with their locks. Its zero value is ready to use; it must not be copied after first use.
 // Registry state-change / company locks and membership locks, when needed,
 // precede these locks. No method acquires a registry lock or performs I/O.
-// Lifecycle and model locks are never held together.
+// Lifecycle, model and trigger locks are never held together.
 type State struct {
 	lifecycleMu sync.RWMutex
 	lifecycle   LifecycleSnapshot
 	llmMu       sync.RWMutex
 	llm         LLMState
+
+	notifyOnce sync.Once
+	notify     chan struct{}
+	// Triggers accumulate independently of coalesced wakeups until a round
+	// explicitly drains them after its lifecycle gates.
+	trigMu          sync.Mutex
+	pendingTriggers []dto.TaskTriggerEvent
 }
 
 // LifecycleSnapshot is a detached view of the lifecycle and the metadata and

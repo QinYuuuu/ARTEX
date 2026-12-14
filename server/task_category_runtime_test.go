@@ -14,7 +14,7 @@ import (
 
 func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	id := int64(3)
-	task := taskWithLifecycleForTest(&Task{ID: "7"}, taskruntime.LifecycleSnapshot{CategoryID: &id, CategoryName: "before", Status: "done"})
+	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}, taskruntime.LifecycleSnapshot{CategoryID: &id, CategoryName: "before", Status: "done"})
 	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": task}, ""), ctx: t.Context(), engine: newEngine()})
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)

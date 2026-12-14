@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	taskhandler "github.com/Autumn-27/artex/api/handler/tasks"
 	"github.com/Autumn-27/artex/common/dto"
@@ -19,7 +18,7 @@ import (
 )
 
 func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
-	task := taskWithLifecycleForTest(&Task{ID: "7"}, taskruntime.LifecycleSnapshot{Status: "done", SourceTaskIDs: []int64{1}})
+	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}, taskruntime.LifecycleSnapshot{Status: "done", SourceTaskIDs: []int64{1}})
 	task.SetTaskLLMState(taskruntime.LLMState{ProfileIDs: []int64{2}})
 	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": task}, "7"), ctx: t.Context(), engine: newEngine()})
 	cfg, err := s.bindRuntime()
@@ -39,10 +38,10 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	require.Len(t, runtime.List(), 1)
 	snapshot := runtime.Get("7")
 	require.Equal(t, "done", snapshot.Status)
-	snapshot.SourceTaskIDs[0] = "99"
-	snapshot.LLMProfileIDs[0] = 99
-	require.Equal(t, []string{"1"}, runtime.Get("7").SourceTaskIDs)
-	require.Equal(t, []int64{2}, runtime.Get("7").LLMProfileIDs)
+	snapshot.Lifecycle.SourceTaskIDs[0] = 99
+	snapshot.LLM.ProfileIDs[0] = 99
+	require.Equal(t, []int64{1}, runtime.Get("7").Lifecycle.SourceTaskIDs)
+	require.Equal(t, []int64{2}, runtime.Get("7").LLM.ProfileIDs)
 	require.Nil(t, runtime.Get("007"))
 	require.Zero(t, runtime.LastActivity("7"))
 	require.False(t, s.engine.Started("7"), "constructing handlers must not start work")
@@ -56,8 +55,8 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 	s := testServer(&Runtime{
 		life: &Lifetime{}, registry: registryForTest(map[string]*Task{
-			"7": taskWithLifecycleForTest(&Task{ID: "7"}, taskruntime.LifecycleSnapshot{Status: "done"}),
-			"8": taskWithLifecycleForTest(&Task{ID: "8"}, taskruntime.LifecycleSnapshot{Queued: true}),
+			"7": taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}, taskruntime.LifecycleSnapshot{Status: "done"}),
+			"8": taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "8"}}, taskruntime.LifecycleSnapshot{Queued: true}),
 		}, "7"),
 		ctx: t.Context(), engine: newEngine(),
 	})
@@ -84,8 +83,8 @@ func TestActiveQueuedTaskUsesSharedRuntime(t *testing.T) {
 func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
 	pg := &db.DB{}
 	registry := registryForTest(map[string]*Task{
-		"7": {ID: "7", Description: "first", Goal: "first goal", Store: pg.Exploration(70)},
-		"8": {ID: "8", Description: "second", Goal: "second goal", Store: pg.Exploration(80)},
+		"7": {TaskInfo: dto.TaskInfo{ID: "7", ExplorationID: 70, Description: "first", Goal: "first goal"}, Store: pg.Exploration(70)},
+		"8": {TaskInfo: dto.TaskInfo{ID: "8", ExplorationID: 80, Description: "second", Goal: "second goal"}, Store: pg.Exploration(80)},
 	}, "7")
 	for _, id := range []string{"7", "8"} {
 		require.True(t, registry.SelectActive(id))
@@ -98,25 +97,24 @@ func TestReportTaskResolutionUsesSharedSelection(t *testing.T) {
 }
 
 func TestTaskMetadataUpdatesOnlyDisplayFields(t *testing.T) {
-	task := taskWithLifecycleForTest(&Task{ID: "7", notify: make(chan struct{}, 1)}, taskruntime.LifecycleSnapshot{Name: "before", Status: "done", CategoryName: "category"})
+	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "7"}}, taskruntime.LifecycleSnapshot{Name: "before", Status: "done", CategoryName: "category"})
 	task.SetMetadata(dto.TaskMetadata{Name: "after", PinnedAt: 100})
 	state := task.state.SnapshotLifecycle()
 	require.Equal(t, "after", state.Name)
 	require.EqualValues(t, 100, state.PinnedAt)
 	require.Equal(t, "done", state.Status)
 	require.Equal(t, "category", state.CategoryName)
-	snapshot := task.TaskSnapshot(state.Status)
-	require.True(t, snapshot.Pinned)
-	require.Equal(t, time.Unix(100, 0).Format(time.RFC3339), snapshot.PinnedAt)
+	snapshot := task.Snapshot()
+	require.EqualValues(t, 100, snapshot.Lifecycle.PinnedAt)
+	require.Equal(t, "after", snapshot.Lifecycle.Name)
 	task.SetMetadata(dto.TaskMetadata{Name: "after"})
-	snapshot = task.TaskSnapshot(state.Status)
-	require.False(t, snapshot.Pinned)
-	require.Empty(t, snapshot.PinnedAt)
-	require.Empty(t, task.notify)
+	snapshot = task.Snapshot()
+	require.Zero(t, snapshot.Lifecycle.PinnedAt)
+	require.Empty(t, task.state.Wakeups())
 }
 
 func TestTaskConstraintsShareOperationBarrier(t *testing.T) {
-	task := &Task{ID: "7", ExpID: 70}
+	task := &Task{TaskInfo: dto.TaskInfo{ID: "7", ExplorationID: 70}}
 	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": task}, "")})
 	s.ctx = t.Context()
 	s.engine = s.buildEngine()
@@ -250,25 +248,25 @@ func TestTaskGoalDeleteNotifiesOnlyOwningTask(t *testing.T) {
 
 	goal := strconv.FormatInt(gid, 10)
 	remove(other.ID, goal, http.StatusNotFound)
-	require.Empty(t, other.drainTriggers())
+	require.Empty(t, other.state.DrainTriggers())
 	require.True(t, s.engine.BeginDelete(owner.ID))
 	remove(owner.ID, "bad", http.StatusConflict)
 	s.engine.AbortDelete(owner.ID, true)
 	remove(owner.ID, "bad", http.StatusBadRequest)
-	require.Empty(t, owner.drainTriggers())
+	require.Empty(t, owner.state.DrainTriggers())
 
 	remove(owner.ID, goal, http.StatusOK)
 	node, err := owner.Store.GetNode(gid)
 	require.NoError(t, err)
 	require.Nil(t, node)
-	events := owner.drainTriggers()
+	events := owner.state.DrainTriggers()
 	require.Len(t, events, 1)
 	require.Equal(t, "goal_deleted", events[0].Kind)
 	require.Equal(t, "first goal", events[0].Detail)
-	require.Empty(t, other.drainTriggers())
+	require.Empty(t, other.state.DrainTriggers())
 	require.False(t, s.engine.Started(owner.ID))
 	remove(owner.ID, goal, http.StatusNotFound)
-	require.Empty(t, owner.drainTriggers())
+	require.Empty(t, owner.state.DrainTriggers())
 }
 
 func TestTaskGoalEditResumesOnlyOwningTask(t *testing.T) {
@@ -300,9 +298,9 @@ func TestTaskGoalEditResumesOnlyOwningTask(t *testing.T) {
 		return rec
 	}
 	edit(other.ID, http.StatusNotFound)
-	require.Empty(t, other.drainTriggers())
+	require.Empty(t, other.state.DrainTriggers())
 	require.Equal(t, "done", owner.state.SnapshotLifecycle().Status)
-	require.Empty(t, owner.drainTriggers())
+	require.Empty(t, owner.state.DrainTriggers())
 
 	rec := edit(owner.ID, http.StatusOK)
 	var got dto.Goal
@@ -311,7 +309,7 @@ func TestTaskGoalEditResumesOnlyOwningTask(t *testing.T) {
 	require.Equal(t, "after", got.Text)
 	require.Equal(t, "authz", got.VulnClass)
 	require.Equal(t, "human", got.Origin)
-	events := owner.drainTriggers()
+	events := owner.state.DrainTriggers()
 	require.Len(t, events, 1)
 	require.Equal(t, "goal_edited", events[0].Kind)
 	require.Equal(t, "before", events[0].OldGoal)
@@ -351,7 +349,7 @@ func TestTaskGoalAdditionLinksAndResumesOnlyOwningTask(t *testing.T) {
 	add("{", http.StatusConflict)
 	s.engine.AbortDelete(owner.ID, false)
 	add("{", http.StatusBadRequest)
-	require.Empty(t, owner.drainTriggers())
+	require.Empty(t, owner.state.DrainTriggers())
 	require.Equal(t, "done", owner.state.SnapshotLifecycle().Status)
 
 	rec := add(`{"text":" new goal ","vulnclass":" authz "}`, http.StatusOK)
@@ -369,7 +367,7 @@ func TestTaskGoalAdditionLinksAndResumesOnlyOwningTask(t *testing.T) {
 	edges, err := owner.Store.Edges(10)
 	require.NoError(t, err)
 	require.Contains(t, edges, db.Edge{From: origin, Rel: db.RelSpawns, To: gid})
-	events := owner.drainTriggers()
+	events := owner.state.DrainTriggers()
 	require.Len(t, events, 1)
 	require.Equal(t, "goal", events[0].Kind)
 	require.Equal(t, []string{"new goal"}, events[0].Goals)
@@ -377,6 +375,6 @@ func TestTaskGoalAdditionLinksAndResumesOnlyOwningTask(t *testing.T) {
 	require.Equal(t, "running", state.Status)
 	require.True(t, state.Queued)
 	require.Equal(t, "resume", state.QueueMode)
-	require.Empty(t, other.drainTriggers())
+	require.Empty(t, other.state.DrainTriggers())
 	require.False(t, other.state.SnapshotLifecycle().Queued)
 }

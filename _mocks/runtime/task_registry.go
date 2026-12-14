@@ -576,22 +576,22 @@ func (_c *MockTaskRegistry_ControlWork_Call) RunAndReturn(run func(context1 cont
 }
 
 // CreateTask provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) CreateTask(taskCreate dto.TaskCreate) (dto.Task, error) {
+func (_mock *MockTaskRegistry) CreateTask(taskCreate dto.TaskCreate) (task.TaskSnapshot, error) {
 	ret := _mock.Called(taskCreate)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CreateTask")
 	}
 
-	var r0 dto.Task
+	var r0 task.TaskSnapshot
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreate) (dto.Task, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreate) (task.TaskSnapshot, error)); ok {
 		return returnFunc(taskCreate)
 	}
-	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreate) dto.Task); ok {
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreate) task.TaskSnapshot); ok {
 		r0 = returnFunc(taskCreate)
 	} else {
-		r0 = ret.Get(0).(dto.Task)
+		r0 = ret.Get(0).(task.TaskSnapshot)
 	}
 	if returnFunc, ok := ret.Get(1).(func(dto.TaskCreate) error); ok {
 		r1 = returnFunc(taskCreate)
@@ -625,12 +625,12 @@ func (_c *MockTaskRegistry_CreateTask_Call) Run(run func(taskCreate dto.TaskCrea
 	return _c
 }
 
-func (_c *MockTaskRegistry_CreateTask_Call) Return(task1 dto.Task, err error) *MockTaskRegistry_CreateTask_Call {
-	_c.Call.Return(task1, err)
+func (_c *MockTaskRegistry_CreateTask_Call) Return(taskSnapshot task.TaskSnapshot, err error) *MockTaskRegistry_CreateTask_Call {
+	_c.Call.Return(taskSnapshot, err)
 	return _c
 }
 
-func (_c *MockTaskRegistry_CreateTask_Call) RunAndReturn(run func(taskCreate dto.TaskCreate) (dto.Task, error)) *MockTaskRegistry_CreateTask_Call {
+func (_c *MockTaskRegistry_CreateTask_Call) RunAndReturn(run func(taskCreate dto.TaskCreate) (task.TaskSnapshot, error)) *MockTaskRegistry_CreateTask_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 func TestPauseCancelsWithNamedCause(t *testing.T) {
@@ -167,7 +168,7 @@ func TestResumeYieldsFreshContext(t *testing.T) {
 
 func TestTaskPauseCauseSurvivesImmediateResume(t *testing.T) {
 	e := newEngine()
-	task := &Task{ID: "t1", notify: make(chan struct{}, 1)}
+	task := &Task{TaskInfo: dto.TaskInfo{ID: "t1"}}
 	old := e.execContextFor(context.Background(), task.ID)
 	e.Pause(task.ID, agent.AbortPausedByUser)
 	e.Resume(task)
@@ -193,7 +194,7 @@ func TestDeleteCancellationReturnsRunningIntentToFrontier(t *testing.T) {
 
 func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
 	e := newEngine()
-	task := &Task{ID: "t1", notify: make(chan struct{}, 1)}
+	task := &Task{TaskInfo: dto.TaskInfo{ID: "t1"}}
 	e.paused.Store(task.ID, true)
 	e.deleting.Store(task.ID, true)
 	e.Resume(task)
@@ -208,7 +209,7 @@ func TestBootstrapAdmissionClearsQueuedPauseBarrier(t *testing.T) {
 	e := s.buildEngine()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	task := &Task{ID: "t1", notify: make(chan struct{}, 1)}
+	task := &Task{TaskInfo: dto.TaskInfo{ID: "t1"}}
 	s.engine = e
 	s.ctx = ctx
 	e.Pause(task.ID, agent.AbortPausedByUser)

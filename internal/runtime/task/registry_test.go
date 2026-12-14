@@ -11,39 +11,26 @@ import (
 
 type fixtureHandle string
 
-func (h fixtureHandle) PinnedUnix() int64          { return 0 }
-func (h fixtureHandle) DisplayState() DisplayState { return DisplayState{} }
-func (h fixtureHandle) TaskSnapshot(status string) dto.Task {
-	return dto.Task{ID: h.TaskID(), Status: status}
+func (h fixtureHandle) Info() dto.TaskInfo {
+	return dto.TaskInfo{ID: h.TaskID(), Description: h.TaskID(), ExplorationID: 70}
 }
+func (h fixtureHandle) Snapshot() TaskSnapshot { return TaskSnapshot{Info: h.Info()} }
 
 func (h fixtureHandle) TaskID() string                         { return string(h) }
-func (h fixtureHandle) TaskExplorationID() int64               { return 70 }
 func (h fixtureHandle) LifecycleState() LifecycleState         { return LifecycleState{} }
 func (h fixtureHandle) Lifecycle() Lifecycle                   { return Lifecycle{} }
 func (h fixtureHandle) ApplyLifecycle(Lifecycle)               {}
 func (h fixtureHandle) TaskLLMState() LLMState                 { return LLMState{} }
 func (h fixtureHandle) SetTaskLLMState(LLMState)               {}
 func (h fixtureHandle) NotifyCancelled(int64, string, string)  {}
-func (h fixtureHandle) SourceIDs() []int64                     { return nil }
-func (h fixtureHandle) TaskCoverageEnabled() bool              { return false }
 func (h fixtureHandle) AuditSnapshot() (dto.TaskAudit, bool)   { return dto.TaskAudit{}, false }
 func (h fixtureHandle) RemoveSource(int64)                     {}
 func (h fixtureHandle) NotifyGoal([]string)                    {}
 func (h fixtureHandle) NotifyGoalEdited(string, string)        {}
 func (h fixtureHandle) NotifyGoalDeleted(string)               {}
 func (h fixtureHandle) Notify()                                {}
-func (h fixtureHandle) IsQueued() bool                         { return false }
 func (h fixtureHandle) SetMetadata(dto.TaskMetadata)           {}
 func (h fixtureHandle) UpdateCompanyIDs(func([]int64) []int64) {}
-
-func (h fixtureHandle) ExplorationSnapshot() dto.ExplorationTask {
-	return dto.ExplorationTask{ID: h.TaskID(), ExplorationID: h.TaskExplorationID()}
-}
-
-func (h fixtureHandle) ReportSource() dto.TaskReportSource {
-	return dto.TaskReportSource{Description: h.TaskID(), ExplorationID: h.TaskExplorationID()}
-}
 
 func (h fixtureHandle) UpdateCategory(func(*int64, string) (*int64, string)) {}
 
@@ -52,7 +39,11 @@ type sourceHandle struct {
 	read func() []int64
 }
 
-func (h sourceHandle) SourceIDs() []int64 { return h.read() }
+func (h sourceHandle) Snapshot() TaskSnapshot {
+	out := h.fixtureHandle.Snapshot()
+	out.Lifecycle.SourceTaskIDs = h.read()
+	return out
+}
 
 func TestTaskSourcesUseExactIDAndReleaseRegistryLock(t *testing.T) {
 	var registry Registry
