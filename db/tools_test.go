@@ -143,13 +143,9 @@ func TestToolStoreConditionalMigrations(t *testing.T) {
 }
 
 // TestCustomToolCRUD exercises create/list/update/delete of a user-defined tool
-// (system=false) with kind/exec/deferred. Skips when no Postgres is configured.
+// (system=false) with kind/exec/deferred.
 func TestCustomToolCRUD(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	key := "ct_test_tool"
 	_ = d.DeleteCustomTool(key) // clean slate
@@ -219,7 +215,11 @@ func TestCustomToolCRUD(t *testing.T) {
 }
 
 func TestToolUsageLedger(t *testing.T) {
-	d, _ := initTestDB(t)
+	pg, _ := initTestDB(t)
+	d := &DB{Operator: pg.Operator}
+	empty, err := NewStatisticsStoreWithDB(d).ToolUsageCounts()
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{}, empty)
 	ledger := NewUsageStoreWithDB(d)
 	const (
 		toolA = "zz_test_tool_usage_a"
@@ -247,4 +247,59 @@ func TestToolUsageLedger(t *testing.T) {
 	if got := counts[toolB]; got != 1 {
 		t.Errorf("%s calls: want 1, got %d", toolB, got)
 	}
+}
+
+func TestToolSeedsAndBindings(t *testing.T) {
+	pg, _ := initTestDB(t)
+	d := &DB{Operator: pg.Operator}
+	seeds, tools := d.ToolSeeds(), d.Tools()
+	ctx := t.Context()
+	const builtin, custom = "catalog_seed", "catalog_other"
+	get := func(key string) *Tool {
+		t.Helper()
+		row, err := tools.GetTool(ctx, key)
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		return row
+	}
+	require.NoError(t, seeds.SeedTool(builtin, "owner's ?0", nil, nil))
+	row := get(builtin)
+	require.JSONEq(t, "{}", string(row.Schema))
+	require.Equal(t, []string{}, row.Agents)
+	require.Equal(t, "owner's ?0", row.Description)
+	require.True(t, row.System && row.Enabled)
+
+	require.NoError(t, tools.UpdateTool(ctx, builtin, "edited", nil, json.RawMessage(`["existing"]`), false))
+	require.NoError(t, seeds.SeedTool(builtin, "ignored", nil, nil))
+	require.Equal(t, "edited", get(builtin).Description)
+	require.NoError(t, tools.CreateCustomTool(ctx, &Tool{Key: custom, Description: "custom", Kind: "http", Agents: []string{"existing"}}))
+	for _, key := range []string{builtin, custom} {
+		require.NoError(t, seeds.RefreshToolDefaults(key, "upgraded", json.RawMessage(`{"description":"user's ?0"}`)))
+	}
+	row = get(builtin)
+	require.Equal(t, "upgraded", row.Description)
+	require.JSONEq(t, `{"description":"user's ?0"}`, string(row.Schema))
+	require.False(t, row.Enabled)
+	require.Equal(t, []string{"existing"}, row.Agents)
+	items, err := tools.ListCustomTools()
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, custom, items[0].Key)
+	require.Equal(t, "custom", items[0].Description)
+
+	// A failure on a later key leaves earlier changes in place for a retry.
+	const agent = "reader's ?0"
+	require.Error(t, seeds.AddAgentToToolBinding(agent, []string{builtin, "bad\x00key", custom}))
+	require.Equal(t, []string{"existing", agent}, get(builtin).Agents)
+	require.Equal(t, []string{"existing"}, get(custom).Agents)
+	require.NoError(t, seeds.AddAgentToToolBinding(agent, []string{builtin, custom, custom}))
+	for _, key := range []string{builtin, custom} {
+		require.Equal(t, []string{"existing", agent}, get(key).Agents)
+	}
+	require.NoError(t, seeds.RemoveAgentFromTool(agent, builtin))
+	require.Equal(t, []string{"existing"}, get(builtin).Agents)
+	require.Equal(t, []string{"existing", agent}, get(custom).Agents)
+	require.NoError(t, NewAgentStoreWithDB(d).RemoveAgentFromToolBindings("existing"))
+	require.Equal(t, []string{}, get(builtin).Agents)
+	require.Equal(t, []string{agent}, get(custom).Agents)
 }

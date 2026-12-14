@@ -51,7 +51,8 @@ func TestSkillStoreQueries(t *testing.T) {
 // skills page relies on: per-skill totals (resolved calls only), the miss list,
 // and the recent-call list.
 func TestSkillUsageLedger(t *testing.T) {
-	d, _ := initTestDB(t)
+	pg, _ := initTestDB(t)
+	d := &DB{Operator: pg.Operator}
 	ledger := NewUsageStoreWithDB(d)
 	const (
 		skillA  = "zz-test-skill-a"
@@ -145,4 +146,41 @@ func TestSkillUsageLedger(t *testing.T) {
 	if taskCalls != 2 {
 		t.Errorf("task 991 calls: want 2, got %d", taskCalls)
 	}
+}
+
+func TestSkillUsageEmptyGroupsAndRanking(t *testing.T) {
+	pg, _ := initTestDB(t)
+	d := &DB{Operator: pg.Operator}
+	stats := NewStatisticsStoreWithDB(d)
+	for _, query := range []func() ([]SkillStat, error){stats.SkillStats, stats.MissingSkillStats} {
+		rows, err := query()
+		require.NoError(t, err)
+		require.Equal(t, []SkillStat{}, rows)
+	}
+	ledger := NewUsageStoreWithDB(d)
+	for _, name := range []string{"beta", "alpha", "gamma", "gamma"} {
+		for _, found := range []bool{true, false} {
+			require.NoError(t, ledger.InsertSkillUsage(&SkillUsage{Skill: name, TaskID: 42, Found: found}))
+		}
+	}
+	check := func(rows []SkillStat, tasks int) {
+		t.Helper()
+		require.Len(t, rows, 3)
+		for i, name := range []string{"gamma", "alpha", "beta"} {
+			require.Equal(t, name, rows[i].Skill)
+			require.Equal(t, []string{}, rows[i].Agents)
+			require.NotNil(t, rows[i].LastUsed)
+			require.Equal(t, tasks, rows[i].Tasks)
+		}
+		require.Equal(t, 2, rows[0].Calls)
+	}
+	found, err := stats.SkillStats()
+	require.NoError(t, err)
+	check(found, 1)
+	missing, err := stats.MissingSkillStats()
+	require.NoError(t, err)
+	check(missing, 0)
+	byTask, err := d.SkillCallsByTask(42)
+	require.NoError(t, err)
+	check(byTask, 0)
 }
