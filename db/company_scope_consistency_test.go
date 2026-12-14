@@ -32,18 +32,19 @@ func TestAssetUpsertWaitsForCompanyScopeMutation(t *testing.T) {
 		t.Fatalf("seed old scope: added=%d err=%v", added, err)
 	}
 
-	mutation, err := d.Begin()
+	mutation, err := d.Core.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mutation.Rollback() //nolint:errcheck
-	if err := lockCompanyScopeMutation(mutation); err != nil {
+	if err := lockCompanyScopeMutation(t.Context(), mutation); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mutation.Exec(`DELETE FROM company_scope WHERE company_id=$1 AND kind='domain' AND domain=$2`, oldCompany, domain); err != nil {
+	if _, err := mutation.NewDelete().Table("company_scope").
+		Where("company_id = ? AND kind = 'domain' AND domain = ?", oldCompany, domain).Exec(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := insertScopeRuleTx(mutation, newCompany, dto.ParsedScope{
+	if _, err := insertScopeRuleTx(t.Context(), mutation, newCompany, dto.ParsedScope{
 		Kind: "domain", Domain: domain, Raw: domain,
 	}, "test"); err != nil {
 		t.Fatal(err)

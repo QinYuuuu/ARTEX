@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 )
 
 const (
@@ -89,22 +90,20 @@ func (s *assetStoreImpl) SetTaskAssetSource(taskID, assetID int64, source, summa
 	if err != nil {
 		return err
 	}
-	query := `
-INSERT INTO task_asset_links(task_id, asset_id, source, source_summary, source_node_id)
-SELECT task.id, asset.id, $3, $4, $5
-FROM tasks task
-JOIN assets asset ON asset.id=$2 AND task.id=ANY(asset.task_ids)
-WHERE task.id=$1 AND task.deleted_at IS NULL
-ON CONFLICT (task_id, asset_id) DO UPDATE
-SET source=EXCLUDED.source,
-    source_summary=EXCLUDED.source_summary,
-    source_node_id=COALESCE(EXCLUDED.source_node_id, task_asset_links.source_node_id)`
-	var result sql.Result
-	if s.tx != nil {
-		result, err = s.tx.Exec(query, taskID, assetID, source, summary, sourceNodeID)
-	} else {
-		result, err = s.db.Exec(query, taskID, assetID, source, summary, sourceNodeID)
+	if err := postgresTextError(source, summary); err != nil {
+		return err
 	}
+	link := s.core.NewSelect().TableExpr("tasks AS task").
+		ColumnExpr("task.id AS task_id, asset.id AS asset_id").
+		ColumnExpr("?::text AS source, ?::text AS source_summary, ?::bigint AS source_node_id", source, summary, sourceNodeID).
+		Join("JOIN assets AS asset ON asset.id=? AND task.id=ANY(asset.task_ids)", assetID).
+		Where("task.id=? AND task.deleted_at IS NULL", taskID)
+	result, err := s.core.NewInsert().Table("task_asset_links").
+		TableExpr("(?) AS link", link).Column("task_id", "asset_id", "source", "source_summary", "source_node_id").
+		On("CONFLICT (task_id, asset_id) DO UPDATE").
+		Set("source = EXCLUDED.source").Set("source_summary = EXCLUDED.source_summary").
+		Set("source_node_id = COALESCE(EXCLUDED.source_node_id, task_asset_links.source_node_id)").
+		Exec(context.Background())
 	if err != nil {
 		return err
 	}
@@ -131,89 +130,87 @@ func (s *assetStoreImpl) RegisterTaskAssetScopes(scopes []dto.TaskScope) (dto.Ta
 			return mutation, fmt.Errorf("%w: scopes must belong to one task", ErrTaskAssetInvalid)
 		}
 	}
-	tx, err := s.db.Begin()
+	err := withCompanyScopeLock(s.core, func(ctx context.Context, tx bun.IDB) error {
+		if err := requireAssetTask(ctx, tx, taskID); err != nil {
+			return err
+		}
+		scoped := &assetStoreImpl{core: tx, scopeLocked: true}
+		scopeStore := scoped.TaskScopes()
+		for _, scope := range scopes {
+			assetID, existing, err := scoped.registerScopeAsset(ctx, scope)
+			if err != nil {
+				return err
+			}
+			if assetID > 0 {
+				if existing {
+					mutation.AssetsExisting++
+				} else {
+					mutation.AssetsLinked++
+				}
+				if err := scoped.SetTaskAssetSource(taskID, assetID, scope.Source, scope.Reason, nil); err != nil {
+					return err
+				}
+			}
+			inserted, err := scopeStore.Upsert(ctx, scope)
+			if err != nil {
+				return err
+			}
+			if inserted {
+				mutation.ScopesAdded++
+			} else {
+				mutation.ScopesExisting++
+			}
+		}
+		return nil
+	})
+	return mutation, err
+}
+
+func requireAssetTask(ctx context.Context, tx bun.IDB, taskID int64) error {
+	exists, err := tx.NewSelect().Table("tasks").Where("id = ? AND deleted_at IS NULL", taskID).Exists(ctx)
 	if err != nil {
-		return mutation, err
+		return err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := lockCompanyScopeMutation(tx); err != nil {
-		return mutation, err
+	if !exists {
+		return ErrTaskAssetTaskNotFound
 	}
-	var taskExists bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND deleted_at IS NULL)`, taskID).Scan(&taskExists); err != nil {
-		return mutation, err
-	}
-	if !taskExists {
-		return mutation, ErrTaskAssetTaskNotFound
-	}
+	return nil
+}
 
-	scoped := &assetStoreImpl{db: s.db, company: s.company, tx: tx}
-	scopeStore := scoped.TaskScopes()
-	for _, scope := range scopes {
-		var assetID int64
-		switch scope.Kind {
-		case "root_domain":
-			var alreadyLinked bool
-			err := tx.QueryRow(`SELECT id, $2=ANY(task_ids) FROM assets WHERE type='root_domain' AND domain=$1`, scope.Domain, taskID).
-				Scan(&assetID, &alreadyLinked)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return mutation, err
-			}
-			assetID, err = scoped.UpsertRootDomain(UpsertRootDomainReq{Domain: scope.Domain, TaskID: taskID})
-			if err != nil {
-				return mutation, err
-			}
-			if alreadyLinked {
-				mutation.AssetsExisting++
-			} else {
-				mutation.AssetsLinked++
-			}
-		case "ip":
-			ip, _, parseErr := net.ParseCIDR(scope.Net)
-			if parseErr != nil {
-				return mutation, fmt.Errorf("%w: 无效 IP: %s", ErrTaskAssetInvalid, scope.Net)
-			}
-			ipValue := ip.String()
-			var alreadyLinked bool
-			err := tx.QueryRow(`SELECT id, $2=ANY(task_ids) FROM assets WHERE type='ip' AND ip=$1`, ipValue, taskID).
-				Scan(&assetID, &alreadyLinked)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return mutation, err
-			}
-			assetID, err = scoped.UpsertIP(UpsertIPReq{IP: ipValue, TaskID: taskID})
-			if err != nil {
-				return mutation, err
-			}
-			if alreadyLinked {
-				mutation.AssetsExisting++
-			} else {
-				mutation.AssetsLinked++
-			}
-		case "cidr", "icp", "keyword":
-			// These scopes have no corresponding global asset row.
-		default:
-			return mutation, fmt.Errorf("%w: unsupported scope kind %q", ErrTaskAssetInvalid, scope.Kind)
+// Check membership before the upsert changes task_ids. The preceding rows of
+// the same batch are visible through the same transaction.
+func (s *assetStoreImpl) registerScopeAsset(ctx context.Context, scope dto.TaskScope) (int64, bool, error) {
+	q := s.core.NewSelect().Table("assets").Where("type = ?", scope.Kind).Where("? = ANY(task_ids)", scope.TaskID)
+	var ipValue string
+	switch scope.Kind {
+	case "root_domain":
+		if err := postgresTextError(scope.Domain); err != nil {
+			return 0, false, err
 		}
-
-		if assetID > 0 {
-			if err := scoped.SetTaskAssetSource(taskID, assetID, scope.Source, scope.Reason, nil); err != nil {
-				return mutation, err
-			}
-		}
-		inserted, err := scopeStore.Upsert(context.Background(), scope)
+		q.Where("domain = ?", scope.Domain)
+	case "ip":
+		ip, _, err := net.ParseCIDR(scope.Net)
 		if err != nil {
-			return mutation, err
+			return 0, false, fmt.Errorf("%w: 无效 IP: %s", ErrTaskAssetInvalid, scope.Net)
 		}
-		if inserted {
-			mutation.ScopesAdded++
-		} else {
-			mutation.ScopesExisting++
-		}
+		ipValue = ip.String()
+		q.Where("ip = ?", ipValue)
+	case "cidr", "icp", "keyword":
+		return 0, false, nil
+	default:
+		return 0, false, fmt.Errorf("%w: unsupported scope kind %q", ErrTaskAssetInvalid, scope.Kind)
 	}
-	if err := tx.Commit(); err != nil {
-		return mutation, err
+	existing, err := q.Exists(ctx)
+	if err != nil {
+		return 0, false, err
 	}
-	return mutation, nil
+	var id int64
+	if scope.Kind == "ip" {
+		id, err = s.UpsertIP(UpsertIPReq{IP: ipValue, TaskID: scope.TaskID})
+	} else {
+		id, err = s.UpsertRootDomain(UpsertRootDomainReq{Domain: scope.Domain, TaskID: scope.TaskID})
+	}
+	return id, existing, err
 }
 
 // AttachAssetsToTask associates existing global assets with one live task and
@@ -232,49 +229,48 @@ func (s *assetStoreImpl) AttachAssetsToTask(taskID int64, assetIDs []int64, sour
 		return mutation, fmt.Errorf("%w: source_summary is required", ErrTaskAssetInvalid)
 	}
 	mutation.Requested = len(assetIDs)
-	tx, err := s.db.Begin()
-	if err != nil {
-		return mutation, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-
-	var taskExists bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND deleted_at IS NULL)`, taskID).Scan(&taskExists); err != nil {
-		return mutation, err
-	}
-	if !taskExists {
-		return mutation, ErrTaskAssetTaskNotFound
-	}
-	var found, existing int
-	if err := tx.QueryRow(`
-SELECT count(*), count(*) FILTER (WHERE $1=ANY(task_ids))
-FROM assets WHERE id=ANY($2::bigint[])`, taskID, assetIDs).Scan(&found, &existing); err != nil {
-		return mutation, err
-	}
-	if found != len(assetIDs) {
-		return mutation, ErrTaskAssetAssetNotFound
-	}
-	// Order matters: this UPDATE fires trg_assets_task_links, which creates the
-	// link rows with the generic source='system'. The INSERT below must stay
-	// after it so the operator-authored 'manual' provenance wins; swapping the
-	// two statements silently degrades every manual attach back to 'system'.
-	if _, err := tx.Exec(`
-UPDATE assets
-SET task_ids=CASE WHEN $1=ANY(task_ids) THEN task_ids ELSE array_append(task_ids,$1) END
-WHERE id=ANY($2::bigint[])`, taskID, assetIDs); err != nil {
-		return mutation, err
-	}
-	if _, err := tx.Exec(`
-INSERT INTO task_asset_links(task_id, asset_id, source, source_summary)
-SELECT $1, id, 'manual', $3 FROM assets WHERE id=ANY($2::bigint[])
-ON CONFLICT (task_id, asset_id) DO UPDATE
-SET source='manual', source_summary=EXCLUDED.source_summary, source_node_id=NULL`,
-		taskID, assetIDs, sourceSummary); err != nil {
-		return mutation, err
-	}
-	mutation.Existing = existing
-	mutation.Attached = len(assetIDs) - existing
-	return mutation, tx.Commit()
+	err = withAssetTx(s.core, func(ctx context.Context, tx bun.IDB) error {
+		if err := requireAssetTask(ctx, tx, taskID); err != nil {
+			return err
+		}
+		ids := pgdialect.Array(assetIDs)
+		var found, existing int
+		err := tx.NewSelect().Table("assets").
+			ColumnExpr("count(*), count(*) FILTER (WHERE ?=ANY(task_ids))", taskID).
+			Where("id = ANY(?::bigint[])", ids).Scan(ctx, &found, &existing)
+		if err != nil {
+			return err
+		}
+		if found != len(assetIDs) {
+			return ErrTaskAssetAssetNotFound
+		}
+		if err := postgresTextError(sourceSummary); err != nil {
+			return err
+		}
+		// The update fires trg_assets_task_links, which creates generic system
+		// links. Write the operator's provenance afterwards so it wins.
+		_, err = tx.NewUpdate().Table("assets").
+			Set("task_ids = CASE WHEN ?0=ANY(task_ids) THEN task_ids ELSE array_append(task_ids,?0::bigint) END", taskID).
+			Where("id = ANY(?::bigint[])", ids).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		links := tx.NewSelect().Table("assets").
+			ColumnExpr("?::bigint AS task_id, id AS asset_id", taskID).
+			ColumnExpr("'manual' AS source, ?::text AS source_summary", sourceSummary).
+			Where("id = ANY(?::bigint[])", ids)
+		_, err = tx.NewInsert().Table("task_asset_links").TableExpr("(?) AS links", links).
+			Column("task_id", "asset_id", "source", "source_summary").
+			On("CONFLICT (task_id, asset_id) DO UPDATE").Set("source = EXCLUDED.source").
+			Set("source_summary = EXCLUDED.source_summary").Set("source_node_id = NULL").Exec(ctx)
+		if err != nil {
+			return err
+		}
+		mutation.Existing = existing
+		mutation.Attached = len(assetIDs) - existing
+		return nil
+	})
+	return mutation, err
 }
 
 // DetachAssetFromTask removes only the task association. The global asset and
@@ -283,74 +279,25 @@ func (s *assetStoreImpl) DetachAssetFromTask(taskID, assetID int64) (bool, error
 	if taskID <= 0 || assetID <= 0 {
 		return false, fmt.Errorf("%w: task and asset ids must be positive", ErrTaskAssetInvalid)
 	}
-	var detachedID int64
-	err := s.db.QueryRow(`
-UPDATE assets SET task_ids=array_remove(task_ids,$1)
-WHERE id=$2 AND $1=ANY(task_ids)
-RETURNING id`, taskID, assetID).Scan(&detachedID)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
+	result, err := s.core.NewUpdate().Table("assets").
+		Set("task_ids = array_remove(task_ids,?::bigint)", taskID).
+		Where("id = ? AND ? = ANY(task_ids)", assetID, taskID).Exec(context.Background())
 	if err != nil {
 		return false, err
 	}
-	return detachedID == assetID, nil
-}
-
-func (s *assetStoreImpl) hydrateTaskAssetSources(taskID int64, assets []*Asset) error {
-	if len(assets) == 0 {
-		return nil
-	}
-	ids := make([]int64, 0, len(assets))
-	byID := make(map[int64]*Asset, len(assets))
-	for _, asset := range assets {
-		ids = append(ids, asset.ID)
-		byID[asset.ID] = asset
-	}
-	rows, err := s.db.Query(`
-SELECT asset_id, source, source_summary, source_node_id
-FROM task_asset_links
-WHERE task_id=$1 AND asset_id=ANY($2::bigint[])`, taskID, ids)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var assetID int64
-		var source, summary string
-		var sourceNodeID sql.NullInt64
-		if err := rows.Scan(&assetID, &source, &summary, &sourceNodeID); err != nil {
-			return err
-		}
-		if asset := byID[assetID]; asset != nil {
-			asset.TaskSource = source
-			asset.TaskSourceSummary = summary
-			if sourceNodeID.Valid {
-				id := sourceNodeID.Int64
-				asset.TaskSourceNodeID = &id
-			}
-		}
-	}
-	return rows.Err()
+	n, err := result.RowsAffected()
+	return n > 0, err
 }
 
 // IntentAssets returns all local worker targets plus immutable targets from the
 // task's direct sources. Inherited non-terminal intents remain hidden, matching
 // the existing source-aware session contract.
 func (s *assetStoreImpl) IntentAssets(taskID int64) ([]IntentAsset, error) {
-	rows, err := s.db.Query(`
-WITH context AS (
-    SELECT task.id AS task_id, task.exploration_id, false AS inherited
-    FROM tasks task
-    WHERE task.id=$1 AND task.deleted_at IS NULL
-    UNION ALL
-    SELECT source.id, source.exploration_id, true
-    FROM task_relations relation
-    JOIN tasks source ON source.id=relation.source_task_id AND source.deleted_at IS NULL
-    WHERE relation.task_id=$1
-)
-SELECT intent.id, asset.id, asset.type,
-       CASE asset.type
+	out := []IntentAsset{}
+	err := s.core.NewSelect().With("context_tasks", s.directTaskContext(taskID)).
+		TableExpr("context_tasks AS ctx").
+		ColumnExpr("intent.id AS intent_id, asset.id AS asset_id, asset.type").
+		ColumnExpr(`CASE asset.type
          WHEN 'root_domain' THEN COALESCE(asset.domain,'')
          WHEN 'subdomain' THEN COALESCE(asset.domain,'')
          WHEN 'ip' THEN COALESCE(asset.ip,'')
@@ -358,34 +305,20 @@ SELECT intent.id, asset.id, asset.type,
 		 WHEN 'service' THEN COALESCE(NULLIF(asset.url,''), NULLIF(concat_ws(':', COALESCE(NULLIF(asset.domain,''), NULLIF(asset.ip,'')), asset.port::text),''), NULLIF(asset.service_name,''), '#' || asset.id::text)
          WHEN 'endpoint' THEN COALESCE(NULLIF(asset.url,''), '#' || asset.id::text)
          ELSE '#' || asset.id::text
-       END,
-       COALESCE(link.source,'anchor'),
-       COALESCE(NULLIF(link.source_summary,''), '意图在黑板中锚定该资产'),
-       link.source_node_id, context.task_id, context.inherited
-FROM context
-JOIN exploration_nodes intent ON intent.exploration_id=context.exploration_id AND intent.kind='intent'
-JOIN exploration_anchors anchor ON anchor.node_id=intent.id
-JOIN assets asset ON asset.id=anchor.asset_id
-LEFT JOIN task_asset_links link ON link.task_id=context.task_id AND link.asset_id=asset.id
-WHERE NOT context.inherited OR intent.state IN ('done','blocked','exhausted','stopped')
-ORDER BY context.inherited, intent.id DESC, asset.id`, taskID)
+       END AS label`).
+		ColumnExpr("COALESCE(link.source,'anchor') AS source").
+		ColumnExpr("COALESCE(NULLIF(link.source_summary,''), '意图在黑板中锚定该资产') AS source_summary").
+		Column("link.source_node_id", "ctx.inherited").
+		ColumnExpr("ctx.task_id AS source_task_id").
+		Join("JOIN exploration_nodes AS intent ON intent.exploration_id=ctx.exploration_id AND intent.kind='intent'").
+		Join("JOIN exploration_anchors AS anchor ON anchor.node_id=intent.id").
+		Join("JOIN assets AS asset ON asset.id=anchor.asset_id").
+		Join("LEFT JOIN task_asset_links AS link ON link.task_id=ctx.task_id AND link.asset_id=asset.id").
+		Where("NOT ctx.inherited OR intent.state IN ('done','blocked','exhausted','stopped')").
+		Order("ctx.inherited", "intent.id DESC", "asset.id").
+		Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []IntentAsset{}
-	for rows.Next() {
-		var asset IntentAsset
-		var sourceNodeID sql.NullInt64
-		if err := rows.Scan(&asset.IntentID, &asset.AssetID, &asset.Type, &asset.Label,
-			&asset.Source, &asset.SourceSummary, &sourceNodeID, &asset.SourceTaskID, &asset.Inherited); err != nil {
-			return nil, err
-		}
-		if sourceNodeID.Valid {
-			id := sourceNodeID.Int64
-			asset.SourceNodeID = &id
-		}
-		out = append(out, asset)
-	}
-	return out, rows.Err()
+	return out, nil
 }

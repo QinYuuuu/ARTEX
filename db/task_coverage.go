@@ -1,6 +1,10 @@
 package db
 
-import "strconv"
+import (
+	"context"
+
+	"github.com/uptrace/bun"
+)
 
 // CoverageAsset is one in-scope asset (used for the untested backlog sample).
 type CoverageAsset struct {
@@ -36,104 +40,97 @@ func (s *assetStoreImpl) CoverageEnabled(taskID int64) bool {
 		return true
 	}
 	var enabled bool
-	if err := s.db.QueryRow(`SELECT COALESCE(coverage_enabled,true) FROM tasks WHERE id=$1`, taskID).Scan(&enabled); err != nil {
+	if err := s.core.NewSelect().Table("tasks").ColumnExpr("COALESCE(coverage_enabled,true)").Where("id = ?", taskID).Scan(context.Background(), &enabled); err != nil {
 		return true
 	}
 	return enabled
 }
 
-// task_scope→assets match predicate, reused by the count / by-type / untested queries. $1=taskID.
-const covTargetCTE = `
-target AS (
-  SELECT DISTINCT a.id, a.type,
-         COALESCE(a.url, a.domain, a.ip, a.app_name, a.root_domain, '') AS label
-  FROM assets a
-  JOIN task_scope ts ON ts.task_id = $1 AND (
-       (ts.kind='company'     AND a.company_id = ts.company_id)
-    OR (ts.kind='root_domain' AND a.root_domain = ts.domain)
-    OR (ts.kind='subdomain'   AND a.domain = ts.domain)
-    OR (ts.kind IN ('ip','cidr') AND ts.net >>= try_inet(a.ip))
-    OR (ts.kind='icp' AND (
-         lower(regexp_replace(COALESCE(a.icp,''), '[[:space:]]+', '', 'g')) = ts.value
-         OR lower(regexp_replace(COALESCE(a.app_icp,''), '[[:space:]]+', '', 'g')) = ts.value
-       ))
-  )
-),
-tested AS (
-  SELECT DISTINCT ea.asset_id
-  FROM exploration_anchors ea
-  JOIN exploration_nodes en ON en.id = ea.node_id
-  WHERE en.exploration_id = $2 AND en.kind = 'fact'
-)`
+// coverageQuery builds the target and tested sets on one executor. Only the
+// inherited view extends the denominator with exploration anchors.
+func (s *assetStoreImpl) coverageQuery(taskID, expID int64, withSources bool) *bun.SelectQuery {
+	const label = "COALESCE(a.url,a.domain,a.ip,a.app_name,a.root_domain,'') AS label"
+	q := s.core.NewSelect()
+	target := s.scopedAssets(false).Column("a.type").ColumnExpr(label)
+	tested := s.core.NewSelect().TableExpr("exploration_anchors AS ea").Distinct().Column("ea.asset_id").
+		Join("JOIN exploration_nodes AS en ON en.id=ea.node_id").Where("en.kind='fact'")
+	if withSources {
+		q.With("context_tasks", s.directTaskContext(taskID))
+		anchored := s.anchoredAssets().Join("JOIN assets AS a ON a.id=ea.asset_id").
+			Column("a.id", "a.type").ColumnExpr(label)
+		target.Join("JOIN context_tasks AS ctx ON ctx.task_id=ts.task_id").Union(anchored)
+		tested.Join("JOIN context_tasks AS ctx ON ctx.exploration_id=en.exploration_id")
+	} else {
+		target.Where("ts.task_id = ?", taskID)
+		tested.Where("en.exploration_id = ?", expID)
+	}
+	return q.With("target", target).With("tested", tested)
+}
 
-// TaskCoverage computes rough per-type coverage for a task. taskID indexes
-// task_scope + assets; expID indexes the fact anchors. Reference figure only.
 func (s *assetStoreImpl) TaskCoverage(taskID, expID int64) (*Coverage, error) {
+	return s.taskCoverage(taskID, expID, false)
+}
+
+func (s *assetStoreImpl) TaskCoverageWithSources(taskID int64) (*Coverage, error) {
+	return s.taskCoverage(taskID, 0, true)
+}
+
+func (s *assetStoreImpl) taskCoverage(taskID, expID int64, withSources bool) (*Coverage, error) {
+	ctx := context.Background()
 	cov := &Coverage{ByType: []CoverageByType{}}
-	_ = s.db.QueryRow(`SELECT count(*) FROM task_scope WHERE task_id=$1`, taskID).Scan(&cov.ScopeRows)
-	rows, err := s.db.Query(`WITH `+covTargetCTE+`
-SELECT t.type, count(*) AS total,
-       count(*) FILTER (WHERE t.id IN (SELECT asset_id FROM tested)) AS tested
-FROM target t GROUP BY t.type ORDER BY t.type`, taskID, expID)
+	scope := s.core.NewSelect().TableExpr("task_scope AS ts")
+	if withSources {
+		scope.With("context_tasks", s.directTaskContext(taskID)).Join("JOIN context_tasks AS ctx ON ctx.task_id=ts.task_id")
+	} else {
+		scope.Where("ts.task_id = ?", taskID)
+	}
+	// Preserve the best-effort scope count even when only the totals are available.
+	cov.ScopeRows, _ = scope.Count(ctx)
+	err := s.coverageQuery(taskID, expID, withSources).Table("target").
+		Column("type").ColumnExpr("count(*) AS total").
+		ColumnExpr("count(*) FILTER (WHERE id IN (SELECT asset_id FROM tested)) AS tested").
+		Group("type").Order("type").Scan(ctx, &cov.ByType)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var bt CoverageByType
-		if err := rows.Scan(&bt.Type, &bt.Total, &bt.Tested); err != nil {
-			return nil, err
-		}
-		cov.ByType = append(cov.ByType, bt)
+	for _, bt := range cov.ByType {
 		cov.Denominator += bt.Total
 		cov.Tested += bt.Tested
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
 	if cov.Denominator > 0 {
-		p := float64(cov.Tested) / float64(cov.Denominator)
-		cov.Pct = &p
+		pct := float64(cov.Tested) / float64(cov.Denominator)
+		cov.Pct = &pct
 	}
 	return cov, nil
 }
 
-// ListUntestedAssets returns a task's in-scope, not-yet-tested assets, optionally
-// filtered by asset type, paginated. Returns the page + the total count. limit<=0 → 10.
 func (s *assetStoreImpl) ListUntestedAssets(taskID, expID int64, typ string, limit, offset int) ([]CoverageAsset, int, error) {
+	return s.listUntested(taskID, expID, typ, limit, offset, false)
+}
+
+func (s *assetStoreImpl) ListUntestedAssetsWithSources(taskID int64, typ string, limit, offset int) ([]CoverageAsset, int, error) {
+	return s.listUntested(taskID, 0, typ, limit, offset, true)
+}
+
+func (s *assetStoreImpl) listUntested(taskID, expID int64, typ string, limit, offset int, withSources bool) ([]CoverageAsset, int, error) {
 	if limit <= 0 {
 		limit = 10
 	}
-	if offset < 0 {
-		offset = 0
-	}
-	typeFilter := ""
-	args := []any{taskID, expID}
+	ctx := context.Background()
+	q := s.coverageQuery(taskID, expID, withSources).Table("target").
+		Where("id NOT IN (SELECT asset_id FROM tested)")
 	if typ != "" {
-		typeFilter = " AND t.type = $3"
-		args = append(args, typ)
+		filterAssetType(q, typ)
 	}
-	var total int
-	_ = s.db.QueryRow(`WITH `+covTargetCTE+`
-SELECT count(*) FROM target t WHERE t.id NOT IN (SELECT asset_id FROM tested)`+typeFilter, args...).Scan(&total)
-	pageArgs := append(append([]any{}, args...), limit, offset)
-	limPos := strconv.Itoa(len(args) + 1)
-	offPos := strconv.Itoa(len(args) + 2)
-	rows, err := s.db.Query(`WITH `+covTargetCTE+`
-SELECT t.id, t.type, t.label FROM target t
-WHERE t.id NOT IN (SELECT asset_id FROM tested)`+typeFilter+`
-ORDER BY t.id LIMIT $`+limPos+` OFFSET $`+offPos, pageArgs...)
+	// Only the inherited view historically treats a failed count as fatal.
+	total, err := q.Count(ctx)
+	if err != nil && withSources {
+		return nil, 0, err
+	}
+	out := []CoverageAsset{}
+	err = q.Column("id", "type", "label").Order("id").Limit(limit).Offset(max(offset, 0)).Scan(ctx, &out)
 	if err != nil {
 		return nil, total, err
 	}
-	defer rows.Close()
-	out := []CoverageAsset{}
-	for rows.Next() {
-		var a CoverageAsset
-		if err := rows.Scan(&a.ID, &a.Type, &a.Label); err != nil {
-			return nil, total, err
-		}
-		out = append(out, a)
-	}
-	return out, total, rows.Err()
+	return out, total, nil
 }

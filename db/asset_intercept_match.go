@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/url"
@@ -205,10 +206,8 @@ func (h AssetInterceptHit) Describe() string {
 	return fmt.Sprintf("%s → %s", h.Asset.InterceptLabel(), h.Reason)
 }
 
-// ListAssetInterceptRules 是 *DB 同名方法的透传，让只持有 AssetStore 的调用方
-// （如 agent 工具）也能读取规则。
 func (s *assetStoreImpl) ListAssetInterceptRules() ([]AssetInterceptRule, error) {
-	return s.db.ListAssetInterceptRules()
+	return listAssetInterceptRules(context.Background(), s.core.NewSelect())
 }
 
 // CheckAssetsIntercept 按 id 载入资产，逐个执行「先拦截后允许」闸门判定，返回所有
@@ -218,7 +217,7 @@ func (s *assetStoreImpl) CheckAssetsIntercept(taskID int64, ids []int64) ([]Asse
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	blockRules, err := s.db.ListAssetInterceptRules()
+	blockRules, err := s.ListAssetInterceptRules()
 	if err != nil {
 		return nil, err
 	}

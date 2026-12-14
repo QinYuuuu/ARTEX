@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/stretchr/testify/require"
 )
 
 // cleanup helpers to remove test data
@@ -377,4 +378,178 @@ func companyTestSetup(t *testing.T) (*DB, AssetStore, CompanyStore) {
 	t.Helper()
 	d, _ := initTestDB(t)
 	return d, d.Assets(), d.Companies()
+}
+
+func TestCompanyStoreBunOnly(t *testing.T) {
+	d, _ := initTestDB(t)
+	// No legacy SQL handle or global pool is available to the store.
+	store := NewCompanyStoreWithDB(&DB{Operator: d.Operator})
+	companies, err := store.ListCompanies()
+	require.NoError(t, err)
+	require.Nil(t, companies)
+
+	const name = "Zeta's ?0  Company"
+	const logo = "https://example.org/logo?a=1&b=?1"
+	const reason = "operator's ?1"
+	rules := []dto.ParsedScope{
+		{Kind: "keyword", Value: "zeta's ?0", Raw: "Zeta's ?0"},
+		{Kind: "domain", Domain: "zeta.example", Raw: "ZETA.example"},
+		{Kind: "ip", Net: "192.0.2.8/32", Raw: "192.0.2.8"},
+	}
+	id, added, skipped, err := store.CreateCompanyWithScope(name, logo, rules, reason)
+	require.NoError(t, err)
+	require.Equal(t, 3, added)
+	require.Zero(t, skipped)
+	same, created, err := store.UpsertCompany(name, "")
+	require.NoError(t, err)
+	require.Equal(t, id, same)
+	require.False(t, created)
+	company, err := store.GetCompanyByName(" ZETA's ?0 company ")
+	require.NoError(t, err)
+	require.NotNil(t, company)
+	require.Equal(t, "zeta's ?0 company", company.NKey)
+	require.Equal(t, name, company.Name)
+	require.NotNil(t, company.Logo)
+	require.Equal(t, logo, *company.Logo)
+	var createdAt, updatedAt string
+	require.NoError(t, d.QueryRow("SELECT created_at::text, updated_at::text FROM companies WHERE id=$1", id).Scan(&createdAt, &updatedAt))
+	require.Equal(t, createdAt, company.CreatedAt)
+	require.Equal(t, updatedAt, company.UpdatedAt)
+
+	other, err := store.UpsertByName("Alpha")
+	require.NoError(t, err)
+	_, err = d.Exec("INSERT INTO assets(type, domain, company_id) VALUES ('root_domain', 'zeta.example', $1)", id)
+	require.NoError(t, err)
+	before := d.BunDB.DBStats().Queries
+	companies, err = store.ListCompanies()
+	require.Equal(t, uint32(2), d.BunDB.DBStats().Queries-before, "company list should batch scope reads")
+	require.NoError(t, err)
+	require.Len(t, companies, 2)
+	require.Equal(t, other, companies[0].ID)
+	require.Nil(t, companies[0].Logo)
+	require.Equal(t, []ScopeRule{}, companies[0].Scope)
+	require.Zero(t, companies[0].AssetCount)
+	require.Equal(t, *company, companies[1].Company)
+	require.Equal(t, 1, companies[1].AssetCount)
+	scope, err := store.GetScope(id)
+	require.NoError(t, err)
+	require.Equal(t, scope, companies[1].Scope)
+	require.Len(t, scope, len(rules))
+	for i, rule := range scope {
+		require.Equal(t, rules[i].Kind, rule.Kind)
+		require.Equal(t, rules[i].Value, rule.Value)
+		require.Equal(t, rules[i].Domain, rule.Domain)
+		require.Equal(t, rules[i].Net, rule.Net)
+		require.Equal(t, rules[i].Raw, rule.Raw)
+		require.Equal(t, reason, rule.Reason)
+	}
+	added, skipped, err = store.AddScope(id, rules, "duplicate")
+	require.NoError(t, err)
+	require.Zero(t, added)
+	require.Equal(t, len(rules), skipped)
+	_, err = store.ReplaceScope(id, nil, "")
+	require.NoError(t, err)
+	scope, err = store.GetScope(id)
+	require.NoError(t, err)
+	require.Equal(t, []ScopeRule{}, scope)
+	require.NoError(t, store.DeleteCompany(other))
+}
+
+func TestCompanyStoreRejectsNULWithoutChangingKeys(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := d.Companies()
+	id, _, err := store.UpsertCompany("Acme", "")
+	require.NoError(t, err)
+	_, _, err = store.UpsertCompany("Acme\x00", "new")
+	require.Error(t, err)
+	_, err = store.GetCompanyByName("Acme\x00")
+	require.Error(t, err)
+	company, err := store.GetCompany(id)
+	require.NoError(t, err)
+	require.Nil(t, company.Logo)
+	rules := []dto.ParsedScope{
+		{Kind: "domain", Domain: "acme.example"},
+		{Kind: "keyword", Value: "acme", Raw: "acme\x00"},
+	}
+	added, skipped, err := store.AddScope(id, rules, "test")
+	require.Error(t, err)
+	require.Zero(t, added)
+	require.Zero(t, skipped)
+	scope, err := store.GetScope(id)
+	require.NoError(t, err)
+	require.Empty(t, scope)
+	_, err = store.ResolveCompany("acme.example\x00", "")
+	require.Error(t, err)
+}
+
+func TestCompanyLookupUsesAssetTransaction(t *testing.T) {
+	d, _ := initTestDB(t)
+	companyID, err := d.Companies().UpsertByName("Transaction")
+	require.NoError(t, err)
+	tx, err := d.Core.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO company_scope(company_id, kind, value, raw)
+		VALUES (?, 'icp', 'icp-1234', 'ICP-1234')`, companyID)
+	require.NoError(t, err)
+	store := &assetStoreImpl{core: tx}
+	resolved, err := store.Companies().ResolveCompanyWithICP("missing.example", "192.0.2.1", "ICP-1234")
+	require.NoError(t, err)
+	require.Equal(t, &companyID, resolved)
+	require.NoError(t, tx.Rollback())
+	resolved, err = d.Companies().ResolveCompanyWithICP("", "", "ICP-1234")
+	require.NoError(t, err)
+	require.Nil(t, resolved)
+}
+
+func TestCompanyMalformedIPWarningSamples(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := d.Companies()
+	warning, err := store.MalformedIPAssetWarning()
+	require.NoError(t, err)
+	require.Empty(t, warning)
+	_, err = d.Exec(`INSERT INTO assets(type, ip)
+		SELECT 'ip', 'bad-' || i FROM generate_series(1, 6) AS i ORDER BY i`)
+	require.NoError(t, err)
+	require.NoError(t, store.RecomputeAttribution())
+	warning, err = store.MalformedIPAssetWarning()
+	require.NoError(t, err)
+	require.Contains(t, warning, "6 条资产")
+	require.Contains(t, warning, "bad-1")
+	require.Contains(t, warning, "bad-5 等 6 条")
+	require.NotContains(t, warning, "bad-6")
+}
+
+func TestCompanyAttributionPrecedenceAfterScopeRemoval(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := d.Companies()
+	// Insert the weaker matches first so a wrong company-ID tie break is visible.
+	add := func(name string, rule dto.ParsedScope) int64 {
+		t.Helper()
+		id, _, _, err := store.CreateCompanyWithScope(name, "", []dto.ParsedScope{rule}, "")
+		require.NoError(t, err)
+		return id
+	}
+	icp := add("ICP", dto.ParsedScope{Kind: "icp", Value: "icp123"})
+	network := add("Network", dto.ParsedScope{Kind: "cidr", Net: "192.0.2.0/24"})
+	host := add("Host", dto.ParsedScope{Kind: "ip", Net: "192.0.2.8/32"})
+	domain := add("Domain", dto.ParsedScope{Kind: "domain", Domain: "example.org"})
+	var assetID int64
+	err := d.QueryRow(`INSERT INTO assets(type, domain, root_domain, ip, icp)
+		VALUES ('subdomain', 'api.example.org', 'example.org', '192.0.2.8', 'ICP 123') RETURNING id`).Scan(&assetID)
+	require.NoError(t, err)
+	require.NoError(t, store.RecomputeAttribution())
+	for _, want := range []int64{domain, host, network, icp} {
+		resolved, err := store.ResolveCompanyWithICP("example.org", "192.0.2.8", "ICP 123")
+		require.NoError(t, err)
+		require.Equal(t, &want, resolved)
+		var owner *int64
+		require.NoError(t, d.QueryRow("SELECT company_id FROM assets WHERE id=$1", assetID).Scan(&owner))
+		require.Equal(t, &want, owner)
+		_, err = store.ReplaceScope(want, nil, "")
+		require.NoError(t, err)
+	}
+	var owner *int64
+	require.NoError(t, d.QueryRow("SELECT company_id FROM assets WHERE id=$1", assetID).Scan(&owner))
+	require.Nil(t, owner)
 }

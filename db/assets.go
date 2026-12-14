@@ -2,17 +2,16 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
-	"sort"
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
 )
 
 // =====================================================================
@@ -24,7 +23,7 @@ type Asset struct {
 	ID         int64   `json:"id"`
 	Type       string  `json:"type"`
 	CompanyID  *int64  `json:"company_id,omitempty"`
-	TaskIDs    []int64 `json:"task_ids"`
+	TaskIDs    []int64 `bun:"task_ids" json:"task_ids"`
 	Domain     string  `json:"domain,omitempty"`
 	RootDomain string  `json:"root_domain,omitempty"`
 	IP         string  `json:"ip,omitempty"`
@@ -144,9 +143,9 @@ type AssetStore interface {
 }
 
 type assetStoreImpl struct {
-	db      *DB
-	company CompanyStore
-	tx      *sql.Tx
+	core bun.IDB
+	// Only set on a transaction that already holds the attribution lock.
+	scopeLocked bool
 }
 
 var _ AssetStore = (*assetStoreImpl)(nil)
@@ -154,7 +153,10 @@ var _ AssetStore = (*assetStoreImpl)(nil)
 // NewAssetStoreWithDB borrows an independently owned connection without opening
 // another pool or initializing schema.
 func NewAssetStoreWithDB(db *DB) AssetStore {
-	return &assetStoreImpl{db: db, company: db.Companies()}
+	if db == nil {
+		return nil
+	}
+	return &assetStoreImpl{core: db.Core}
 }
 
 // NewAssetStore borrows the initialized shared connection.
@@ -172,39 +174,20 @@ func (d *DB) Assets() AssetStore {
 }
 
 // Companies returns the company store associated with this asset store.
-func (s *assetStoreImpl) Companies() CompanyStore { return s.company }
+func (s *assetStoreImpl) Companies() CompanyStore { return &companyStoreImpl{core: s.core} }
 
-// withCompanyScopeMutation serializes scope resolution and every asset write
-// that consumes its result in one transaction. Nested asset side effects reuse
-// the same transaction through the scoped store.
+// Nested writes use the same executor and never reacquire the advisory lock.
 func (s *assetStoreImpl) withCompanyScopeMutation(fn func(*assetStoreImpl) (int64, error)) (int64, error) {
-	if s.tx != nil {
-		return fn(s)
-	}
-	tx, err := s.db.Begin()
+	var id int64
+	err := withCompanyScopeLock(s.core, func(_ context.Context, tx bun.IDB) error {
+		var err error
+		id, err = fn(&assetStoreImpl{core: tx, scopeLocked: true})
+		return err
+	})
 	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := lockCompanyScopeMutation(tx); err != nil {
-		return 0, err
-	}
-	scoped := &assetStoreImpl{db: s.db, company: s.company, tx: tx}
-	id, err := fn(scoped)
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return id, nil
-}
-
-func (s *assetStoreImpl) resolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error) {
-	if s.tx != nil {
-		return resolveCompanyWithICP(s.tx, rootDomain, ipStr, icp)
-	}
-	return s.company.ResolveCompanyWithICP(rootDomain, ipStr, icp)
 }
 
 // =====================================================================
@@ -270,45 +253,6 @@ func parseURL(raw string) (domain string, port int, serviceName string) {
 	return
 }
 
-func marshalJSONBArray(items []map[string]any) (string, error) {
-	if len(items) == 0 {
-		return "{}", nil
-	}
-	parts := make([]string, len(items))
-	for i, m := range items {
-		b, err := json.Marshal(m)
-		if err != nil {
-			return "", err
-		}
-		// PostgreSQL array literal for jsonb[]: each element must be
-		// double-quoted with internal backslashes and double-quotes escaped.
-		s := strings.ReplaceAll(string(b), `\`, `\\`)
-		s = strings.ReplaceAll(s, `"`, `\"`)
-		parts[i] = `"` + s + `"`
-	}
-	return "{" + strings.Join(parts, ",") + "}", nil
-}
-
-func marshalStringArray(items []string) string {
-	if len(items) == 0 {
-		return "{}"
-	}
-	escaped := make([]string, len(items))
-	for i, s := range items {
-		escaped[i] = `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
-	}
-	return "{" + strings.Join(escaped, ",") + "}"
-}
-
-func marshalPortServices(ps []PortService) (string, error) {
-	items := make([]map[string]any, len(ps))
-	for i, p := range ps {
-		items[i] = map[string]any{"port": p.Port, "service": p.Service}
-	}
-	return marshalJSONBArray(items)
-}
-
-// nullableInt64 returns sql.NullInt64.
 func nullableInt(v int) interface{} {
 	if v == 0 {
 		return nil
@@ -333,47 +277,21 @@ func (s *assetStoreImpl) UpsertRootDomain(req UpsertRootDomainReq) (int64, error
 	if domain == "" {
 		return 0, fmt.Errorf("domain is required")
 	}
-	if s.tx == nil {
+	if !s.scopeLocked {
 		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertRootDomain(req)
 		})
 	}
-	companyID, err := s.resolveCompanyWithICP(domain, "", req.ICP)
+	companyID, err := s.Companies().ResolveCompanyWithICP(domain, "", req.ICP)
 	if err != nil {
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
-
-	var icpVal any
-	if req.ICP != "" {
-		icpVal = req.ICP
-	}
-
+	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+		"type": "root_domain", "domain": domain, "root_domain": domain, "icp": assetText(req.ICP),
+	}, "(domain) WHERE type = 'root_domain'")
 	var id int64
-	err = s.tx.QueryRow(`
-INSERT INTO assets(type, domain, root_domain, icp, company_id, company_source, task_ids)
-VALUES ('root_domain', $1, $1, $2, $3, 'scope', $4::bigint[])
-ON CONFLICT (domain) WHERE type = 'root_domain' DO UPDATE SET
-    icp        = COALESCE(EXCLUDED.icp, assets.icp),
-    company_id = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    task_ids   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    extra      = assets.extra || EXCLUDED.extra,
-    last_seen  = now()
-RETURNING id`, domain, icpVal, companyID, taskIDs).Scan(&id)
+	err = mergeAssetFields(q, "icp").Set("extra = assets.extra || EXCLUDED.extra").Scan(context.Background(), &id)
 	return id, err
 }
 
@@ -418,62 +336,28 @@ func (s *assetStoreImpl) UpsertIP(req UpsertIPReq) (int64, error) {
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	if s.tx == nil {
+	if !s.scopeLocked {
 		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertIP(req)
 		})
 	}
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.resolveCompanyWithICP("", req.IP, "")
+	companyID, err := s.Companies().ResolveCompanyWithICP("", req.IP, "")
 	if err != nil {
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
-
-	boundDomains := marshalStringArray(req.BoundDomains)
-	openPortsJSON, err := marshalPortServices(req.OpenPorts)
+	ports, err := assetJSONElements(req.OpenPorts)
 	if err != nil {
 		return 0, err
 	}
-
-	var csegVal any
-	if cseg != "" {
-		csegVal = cseg
-	}
-
+	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+		"type": "ip", "ip": req.IP, "c_segment": assetText(cseg), "bound_domains": req.BoundDomains, "open_ports": ports,
+	}, "(ip) WHERE type = 'ip'")
 	var id int64
-	err = s.tx.QueryRow(`
-INSERT INTO assets(type, ip, c_segment, bound_domains, open_ports, company_id, company_source, task_ids)
-VALUES ('ip', $1, $2::cidr, $3::text[], $4::jsonb[], $5, 'scope', $6::bigint[])
-ON CONFLICT (ip) WHERE type = 'ip' DO UPDATE SET
-    bound_domains = (SELECT ARRAY(SELECT DISTINCT unnest(assets.bound_domains || EXCLUDED.bound_domains))),
-    open_ports    = (
-        SELECT ARRAY(
-            SELECT DISTINCT ON ((elem->>'port')::int) elem
-            FROM unnest(assets.open_ports || EXCLUDED.open_ports) AS elem
-            ORDER BY (elem->>'port')::int,
-                     CASE WHEN elem->>'service' IS NOT NULL AND elem->>'service' <> '' THEN 0 ELSE 1 END
-        )
-    ),
-    c_segment  = COALESCE(assets.c_segment, EXCLUDED.c_segment),
-    company_id = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    task_ids   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    last_seen  = now()
-RETURNING id`, req.IP, csegVal, boundDomains, openPortsJSON, companyID, taskIDs).Scan(&id)
+	err = q.Set("bound_domains = ARRAY(SELECT DISTINCT unnest(assets.bound_domains || EXCLUDED.bound_domains))").
+		Set(mergeAssetPorts, bun.Safe("EXCLUDED.open_ports")).
+		Set("c_segment = COALESCE(assets.c_segment, EXCLUDED.c_segment)").Scan(context.Background(), &id)
 	return id, err
 }
 
@@ -482,19 +366,16 @@ func (s *assetStoreImpl) AppendIPPort(ipStr string, port int, serviceName string
 	if ipStr == "" || port == 0 {
 		return nil
 	}
-	entry, _ := json.Marshal(map[string]any{"port": port, "service": serviceName})
-	_, err := s.db.Exec(`
-UPDATE assets SET
-    open_ports = (
-        SELECT ARRAY(
-            SELECT DISTINCT ON ((elem->>'port')::int) elem
-            FROM unnest(open_ports || ARRAY[$1::jsonb]) AS elem
-            ORDER BY (elem->>'port')::int,
-                     CASE WHEN elem->>'service' IS NOT NULL AND elem->>'service' <> '' THEN 0 ELSE 1 END
-        )
-    ),
-    last_seen = now()
-WHERE type = 'ip' AND ip = $2`, string(entry), ipStr)
+	if err := postgresTextError(ipStr); err != nil {
+		return err
+	}
+	entry, err := json.Marshal(PortService{Port: port, Service: serviceName})
+	if err != nil {
+		return err
+	}
+	_, err = s.core.NewUpdate().Table("assets").
+		Set(mergeAssetPorts, bun.SafeQuery("ARRAY[?::jsonb]", string(entry))).
+		Set("last_seen = now()").Where("type = 'ip' AND ip = ?", ipStr).Exec(context.Background())
 	return err
 }
 
@@ -503,11 +384,12 @@ func (s *assetStoreImpl) AppendIPBoundDomain(ipStr, domain string) error {
 	if ipStr == "" || domain == "" {
 		return nil
 	}
-	_, err := s.db.Exec(`
-UPDATE assets SET
-    bound_domains = (SELECT ARRAY(SELECT DISTINCT unnest(bound_domains || ARRAY[$1::text]))),
-    last_seen = now()
-WHERE type = 'ip' AND ip = $2`, domain, ipStr)
+	if err := postgresTextError(ipStr, domain); err != nil {
+		return err
+	}
+	_, err := s.core.NewUpdate().Table("assets").
+		Set("bound_domains = ARRAY(SELECT DISTINCT unnest(bound_domains || ARRAY[?::text]))", domain).
+		Set("last_seen = now()").Where("type = 'ip' AND ip = ?", ipStr).Exec(context.Background())
 	return err
 }
 
@@ -531,7 +413,7 @@ func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err 
 	if domain == "" {
 		return 0, fmt.Errorf("domain is required")
 	}
-	if s.tx == nil {
+	if !s.scopeLocked {
 		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertSubdomain(req)
 		})
@@ -543,7 +425,7 @@ func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err 
 	}
 
 	// Resolve by root domain first, then the asset's exact normalized ICP.
-	companyID, err := s.resolveCompanyWithICP(rootDomain, "", req.ICP)
+	companyID, err := s.Companies().ResolveCompanyWithICP(rootDomain, "", req.ICP)
 	if err != nil {
 		return 0, err
 	}
@@ -578,50 +460,16 @@ func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err 
 
 	cseg := calcCSegment(ipStr)
 	if companyID == nil && ipStr != "" {
-		companyID, _ = s.resolveCompanyWithICP("", ipStr, "")
+		companyID, _ = s.Companies().ResolveCompanyWithICP("", ipStr, "")
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
-
-	var icpVal, csegVal, ipVal any
-	if req.ICP != "" {
-		icpVal = req.ICP
-	}
-	if cseg != "" {
-		csegVal = cseg
-	}
-	if ipStr != "" {
-		ipVal = ipStr
-	}
-	recordType := req.RecordType
-	recordValueArr := marshalStringArray(req.RecordValue)
-
-	err = s.tx.QueryRow(`
-INSERT INTO assets(type, domain, root_domain, record_type, record_value, ip, c_segment, icp, company_id, company_source, task_ids)
-VALUES ('subdomain', $1, $2, $3, $4::text[], $5, $6::cidr, $7, $8, 'scope', $9::bigint[])
-ON CONFLICT (domain, COALESCE(record_type,'')) WHERE type = 'subdomain' DO UPDATE SET
-    ip           = COALESCE(EXCLUDED.ip, assets.ip),
-    c_segment    = COALESCE(EXCLUDED.c_segment, assets.c_segment),
-    icp          = COALESCE(EXCLUDED.icp, assets.icp),
-    company_id   = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    task_ids     = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    record_value = (SELECT ARRAY(SELECT DISTINCT unnest(assets.record_value || EXCLUDED.record_value))),
-    extra        = assets.extra || EXCLUDED.extra,
-    last_seen    = now()
-RETURNING id`, domain, rootDomain, recordType, recordValueArr, ipVal, csegVal, icpVal, companyID, taskIDs).Scan(&id)
+	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+		"type": "subdomain", "domain": domain, "root_domain": rootDomain, "record_type": req.RecordType,
+		"record_value": req.RecordValue, "ip": assetText(ipStr), "c_segment": assetText(cseg), "icp": assetText(req.ICP),
+	}, "(domain, COALESCE(record_type,'')) WHERE type = 'subdomain'")
+	err = mergeAssetFields(q, "ip", "c_segment", "icp").
+		Set("record_value = ARRAY(SELECT DISTINCT unnest(assets.record_value || EXCLUDED.record_value))").
+		Set("extra = assets.extra || EXCLUDED.extra").Scan(context.Background(), &id)
 	return id, err
 }
 
@@ -645,95 +493,36 @@ func (s *assetStoreImpl) UpsertApp(req UpsertAppReq) (int64, error) {
 	if req.Name == "" {
 		return 0, fmt.Errorf("app name is required")
 	}
-	if s.tx == nil {
+	if !s.scopeLocked {
 		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertApp(req)
 		})
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
-
-	var bundleVal, catVal, descVal, icpVal, companyIDVal any
-	companySource := "scope"
-	if req.BundleID != "" {
-		bundleVal = req.BundleID
-	}
-	if req.Category != "" {
-		catVal = req.Category
-	}
-	if req.Description != "" {
-		descVal = req.Description
-	}
-	if req.ICP != "" {
-		icpVal = req.ICP
-	}
-	if req.CompanyID != nil {
-		companyIDVal = *req.CompanyID
-		companySource = "explicit"
-	} else {
-		companyID, err := s.resolveCompanyWithICP("", "", req.ICP)
+	companyID := req.CompanyID
+	source := "explicit"
+	if companyID == nil {
+		var err error
+		companyID, err = s.Companies().ResolveCompanyWithICP("", "", req.ICP)
 		if err != nil {
 			return 0, err
 		}
-		if companyID != nil {
-			companyIDVal = *companyID
-		}
+		source = "scope"
 	}
-
-	var id int64
-	var err error
-
+	conflict := "(app_name) WHERE type = 'app' AND bundle_id IS NULL"
 	if req.BundleID != "" {
-		err = s.tx.QueryRow(`
-INSERT INTO assets(type, bundle_id, app_name, category, app_description, app_icp, company_id, company_source, task_ids)
-VALUES ('app', $1, $2, $3, $4, $5, $6, $7, $8::bigint[])
-ON CONFLICT (bundle_id) WHERE type = 'app' AND bundle_id IS NOT NULL DO UPDATE SET
-    app_name        = COALESCE(EXCLUDED.app_name, assets.app_name),
-    category        = COALESCE(EXCLUDED.category, assets.category),
-    app_description = COALESCE(EXCLUDED.app_description, assets.app_description),
-    app_icp         = COALESCE(EXCLUDED.app_icp, assets.app_icp),
-    company_id      = CASE
-        WHEN EXCLUDED.company_source = 'explicit' THEN EXCLUDED.company_id
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source  = CASE
-        WHEN EXCLUDED.company_source = 'explicit' THEN 'explicit'
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    task_ids        = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    last_seen       = now()
-RETURNING id`, bundleVal, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs).Scan(&id)
-	} else {
-		err = s.tx.QueryRow(`
-INSERT INTO assets(type, bundle_id, app_name, category, app_description, app_icp, company_id, company_source, task_ids)
-VALUES ('app', NULL, $1, $2, $3, $4, $5, $6, $7::bigint[])
-ON CONFLICT (app_name) WHERE type = 'app' AND bundle_id IS NULL DO UPDATE SET
-    category        = COALESCE(EXCLUDED.category, assets.category),
-    app_description = COALESCE(EXCLUDED.app_description, assets.app_description),
-    app_icp         = COALESCE(EXCLUDED.app_icp, assets.app_icp),
-    company_id      = CASE
-        WHEN EXCLUDED.company_source = 'explicit' THEN EXCLUDED.company_id
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source  = CASE
-        WHEN EXCLUDED.company_source = 'explicit' THEN 'explicit'
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    task_ids        = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    last_seen       = now()
-RETURNING id`, req.Name, catVal, descVal, icpVal, companyIDVal, companySource, taskIDs).Scan(&id)
+		conflict = "(bundle_id) WHERE type = 'app' AND bundle_id IS NOT NULL"
 	}
+	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+		"type": "app", "bundle_id": assetText(req.BundleID), "app_name": req.Name,
+		"category": assetText(req.Category), "app_description": assetText(req.Description),
+		"app_icp": assetText(req.ICP), "company_source": source,
+	}, conflict)
+	if req.BundleID != "" {
+		mergeAssetFields(q, "app_name")
+	}
+	var id int64
+	err := mergeAssetFields(q, "category", "app_description", "app_icp").Scan(context.Background(), &id)
 	return id, err
 }
 
@@ -763,7 +552,7 @@ func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, err
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	if s.tx == nil {
+	if !s.scopeLocked {
 		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertHTTPService(req)
 		})
@@ -776,83 +565,25 @@ func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, err
 	}
 
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.resolveCompanyWithICP(rootDomain, req.IP, "")
+	companyID, err := s.Companies().ResolveCompanyWithICP(rootDomain, req.IP, "")
 	if err != nil {
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
-
-	techsArr := marshalStringArray(req.Technologies)
-	authJSON, err := marshalJSONBArray(req.Auth)
+	auth, err := assetJSONElements(req.Auth)
 	if err != nil {
 		return 0, err
 	}
-
-	var domainVal, ipVal, csegVal, titleVal, faviconVal any
-	if domain != "" {
-		domainVal = domain
-	}
-	if req.IP != "" {
-		ipVal = req.IP
-	}
-	if cseg != "" {
-		csegVal = cseg
-	}
-	if req.PageTitle != "" {
-		titleVal = req.PageTitle
-	}
-	if req.FaviconMMH3 != "" {
-		faviconVal = req.FaviconMMH3
-	}
-
+	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+		"type": "service", "url": normURL, "service_type": "http", "service_name": serviceName,
+		"domain": assetText(domain), "ip": assetText(req.IP), "port": nullableInt(port), "root_domain": rootDomain,
+		"c_segment": assetText(cseg), "favicon_mmh3": assetText(req.FaviconMMH3), "technologies": req.Technologies,
+		"status_code": req.StatusCode, "content_length": req.ContentLength, "page_title": assetText(req.PageTitle), "auth": auth,
+	}, "(url) WHERE type = 'service' AND service_type = 'http'")
 	var id int64
-	err = s.tx.QueryRow(`
-INSERT INTO assets(
-    type, url, service_type, service_name, domain, ip, port, root_domain,
-    c_segment, favicon_mmh3, technologies, status_code, content_length, page_title,
-    auth, company_id, company_source, task_ids
-)
-VALUES (
-    'service', $1, 'http', $2, $3, $4, $5, $6,
-    $7::cidr, $8, $9::text[], $10, $11, $12,
-    $13::jsonb[], $14, 'scope', $15::bigint[]
-)
-ON CONFLICT (url) WHERE type = 'service' AND service_type = 'http' DO UPDATE SET
-    status_code    = COALESCE(EXCLUDED.status_code,    assets.status_code),
-    content_length = COALESCE(EXCLUDED.content_length, assets.content_length),
-    page_title     = COALESCE(EXCLUDED.page_title,     assets.page_title),
-    favicon_mmh3   = COALESCE(EXCLUDED.favicon_mmh3,   assets.favicon_mmh3),
-    ip             = COALESCE(EXCLUDED.ip,             assets.ip),
-    c_segment      = COALESCE(EXCLUDED.c_segment,      assets.c_segment),
-    technologies   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.technologies || EXCLUDED.technologies))),
-    auth           = (
-        SELECT ARRAY(
-            SELECT DISTINCT ON (elem::text) elem
-            FROM unnest(assets.auth || EXCLUDED.auth) AS elem
-        )
-    ),
-    task_ids       = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    company_id     = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    last_seen      = now()
-RETURNING id`,
-		normURL, serviceName, domainVal, ipVal, nullableInt(port), rootDomain,
-		csegVal, faviconVal, techsArr, req.StatusCode, req.ContentLength, titleVal,
-		authJSON, companyID, taskIDs,
-	).Scan(&id)
+	err = mergeAssetFields(q, "status_code", "content_length", "page_title", "favicon_mmh3", "ip", "c_segment").
+		Set("technologies = ARRAY(SELECT DISTINCT unnest(assets.technologies || EXCLUDED.technologies))").
+		Set(mergeAssetAuth).Scan(context.Background(), &id)
 	if err != nil {
 		return 0, err
 	}
@@ -906,7 +637,7 @@ func (s *assetStoreImpl) UpsertOtherService(req UpsertOtherServiceReq) (int64, e
 	if req.ServiceName == "" {
 		return 0, fmt.Errorf("service_name is required")
 	}
-	if s.tx == nil {
+	if !s.scopeLocked {
 		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertOtherService(req)
 		})
@@ -925,69 +656,21 @@ func (s *assetStoreImpl) UpsertOtherService(req UpsertOtherServiceReq) (int64, e
 	}
 
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.resolveCompanyWithICP(rootDomain, req.IP, "")
+	companyID, err := s.Companies().ResolveCompanyWithICP(rootDomain, req.IP, "")
 	if err != nil {
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
-
-	authJSON, err := marshalJSONBArray(req.Auth)
+	auth, err := assetJSONElements(req.Auth)
 	if err != nil {
 		return 0, err
 	}
-
-	var domainVal, rootDomainVal, ipVal, csegVal any
-	if domain != "" {
-		domainVal = domain
-	}
-	if rootDomain != "" {
-		rootDomainVal = rootDomain
-	}
-	if req.IP != "" {
-		ipVal = req.IP
-	}
-	if cseg != "" {
-		csegVal = cseg
-	}
-
+	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+		"type": "service", "service_type": "other", "service_name": serviceName, "domain": assetText(domain),
+		"ip": assetText(req.IP), "port": req.Port, "root_domain": assetText(rootDomain), "c_segment": assetText(cseg), "auth": auth,
+	}, "(COALESCE(domain,''), COALESCE(ip,''), port, service_name) WHERE type = 'service' AND service_type = 'other'")
 	var id int64
-	err = s.tx.QueryRow(`
-INSERT INTO assets(
-    type, service_type, service_name, domain, ip, port, root_domain,
-    c_segment, auth, company_id, company_source, task_ids
-)
-VALUES ('service', 'other', $1, $2, $3, $4, $5, $6::cidr, $7::jsonb[], $8, 'scope', $9::bigint[])
-ON CONFLICT (COALESCE(domain,''), COALESCE(ip,''), port, service_name) WHERE type = 'service' AND service_type = 'other' DO UPDATE SET
-    domain     = COALESCE(EXCLUDED.domain,     assets.domain),
-    ip         = COALESCE(EXCLUDED.ip,         assets.ip),
-    c_segment  = COALESCE(EXCLUDED.c_segment,  assets.c_segment),
-    auth       = (
-        SELECT ARRAY(
-            SELECT DISTINCT ON (elem::text) elem
-            FROM unnest(assets.auth || EXCLUDED.auth) AS elem
-        )
-    ),
-    task_ids   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    company_id = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    last_seen  = now()
-RETURNING id`,
-		serviceName, domainVal, ipVal, req.Port, rootDomainVal,
-		csegVal, authJSON, companyID, taskIDs,
-	).Scan(&id)
+	err = mergeAssetFields(q, "domain", "ip", "c_segment").Set(mergeAssetAuth).Scan(context.Background(), &id)
 	if err != nil {
 		return 0, err
 	}
@@ -1046,7 +729,7 @@ func (s *assetStoreImpl) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	if s.tx == nil {
+	if !s.scopeLocked {
 		return s.withCompanyScopeMutation(func(scoped *assetStoreImpl) (int64, error) {
 			return scoped.UpsertEndpoint(req)
 		})
@@ -1060,69 +743,25 @@ func (s *assetStoreImpl) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	}
 
 	cseg := calcCSegment(req.IP)
-	companyID, err := s.resolveCompanyWithICP(rootDomain, req.IP, "")
+	companyID, err := s.Companies().ResolveCompanyWithICP(rootDomain, req.IP, "")
 	if err != nil {
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
-
-	paramsJSON, err := marshalJSONBArray(req.Params)
+	params, err := assetJSONElements(req.Params)
 	if err != nil {
 		return 0, err
 	}
-
-	var domainVal, rootDomainVal, ipVal, csegVal any
-	if domain != "" {
-		domainVal = domain
-	}
-	if rootDomain != "" {
-		rootDomainVal = rootDomain
-	}
-	if req.IP != "" {
-		ipVal = req.IP
-	}
-	if cseg != "" {
-		csegVal = cseg
-	}
-
+	q := s.assetUpsert(req.TaskID, companyID, map[string]any{
+		"type": "endpoint", "url": normURL, "method": method, "domain": assetText(domain),
+		"ip": assetText(req.IP), "port": nullableInt(port), "root_domain": assetText(rootDomain), "c_segment": assetText(cseg), "params": params,
+	}, "(url, method) WHERE type = 'endpoint'")
 	var id int64
-	err = s.tx.QueryRow(`
-INSERT INTO assets(
-    type, url, method, domain, ip, port, root_domain,
-    params, company_id, company_source, task_ids, c_segment
-)
-VALUES ('endpoint', $1, $2, $3, $4, $5, $6, $7::jsonb[], $8, 'scope', $9::bigint[], $10::cidr)
-ON CONFLICT (url, method) WHERE type = 'endpoint' DO UPDATE SET
-    params     = (
-        SELECT ARRAY(
-            SELECT DISTINCT ON ((elem->>'location'), (elem->>'name')) elem
-            FROM unnest(assets.params || EXCLUDED.params) AS elem
-            ORDER BY (elem->>'location'), (elem->>'name'), elem::text DESC
-        )
-    ),
-    ip         = COALESCE(EXCLUDED.ip,        assets.ip),
-    c_segment  = COALESCE(EXCLUDED.c_segment, assets.c_segment),
-    task_ids   = (SELECT ARRAY(SELECT DISTINCT unnest(assets.task_ids || EXCLUDED.task_ids))),
-    company_id = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN assets.company_id
-        ELSE COALESCE(EXCLUDED.company_id, assets.company_id)
-    END,
-    company_source = CASE
-        WHEN assets.company_source = 'explicit' AND assets.company_id IS NOT NULL THEN 'explicit'
-        WHEN EXCLUDED.company_id IS NOT NULL THEN 'scope'
-        ELSE assets.company_source
-    END,
-    last_seen  = now()
-RETURNING id`,
-		normURL, method, domainVal, ipVal, nullableInt(port), rootDomainVal,
-		paramsJSON, companyID, taskIDs, csegVal,
-	).Scan(&id)
+	err = mergeAssetFields(q, "ip", "c_segment").Set(`params = ARRAY(
+		SELECT DISTINCT ON ((elem->>'location'),(elem->>'name')) elem
+		FROM unnest(assets.params || EXCLUDED.params) AS elem
+		ORDER BY (elem->>'location'),(elem->>'name'),elem::text DESC
+	)`).Scan(context.Background(), &id)
 	if err != nil {
 		return 0, err
 	}
@@ -1135,333 +774,28 @@ RETURNING id`,
 	return id, nil
 }
 
-// =====================================================================
-// Query helpers
-// =====================================================================
-
-// QueryByType returns assets rows of a given type, newest first.
-func (s *assetStoreImpl) QueryByType(typ string, limit, offset int) ([]*Asset, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	rows, err := s.db.Query(`
-SELECT id, type, company_id, array_to_json(task_ids)::text,
-       COALESCE(domain,''), COALESCE(root_domain,''), COALESCE(ip,''),
-       COALESCE(c_segment::text,''), port,
-       COALESCE(icp,''), array_to_json(bound_domains)::text, array_to_json(open_ports)::text, COALESCE(record_type,''),
-       array_to_json(record_value)::text, COALESCE(bundle_id,''), COALESCE(app_name,''),
-       COALESCE(category,''), COALESCE(app_description,''), COALESCE(app_icp,''),
-       COALESCE(url,''), COALESCE(service_type,''), COALESCE(service_name,''),
-       COALESCE(favicon_mmh3,''), status_code, content_length,
-       COALESCE(page_title,''), array_to_json(technologies)::text, array_to_json(auth)::text,
-       COALESCE(method,''), array_to_json(params)::text, extra, last_seen::text
-FROM assets
-WHERE type = $1
-ORDER BY last_seen DESC, id DESC
-LIMIT $2 OFFSET $3`, typ, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanAssets(rows)
-}
-
-// CountByType returns the total number of assets of a type (for server-side pagination).
-func (s *assetStoreImpl) CountByType(typ string) (int, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM assets WHERE type = $1`, typ).Scan(&n)
-	return n, err
-}
-
-// QueryByCompany returns assets for a company, optionally filtered by type.
-// limit <= 0 means no limit.
-func (s *assetStoreImpl) QueryByCompany(companyID int64, typ string, limit, offset int) ([]*Asset, error) {
-	q := `SELECT id, type, company_id, array_to_json(task_ids)::text,
-       COALESCE(domain,''), COALESCE(root_domain,''), COALESCE(ip,''),
-       COALESCE(c_segment::text,''), port,
-       COALESCE(icp,''), array_to_json(bound_domains)::text, array_to_json(open_ports)::text, COALESCE(record_type,''),
-       array_to_json(record_value)::text, COALESCE(bundle_id,''), COALESCE(app_name,''),
-       COALESCE(category,''), COALESCE(app_description,''), COALESCE(app_icp,''),
-       COALESCE(url,''), COALESCE(service_type,''), COALESCE(service_name,''),
-       COALESCE(favicon_mmh3,''), status_code, content_length,
-       COALESCE(page_title,''), array_to_json(technologies)::text, array_to_json(auth)::text,
-       COALESCE(method,''), array_to_json(params)::text, extra, last_seen::text
-FROM assets WHERE company_id = $1`
-	args := []any{companyID}
-	if typ != "" {
-		args = append(args, typ)
-		q += fmt.Sprintf(` AND type = $%d`, len(args))
-	}
-	q += pageClause(&args, limit, offset)
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanAssets(rows)
-}
-
-func (s *assetStoreImpl) CountByCompany(companyID int64, typ string) (int, error) {
-	q := `SELECT count(*) FROM assets WHERE company_id = $1`
-	args := []any{companyID}
-	if typ != "" {
-		args = append(args, typ)
-		q += fmt.Sprintf(` AND type = $%d`, len(args))
-	}
-	var n int
-	err := s.db.QueryRow(q, args...).Scan(&n)
-	return n, err
-}
-
-func pageClause(args *[]any, limit, offset int) string {
-	q := ` ORDER BY last_seen DESC, id DESC`
-	if limit > 0 {
-		*args = append(*args, limit)
-		q += fmt.Sprintf(` LIMIT $%d`, len(*args))
-	}
-	if offset > 0 {
-		*args = append(*args, offset)
-		q += fmt.Sprintf(` OFFSET $%d`, len(*args))
-	}
-	return q
-}
-
-// QueryByTask returns assets rows that have a given task_id in task_ids.
-func (s *assetStoreImpl) QueryByTask(taskID int64, typ string, limit, offset int) ([]*Asset, error) {
-	q := `SELECT id, type, company_id, array_to_json(task_ids)::text,
-       COALESCE(domain,''), COALESCE(root_domain,''), COALESCE(ip,''),
-       COALESCE(c_segment::text,''), port,
-       COALESCE(icp,''), array_to_json(bound_domains)::text, array_to_json(open_ports)::text, COALESCE(record_type,''),
-       array_to_json(record_value)::text, COALESCE(bundle_id,''), COALESCE(app_name,''),
-       COALESCE(category,''), COALESCE(app_description,''), COALESCE(app_icp,''),
-       COALESCE(url,''), COALESCE(service_type,''), COALESCE(service_name,''),
-       COALESCE(favicon_mmh3,''), status_code, content_length,
-       COALESCE(page_title,''), array_to_json(technologies)::text, array_to_json(auth)::text,
-       COALESCE(method,''), array_to_json(params)::text, extra, last_seen::text
-FROM assets WHERE $1 = ANY(task_ids)`
-	args := []any{taskID}
-	if typ != "" {
-		args = append(args, typ)
-		q += fmt.Sprintf(` AND type = $%d`, len(args))
-	}
-	q += pageClause(&args, limit, offset)
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	assets, err := scanAssets(rows)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.hydrateTaskAssetSources(taskID, assets); err != nil {
-		return nil, err
-	}
-	return assets, nil
-}
-
-func (s *assetStoreImpl) CountByTask(taskID int64, typ string) (int, error) {
-	q := `SELECT count(*) FROM assets WHERE $1 = ANY(task_ids)`
-	args := []any{taskID}
-	if typ != "" {
-		args = append(args, typ)
-		q += fmt.Sprintf(` AND type = $%d`, len(args))
-	}
-	var n int
-	err := s.db.QueryRow(q, args...).Scan(&n)
-	return n, err
-}
-
-func (s *assetStoreImpl) CountsByTypeForTask(taskID int64) (map[string]int, error) {
-	rows, err := s.db.Query(`SELECT type, COUNT(*) FROM assets WHERE $1 = ANY(task_ids) GROUP BY type`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanTypeCounts(rows)
-}
-
 // DeleteByTaskID removes assets owned only by taskID and detaches taskID from
 // assets shared with other tasks. Full task deletion uses the coordinated
 // transaction in DeleteTaskCascadePrepared; this method remains for callers
 // that explicitly manage only asset associations.
 func (s *assetStoreImpl) DeleteByTaskID(taskID int64) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM assets WHERE task_ids = ARRAY[$1]::bigint[]`, taskID)
+	ctx := context.Background()
+	res, err := s.core.NewDelete().Table("assets").Where("task_ids = ARRAY[?]::bigint[]", taskID).Exec(ctx)
 	if err != nil {
 		return 0, err
 	}
-	deleted, _ := res.RowsAffected()
-	if _, err := s.db.Exec(`UPDATE assets SET task_ids = array_remove(task_ids, $1) WHERE $1 = ANY(task_ids)`, taskID); err != nil {
-		return deleted, err
-	}
-	return deleted, nil
-}
-
-// HostsByTask returns the exact HTTP host candidates attached to a task's
-// assets. Domain/IP columns cover root domains, subdomains and non-HTTP
-// services; URL covers HTTP services and endpoints.
-func (s *assetStoreImpl) HostsByTask(taskID int64) ([]string, error) {
-	rows, err := s.db.Query(`
-SELECT COALESCE(domain,''), COALESCE(ip,''), COALESCE(url,'')
-FROM assets WHERE $1 = ANY(task_ids)`, taskID)
+	deleted, err := res.RowsAffected()
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	defer rows.Close()
-
-	hosts := make(map[string]struct{})
-	add := func(host string) {
-		host = strings.TrimSpace(strings.ToLower(host))
-		if host != "" {
-			hosts[host] = struct{}{}
-		}
-	}
-	for rows.Next() {
-		var domain, ip, rawURL string
-		if err := rows.Scan(&domain, &ip, &rawURL); err != nil {
-			return nil, err
-		}
-		add(domain)
-		add(ip)
-		if u, err := url.Parse(rawURL); err == nil {
-			add(u.Hostname())
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	out := make([]string, 0, len(hosts))
-	for host := range hosts {
-		out = append(out, host)
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-// HostsForTaskDeletion returns hosts that belong to the task being deleted and
-// are not referenced by any other live task. Current-task candidates include
-// both task_ids ownership and exploration anchors so legacy seeded assets (which
-// were anchor-only) are covered. Protection is host-wide: if another live task
-// references any asset for a candidate host, that host's global traffic remains.
-func (s *assetStoreImpl) HostsForTaskDeletion(taskID, explorationID int64) ([]string, error) {
-	return s.hostsForTaskDeletion(s.taskDeletionHostsQuery(taskID, explorationID))
-}
-
-// taskDeletionHostsQuery is shared by the read-only AssetStore API and the task
-// deletion transaction. Coordinated traffic deletion must call it through the
-// transaction path so asset/anchor writes stay locked until the task delete is
-// committed.
-func (s *assetStoreImpl) taskDeletionHostsQuery(taskID, explorationID int64) *bun.RawQuery {
-	return s.db.Core.NewRaw(`
-WITH current_assets AS (
-  SELECT id FROM assets WHERE ?0 = ANY(task_ids)
-  UNION
-  SELECT ea.asset_id
-  FROM exploration_anchors ea
-  JOIN exploration_nodes n ON n.id=ea.node_id
-  WHERE n.exploration_id=?1
-),
-other_assets AS (
-  SELECT DISTINCT a.id
-  FROM assets a
-  WHERE EXISTS (
-    SELECT 1 FROM tasks t
-    WHERE t.id<>?0 AND t.deleted_at IS NULL AND t.id=ANY(a.task_ids)
-  ) OR EXISTS (
-    SELECT 1
-    FROM exploration_anchors ea
-    JOIN exploration_nodes n ON n.id=ea.node_id
-    JOIN tasks t ON t.exploration_id=n.exploration_id
-    WHERE ea.asset_id=a.id AND t.id<>?0 AND t.deleted_at IS NULL
-  )
-)
-SELECT COALESCE(a.domain,'') AS domain, COALESCE(a.ip,'') AS ip, COALESCE(a.url,'') AS url, true AS candidate
-FROM assets a JOIN current_assets c ON c.id=a.id
-UNION ALL
-SELECT COALESCE(a.domain,''), COALESCE(a.ip,''), COALESCE(a.url,''), false
-FROM assets a JOIN other_assets o ON o.id=a.id`, taskID, explorationID)
-}
-
-func (s *assetStoreImpl) hostsForTaskDeletion(query *bun.RawQuery) ([]string, error) {
-	var rows []struct {
-		Domain    string
-		IP        string
-		URL       string
-		Candidate bool
-	}
-	err := query.Scan(context.Background(), &rows)
-	if err != nil {
-		return nil, err
-	}
-
-	candidates := make(map[string]struct{})
-	protected := make(map[string]struct{})
-	add := func(dst map[string]struct{}, raw string) {
-		raw = strings.TrimSpace(strings.ToLower(raw))
-		if raw != "" {
-			dst[raw] = struct{}{}
-		}
-	}
-	for _, row := range rows {
-		domain, ip, rawURL, candidate := row.Domain, row.IP, row.URL, row.Candidate
-		dst := protected
-		if candidate {
-			dst = candidates
-		}
-		add(dst, domain)
-		add(dst, ip)
-		if u, err := url.Parse(rawURL); err == nil {
-			add(dst, u.Hostname())
-		}
-	}
-	out := make([]string, 0, len(candidates))
-	for host := range candidates {
-		if _, shared := protected[host]; !shared {
-			out = append(out, host)
-		}
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
-const assetSelectCols = `SELECT id, type, company_id, array_to_json(task_ids)::text,
-       COALESCE(domain,''), COALESCE(root_domain,''), COALESCE(ip,''),
-       COALESCE(c_segment::text,''), port,
-       COALESCE(icp,''), array_to_json(bound_domains)::text, array_to_json(open_ports)::text, COALESCE(record_type,''),
-       array_to_json(record_value)::text, COALESCE(bundle_id,''), COALESCE(app_name,''),
-       COALESCE(category,''), COALESCE(app_description,''), COALESCE(app_icp,''),
-       COALESCE(url,''), COALESCE(service_type,''), COALESCE(service_name,''),
-       COALESCE(favicon_mmh3,''), status_code, content_length,
-       COALESCE(page_title,''), array_to_json(technologies)::text, array_to_json(auth)::text,
-       COALESCE(method,''), array_to_json(params)::text, extra, last_seen::text
-FROM assets`
-
-// GetByIDs returns assets with the given ids (order preserved by id array order).
-func (s *assetStoreImpl) GetByIDs(ids []int64) ([]*Asset, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = id
-	}
-	sql := assetSelectCols + " WHERE id IN (" + strings.Join(placeholders, ",") + ") ORDER BY last_seen DESC"
-	rows, err := s.db.Query(sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanAssets(rows)
+	_, err = s.core.NewUpdate().Table("assets").Set("task_ids = array_remove(task_ids, ?::bigint)", taskID).
+		Where("? = ANY(task_ids)", taskID).Exec(ctx)
+	return deleted, err
 }
 
 // DeleteByCompanyID hard-deletes all assets belonging to a company. Returns rows deleted.
 func (s *assetStoreImpl) DeleteByCompanyID(companyID int64) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM assets WHERE company_id = $1`, companyID)
+	res, err := s.core.NewDelete().Table("assets").Where("company_id = ?", companyID).Exec(context.Background())
 	if err != nil {
 		return 0, err
 	}
@@ -1481,23 +815,20 @@ func (s *assetStoreImpl) DeleteByHost(host string) (map[string]int64, error) {
 	if h == "" {
 		return nil, fmt.Errorf("host is required")
 	}
-	rows, err := s.db.Query(`
-DELETE FROM assets
-WHERE domain = $1 OR root_domain = $1 OR ip = $1
-RETURNING type`, h)
+	if err := postgresTextError(h); err != nil {
+		return nil, err
+	}
+	var types []string
+	err := s.core.NewDelete().Table("assets").Where("domain = ?0 OR root_domain = ?0 OR ip = ?0", h).
+		Returning("type").Scan(context.Background(), &types)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	counts := map[string]int64{}
-	for rows.Next() {
-		var t string
-		if err := rows.Scan(&t); err != nil {
-			return nil, err
-		}
-		counts[t]++
+	for _, typ := range types {
+		counts[typ]++
 	}
-	return counts, rows.Err()
+	return counts, nil
 }
 
 // DeleteByIDs hard-deletes assets by their IDs. Returns the number of rows deleted.
@@ -1505,106 +836,9 @@ func (s *assetStoreImpl) DeleteByIDs(ids []int64) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = id
-	}
-	res, err := s.db.Exec("DELETE FROM assets WHERE id IN ("+strings.Join(placeholders, ",")+")", args...)
+	res, err := s.core.NewDelete().Table("assets").Where("id = ANY(?::bigint[])", pgdialect.Array(ids)).Exec(context.Background())
 	if err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
-}
-
-// CountsByType returns asset counts per type.
-func (s *assetStoreImpl) CountsByType() (map[string]int, error) {
-	rows, err := s.db.Query(`SELECT type, COUNT(*) FROM assets GROUP BY type`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanTypeCounts(rows)
-}
-
-func scanTypeCounts(rows *sql.Rows) (map[string]int, error) {
-	out := map[string]int{}
-	for rows.Next() {
-		var typ string
-		var cnt int
-		if err := rows.Scan(&typ, &cnt); err != nil {
-			return nil, err
-		}
-		out[typ] = cnt
-	}
-	return out, rows.Err()
-}
-
-// scanAssets scans the wide SELECT that covers all type columns.
-func scanAssets(rows *sql.Rows) ([]*Asset, error) {
-	var out []*Asset
-	for rows.Next() {
-		a := &Asset{}
-		var taskIDsRaw, boundDomainsRaw, openPortsRaw, recordValueRaw, techsRaw, authRaw, paramsRaw, extraRaw []byte
-		var port, statusCode sql.NullInt64
-		var contentLength sql.NullInt64
-		var companyID sql.NullInt64
-		if err := rows.Scan(
-			&a.ID, &a.Type, &companyID, &taskIDsRaw,
-			&a.Domain, &a.RootDomain, &a.IP, &a.CSegment, &port,
-			&a.ICP, &boundDomainsRaw, &openPortsRaw, &a.RecordType,
-			&recordValueRaw, &a.BundleID, &a.AppName,
-			&a.Category, &a.AppDescription, &a.AppICP,
-			&a.URL, &a.ServiceType, &a.ServiceName,
-			&a.FaviconMMH3, &statusCode, &contentLength,
-			&a.PageTitle, &techsRaw, &authRaw,
-			&a.Method, &paramsRaw, &extraRaw, &a.LastSeen,
-		); err != nil {
-			return nil, err
-		}
-		if companyID.Valid {
-			cid := companyID.Int64
-			a.CompanyID = &cid
-		}
-		if port.Valid {
-			p := int(port.Int64)
-			a.Port = &p
-		}
-		if statusCode.Valid {
-			sc := int(statusCode.Int64)
-			a.StatusCode = &sc
-		}
-		if contentLength.Valid {
-			cl := contentLength.Int64
-			a.ContentLength = &cl
-		}
-		// parse arrays
-		if len(taskIDsRaw) > 0 {
-			_ = json.Unmarshal(taskIDsRaw, &a.TaskIDs)
-		}
-		if len(boundDomainsRaw) > 0 {
-			_ = json.Unmarshal(boundDomainsRaw, &a.BoundDomains)
-		}
-		if len(openPortsRaw) > 0 {
-			_ = json.Unmarshal(openPortsRaw, &a.OpenPorts)
-		}
-		if len(recordValueRaw) > 0 {
-			_ = json.Unmarshal(recordValueRaw, &a.RecordValue)
-		}
-		if len(techsRaw) > 0 {
-			_ = json.Unmarshal(techsRaw, &a.Technologies)
-		}
-		if len(authRaw) > 0 {
-			_ = json.Unmarshal(authRaw, &a.Auth)
-		}
-		if len(paramsRaw) > 0 {
-			_ = json.Unmarshal(paramsRaw, &a.Params)
-		}
-		if len(extraRaw) > 0 {
-			_ = json.Unmarshal(extraRaw, &a.Extra)
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
 }

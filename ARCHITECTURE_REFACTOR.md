@@ -24,7 +24,10 @@
 - **删除与归档**　共用[准入屏障](internal/runtime/task/lifecycle.go)，等待可取消，上限 10 秒。提交前失败恢复屏障。删除提交后先移除句柄、来源引用和选中项，再停止执行并清缓存，清理失败返回 `cleanup_warning`。[归档](internal/runtime/task/archive.go) 提交后先停止执行并清缓存，再移除句柄。
 - **[旁路提问](docs/siderequest/README.md)**　[运行时](internal/runtime/siderequest/)捕获主 Agent 的结构化快照并绑定实际模型。[组件](component/siderequest/)负责上下文预算、历史摘要和独立回答。[Store](db/side_questions.go) 通过共享 DTO 读写快照与请求。
 - **通知**　[组件](component/notify/)管理渠道配置、事件匹配和投递重试，[传输适配](builder/notify/)负责渲染与发送。[Store](db/notification.go) 分别提供管理和后台投递接口。漏洞写入事务通过保存点登记[事件快照](common/dto/notify.go)，分派事务调用组件的纯匹配函数，把投递写入和事件标记一起提交。
-- **资产范围**　[范围组件](component/assetscope/)统一解析企业和任务范围。企业创建与追加允许部分成功，替换和任务批量登记在写入前校验整批。[企业 Store](db/companies.go) 在归属锁内更新规则并重算归属。[任务范围 Store](db/task_scope.go) 在[批量登记](db/task_assets.go)时复用资产事务，范围、资产和来源一起提交。
+- **资产范围**　[范围组件](component/assetscope/)统一解析企业和任务范围。企业创建与追加允许部分成功，替换和任务批量登记在写入前校验整批。[任务范围 Store](db/task_scope.go) 在[批量登记](db/task_assets.go)时复用资产事务，范围、资产和来源一起提交。
+- **企业归属**　[企业 Store](db/companies.go) 使用 Bun 分批读取企业和范围。[规则变更](db/company_scope.go)和[归属重算](db/company_attribution.go)共用事务和归属锁。实时查询与重算均依次匹配域名、最长网络前缀和备案号，同优先级取最小企业 ID。
+- **资产写入**　[AssetStore](db/assets.go)、企业和任务范围 Store 共用当前 `bun.IDB` 执行器。[Upsert](db/asset_writes.go) 在归属锁内完成企业查询和关联资产写入。数据库冲突更新保留显式归属并合并任务 ID。[手工关联](db/task_assets.go)先更新资产，让触发器生成关联记录，再写入用户指定的来源。
+- **资产读取**　[AssetStore](db/asset_reads.go) 通过 Bun 统一读取资产字段，按任务查询时一并读取当前任务的来源。类型、任务和范围条件作用于整个 DSL 表达式。[任务视图](db/task_assets_context.go) 只继承直接来源。[覆盖率](db/task_coverage.go)的合并视图包含锚定资产，声明范围查询只匹配范围规则。删除与归档在原事务中单独检查主机归属。
 - **工具目录**　[重置目录](internal/runtime/hosttool/catalog.go) 只保存元数据。保留首次绑定与手动重置的差异、各升级标志的重试语义和复测工具的独立初始化。每轮从同一份自定义工具记录生成可调用项和延迟绑定。
 
 ## 剩余工作与验收
@@ -45,10 +48,13 @@ go test -race ./component/siderequest ./internal/runtime/siderequest ./api/handl
 go test -race -short ./internal/lifecycle ./internal/runtime/task ./internal/runtime/hosttool ./server/... ./cmd/artex
 go test -race ./api/handler/notify ./component/notify ./builder/notify ./internal/notifyruntime
 go test -race ./component/assetscope ./component/company ./component/tasks ./component/assetsync ./api/handler/company ./api/handler/tasks
+go test -race ./component/asset ./api/handler/asset
 
 # PostgreSQL 集成
-go test -race ./db -run 'Company|Scope|TaskAsset|RecomputeAttribution|IntentAssets|ExplorationDirectSourceReadView'
-go test -race ./server ./agent -run '^Test(InsertAssets|GraphOverview.*CompanyScope|BlackboardToolsReadDirectSources|CreateCompany|DeleteCompany|CompanyScope)'
+go test -race ./db -run 'Company|Companies|Scope|TaskAsset|ResolveAndRecompute|RecomputeAttribution|IntentAssets|ExplorationDirectSourceReadView'
+go test -race ./db -run '^Test(AssetReads|AssetPagination|QueryBy|QueryDSL|CountsByType|AssetInterceptStore|DeleteTaskTrafficHosts|TaskDeleteCascadeAssets)'
+go test -race ./db -run '^Test(AssetWrites|AssetUpsert|Upsert|AppendIP|DeleteByTaskID|RegisterTaskAsset|TaskAssetAttach|TaskScopeStore|CompanyLookup)'
+go test -race ./server ./agent ./api/handler/assetsync -run '^Test(AssetSyncHTTPIntegration|InsertAssets|GraphOverview.*CompanyScope|BlackboardToolsReadDirectSources|CreateCompany|DeleteCompany|CompanyScope)'
 go test -race ./db ./server -run 'Notify|Notification|FanOut|Claim|DigestBatch|DeliveryState|DeleteChannelCascades|FinishFindingRetestEmits'
 go test -race ./db ./component/taskarchive -run '^Test(Side|TaskArchive)'
 go test ./db -run 'TaskCategory|TasksCategory|MissingCategory|ToolStore|ReadStores'

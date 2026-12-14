@@ -20,9 +20,6 @@ type TaskScopeStore interface {
 
 type taskScopeStoreImpl struct {
 	core bun.IDB
-	// conn binds queries to an existing database/sql transaction while legacy
-	// asset writes still use it. Bun transactions are supplied directly as core.
-	conn bun.IConn
 }
 
 var _ TaskScopeStore = (*taskScopeStoreImpl)(nil)
@@ -56,9 +53,6 @@ func (s *taskScopeStoreImpl) selectScopes() (*bun.SelectQuery, error) {
 		Column("ts.source").
 		ColumnExpr("COALESCE(ts.reason, '') AS reason").
 		Join("LEFT JOIN companies AS c ON c.id = ts.company_id")
-	if s.conn != nil {
-		q.Conn(s.conn)
-	}
 	return q, nil
 }
 
@@ -100,9 +94,6 @@ func (s *taskScopeStoreImpl) Upsert(ctx context.Context, ts dto.TaskScope) (bool
 		Value("reason", "NULLIF(?, '')", ts.Reason).
 		On("CONFLICT DO NOTHING").
 		Returning("")
-	if s.conn != nil {
-		query.Conn(s.conn)
-	}
 	result, err := query.Exec(ctx)
 	if err != nil {
 		return false, err
@@ -120,9 +111,6 @@ func (s *taskScopeStoreImpl) Delete(ctx context.Context, taskID, scopeID int64) 
 		Table("task_scope").
 		Where("id = ?", scopeID).
 		Where("task_id = ?", taskID)
-	if s.conn != nil {
-		query.Conn(s.conn)
-	}
 	result, err := query.Exec(ctx)
 	if err != nil {
 		return false, err
@@ -205,9 +193,6 @@ func (s *taskScopeStoreImpl) insertCompanies(ctx context.Context, taskID int64, 
 		With("inserted", insert).
 		Table("inserted").
 		ColumnExpr("count(*)")
-	if s.conn != nil {
-		query.Conn(s.conn)
-	}
 
 	var inserted int
 	if err := query.Scan(ctx, &inserted); err != nil {
@@ -222,12 +207,5 @@ func (s *taskScopeStoreImpl) insertCompanies(ctx context.Context, taskID int64, 
 
 // TaskScopes preserves the transaction used by compound asset/scope mutations.
 func (s *assetStoreImpl) TaskScopes() TaskScopeStore {
-	scopes := &taskScopeStoreImpl{}
-	if s.db != nil {
-		scopes.core = s.db.Core
-	}
-	if s.tx != nil {
-		scopes.conn = s.tx
-	}
-	return scopes
+	return &taskScopeStoreImpl{core: s.core}
 }

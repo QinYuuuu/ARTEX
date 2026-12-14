@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/uptrace/bun"
 )
 
 type RecordFindingInput = dto.RecordFindingInput
@@ -784,34 +785,41 @@ type FindingMeta struct {
 // metadata (status + anchored asset ids) via the asset store, so callers holding
 // only an AssetStore (e.g. the agent ToolSet) can reach it without a raw *DB.
 func (a *assetStoreImpl) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
-	return a.db.FindingMetaByNodeID(taskID)
+	return findingMetaByNodeID(a.core.NewSelect(), taskID)
 }
 
 // FindingMetaByNodeID maps a task's finding node ids to their standalone-row
 // metadata, so the per-task view (which reads exploration nodes) can show and
 // edit the same status — and the same anchored assets — as the global 发现 page.
 func (d *findingStore) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
+	return findingMetaByNodeID(d.db.Core.NewSelect(), taskID)
+}
+
+func findingMetaByNodeID(q *bun.SelectQuery, taskID int64) (map[int64]FindingMeta, error) {
 	out := map[int64]FindingMeta{}
 	if taskID <= 0 {
 		return out, nil
 	}
-	rows, err := d.db.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=findings.id) FROM findings
-		WHERE task_id=$1 AND node_id IS NOT NULL`, taskID)
+	var rows []struct {
+		NodeID       int64
+		ID           int64
+		Status       string
+		RawAssets    []byte
+		TrafficCount int
+	}
+	err := q.Table("findings").Column("node_id", "id").
+		ColumnExpr("COALESCE(status,'pending') AS status, asset_ids AS raw_assets").
+		ColumnExpr("(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=findings.id) AS traffic_count").
+		Where("task_id = ? AND node_id IS NOT NULL", taskID).Scan(context.Background(), &rows)
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var nid int64
-		var m FindingMeta
-		var aidsJSON string
-		if err := rows.Scan(&nid, &m.ID, &m.Status, &aidsJSON, &m.TrafficCount); err != nil {
-			return out, err
-		}
-		_ = json.Unmarshal([]byte(aidsJSON), &m.AssetIDs)
-		out[nid] = m
+	for _, row := range rows {
+		meta := FindingMeta{ID: row.ID, Status: row.Status, TrafficCount: row.TrafficCount}
+		_ = json.Unmarshal(row.RawAssets, &meta.AssetIDs)
+		out[row.NodeID] = meta
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (d *findingStore) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, report string, version *int64) (n int64, err error) {

@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"time"
+
+	"github.com/uptrace/bun"
 )
 
 // AssetInterceptRule is one row of asset_intercept_rules — a global asset
@@ -45,8 +47,12 @@ func NewAssetInterceptStoreWithDB(pg *DB) AssetInterceptStore {
 }
 
 func (s *assetInterceptStore) List(ctx context.Context) ([]AssetInterceptRule, error) {
+	return listAssetInterceptRules(ctx, s.db.Core.NewSelect())
+}
+
+func listAssetInterceptRules(ctx context.Context, q *bun.SelectQuery) ([]AssetInterceptRule, error) {
 	var rows []AssetInterceptRule
-	err := s.db.Core.NewSelect().Table("asset_intercept_rules").ColumnExpr(assetInterceptRuleCols).
+	err := q.Table("asset_intercept_rules").ColumnExpr(assetInterceptRuleCols).
 		OrderExpr("builtin DESC, id DESC").Scan(ctx, &rows)
 	return rows, err
 }

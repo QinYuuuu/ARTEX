@@ -1,6 +1,13 @@
 package db
 
-import "strconv"
+import (
+	"context"
+	"maps"
+	"slices"
+	"strconv"
+
+	"github.com/uptrace/bun"
+)
 
 // CoverageGraphNode is one node of the asset coverage graph. Node identity is a
 // string key: an asset row is "a:<id>", a company is "c:<id>", and a root domain
@@ -68,18 +75,16 @@ func (s *assetStoreImpl) BuildCoverageGraph(taskID, _ int64) (*CoverageGraphData
 	if taskID <= 0 {
 		return g, nil
 	}
-	rows, err := s.db.Query(`WITH `+contextCoverageCTE+`
-SELECT a.id, a.type, COALESCE(a.company_id,0),
-       COALESCE(a.domain,''), COALESCE(a.root_domain,''), COALESCE(a.ip,''),
-       COALESCE(a.url,''), COALESCE(a.port,0), COALESCE(a.service_type,''),
-       COALESCE(a.app_name,''), COALESCE(a.page_title,''), COALESCE(a.status_code,0),
-       (a.id IN (SELECT asset_id FROM tested)) AS tested
-FROM assets a JOIN target t ON t.id = a.id
-ORDER BY a.id`, taskID)
+	ctx := context.Background()
+	var rows []CoverageGraphNode
+	err := s.coverageQuery(taskID, 0, true).TableExpr("assets AS a").
+		ColumnExpr("a.id AS asset_id, a.type AS kind").
+		Column("a.company_id", "a.domain", "a.root_domain", "a.ip", "a.url", "a.port", "a.service_type", "a.app_name", "a.page_title", "a.status_code").
+		ColumnExpr("a.id IN (SELECT asset_id FROM tested) AS tested").
+		Join("JOIN target AS t ON t.id=a.id").Order("a.id").Scan(ctx, &rows)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	byKey := map[string]*CoverageGraphNode{}
 	rootByDomain := map[string]string{} // root domain → node key
@@ -99,16 +104,8 @@ ORDER BY a.id`, taskID)
 		return p
 	}
 
-	for rows.Next() {
-		var n CoverageGraphNode
-		var companyID int64
-		if err := rows.Scan(&n.AssetID, &n.Kind, &companyID,
-			&n.Domain, &n.RootDomain, &n.IP, &n.URL, &n.Port, &n.ServiceType,
-			&n.AppName, &n.PageTitle, &n.StatusCode, &n.Tested); err != nil {
-			return nil, err
-		}
+	for _, n := range rows {
 		n.Key = assetKey(n.AssetID)
-		n.CompanyID = companyID
 		n.InScope = true
 		n.Label = coverageNodeLabel(&n)
 		p := add(n)
@@ -132,12 +129,9 @@ ORDER BY a.id`, taskID)
 				svcByHostPort[host+"|"+strconv.Itoa(port)] = p.Key
 			}
 		}
-		if companyID > 0 {
-			companyIDs[companyID] = true
+		if n.CompanyID > 0 {
+			companyIDs[n.CompanyID] = true
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 
 	// Connector root domains: any subdomain whose root domain is not itself an
@@ -151,36 +145,42 @@ ORDER BY a.id`, taskID)
 			}
 		}
 	}
-	for root := range missingRoots {
-		var id, companyID int64
-		err := s.db.QueryRow(`SELECT id, COALESCE(company_id,0) FROM assets
-WHERE type='root_domain' AND domain=$1 LIMIT 1`, root).Scan(&id, &companyID)
-		var node CoverageGraphNode
-		if err == nil && id > 0 {
-			node = CoverageGraphNode{Key: assetKey(id), Kind: "root_domain", AssetID: id,
-				CompanyID: companyID, Domain: root, Label: root}
-			if companyID > 0 {
-				companyIDs[companyID] = true
-			}
-		} else {
-			node = CoverageGraphNode{Key: "r:" + root, Kind: "root_domain", Domain: root, Label: root}
+	if len(missingRoots) > 0 {
+		var roots []struct {
+			ID, CompanyID int64
+			Domain        string
 		}
-		add(node)
-		rootByDomain[root] = node.Key
+		// Connector metadata is best effort. A missing root still gets a synthetic node.
+		_ = s.core.NewSelect().Table("assets").Column("id", "company_id", "domain").
+			Where("type = 'root_domain'").Where("domain IN (?)", bun.In(slices.Collect(maps.Keys(missingRoots)))).
+			Order("id").Scan(ctx, &roots)
+		for _, root := range roots {
+			node := CoverageGraphNode{Key: assetKey(root.ID), Kind: "root_domain", AssetID: root.ID,
+				CompanyID: root.CompanyID, Domain: root.Domain, Label: root.Domain}
+			add(node)
+			rootByDomain[root.Domain] = node.Key
+			delete(missingRoots, root.Domain)
+			if root.CompanyID > 0 {
+				companyIDs[root.CompanyID] = true
+			}
+		}
+		for _, root := range slices.Sorted(maps.Keys(missingRoots)) {
+			node := CoverageGraphNode{Key: "r:" + root, Kind: "root_domain", Domain: root, Label: root}
+			add(node)
+			rootByDomain[root] = node.Key
+		}
 	}
 
-	// Company nodes for every referenced company id — always gray context.
-	for id := range companyIDs {
-		key := companyKey(id)
-		if _, ok := byKey[key]; ok {
-			continue
+	if len(companyIDs) > 0 {
+		var companies []struct {
+			ID   int64
+			Name string
 		}
-		var name string
-		if err := s.db.QueryRow(`SELECT name FROM companies WHERE id=$1`, id).Scan(&name); err != nil {
-			continue
+		_ = s.core.NewSelect().Table("companies").Column("id", "name").
+			Where("id IN (?)", bun.In(slices.Collect(maps.Keys(companyIDs)))).Order("id").Scan(ctx, &companies)
+		for _, company := range companies {
+			add(CoverageGraphNode{Key: companyKey(company.ID), Kind: "company", CompanyID: company.ID, Label: company.Name})
 		}
-		add(CoverageGraphNode{Key: key, Kind: "company", CompanyID: id,
-			Label: name, AssetID: 0})
 	}
 
 	// Derived containment edges (only when the parent node exists).

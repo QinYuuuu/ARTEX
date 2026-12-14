@@ -3,9 +3,6 @@ package db
 import (
 	"context"
 	"encoding/json"
-	"strings"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type MCPServer struct {
@@ -107,7 +104,7 @@ func (s *mcpStore) SaveTools(ctx context.Context, id int64, tools []MCPTool) err
 			return err
 		}
 		for _, t := range tools {
-			if err := mcpTextError(t.Name, t.Description); err != nil {
+			if err := postgresTextError(t.Name, t.Description); err != nil {
 				return err
 			}
 			values := map[string]any{"server_id": id, "tool_name": t.Name, "description": t.Description}
@@ -120,7 +117,7 @@ func (s *mcpStore) SaveTools(ctx context.Context, id int64, tools []MCPTool) err
 }
 
 func (s *mcpStore) Save(ctx context.Context, m *MCPServer) (int64, error) {
-	if err := mcpTextError(m.Name, m.Transport, m.Command, m.URL); err != nil {
+	if err := postgresTextError(m.Name, m.Transport, m.Command, m.URL); err != nil {
 		return 0, err
 	}
 	args, env := m.Args, m.Env
@@ -179,14 +176,3 @@ func (d *DB) SaveMCP(m *MCPServer) (int64, error) {
 }
 
 func (d *DB) DeleteMCP(id int64) error { return NewMCPStoreWithDB(d).Delete(context.Background(), id) }
-
-// Preserve PostgreSQL's text rejection instead of allowing Bun's literal
-// formatter to silently remove NUL bytes from a saved value.
-func mcpTextError(values ...string) error {
-	for _, value := range values {
-		if strings.IndexByte(value, 0) >= 0 {
-			return &pgconn.PgError{Severity: "ERROR", Code: "22021", Message: "invalid byte sequence for encoding \"UTF8\": 0x00"}
-		}
-	}
-	return nil
-}
