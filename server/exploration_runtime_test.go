@@ -95,20 +95,22 @@ func TestInheritedActivityDetailAndRelationDeletion(t *testing.T) {
 		s.deleteTestTask(source.TaskID(), dto.TaskDeleteOptions{})
 	})
 
-	plannerStep, err := s.pg.ExplorationActivities(source.Info().ExplorationID).AppendActivity(db.Activity{
+	activityStore := db.NewExplorationActivityStoreWithDB(s.pg)
+	plannerStep, err := activityStore.AppendActivity(source.Info().ExplorationID, db.Activity{
 		Worker: "planner", Kind: "text", Summary: "private planner", Detail: "private planner detail",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	intentID, err := s.pg.ExplorationNodes(source.Info().ExplorationID).AddIntent(map[string]any{"summary": "completed source work"}, 1, nil, "planner")
+	nodeStore := db.NewExplorationNodeStoreWithDB(s.pg)
+	intentID, err := nodeStore.AddIntent(source.Info().ExplorationID, map[string]any{"summary": "completed source work"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.pg.ExplorationNodes(source.Info().ExplorationID).SetIntentState(intentID, "done"); err != nil {
+	if err := nodeStore.SetIntentState(source.Info().ExplorationID, intentID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	workerStep, err := s.pg.ExplorationActivities(source.Info().ExplorationID).AppendActivity(db.Activity{
+	workerStep, err := activityStore.AppendActivity(source.Info().ExplorationID, db.Activity{
 		NodeID: &intentID, Worker: "worker", Kind: "result", Summary: "shared result", Detail: "shared worker detail",
 	})
 	if err != nil {

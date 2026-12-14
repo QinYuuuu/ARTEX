@@ -10,25 +10,26 @@ import (
 
 // ExplorationAnchorStore links nodes and assets through exploration_anchors.
 type ExplorationAnchorStore interface {
-	AssetRefsWithSources(assetID int64) ([]AssetRef, error)
+	AssetRefsWithSources(expID, assetID int64) ([]AssetRef, error)
 
 	Anchor(nodeID, assetID int64) error
-	AssetRefs(assetID int64) ([]AssetRef, error)
-	NodeAssets(ids []int64) (map[int64][]int64, error)
+	AssetRefs(expID, assetID int64) ([]AssetRef, error)
+	NodeAssets(expID int64, ids []int64) (map[int64][]int64, error)
 }
 
-type explorationAnchorStore struct{ explorationScope }
+type explorationAnchorStore struct{ explorationSourceStore }
 
 // NewExplorationAnchorStore uses the initialized shared pool.
-func NewExplorationAnchorStore(id int64) ExplorationAnchorStore {
-	return GetDB().ExplorationAnchors(id)
+func NewExplorationAnchorStore() ExplorationAnchorStore {
+	return NewExplorationAnchorStoreWithDB(GetDB())
 }
 
-func (d *DB) ExplorationAnchors(id int64) ExplorationAnchorStore {
+// NewExplorationAnchorStoreWithDB borrows the caller's database.
+func NewExplorationAnchorStoreWithDB(d *DB) ExplorationAnchorStore {
 	if d == nil {
 		return nil
 	}
-	return &explorationAnchorStore{explorationScope{db: d, expID: id}}
+	return &explorationAnchorStore{explorationSourceStore{db: d}}
 }
 
 // Anchor records a node→asset reference edge (many-to-many): it captures which
@@ -62,7 +63,7 @@ type AssetRef struct {
 
 // AssetRefs returns the intents / facts / findings in THIS exploration anchored to
 // the given asset id (newest first) — what this task tested / concluded about it.
-func (s *explorationAnchorStore) AssetRefs(assetID int64) ([]AssetRef, error) {
+func (s *explorationAnchorStore) AssetRefs(expID, assetID int64) ([]AssetRef, error) {
 	if assetID <= 0 {
 		return []AssetRef{}, nil
 	}
@@ -73,7 +74,7 @@ func (s *explorationAnchorStore) AssetRefs(assetID int64) ([]AssetRef, error) {
 	err := s.db.Core.NewSelect().TableExpr("exploration_anchors AS a").
 		Column("n.id", "n.kind", "n.state", "n.payload").
 		Join("JOIN exploration_nodes AS n ON n.id = a.node_id").
-		Where("a.asset_id = ?", assetID).Where("n.exploration_id = ?", s.expID).
+		Where("a.asset_id = ?", assetID).Where("n.exploration_id = ?", expID).
 		Where("n.kind IN ('intent','fact','finding')").Order("n.id DESC").Scan(context.Background(), &rows)
 	if err != nil {
 		return nil, err
@@ -96,7 +97,7 @@ func (s *explorationAnchorStore) AssetRefs(assetID int64) ([]AssetRef, error) {
 
 // NodeAssets maps each of the given node ids → the asset ids it is anchored to
 // (exploration_anchors). Used to group cold digests by asset (§6.2 index).
-func (s *explorationAnchorStore) NodeAssets(ids []int64) (map[int64][]int64, error) {
+func (s *explorationAnchorStore) NodeAssets(expID int64, ids []int64) (map[int64][]int64, error) {
 	out := map[int64][]int64{}
 	if len(ids) == 0 {
 		return out, nil
@@ -104,7 +105,7 @@ func (s *explorationAnchorStore) NodeAssets(ids []int64) (map[int64][]int64, err
 	var rows []struct{ NodeID, AssetID int64 }
 	err := s.db.Core.NewSelect().TableExpr("exploration_anchors AS a").Column("a.node_id", "a.asset_id").
 		Join("JOIN exploration_nodes AS n ON n.id = a.node_id").
-		Where("n.exploration_id = ?", s.expID).Where("a.node_id IN (?)", bun.In(ids)).Scan(context.Background(), &rows)
+		Where("n.exploration_id = ?", expID).Where("a.node_id IN (?)", bun.In(ids)).Scan(context.Background(), &rows)
 	if err != nil {
 		return nil, err
 	}

@@ -438,8 +438,8 @@ func TestSideConcurrentStartAndStoppedIntent(t *testing.T) {
 	d, _ := initTestDB(t)
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("side", "history", TaskCreateOptions{})
 	require.NoError(t, err)
-	es := d.ExplorationNodes(task.ExplorationID)
-	intent, err := es.AddIntent(nil, 1, nil, "planner")
+	es := NewExplorationNodeStoreWithDB(d)
+	intent, err := es.AddIntent(task.ExplorationID, nil, 1, nil, "planner")
 	require.NoError(t, err)
 	store := &sideRequestStore{db: d}
 	ctx := t.Context()
@@ -472,7 +472,7 @@ func TestSideConcurrentStartAndStoppedIntent(t *testing.T) {
 	history, err := store.History(ctx, snapshot.Parent.Key(), 0, 0)
 	require.NoError(t, err)
 	require.Equal(t, []dto.SideRequest{}, history)
-	require.NoError(t, es.SetIntentState(intent, "stopped"))
+	require.NoError(t, es.SetIntentState(task.ExplorationID, intent, "stopped"))
 	snapshot.Version++
 	require.ErrorIs(t, store.SaveSnapshot(ctx, snapshot), ErrSideParentGone)
 	_, _, err = store.Start(ctx, snapshot, "same", "owner's ?0")

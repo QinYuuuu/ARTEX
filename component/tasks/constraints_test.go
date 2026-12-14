@@ -22,22 +22,19 @@ func constraintRegistry(t *testing.T) *mockruntime.MockTaskRegistry {
 
 func TestConstraintOperationsUseTaskExploration(t *testing.T) {
 	store := mockdb.NewMockTaskConstraintStore(t)
-	s := &service{registry: constraintRegistry(t), constraints: func(expID int64) db.TaskConstraintStore {
-		require.EqualValues(t, 70, expID)
-		return store
-	}}
-	store.EXPECT().ListConstraints().Return(nil, nil).Once()
+	s := &service{registry: constraintRegistry(t), constraints: store}
+	store.EXPECT().ListConstraints(int64(70)).Return(nil, nil).Once()
 	list, err := s.ListConstraints(t.Context(), "7")
 	require.NoError(t, err)
 	require.Equal(t, []dto.Constraint{}, list)
 
-	store.EXPECT().AddConstraint("allow", "first", "human").Return(42, nil).Once()
+	store.EXPECT().AddConstraint(int64(70), "allow", "first", "human").Return(42, nil).Once()
 	added, err := s.AddConstraint(t.Context(), "7", dto.ConstraintInput{Text: " first ", Kind: " ALLOW "})
 	require.NoError(t, err)
 	require.Equal(t, dto.Constraint{ID: "42", Kind: "allow", Text: "first", Origin: "human"}, added)
 
 	created := time.Date(2026, 12, 12, 9, 10, 11, 123, time.FixedZone("offset", 8*3600))
-	store.EXPECT().ListConstraints().Return([]db.Constraint{
+	store.EXPECT().ListConstraints(int64(70)).Return([]db.Constraint{
 		{ID: 42, Kind: "allow", Text: "first", Origin: "human", CreatedAt: created},
 		{ID: 5, Kind: "deny", Text: "second", Origin: "system", CreatedAt: created},
 	}, nil).Once()
@@ -48,11 +45,11 @@ func TestConstraintOperationsUseTaskExploration(t *testing.T) {
 		{ID: "5", Kind: "deny", Text: "second", Origin: "system", TS: "2026-12-12T09:10:11+08:00"},
 	}, list)
 
-	store.EXPECT().UpdateConstraint(int64(42), "deny", "edited").Return(nil).Once()
+	store.EXPECT().UpdateConstraint(int64(70), int64(42), "deny", "edited").Return(nil).Once()
 	edited, err := s.EditConstraint(t.Context(), "7", 42, dto.ConstraintInput{Kind: " Deny ", Text: " edited "})
 	require.NoError(t, err)
 	require.Equal(t, dto.Constraint{ID: "42", Kind: "deny", Text: "edited"}, edited)
-	store.EXPECT().DeleteConstraint(int64(42)).Return(nil).Once()
+	store.EXPECT().DeleteConstraint(int64(70), int64(42)).Return(nil).Once()
 	require.NoError(t, s.DeleteConstraint(t.Context(), "7", 42))
 }
 
@@ -83,25 +80,25 @@ func TestConstraintValidationAndAdmission(t *testing.T) {
 }
 
 func TestConstraintStoreErrors(t *testing.T) {
-	s := &service{registry: constraintRegistry(t), constraints: func(int64) db.TaskConstraintStore { return nil }}
+	s := &service{registry: constraintRegistry(t), constraints: nil}
 	_, err := s.ListConstraints(t.Context(), "7")
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, apperrors.Unavailable, app.Kind)
 
 	store := mockdb.NewMockTaskConstraintStore(t)
-	s.constraints = func(int64) db.TaskConstraintStore { return store }
+	s.constraints = store
 	failure := errors.New("store failed")
 	in := dto.ConstraintInput{Text: "text", Kind: "allow"}
-	store.EXPECT().ListConstraints().Return(nil, failure).Once()
+	store.EXPECT().ListConstraints(int64(70)).Return(nil, failure).Once()
 	_, err = s.ListConstraints(t.Context(), "7")
 	require.ErrorIs(t, err, failure)
-	store.EXPECT().AddConstraint("allow", "text", "human").Return(0, failure).Once()
+	store.EXPECT().AddConstraint(int64(70), "allow", "text", "human").Return(0, failure).Once()
 	_, err = s.AddConstraint(t.Context(), "7", in)
 	require.ErrorIs(t, err, failure)
-	store.EXPECT().UpdateConstraint(int64(3), "allow", "text").Return(failure).Once()
+	store.EXPECT().UpdateConstraint(int64(70), int64(3), "allow", "text").Return(failure).Once()
 	_, err = s.EditConstraint(t.Context(), "7", 3, in)
 	require.ErrorIs(t, err, failure)
-	store.EXPECT().DeleteConstraint(int64(3)).Return(failure).Once()
+	store.EXPECT().DeleteConstraint(int64(70), int64(3)).Return(failure).Once()
 	require.ErrorIs(t, s.DeleteConstraint(t.Context(), "7", 3), failure)
 }

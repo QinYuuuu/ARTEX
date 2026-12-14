@@ -16,7 +16,7 @@ func (s *service) Report(ctx context.Context, id string) (string, error) {
 	}
 	// Keep the legacy scope and limits: local findings only, global assets,
 	// and a best-effort report even when an individual query fails.
-	findings, _ := s.nodes(source.ExplorationID).ListByKind(db.KindFinding, 1000)
+	findings, _ := s.nodes.ListByKind(source.ExplorationID, db.KindFinding, 1000)
 	counts := map[string]int{}
 	for _, typ := range []string{"root_domain", "ip", "subdomain", "app", "service", "endpoint"} {
 		assets, _ := s.assets.QueryByType(typ, 100000, 0)

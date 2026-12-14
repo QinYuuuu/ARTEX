@@ -46,8 +46,8 @@ func (_m *MockExplorationActivityStore) EXPECT() *MockExplorationActivityStore_E
 }
 
 // ActivityByIDs provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityByIDs(ids []int64) ([]db.Activity, error) {
-	ret := _mock.Called(ids)
+func (_mock *MockExplorationActivityStore) ActivityByIDs(expID int64, ids []int64) ([]db.Activity, error) {
+	ret := _mock.Called(expID, ids)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityByIDs")
@@ -55,18 +55,18 @@ func (_mock *MockExplorationActivityStore) ActivityByIDs(ids []int64) ([]db.Acti
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func([]int64) ([]db.Activity, error)); ok {
-		return returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) ([]db.Activity, error)); ok {
+		return returnFunc(expID, ids)
 	}
-	if returnFunc, ok := ret.Get(0).(func([]int64) []db.Activity); ok {
-		r0 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) []db.Activity); ok {
+		r0 = returnFunc(expID, ids)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func([]int64) error); ok {
-		r1 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(1).(func(int64, []int64) error); ok {
+		r1 = returnFunc(expID, ids)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -79,19 +79,25 @@ type MockExplorationActivityStore_ActivityByIDs_Call struct {
 }
 
 // ActivityByIDs is a helper method to define mock.On call
+//   - expID int64
 //   - ids []int64
-func (_e *MockExplorationActivityStore_Expecter) ActivityByIDs(ids any) *MockExplorationActivityStore_ActivityByIDs_Call {
-	return &MockExplorationActivityStore_ActivityByIDs_Call{Call: _e.mock.On("ActivityByIDs", ids)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityByIDs(expID any, ids any) *MockExplorationActivityStore_ActivityByIDs_Call {
+	return &MockExplorationActivityStore_ActivityByIDs_Call{Call: _e.mock.On("ActivityByIDs", expID, ids)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityByIDs_Call) Run(run func(ids []int64)) *MockExplorationActivityStore_ActivityByIDs_Call {
+func (_c *MockExplorationActivityStore_ActivityByIDs_Call) Run(run func(expID int64, ids []int64)) *MockExplorationActivityStore_ActivityByIDs_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 []int64
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].([]int64)
+			arg0 = args[0].(int64)
+		}
+		var arg1 []int64
+		if args[1] != nil {
+			arg1 = args[1].([]int64)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -102,14 +108,14 @@ func (_c *MockExplorationActivityStore_ActivityByIDs_Call) Return(activitys []db
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityByIDs_Call) RunAndReturn(run func(ids []int64) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityByIDs_Call {
+func (_c *MockExplorationActivityStore_ActivityByIDs_Call) RunAndReturn(run func(expID int64, ids []int64) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityByIDs_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityByIDsForTerminalIntents provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityByIDsForTerminalIntents(ids []int64) ([]db.Activity, error) {
-	ret := _mock.Called(ids)
+func (_mock *MockExplorationActivityStore) ActivityByIDsForTerminalIntents(expID int64, ids []int64) ([]db.Activity, error) {
+	ret := _mock.Called(expID, ids)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityByIDsForTerminalIntents")
@@ -117,18 +123,18 @@ func (_mock *MockExplorationActivityStore) ActivityByIDsForTerminalIntents(ids [
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func([]int64) ([]db.Activity, error)); ok {
-		return returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) ([]db.Activity, error)); ok {
+		return returnFunc(expID, ids)
 	}
-	if returnFunc, ok := ret.Get(0).(func([]int64) []db.Activity); ok {
-		r0 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) []db.Activity); ok {
+		r0 = returnFunc(expID, ids)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func([]int64) error); ok {
-		r1 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(1).(func(int64, []int64) error); ok {
+		r1 = returnFunc(expID, ids)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -141,19 +147,25 @@ type MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call struct {
 }
 
 // ActivityByIDsForTerminalIntents is a helper method to define mock.On call
+//   - expID int64
 //   - ids []int64
-func (_e *MockExplorationActivityStore_Expecter) ActivityByIDsForTerminalIntents(ids any) *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call {
-	return &MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call{Call: _e.mock.On("ActivityByIDsForTerminalIntents", ids)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityByIDsForTerminalIntents(expID any, ids any) *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call {
+	return &MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call{Call: _e.mock.On("ActivityByIDsForTerminalIntents", expID, ids)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call) Run(run func(ids []int64)) *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call {
+func (_c *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call) Run(run func(expID int64, ids []int64)) *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 []int64
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].([]int64)
+			arg0 = args[0].(int64)
+		}
+		var arg1 []int64
+		if args[1] != nil {
+			arg1 = args[1].([]int64)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -164,14 +176,14 @@ func (_c *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call) Ret
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call) RunAndReturn(run func(ids []int64) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call {
+func (_c *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call) RunAndReturn(run func(expID int64, ids []int64) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityByIDsForTerminalIntents_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityByIDsWithSources provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityByIDsWithSources(ids []int64) ([]db.Activity, error) {
-	ret := _mock.Called(ids)
+func (_mock *MockExplorationActivityStore) ActivityByIDsWithSources(expID int64, ids []int64) ([]db.Activity, error) {
+	ret := _mock.Called(expID, ids)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityByIDsWithSources")
@@ -179,18 +191,18 @@ func (_mock *MockExplorationActivityStore) ActivityByIDsWithSources(ids []int64)
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func([]int64) ([]db.Activity, error)); ok {
-		return returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) ([]db.Activity, error)); ok {
+		return returnFunc(expID, ids)
 	}
-	if returnFunc, ok := ret.Get(0).(func([]int64) []db.Activity); ok {
-		r0 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) []db.Activity); ok {
+		r0 = returnFunc(expID, ids)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func([]int64) error); ok {
-		r1 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(1).(func(int64, []int64) error); ok {
+		r1 = returnFunc(expID, ids)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -203,19 +215,25 @@ type MockExplorationActivityStore_ActivityByIDsWithSources_Call struct {
 }
 
 // ActivityByIDsWithSources is a helper method to define mock.On call
+//   - expID int64
 //   - ids []int64
-func (_e *MockExplorationActivityStore_Expecter) ActivityByIDsWithSources(ids any) *MockExplorationActivityStore_ActivityByIDsWithSources_Call {
-	return &MockExplorationActivityStore_ActivityByIDsWithSources_Call{Call: _e.mock.On("ActivityByIDsWithSources", ids)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityByIDsWithSources(expID any, ids any) *MockExplorationActivityStore_ActivityByIDsWithSources_Call {
+	return &MockExplorationActivityStore_ActivityByIDsWithSources_Call{Call: _e.mock.On("ActivityByIDsWithSources", expID, ids)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityByIDsWithSources_Call) Run(run func(ids []int64)) *MockExplorationActivityStore_ActivityByIDsWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityByIDsWithSources_Call) Run(run func(expID int64, ids []int64)) *MockExplorationActivityStore_ActivityByIDsWithSources_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 []int64
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].([]int64)
+			arg0 = args[0].(int64)
+		}
+		var arg1 []int64
+		if args[1] != nil {
+			arg1 = args[1].([]int64)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -226,14 +244,14 @@ func (_c *MockExplorationActivityStore_ActivityByIDsWithSources_Call) Return(act
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityByIDsWithSources_Call) RunAndReturn(run func(ids []int64) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityByIDsWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityByIDsWithSources_Call) RunAndReturn(run func(expID int64, ids []int64) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityByIDsWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityDetail provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityDetail(id int64) (string, error) {
-	ret := _mock.Called(id)
+func (_mock *MockExplorationActivityStore) ActivityDetail(expID int64, id int64) (string, error) {
+	ret := _mock.Called(expID, id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityDetail")
@@ -241,16 +259,16 @@ func (_mock *MockExplorationActivityStore) ActivityDetail(id int64) (string, err
 
 	var r0 string
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (string, error)); ok {
-		return returnFunc(id)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) (string, error)); ok {
+		return returnFunc(expID, id)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) string); ok {
-		r0 = returnFunc(id)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) string); ok {
+		r0 = returnFunc(expID, id)
 	} else {
 		r0 = ret.Get(0).(string)
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(id)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, id)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -263,19 +281,25 @@ type MockExplorationActivityStore_ActivityDetail_Call struct {
 }
 
 // ActivityDetail is a helper method to define mock.On call
+//   - expID int64
 //   - id int64
-func (_e *MockExplorationActivityStore_Expecter) ActivityDetail(id any) *MockExplorationActivityStore_ActivityDetail_Call {
-	return &MockExplorationActivityStore_ActivityDetail_Call{Call: _e.mock.On("ActivityDetail", id)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityDetail(expID any, id any) *MockExplorationActivityStore_ActivityDetail_Call {
+	return &MockExplorationActivityStore_ActivityDetail_Call{Call: _e.mock.On("ActivityDetail", expID, id)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityDetail_Call) Run(run func(id int64)) *MockExplorationActivityStore_ActivityDetail_Call {
+func (_c *MockExplorationActivityStore_ActivityDetail_Call) Run(run func(expID int64, id int64)) *MockExplorationActivityStore_ActivityDetail_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -286,14 +310,14 @@ func (_c *MockExplorationActivityStore_ActivityDetail_Call) Return(s string, err
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityDetail_Call) RunAndReturn(run func(id int64) (string, error)) *MockExplorationActivityStore_ActivityDetail_Call {
+func (_c *MockExplorationActivityStore_ActivityDetail_Call) RunAndReturn(run func(expID int64, id int64) (string, error)) *MockExplorationActivityStore_ActivityDetail_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityDetailWithSources provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityDetailWithSources(id int64) (string, error) {
-	ret := _mock.Called(id)
+func (_mock *MockExplorationActivityStore) ActivityDetailWithSources(expID int64, id int64) (string, error) {
+	ret := _mock.Called(expID, id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityDetailWithSources")
@@ -301,16 +325,16 @@ func (_mock *MockExplorationActivityStore) ActivityDetailWithSources(id int64) (
 
 	var r0 string
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (string, error)); ok {
-		return returnFunc(id)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) (string, error)); ok {
+		return returnFunc(expID, id)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) string); ok {
-		r0 = returnFunc(id)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) string); ok {
+		r0 = returnFunc(expID, id)
 	} else {
 		r0 = ret.Get(0).(string)
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(id)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, id)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -323,19 +347,25 @@ type MockExplorationActivityStore_ActivityDetailWithSources_Call struct {
 }
 
 // ActivityDetailWithSources is a helper method to define mock.On call
+//   - expID int64
 //   - id int64
-func (_e *MockExplorationActivityStore_Expecter) ActivityDetailWithSources(id any) *MockExplorationActivityStore_ActivityDetailWithSources_Call {
-	return &MockExplorationActivityStore_ActivityDetailWithSources_Call{Call: _e.mock.On("ActivityDetailWithSources", id)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityDetailWithSources(expID any, id any) *MockExplorationActivityStore_ActivityDetailWithSources_Call {
+	return &MockExplorationActivityStore_ActivityDetailWithSources_Call{Call: _e.mock.On("ActivityDetailWithSources", expID, id)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityDetailWithSources_Call) Run(run func(id int64)) *MockExplorationActivityStore_ActivityDetailWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityDetailWithSources_Call) Run(run func(expID int64, id int64)) *MockExplorationActivityStore_ActivityDetailWithSources_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -346,14 +376,14 @@ func (_c *MockExplorationActivityStore_ActivityDetailWithSources_Call) Return(s 
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityDetailWithSources_Call) RunAndReturn(run func(id int64) (string, error)) *MockExplorationActivityStore_ActivityDetailWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityDetailWithSources_Call) RunAndReturn(run func(expID int64, id int64) (string, error)) *MockExplorationActivityStore_ActivityDetailWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityList provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityList(nodeID *int64, sinceID int64, limit int) ([]db.Activity, int64, error) {
-	ret := _mock.Called(nodeID, sinceID, limit)
+func (_mock *MockExplorationActivityStore) ActivityList(expID int64, nodeID *int64, sinceID int64, limit int) ([]db.Activity, int64, error) {
+	ret := _mock.Called(expID, nodeID, sinceID, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityList")
@@ -362,23 +392,23 @@ func (_mock *MockExplorationActivityStore) ActivityList(nodeID *int64, sinceID i
 	var r0 []db.Activity
 	var r1 int64
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(*int64, int64, int) ([]db.Activity, int64, error)); ok {
-		return returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, *int64, int64, int) ([]db.Activity, int64, error)); ok {
+		return returnFunc(expID, nodeID, sinceID, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(*int64, int64, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, *int64, int64, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(*int64, int64, int) int64); ok {
-		r1 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, *int64, int64, int) int64); ok {
+		r1 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		r1 = ret.Get(1).(int64)
 	}
-	if returnFunc, ok := ret.Get(2).(func(*int64, int64, int) error); ok {
-		r2 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(2).(func(int64, *int64, int64, int) error); ok {
+		r2 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -391,31 +421,37 @@ type MockExplorationActivityStore_ActivityList_Call struct {
 }
 
 // ActivityList is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID *int64
 //   - sinceID int64
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityList(nodeID any, sinceID any, limit any) *MockExplorationActivityStore_ActivityList_Call {
-	return &MockExplorationActivityStore_ActivityList_Call{Call: _e.mock.On("ActivityList", nodeID, sinceID, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityList(expID any, nodeID any, sinceID any, limit any) *MockExplorationActivityStore_ActivityList_Call {
+	return &MockExplorationActivityStore_ActivityList_Call{Call: _e.mock.On("ActivityList", expID, nodeID, sinceID, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityList_Call) Run(run func(nodeID *int64, sinceID int64, limit int)) *MockExplorationActivityStore_ActivityList_Call {
+func (_c *MockExplorationActivityStore_ActivityList_Call) Run(run func(expID int64, nodeID *int64, sinceID int64, limit int)) *MockExplorationActivityStore_ActivityList_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 *int64
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(*int64)
+			arg0 = args[0].(int64)
 		}
-		var arg1 int64
+		var arg1 *int64
 		if args[1] != nil {
-			arg1 = args[1].(int64)
+			arg1 = args[1].(*int64)
 		}
-		var arg2 int
+		var arg2 int64
 		if args[2] != nil {
-			arg2 = args[2].(int)
+			arg2 = args[2].(int64)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -426,14 +462,14 @@ func (_c *MockExplorationActivityStore_ActivityList_Call) Return(activitys []db.
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityList_Call) RunAndReturn(run func(nodeID *int64, sinceID int64, limit int) ([]db.Activity, int64, error)) *MockExplorationActivityStore_ActivityList_Call {
+func (_c *MockExplorationActivityStore_ActivityList_Call) RunAndReturn(run func(expID int64, nodeID *int64, sinceID int64, limit int) ([]db.Activity, int64, error)) *MockExplorationActivityStore_ActivityList_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityListForTerminalIntent provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityListForTerminalIntent(nodeID int64, sinceID int64, limit int) ([]db.Activity, int64, error) {
-	ret := _mock.Called(nodeID, sinceID, limit)
+func (_mock *MockExplorationActivityStore) ActivityListForTerminalIntent(expID int64, nodeID int64, sinceID int64, limit int) ([]db.Activity, int64, error) {
+	ret := _mock.Called(expID, nodeID, sinceID, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityListForTerminalIntent")
@@ -442,23 +478,23 @@ func (_mock *MockExplorationActivityStore) ActivityListForTerminalIntent(nodeID 
 	var r0 []db.Activity
 	var r1 int64
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) ([]db.Activity, int64, error)); ok {
-		return returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int64, int) ([]db.Activity, int64, error)); ok {
+		return returnFunc(expID, nodeID, sinceID, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int64, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, int64, int) int64); ok {
-		r1 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, int64, int) int64); ok {
+		r1 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		r1 = ret.Get(1).(int64)
 	}
-	if returnFunc, ok := ret.Get(2).(func(int64, int64, int) error); ok {
-		r2 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(2).(func(int64, int64, int64, int) error); ok {
+		r2 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -471,14 +507,15 @@ type MockExplorationActivityStore_ActivityListForTerminalIntent_Call struct {
 }
 
 // ActivityListForTerminalIntent is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID int64
 //   - sinceID int64
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityListForTerminalIntent(nodeID any, sinceID any, limit any) *MockExplorationActivityStore_ActivityListForTerminalIntent_Call {
-	return &MockExplorationActivityStore_ActivityListForTerminalIntent_Call{Call: _e.mock.On("ActivityListForTerminalIntent", nodeID, sinceID, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityListForTerminalIntent(expID any, nodeID any, sinceID any, limit any) *MockExplorationActivityStore_ActivityListForTerminalIntent_Call {
+	return &MockExplorationActivityStore_ActivityListForTerminalIntent_Call{Call: _e.mock.On("ActivityListForTerminalIntent", expID, nodeID, sinceID, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityListForTerminalIntent_Call) Run(run func(nodeID int64, sinceID int64, limit int)) *MockExplorationActivityStore_ActivityListForTerminalIntent_Call {
+func (_c *MockExplorationActivityStore_ActivityListForTerminalIntent_Call) Run(run func(expID int64, nodeID int64, sinceID int64, limit int)) *MockExplorationActivityStore_ActivityListForTerminalIntent_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -488,14 +525,19 @@ func (_c *MockExplorationActivityStore_ActivityListForTerminalIntent_Call) Run(r
 		if args[1] != nil {
 			arg1 = args[1].(int64)
 		}
-		var arg2 int
+		var arg2 int64
 		if args[2] != nil {
-			arg2 = args[2].(int)
+			arg2 = args[2].(int64)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -506,14 +548,14 @@ func (_c *MockExplorationActivityStore_ActivityListForTerminalIntent_Call) Retur
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityListForTerminalIntent_Call) RunAndReturn(run func(nodeID int64, sinceID int64, limit int) ([]db.Activity, int64, error)) *MockExplorationActivityStore_ActivityListForTerminalIntent_Call {
+func (_c *MockExplorationActivityStore_ActivityListForTerminalIntent_Call) RunAndReturn(run func(expID int64, nodeID int64, sinceID int64, limit int) ([]db.Activity, int64, error)) *MockExplorationActivityStore_ActivityListForTerminalIntent_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityListWithSources provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityListWithSources(nodeID int64, sinceID int64, limit int) ([]db.Activity, int64, error) {
-	ret := _mock.Called(nodeID, sinceID, limit)
+func (_mock *MockExplorationActivityStore) ActivityListWithSources(expID int64, nodeID int64, sinceID int64, limit int) ([]db.Activity, int64, error) {
+	ret := _mock.Called(expID, nodeID, sinceID, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityListWithSources")
@@ -522,23 +564,23 @@ func (_mock *MockExplorationActivityStore) ActivityListWithSources(nodeID int64,
 	var r0 []db.Activity
 	var r1 int64
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) ([]db.Activity, int64, error)); ok {
-		return returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int64, int) ([]db.Activity, int64, error)); ok {
+		return returnFunc(expID, nodeID, sinceID, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int64, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, int64, int) int64); ok {
-		r1 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, int64, int) int64); ok {
+		r1 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		r1 = ret.Get(1).(int64)
 	}
-	if returnFunc, ok := ret.Get(2).(func(int64, int64, int) error); ok {
-		r2 = returnFunc(nodeID, sinceID, limit)
+	if returnFunc, ok := ret.Get(2).(func(int64, int64, int64, int) error); ok {
+		r2 = returnFunc(expID, nodeID, sinceID, limit)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -551,14 +593,15 @@ type MockExplorationActivityStore_ActivityListWithSources_Call struct {
 }
 
 // ActivityListWithSources is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID int64
 //   - sinceID int64
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityListWithSources(nodeID any, sinceID any, limit any) *MockExplorationActivityStore_ActivityListWithSources_Call {
-	return &MockExplorationActivityStore_ActivityListWithSources_Call{Call: _e.mock.On("ActivityListWithSources", nodeID, sinceID, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityListWithSources(expID any, nodeID any, sinceID any, limit any) *MockExplorationActivityStore_ActivityListWithSources_Call {
+	return &MockExplorationActivityStore_ActivityListWithSources_Call{Call: _e.mock.On("ActivityListWithSources", expID, nodeID, sinceID, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityListWithSources_Call) Run(run func(nodeID int64, sinceID int64, limit int)) *MockExplorationActivityStore_ActivityListWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityListWithSources_Call) Run(run func(expID int64, nodeID int64, sinceID int64, limit int)) *MockExplorationActivityStore_ActivityListWithSources_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -568,14 +611,19 @@ func (_c *MockExplorationActivityStore_ActivityListWithSources_Call) Run(run fun
 		if args[1] != nil {
 			arg1 = args[1].(int64)
 		}
-		var arg2 int
+		var arg2 int64
 		if args[2] != nil {
-			arg2 = args[2].(int)
+			arg2 = args[2].(int64)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -586,14 +634,14 @@ func (_c *MockExplorationActivityStore_ActivityListWithSources_Call) Return(acti
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityListWithSources_Call) RunAndReturn(run func(nodeID int64, sinceID int64, limit int) ([]db.Activity, int64, error)) *MockExplorationActivityStore_ActivityListWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityListWithSources_Call) RunAndReturn(run func(expID int64, nodeID int64, sinceID int64, limit int) ([]db.Activity, int64, error)) *MockExplorationActivityStore_ActivityListWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityMaxID provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityMaxID() (int64, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationActivityStore) ActivityMaxID(expID int64) (int64, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityMaxID")
@@ -601,16 +649,16 @@ func (_mock *MockExplorationActivityStore) ActivityMaxID() (int64, error) {
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (int64, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (int64, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() int64); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) int64); ok {
+		r0 = returnFunc(expID)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -623,13 +671,20 @@ type MockExplorationActivityStore_ActivityMaxID_Call struct {
 }
 
 // ActivityMaxID is a helper method to define mock.On call
-func (_e *MockExplorationActivityStore_Expecter) ActivityMaxID() *MockExplorationActivityStore_ActivityMaxID_Call {
-	return &MockExplorationActivityStore_ActivityMaxID_Call{Call: _e.mock.On("ActivityMaxID")}
+//   - expID int64
+func (_e *MockExplorationActivityStore_Expecter) ActivityMaxID(expID any) *MockExplorationActivityStore_ActivityMaxID_Call {
+	return &MockExplorationActivityStore_ActivityMaxID_Call{Call: _e.mock.On("ActivityMaxID", expID)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityMaxID_Call) Run(run func()) *MockExplorationActivityStore_ActivityMaxID_Call {
+func (_c *MockExplorationActivityStore_ActivityMaxID_Call) Run(run func(expID int64)) *MockExplorationActivityStore_ActivityMaxID_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -639,14 +694,14 @@ func (_c *MockExplorationActivityStore_ActivityMaxID_Call) Return(n int64, err e
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityMaxID_Call) RunAndReturn(run func() (int64, error)) *MockExplorationActivityStore_ActivityMaxID_Call {
+func (_c *MockExplorationActivityStore_ActivityMaxID_Call) RunAndReturn(run func(expID int64) (int64, error)) *MockExplorationActivityStore_ActivityMaxID_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityPage provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityPage(f db.ActivitySessionFilter, before int64, limit int) ([]db.Activity, bool, error) {
-	ret := _mock.Called(f, before, limit)
+func (_mock *MockExplorationActivityStore) ActivityPage(expID int64, f db.ActivitySessionFilter, before int64, limit int) ([]db.Activity, bool, error) {
+	ret := _mock.Called(expID, f, before, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityPage")
@@ -655,23 +710,23 @@ func (_mock *MockExplorationActivityStore) ActivityPage(f db.ActivitySessionFilt
 	var r0 []db.Activity
 	var r1 bool
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(db.ActivitySessionFilter, int64, int) ([]db.Activity, bool, error)); ok {
-		return returnFunc(f, before, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, db.ActivitySessionFilter, int64, int) ([]db.Activity, bool, error)); ok {
+		return returnFunc(expID, f, before, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(db.ActivitySessionFilter, int64, int) []db.Activity); ok {
-		r0 = returnFunc(f, before, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, db.ActivitySessionFilter, int64, int) []db.Activity); ok {
+		r0 = returnFunc(expID, f, before, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(db.ActivitySessionFilter, int64, int) bool); ok {
-		r1 = returnFunc(f, before, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, db.ActivitySessionFilter, int64, int) bool); ok {
+		r1 = returnFunc(expID, f, before, limit)
 	} else {
 		r1 = ret.Get(1).(bool)
 	}
-	if returnFunc, ok := ret.Get(2).(func(db.ActivitySessionFilter, int64, int) error); ok {
-		r2 = returnFunc(f, before, limit)
+	if returnFunc, ok := ret.Get(2).(func(int64, db.ActivitySessionFilter, int64, int) error); ok {
+		r2 = returnFunc(expID, f, before, limit)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -684,31 +739,37 @@ type MockExplorationActivityStore_ActivityPage_Call struct {
 }
 
 // ActivityPage is a helper method to define mock.On call
+//   - expID int64
 //   - f db.ActivitySessionFilter
 //   - before int64
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityPage(f any, before any, limit any) *MockExplorationActivityStore_ActivityPage_Call {
-	return &MockExplorationActivityStore_ActivityPage_Call{Call: _e.mock.On("ActivityPage", f, before, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityPage(expID any, f any, before any, limit any) *MockExplorationActivityStore_ActivityPage_Call {
+	return &MockExplorationActivityStore_ActivityPage_Call{Call: _e.mock.On("ActivityPage", expID, f, before, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityPage_Call) Run(run func(f db.ActivitySessionFilter, before int64, limit int)) *MockExplorationActivityStore_ActivityPage_Call {
+func (_c *MockExplorationActivityStore_ActivityPage_Call) Run(run func(expID int64, f db.ActivitySessionFilter, before int64, limit int)) *MockExplorationActivityStore_ActivityPage_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 db.ActivitySessionFilter
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(db.ActivitySessionFilter)
+			arg0 = args[0].(int64)
 		}
-		var arg1 int64
+		var arg1 db.ActivitySessionFilter
 		if args[1] != nil {
-			arg1 = args[1].(int64)
+			arg1 = args[1].(db.ActivitySessionFilter)
 		}
-		var arg2 int
+		var arg2 int64
 		if args[2] != nil {
-			arg2 = args[2].(int)
+			arg2 = args[2].(int64)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -719,14 +780,14 @@ func (_c *MockExplorationActivityStore_ActivityPage_Call) Return(activitys []db.
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityPage_Call) RunAndReturn(run func(f db.ActivitySessionFilter, before int64, limit int) ([]db.Activity, bool, error)) *MockExplorationActivityStore_ActivityPage_Call {
+func (_c *MockExplorationActivityStore_ActivityPage_Call) RunAndReturn(run func(expID int64, f db.ActivitySessionFilter, before int64, limit int) ([]db.Activity, bool, error)) *MockExplorationActivityStore_ActivityPage_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityPageForTerminalIntent provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityPageForTerminalIntent(nodeID int64, before int64, limit int) ([]db.Activity, bool, error) {
-	ret := _mock.Called(nodeID, before, limit)
+func (_mock *MockExplorationActivityStore) ActivityPageForTerminalIntent(expID int64, nodeID int64, before int64, limit int) ([]db.Activity, bool, error) {
+	ret := _mock.Called(expID, nodeID, before, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityPageForTerminalIntent")
@@ -735,23 +796,23 @@ func (_mock *MockExplorationActivityStore) ActivityPageForTerminalIntent(nodeID 
 	var r0 []db.Activity
 	var r1 bool
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) ([]db.Activity, bool, error)); ok {
-		return returnFunc(nodeID, before, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int64, int) ([]db.Activity, bool, error)); ok {
+		return returnFunc(expID, nodeID, before, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, before, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int64, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, before, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, int64, int) bool); ok {
-		r1 = returnFunc(nodeID, before, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, int64, int) bool); ok {
+		r1 = returnFunc(expID, nodeID, before, limit)
 	} else {
 		r1 = ret.Get(1).(bool)
 	}
-	if returnFunc, ok := ret.Get(2).(func(int64, int64, int) error); ok {
-		r2 = returnFunc(nodeID, before, limit)
+	if returnFunc, ok := ret.Get(2).(func(int64, int64, int64, int) error); ok {
+		r2 = returnFunc(expID, nodeID, before, limit)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -764,14 +825,94 @@ type MockExplorationActivityStore_ActivityPageForTerminalIntent_Call struct {
 }
 
 // ActivityPageForTerminalIntent is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID int64
 //   - before int64
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityPageForTerminalIntent(nodeID any, before any, limit any) *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call {
-	return &MockExplorationActivityStore_ActivityPageForTerminalIntent_Call{Call: _e.mock.On("ActivityPageForTerminalIntent", nodeID, before, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityPageForTerminalIntent(expID any, nodeID any, before any, limit any) *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call {
+	return &MockExplorationActivityStore_ActivityPageForTerminalIntent_Call{Call: _e.mock.On("ActivityPageForTerminalIntent", expID, nodeID, before, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call) Run(run func(nodeID int64, before int64, limit int)) *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call {
+func (_c *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call) Run(run func(expID int64, nodeID int64, before int64, limit int)) *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call) Return(activitys []db.Activity, b bool, err error) *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call {
+	_c.Call.Return(activitys, b, err)
+	return _c
+}
+
+func (_c *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call) RunAndReturn(run func(expID int64, nodeID int64, before int64, limit int) ([]db.Activity, bool, error)) *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ActivityTrace provides a mock function for the type MockExplorationActivityStore
+func (_mock *MockExplorationActivityStore) ActivityTrace(expID int64, nodeID int64, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, nodeID, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ActivityTrace")
+	}
+
+	var r0 []db.Activity
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, nodeID, limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]db.Activity)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, int) error); ok {
+		r1 = returnFunc(expID, nodeID, limit)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationActivityStore_ActivityTrace_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ActivityTrace'
+type MockExplorationActivityStore_ActivityTrace_Call struct {
+	*mock.Call
+}
+
+// ActivityTrace is a helper method to define mock.On call
+//   - expID int64
+//   - nodeID int64
+//   - limit int
+func (_e *MockExplorationActivityStore_Expecter) ActivityTrace(expID any, nodeID any, limit any) *MockExplorationActivityStore_ActivityTrace_Call {
+	return &MockExplorationActivityStore_ActivityTrace_Call{Call: _e.mock.On("ActivityTrace", expID, nodeID, limit)}
+}
+
+func (_c *MockExplorationActivityStore_ActivityTrace_Call) Run(run func(expID int64, nodeID int64, limit int)) *MockExplorationActivityStore_ActivityTrace_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -794,87 +935,19 @@ func (_c *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call) Run(r
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call) Return(activitys []db.Activity, b bool, err error) *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call {
-	_c.Call.Return(activitys, b, err)
-	return _c
-}
-
-func (_c *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call) RunAndReturn(run func(nodeID int64, before int64, limit int) ([]db.Activity, bool, error)) *MockExplorationActivityStore_ActivityPageForTerminalIntent_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ActivityTrace provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTrace(nodeID int64, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(nodeID, limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ActivityTrace")
-	}
-
-	var r0 []db.Activity
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, int) ([]db.Activity, error)); ok {
-		return returnFunc(nodeID, limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.Activity)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, int) error); ok {
-		r1 = returnFunc(nodeID, limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationActivityStore_ActivityTrace_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ActivityTrace'
-type MockExplorationActivityStore_ActivityTrace_Call struct {
-	*mock.Call
-}
-
-// ActivityTrace is a helper method to define mock.On call
-//   - nodeID int64
-//   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTrace(nodeID any, limit any) *MockExplorationActivityStore_ActivityTrace_Call {
-	return &MockExplorationActivityStore_ActivityTrace_Call{Call: _e.mock.On("ActivityTrace", nodeID, limit)}
-}
-
-func (_c *MockExplorationActivityStore_ActivityTrace_Call) Run(run func(nodeID int64, limit int)) *MockExplorationActivityStore_ActivityTrace_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 int
-		if args[1] != nil {
-			arg1 = args[1].(int)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
 func (_c *MockExplorationActivityStore_ActivityTrace_Call) Return(activitys []db.Activity, err error) *MockExplorationActivityStore_ActivityTrace_Call {
 	_c.Call.Return(activitys, err)
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityTrace_Call) RunAndReturn(run func(nodeID int64, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTrace_Call {
+func (_c *MockExplorationActivityStore_ActivityTrace_Call) RunAndReturn(run func(expID int64, nodeID int64, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTrace_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityTraceForTerminalIntent provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTraceForTerminalIntent(nodeID int64, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(nodeID, limit)
+func (_mock *MockExplorationActivityStore) ActivityTraceForTerminalIntent(expID int64, nodeID int64, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, nodeID, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityTraceForTerminalIntent")
@@ -882,18 +955,18 @@ func (_mock *MockExplorationActivityStore) ActivityTraceForTerminalIntent(nodeID
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, int) ([]db.Activity, error)); ok {
-		return returnFunc(nodeID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, nodeID, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, int) error); ok {
-		r1 = returnFunc(nodeID, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, int) error); ok {
+		r1 = returnFunc(expID, nodeID, limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -906,25 +979,31 @@ type MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call struct {
 }
 
 // ActivityTraceForTerminalIntent is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID int64
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTraceForTerminalIntent(nodeID any, limit any) *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call {
-	return &MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call{Call: _e.mock.On("ActivityTraceForTerminalIntent", nodeID, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityTraceForTerminalIntent(expID any, nodeID any, limit any) *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call {
+	return &MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call{Call: _e.mock.On("ActivityTraceForTerminalIntent", expID, nodeID, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call) Run(run func(nodeID int64, limit int)) *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call) Run(run func(expID int64, nodeID int64, limit int)) *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 int
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(int)
+			arg1 = args[1].(int64)
+		}
+		var arg2 int
+		if args[2] != nil {
+			arg2 = args[2].(int)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -935,14 +1014,14 @@ func (_c *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call) Retu
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call) RunAndReturn(run func(nodeID int64, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call) RunAndReturn(run func(expID int64, nodeID int64, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceForTerminalIntent_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityTraceSearch provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTraceSearch(nodeID *int64, q string, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(nodeID, q, limit)
+func (_mock *MockExplorationActivityStore) ActivityTraceSearch(expID int64, nodeID *int64, q string, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, nodeID, q, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityTraceSearch")
@@ -950,18 +1029,18 @@ func (_mock *MockExplorationActivityStore) ActivityTraceSearch(nodeID *int64, q 
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(*int64, string, int) ([]db.Activity, error)); ok {
-		return returnFunc(nodeID, q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, *int64, string, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, nodeID, q, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(*int64, string, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, *int64, string, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, q, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(*int64, string, int) error); ok {
-		r1 = returnFunc(nodeID, q, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, *int64, string, int) error); ok {
+		r1 = returnFunc(expID, nodeID, q, limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -974,31 +1053,37 @@ type MockExplorationActivityStore_ActivityTraceSearch_Call struct {
 }
 
 // ActivityTraceSearch is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID *int64
 //   - q string
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearch(nodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearch_Call {
-	return &MockExplorationActivityStore_ActivityTraceSearch_Call{Call: _e.mock.On("ActivityTraceSearch", nodeID, q, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearch(expID any, nodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearch_Call {
+	return &MockExplorationActivityStore_ActivityTraceSearch_Call{Call: _e.mock.On("ActivityTraceSearch", expID, nodeID, q, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearch_Call) Run(run func(nodeID *int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearch_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearch_Call) Run(run func(expID int64, nodeID *int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearch_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 *int64
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(*int64)
+			arg0 = args[0].(int64)
 		}
-		var arg1 string
+		var arg1 *int64
 		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(*int64)
 		}
-		var arg2 int
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(int)
+			arg2 = args[2].(string)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -1009,14 +1094,14 @@ func (_c *MockExplorationActivityStore_ActivityTraceSearch_Call) Return(activity
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearch_Call) RunAndReturn(run func(nodeID *int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearch_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearch_Call) RunAndReturn(run func(expID int64, nodeID *int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearch_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityTraceSearchAllWithSources provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTraceSearchAllWithSources(excludeNodeID int64, q string, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(excludeNodeID, q, limit)
+func (_mock *MockExplorationActivityStore) ActivityTraceSearchAllWithSources(expID int64, excludeNodeID int64, q string, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, excludeNodeID, q, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityTraceSearchAllWithSources")
@@ -1024,18 +1109,18 @@ func (_mock *MockExplorationActivityStore) ActivityTraceSearchAllWithSources(exc
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int) ([]db.Activity, error)); ok {
-		return returnFunc(excludeNodeID, q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, excludeNodeID, q, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int) []db.Activity); ok {
-		r0 = returnFunc(excludeNodeID, q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int) []db.Activity); ok {
+		r0 = returnFunc(expID, excludeNodeID, q, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string, int) error); ok {
-		r1 = returnFunc(excludeNodeID, q, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, string, int) error); ok {
+		r1 = returnFunc(expID, excludeNodeID, q, limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1048,31 +1133,37 @@ type MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call struct 
 }
 
 // ActivityTraceSearchAllWithSources is a helper method to define mock.On call
+//   - expID int64
 //   - excludeNodeID int64
 //   - q string
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchAllWithSources(excludeNodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call {
-	return &MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call{Call: _e.mock.On("ActivityTraceSearchAllWithSources", excludeNodeID, q, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchAllWithSources(expID any, excludeNodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call {
+	return &MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call{Call: _e.mock.On("ActivityTraceSearchAllWithSources", expID, excludeNodeID, q, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call) Run(run func(excludeNodeID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call) Run(run func(expID int64, excludeNodeID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 string
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(int64)
 		}
-		var arg2 int
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(int)
+			arg2 = args[2].(string)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -1083,14 +1174,14 @@ func (_c *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call) R
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call) RunAndReturn(run func(excludeNodeID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call) RunAndReturn(run func(expID int64, excludeNodeID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchAllWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityTraceSearchExcluding provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTraceSearchExcluding(excludeNodeID int64, q string, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(excludeNodeID, q, limit)
+func (_mock *MockExplorationActivityStore) ActivityTraceSearchExcluding(expID int64, excludeNodeID int64, q string, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, excludeNodeID, q, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityTraceSearchExcluding")
@@ -1098,18 +1189,18 @@ func (_mock *MockExplorationActivityStore) ActivityTraceSearchExcluding(excludeN
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int) ([]db.Activity, error)); ok {
-		return returnFunc(excludeNodeID, q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, excludeNodeID, q, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int) []db.Activity); ok {
-		r0 = returnFunc(excludeNodeID, q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int) []db.Activity); ok {
+		r0 = returnFunc(expID, excludeNodeID, q, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string, int) error); ok {
-		r1 = returnFunc(excludeNodeID, q, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, string, int) error); ok {
+		r1 = returnFunc(expID, excludeNodeID, q, limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1122,31 +1213,37 @@ type MockExplorationActivityStore_ActivityTraceSearchExcluding_Call struct {
 }
 
 // ActivityTraceSearchExcluding is a helper method to define mock.On call
+//   - expID int64
 //   - excludeNodeID int64
 //   - q string
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchExcluding(excludeNodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call {
-	return &MockExplorationActivityStore_ActivityTraceSearchExcluding_Call{Call: _e.mock.On("ActivityTraceSearchExcluding", excludeNodeID, q, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchExcluding(expID any, excludeNodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call {
+	return &MockExplorationActivityStore_ActivityTraceSearchExcluding_Call{Call: _e.mock.On("ActivityTraceSearchExcluding", expID, excludeNodeID, q, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call) Run(run func(excludeNodeID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call) Run(run func(expID int64, excludeNodeID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 string
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(int64)
 		}
-		var arg2 int
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(int)
+			arg2 = args[2].(string)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -1157,14 +1254,14 @@ func (_c *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call) Return
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call) RunAndReturn(run func(excludeNodeID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call) RunAndReturn(run func(expID int64, excludeNodeID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchExcluding_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityTraceSearchForTerminalIntent provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTraceSearchForTerminalIntent(nodeID int64, q string, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(nodeID, q, limit)
+func (_mock *MockExplorationActivityStore) ActivityTraceSearchForTerminalIntent(expID int64, nodeID int64, q string, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, nodeID, q, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityTraceSearchForTerminalIntent")
@@ -1172,18 +1269,18 @@ func (_mock *MockExplorationActivityStore) ActivityTraceSearchForTerminalIntent(
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int) ([]db.Activity, error)); ok {
-		return returnFunc(nodeID, q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, nodeID, q, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, q, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string, int) error); ok {
-		r1 = returnFunc(nodeID, q, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, string, int) error); ok {
+		r1 = returnFunc(expID, nodeID, q, limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1196,31 +1293,37 @@ type MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call stru
 }
 
 // ActivityTraceSearchForTerminalIntent is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID int64
 //   - q string
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchForTerminalIntent(nodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call {
-	return &MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call{Call: _e.mock.On("ActivityTraceSearchForTerminalIntent", nodeID, q, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchForTerminalIntent(expID any, nodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call {
+	return &MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call{Call: _e.mock.On("ActivityTraceSearchForTerminalIntent", expID, nodeID, q, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call) Run(run func(nodeID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call) Run(run func(expID int64, nodeID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 string
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(int64)
 		}
-		var arg2 int
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(int)
+			arg2 = args[2].(string)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -1231,14 +1334,14 @@ func (_c *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call) RunAndReturn(run func(nodeID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call) RunAndReturn(run func(expID int64, nodeID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchForTerminalIntent_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityTraceSearchTerminalIntents provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTraceSearchTerminalIntents(q string, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(q, limit)
+func (_mock *MockExplorationActivityStore) ActivityTraceSearchTerminalIntents(expID int64, q string, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, q, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityTraceSearchTerminalIntents")
@@ -1246,18 +1349,18 @@ func (_mock *MockExplorationActivityStore) ActivityTraceSearchTerminalIntents(q 
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, int) ([]db.Activity, error)); ok {
-		return returnFunc(q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, q, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string, int) []db.Activity); ok {
-		r0 = returnFunc(q, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, string, int) []db.Activity); ok {
+		r0 = returnFunc(expID, q, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(string, int) error); ok {
-		r1 = returnFunc(q, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, string, int) error); ok {
+		r1 = returnFunc(expID, q, limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1270,82 +1373,14 @@ type MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call struct
 }
 
 // ActivityTraceSearchTerminalIntents is a helper method to define mock.On call
+//   - expID int64
 //   - q string
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchTerminalIntents(q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call {
-	return &MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call{Call: _e.mock.On("ActivityTraceSearchTerminalIntents", q, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchTerminalIntents(expID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call {
+	return &MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call{Call: _e.mock.On("ActivityTraceSearchTerminalIntents", expID, q, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call) Run(run func(q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 int
-		if args[1] != nil {
-			arg1 = args[1].(int)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call) Return(activitys []db.Activity, err error) *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call {
-	_c.Call.Return(activitys, err)
-	return _c
-}
-
-func (_c *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call) RunAndReturn(run func(q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ActivityTraceSearchWithSources provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTraceSearchWithSources(nodeID int64, q string, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(nodeID, q, limit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ActivityTraceSearchWithSources")
-	}
-
-	var r0 []db.Activity
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int) ([]db.Activity, error)); ok {
-		return returnFunc(nodeID, q, limit)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, q, limit)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.Activity)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string, int) error); ok {
-		r1 = returnFunc(nodeID, q, limit)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockExplorationActivityStore_ActivityTraceSearchWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ActivityTraceSearchWithSources'
-type MockExplorationActivityStore_ActivityTraceSearchWithSources_Call struct {
-	*mock.Call
-}
-
-// ActivityTraceSearchWithSources is a helper method to define mock.On call
-//   - nodeID int64
-//   - q string
-//   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchWithSources(nodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call {
-	return &MockExplorationActivityStore_ActivityTraceSearchWithSources_Call{Call: _e.mock.On("ActivityTraceSearchWithSources", nodeID, q, limit)}
-}
-
-func (_c *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call) Run(run func(nodeID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call) Run(run func(expID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
@@ -1368,19 +1403,99 @@ func (_c *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call) Run(
 	return _c
 }
 
+func (_c *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call) Return(activitys []db.Activity, err error) *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call {
+	_c.Call.Return(activitys, err)
+	return _c
+}
+
+func (_c *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call) RunAndReturn(run func(expID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchTerminalIntents_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ActivityTraceSearchWithSources provides a mock function for the type MockExplorationActivityStore
+func (_mock *MockExplorationActivityStore) ActivityTraceSearchWithSources(expID int64, nodeID int64, q string, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, nodeID, q, limit)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ActivityTraceSearchWithSources")
+	}
+
+	var r0 []db.Activity
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, nodeID, q, limit)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, q, limit)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]db.Activity)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, string, int) error); ok {
+		r1 = returnFunc(expID, nodeID, q, limit)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationActivityStore_ActivityTraceSearchWithSources_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ActivityTraceSearchWithSources'
+type MockExplorationActivityStore_ActivityTraceSearchWithSources_Call struct {
+	*mock.Call
+}
+
+// ActivityTraceSearchWithSources is a helper method to define mock.On call
+//   - expID int64
+//   - nodeID int64
+//   - q string
+//   - limit int
+func (_e *MockExplorationActivityStore_Expecter) ActivityTraceSearchWithSources(expID any, nodeID any, q any, limit any) *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call {
+	return &MockExplorationActivityStore_ActivityTraceSearchWithSources_Call{Call: _e.mock.On("ActivityTraceSearchWithSources", expID, nodeID, q, limit)}
+}
+
+func (_c *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call) Run(run func(expID int64, nodeID int64, q string, limit int)) *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 int
+		if args[3] != nil {
+			arg3 = args[3].(int)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
 func (_c *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call) Return(activitys []db.Activity, err error) *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call {
 	_c.Call.Return(activitys, err)
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call) RunAndReturn(run func(nodeID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call) RunAndReturn(run func(expID int64, nodeID int64, q string, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceSearchWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ActivityTraceWithSources provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ActivityTraceWithSources(nodeID int64, limit int) ([]db.Activity, error) {
-	ret := _mock.Called(nodeID, limit)
+func (_mock *MockExplorationActivityStore) ActivityTraceWithSources(expID int64, nodeID int64, limit int) ([]db.Activity, error) {
+	ret := _mock.Called(expID, nodeID, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ActivityTraceWithSources")
@@ -1388,18 +1503,18 @@ func (_mock *MockExplorationActivityStore) ActivityTraceWithSources(nodeID int64
 
 	var r0 []db.Activity
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, int) ([]db.Activity, error)); ok {
-		return returnFunc(nodeID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) ([]db.Activity, error)); ok {
+		return returnFunc(expID, nodeID, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, int) []db.Activity); ok {
-		r0 = returnFunc(nodeID, limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, int) []db.Activity); ok {
+		r0 = returnFunc(expID, nodeID, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Activity)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, int) error); ok {
-		r1 = returnFunc(nodeID, limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64, int) error); ok {
+		r1 = returnFunc(expID, nodeID, limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1412,25 +1527,31 @@ type MockExplorationActivityStore_ActivityTraceWithSources_Call struct {
 }
 
 // ActivityTraceWithSources is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID int64
 //   - limit int
-func (_e *MockExplorationActivityStore_Expecter) ActivityTraceWithSources(nodeID any, limit any) *MockExplorationActivityStore_ActivityTraceWithSources_Call {
-	return &MockExplorationActivityStore_ActivityTraceWithSources_Call{Call: _e.mock.On("ActivityTraceWithSources", nodeID, limit)}
+func (_e *MockExplorationActivityStore_Expecter) ActivityTraceWithSources(expID any, nodeID any, limit any) *MockExplorationActivityStore_ActivityTraceWithSources_Call {
+	return &MockExplorationActivityStore_ActivityTraceWithSources_Call{Call: _e.mock.On("ActivityTraceWithSources", expID, nodeID, limit)}
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceWithSources_Call) Run(run func(nodeID int64, limit int)) *MockExplorationActivityStore_ActivityTraceWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceWithSources_Call) Run(run func(expID int64, nodeID int64, limit int)) *MockExplorationActivityStore_ActivityTraceWithSources_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 int
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(int)
+			arg1 = args[1].(int64)
+		}
+		var arg2 int
+		if args[2] != nil {
+			arg2 = args[2].(int)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
 		)
 	})
 	return _c
@@ -1441,14 +1562,14 @@ func (_c *MockExplorationActivityStore_ActivityTraceWithSources_Call) Return(act
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_ActivityTraceWithSources_Call) RunAndReturn(run func(nodeID int64, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceWithSources_Call {
+func (_c *MockExplorationActivityStore_ActivityTraceWithSources_Call) RunAndReturn(run func(expID int64, nodeID int64, limit int) ([]db.Activity, error)) *MockExplorationActivityStore_ActivityTraceWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // AppendActivity provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) AppendActivity(a db.Activity) (int64, error) {
-	ret := _mock.Called(a)
+func (_mock *MockExplorationActivityStore) AppendActivity(expID int64, a db.Activity) (int64, error) {
+	ret := _mock.Called(expID, a)
 
 	if len(ret) == 0 {
 		panic("no return value specified for AppendActivity")
@@ -1456,16 +1577,16 @@ func (_mock *MockExplorationActivityStore) AppendActivity(a db.Activity) (int64,
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(db.Activity) (int64, error)); ok {
-		return returnFunc(a)
+	if returnFunc, ok := ret.Get(0).(func(int64, db.Activity) (int64, error)); ok {
+		return returnFunc(expID, a)
 	}
-	if returnFunc, ok := ret.Get(0).(func(db.Activity) int64); ok {
-		r0 = returnFunc(a)
+	if returnFunc, ok := ret.Get(0).(func(int64, db.Activity) int64); ok {
+		r0 = returnFunc(expID, a)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func(db.Activity) error); ok {
-		r1 = returnFunc(a)
+	if returnFunc, ok := ret.Get(1).(func(int64, db.Activity) error); ok {
+		r1 = returnFunc(expID, a)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1478,19 +1599,25 @@ type MockExplorationActivityStore_AppendActivity_Call struct {
 }
 
 // AppendActivity is a helper method to define mock.On call
+//   - expID int64
 //   - a db.Activity
-func (_e *MockExplorationActivityStore_Expecter) AppendActivity(a any) *MockExplorationActivityStore_AppendActivity_Call {
-	return &MockExplorationActivityStore_AppendActivity_Call{Call: _e.mock.On("AppendActivity", a)}
+func (_e *MockExplorationActivityStore_Expecter) AppendActivity(expID any, a any) *MockExplorationActivityStore_AppendActivity_Call {
+	return &MockExplorationActivityStore_AppendActivity_Call{Call: _e.mock.On("AppendActivity", expID, a)}
 }
 
-func (_c *MockExplorationActivityStore_AppendActivity_Call) Run(run func(a db.Activity)) *MockExplorationActivityStore_AppendActivity_Call {
+func (_c *MockExplorationActivityStore_AppendActivity_Call) Run(run func(expID int64, a db.Activity)) *MockExplorationActivityStore_AppendActivity_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 db.Activity
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(db.Activity)
+			arg0 = args[0].(int64)
+		}
+		var arg1 db.Activity
+		if args[1] != nil {
+			arg1 = args[1].(db.Activity)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -1501,58 +1628,14 @@ func (_c *MockExplorationActivityStore_AppendActivity_Call) Return(n int64, err 
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_AppendActivity_Call) RunAndReturn(run func(a db.Activity) (int64, error)) *MockExplorationActivityStore_AppendActivity_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ID provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) ID() int64 {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for ID")
-	}
-
-	var r0 int64
-	if returnFunc, ok := ret.Get(0).(func() int64); ok {
-		r0 = returnFunc()
-	} else {
-		r0 = ret.Get(0).(int64)
-	}
-	return r0
-}
-
-// MockExplorationActivityStore_ID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ID'
-type MockExplorationActivityStore_ID_Call struct {
-	*mock.Call
-}
-
-// ID is a helper method to define mock.On call
-func (_e *MockExplorationActivityStore_Expecter) ID() *MockExplorationActivityStore_ID_Call {
-	return &MockExplorationActivityStore_ID_Call{Call: _e.mock.On("ID")}
-}
-
-func (_c *MockExplorationActivityStore_ID_Call) Run(run func()) *MockExplorationActivityStore_ID_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockExplorationActivityStore_ID_Call) Return(n int64) *MockExplorationActivityStore_ID_Call {
-	_c.Call.Return(n)
-	return _c
-}
-
-func (_c *MockExplorationActivityStore_ID_Call) RunAndReturn(run func() int64) *MockExplorationActivityStore_ID_Call {
+func (_c *MockExplorationActivityStore_AppendActivity_Call) RunAndReturn(run func(expID int64, a db.Activity) (int64, error)) *MockExplorationActivityStore_AppendActivity_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // TokenStatsBySession provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) TokenStatsBySession() ([]db.SessionTokenUsage, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationActivityStore) TokenStatsBySession(expID int64) ([]db.SessionTokenUsage, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for TokenStatsBySession")
@@ -1560,18 +1643,18 @@ func (_mock *MockExplorationActivityStore) TokenStatsBySession() ([]db.SessionTo
 
 	var r0 []db.SessionTokenUsage
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() ([]db.SessionTokenUsage, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.SessionTokenUsage, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() []db.SessionTokenUsage); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) []db.SessionTokenUsage); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.SessionTokenUsage)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1584,13 +1667,20 @@ type MockExplorationActivityStore_TokenStatsBySession_Call struct {
 }
 
 // TokenStatsBySession is a helper method to define mock.On call
-func (_e *MockExplorationActivityStore_Expecter) TokenStatsBySession() *MockExplorationActivityStore_TokenStatsBySession_Call {
-	return &MockExplorationActivityStore_TokenStatsBySession_Call{Call: _e.mock.On("TokenStatsBySession")}
+//   - expID int64
+func (_e *MockExplorationActivityStore_Expecter) TokenStatsBySession(expID any) *MockExplorationActivityStore_TokenStatsBySession_Call {
+	return &MockExplorationActivityStore_TokenStatsBySession_Call{Call: _e.mock.On("TokenStatsBySession", expID)}
 }
 
-func (_c *MockExplorationActivityStore_TokenStatsBySession_Call) Run(run func()) *MockExplorationActivityStore_TokenStatsBySession_Call {
+func (_c *MockExplorationActivityStore_TokenStatsBySession_Call) Run(run func(expID int64)) *MockExplorationActivityStore_TokenStatsBySession_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -1600,14 +1690,14 @@ func (_c *MockExplorationActivityStore_TokenStatsBySession_Call) Return(sessionT
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_TokenStatsBySession_Call) RunAndReturn(run func() ([]db.SessionTokenUsage, error)) *MockExplorationActivityStore_TokenStatsBySession_Call {
+func (_c *MockExplorationActivityStore_TokenStatsBySession_Call) RunAndReturn(run func(expID int64) ([]db.SessionTokenUsage, error)) *MockExplorationActivityStore_TokenStatsBySession_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // TokenStatsByWorker provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) TokenStatsByWorker() ([]db.TokenUsage, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationActivityStore) TokenStatsByWorker(expID int64) ([]db.TokenUsage, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for TokenStatsByWorker")
@@ -1615,18 +1705,18 @@ func (_mock *MockExplorationActivityStore) TokenStatsByWorker() ([]db.TokenUsage
 
 	var r0 []db.TokenUsage
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() ([]db.TokenUsage, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.TokenUsage, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() []db.TokenUsage); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) []db.TokenUsage); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.TokenUsage)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1639,13 +1729,20 @@ type MockExplorationActivityStore_TokenStatsByWorker_Call struct {
 }
 
 // TokenStatsByWorker is a helper method to define mock.On call
-func (_e *MockExplorationActivityStore_Expecter) TokenStatsByWorker() *MockExplorationActivityStore_TokenStatsByWorker_Call {
-	return &MockExplorationActivityStore_TokenStatsByWorker_Call{Call: _e.mock.On("TokenStatsByWorker")}
+//   - expID int64
+func (_e *MockExplorationActivityStore_Expecter) TokenStatsByWorker(expID any) *MockExplorationActivityStore_TokenStatsByWorker_Call {
+	return &MockExplorationActivityStore_TokenStatsByWorker_Call{Call: _e.mock.On("TokenStatsByWorker", expID)}
 }
 
-func (_c *MockExplorationActivityStore_TokenStatsByWorker_Call) Run(run func()) *MockExplorationActivityStore_TokenStatsByWorker_Call {
+func (_c *MockExplorationActivityStore_TokenStatsByWorker_Call) Run(run func(expID int64)) *MockExplorationActivityStore_TokenStatsByWorker_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -1655,14 +1752,14 @@ func (_c *MockExplorationActivityStore_TokenStatsByWorker_Call) Return(tokenUsag
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_TokenStatsByWorker_Call) RunAndReturn(run func() ([]db.TokenUsage, error)) *MockExplorationActivityStore_TokenStatsByWorker_Call {
+func (_c *MockExplorationActivityStore_TokenStatsByWorker_Call) RunAndReturn(run func(expID int64) ([]db.TokenUsage, error)) *MockExplorationActivityStore_TokenStatsByWorker_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // TokenTotal provides a mock function for the type MockExplorationActivityStore
-func (_mock *MockExplorationActivityStore) TokenTotal() (db.TokenUsage, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationActivityStore) TokenTotal(expID int64) (db.TokenUsage, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for TokenTotal")
@@ -1670,16 +1767,16 @@ func (_mock *MockExplorationActivityStore) TokenTotal() (db.TokenUsage, error) {
 
 	var r0 db.TokenUsage
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (db.TokenUsage, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (db.TokenUsage, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() db.TokenUsage); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) db.TokenUsage); ok {
+		r0 = returnFunc(expID)
 	} else {
 		r0 = ret.Get(0).(db.TokenUsage)
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -1692,13 +1789,20 @@ type MockExplorationActivityStore_TokenTotal_Call struct {
 }
 
 // TokenTotal is a helper method to define mock.On call
-func (_e *MockExplorationActivityStore_Expecter) TokenTotal() *MockExplorationActivityStore_TokenTotal_Call {
-	return &MockExplorationActivityStore_TokenTotal_Call{Call: _e.mock.On("TokenTotal")}
+//   - expID int64
+func (_e *MockExplorationActivityStore_Expecter) TokenTotal(expID any) *MockExplorationActivityStore_TokenTotal_Call {
+	return &MockExplorationActivityStore_TokenTotal_Call{Call: _e.mock.On("TokenTotal", expID)}
 }
 
-func (_c *MockExplorationActivityStore_TokenTotal_Call) Run(run func()) *MockExplorationActivityStore_TokenTotal_Call {
+func (_c *MockExplorationActivityStore_TokenTotal_Call) Run(run func(expID int64)) *MockExplorationActivityStore_TokenTotal_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -1708,7 +1812,7 @@ func (_c *MockExplorationActivityStore_TokenTotal_Call) Return(tokenUsage db.Tok
 	return _c
 }
 
-func (_c *MockExplorationActivityStore_TokenTotal_Call) RunAndReturn(run func() (db.TokenUsage, error)) *MockExplorationActivityStore_TokenTotal_Call {
+func (_c *MockExplorationActivityStore_TokenTotal_Call) RunAndReturn(run func(expID int64) (db.TokenUsage, error)) *MockExplorationActivityStore_TokenTotal_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -455,7 +455,7 @@ var ErrFindingOriginUnavailable = errors.New("finding origin is no longer availa
 // finding --derived_from--> intent lineage edge, and persists its audit activity.
 // The returned activity is the committed row and can be broadcast as-is without
 // calling AppendActivity again.
-func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error) {
+func (s *explorationStore) AddFindingFollowUpIntent(expID, findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error) {
 	ctx := context.Background()
 	tx, err := s.db.Core.BeginTx(ctx, nil)
 	if err != nil {
@@ -468,7 +468,7 @@ func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int
 		Join("JOIN tasks AS t ON t.id = f.task_id").
 		Join("JOIN exploration_nodes AS n ON n.id = f.node_id AND n.exploration_id = t.exploration_id").
 		Where("f.id = ?", findingID).Where("f.node_id = ?", findingNodeID).
-		Where("t.exploration_id = ?", s.expID).Where("n.kind = 'finding'").
+		Where("t.exploration_id = ?", expID).Where("n.kind = 'finding'").
 		For("SHARE OF f, t, n").Scan(ctx, &liveNodeID)
 	if err == sql.ErrNoRows {
 		return 0, Activity{}, ErrFindingOriginUnavailable
@@ -491,7 +491,7 @@ func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
 	}
-	intentID, err := insertExplorationNode(ctx, tx.NewInsert(), s.expID, KindIntent, payload, 10, "open", "human")
+	intentID, err := insertExplorationNode(ctx, tx.NewInsert(), expID, KindIntent, payload, 10, "open", "human")
 	if err != nil {
 		return 0, Activity{}, err
 	}
@@ -501,7 +501,7 @@ func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int
 		Column("node_id", "asset_id").On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 		return 0, Activity{}, err
 	}
-	if err := insertExplorationEdge(ctx, tx.NewInsert(), s.expID, liveNodeID, RelDerivedFrom, intentID); err != nil {
+	if err := insertExplorationEdge(ctx, tx.NewInsert(), expID, liveNodeID, RelDerivedFrom, intentID); err != nil {
 		return 0, Activity{}, err
 	}
 
@@ -517,7 +517,7 @@ func (s *explorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int
 	// Follow-ups do not belong to a main-agent conversation segment.
 	step := audit
 	step.MainSeg = nil
-	if err := activityInsert(tx, s.expID, step).Returning("id, created_at").Scan(ctx, &audit.ID, &audit.CreatedAt); err != nil {
+	if err := activityInsert(tx, expID, step).Returning("id, created_at").Scan(ctx, &audit.ID, &audit.CreatedAt); err != nil {
 		return 0, Activity{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -712,7 +712,6 @@ func (d *findingStore) SetFindingReportVersionByNodeID(ctx context.Context, node
 
 // RecordFinding is the atomic legacy/no-recorder path used by tools and tests.
 func (s *explorationStore) RecordFinding(ctx context.Context, in RecordFindingInput) (out *RecordedFinding, err error) {
-	in.ExplorationID = s.expID
 	err = withEvidenceTx(ctx, s.db.Core, func(tx bun.Tx) error {
 		var txErr error
 		out, txErr = recordFinding(ctx, tx, in, nil)

@@ -14,15 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type activityQueries struct {
-	engineQueries
-	stores map[int64]db.ExplorationActivityStore
-}
-
-func (q activityQueries) ExplorationActivities(id int64) db.ExplorationActivityStore {
-	return q.stores[id]
-}
-
 func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	// A caller can wrap a handle without depending on its private implementation.
 	type wrapped struct{ taskruntime.Handle }
@@ -31,8 +22,8 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	engine := newEngine()
 	engine.registry = registryForTest("7", task, other)
 	store := mockdb.NewMockExplorationActivityStore(t)
-	store.EXPECT().AppendActivity(db.Activity{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
-	engine.pg = activityQueries{stores: map[int64]db.ExplorationActivityStore{70: store}}
+	store.EXPECT().AppendActivity(int64(70), db.Activity{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
+	engine.activity = store
 	events, unsubscribe := engine.Broadcaster().Subscribe("7")
 	defer unsubscribe()
 	captured := engine.registry.Resolve("active")

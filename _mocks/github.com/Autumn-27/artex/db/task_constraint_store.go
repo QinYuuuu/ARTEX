@@ -46,8 +46,8 @@ func (_m *MockTaskConstraintStore) EXPECT() *MockTaskConstraintStore_Expecter {
 }
 
 // AddConstraint provides a mock function for the type MockTaskConstraintStore
-func (_mock *MockTaskConstraintStore) AddConstraint(kind string, text string, origin string) (int64, error) {
-	ret := _mock.Called(kind, text, origin)
+func (_mock *MockTaskConstraintStore) AddConstraint(expID int64, kind string, text string, origin string) (int64, error) {
+	ret := _mock.Called(expID, kind, text, origin)
 
 	if len(ret) == 0 {
 		panic("no return value specified for AddConstraint")
@@ -55,16 +55,16 @@ func (_mock *MockTaskConstraintStore) AddConstraint(kind string, text string, or
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, string, string) (int64, error)); ok {
-		return returnFunc(kind, text, origin)
+	if returnFunc, ok := ret.Get(0).(func(int64, string, string, string) (int64, error)); ok {
+		return returnFunc(expID, kind, text, origin)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string, string, string) int64); ok {
-		r0 = returnFunc(kind, text, origin)
+	if returnFunc, ok := ret.Get(0).(func(int64, string, string, string) int64); ok {
+		r0 = returnFunc(expID, kind, text, origin)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func(string, string, string) error); ok {
-		r1 = returnFunc(kind, text, origin)
+	if returnFunc, ok := ret.Get(1).(func(int64, string, string, string) error); ok {
+		r1 = returnFunc(expID, kind, text, origin)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -77,18 +77,19 @@ type MockTaskConstraintStore_AddConstraint_Call struct {
 }
 
 // AddConstraint is a helper method to define mock.On call
+//   - expID int64
 //   - kind string
 //   - text string
 //   - origin string
-func (_e *MockTaskConstraintStore_Expecter) AddConstraint(kind any, text any, origin any) *MockTaskConstraintStore_AddConstraint_Call {
-	return &MockTaskConstraintStore_AddConstraint_Call{Call: _e.mock.On("AddConstraint", kind, text, origin)}
+func (_e *MockTaskConstraintStore_Expecter) AddConstraint(expID any, kind any, text any, origin any) *MockTaskConstraintStore_AddConstraint_Call {
+	return &MockTaskConstraintStore_AddConstraint_Call{Call: _e.mock.On("AddConstraint", expID, kind, text, origin)}
 }
 
-func (_c *MockTaskConstraintStore_AddConstraint_Call) Run(run func(kind string, text string, origin string)) *MockTaskConstraintStore_AddConstraint_Call {
+func (_c *MockTaskConstraintStore_AddConstraint_Call) Run(run func(expID int64, kind string, text string, origin string)) *MockTaskConstraintStore_AddConstraint_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(string)
+			arg0 = args[0].(int64)
 		}
 		var arg1 string
 		if args[1] != nil {
@@ -98,10 +99,15 @@ func (_c *MockTaskConstraintStore_AddConstraint_Call) Run(run func(kind string, 
 		if args[2] != nil {
 			arg2 = args[2].(string)
 		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -112,22 +118,22 @@ func (_c *MockTaskConstraintStore_AddConstraint_Call) Return(n int64, err error)
 	return _c
 }
 
-func (_c *MockTaskConstraintStore_AddConstraint_Call) RunAndReturn(run func(kind string, text string, origin string) (int64, error)) *MockTaskConstraintStore_AddConstraint_Call {
+func (_c *MockTaskConstraintStore_AddConstraint_Call) RunAndReturn(run func(expID int64, kind string, text string, origin string) (int64, error)) *MockTaskConstraintStore_AddConstraint_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // DeleteConstraint provides a mock function for the type MockTaskConstraintStore
-func (_mock *MockTaskConstraintStore) DeleteConstraint(id int64) error {
-	ret := _mock.Called(id)
+func (_mock *MockTaskConstraintStore) DeleteConstraint(expID int64, id int64) error {
+	ret := _mock.Called(expID, id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for DeleteConstraint")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64) error); ok {
-		r0 = returnFunc(id)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) error); ok {
+		r0 = returnFunc(expID, id)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -140,19 +146,25 @@ type MockTaskConstraintStore_DeleteConstraint_Call struct {
 }
 
 // DeleteConstraint is a helper method to define mock.On call
+//   - expID int64
 //   - id int64
-func (_e *MockTaskConstraintStore_Expecter) DeleteConstraint(id any) *MockTaskConstraintStore_DeleteConstraint_Call {
-	return &MockTaskConstraintStore_DeleteConstraint_Call{Call: _e.mock.On("DeleteConstraint", id)}
+func (_e *MockTaskConstraintStore_Expecter) DeleteConstraint(expID any, id any) *MockTaskConstraintStore_DeleteConstraint_Call {
+	return &MockTaskConstraintStore_DeleteConstraint_Call{Call: _e.mock.On("DeleteConstraint", expID, id)}
 }
 
-func (_c *MockTaskConstraintStore_DeleteConstraint_Call) Run(run func(id int64)) *MockTaskConstraintStore_DeleteConstraint_Call {
+func (_c *MockTaskConstraintStore_DeleteConstraint_Call) Run(run func(expID int64, id int64)) *MockTaskConstraintStore_DeleteConstraint_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -163,14 +175,14 @@ func (_c *MockTaskConstraintStore_DeleteConstraint_Call) Return(err error) *Mock
 	return _c
 }
 
-func (_c *MockTaskConstraintStore_DeleteConstraint_Call) RunAndReturn(run func(id int64) error) *MockTaskConstraintStore_DeleteConstraint_Call {
+func (_c *MockTaskConstraintStore_DeleteConstraint_Call) RunAndReturn(run func(expID int64, id int64) error) *MockTaskConstraintStore_DeleteConstraint_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ListConstraints provides a mock function for the type MockTaskConstraintStore
-func (_mock *MockTaskConstraintStore) ListConstraints() ([]db.Constraint, error) {
-	ret := _mock.Called()
+func (_mock *MockTaskConstraintStore) ListConstraints(expID int64) ([]db.Constraint, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListConstraints")
@@ -178,18 +190,18 @@ func (_mock *MockTaskConstraintStore) ListConstraints() ([]db.Constraint, error)
 
 	var r0 []db.Constraint
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() ([]db.Constraint, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.Constraint, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() []db.Constraint); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) []db.Constraint); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Constraint)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -202,13 +214,20 @@ type MockTaskConstraintStore_ListConstraints_Call struct {
 }
 
 // ListConstraints is a helper method to define mock.On call
-func (_e *MockTaskConstraintStore_Expecter) ListConstraints() *MockTaskConstraintStore_ListConstraints_Call {
-	return &MockTaskConstraintStore_ListConstraints_Call{Call: _e.mock.On("ListConstraints")}
+//   - expID int64
+func (_e *MockTaskConstraintStore_Expecter) ListConstraints(expID any) *MockTaskConstraintStore_ListConstraints_Call {
+	return &MockTaskConstraintStore_ListConstraints_Call{Call: _e.mock.On("ListConstraints", expID)}
 }
 
-func (_c *MockTaskConstraintStore_ListConstraints_Call) Run(run func()) *MockTaskConstraintStore_ListConstraints_Call {
+func (_c *MockTaskConstraintStore_ListConstraints_Call) Run(run func(expID int64)) *MockTaskConstraintStore_ListConstraints_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -218,22 +237,22 @@ func (_c *MockTaskConstraintStore_ListConstraints_Call) Return(constraints []db.
 	return _c
 }
 
-func (_c *MockTaskConstraintStore_ListConstraints_Call) RunAndReturn(run func() ([]db.Constraint, error)) *MockTaskConstraintStore_ListConstraints_Call {
+func (_c *MockTaskConstraintStore_ListConstraints_Call) RunAndReturn(run func(expID int64) ([]db.Constraint, error)) *MockTaskConstraintStore_ListConstraints_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // UpdateConstraint provides a mock function for the type MockTaskConstraintStore
-func (_mock *MockTaskConstraintStore) UpdateConstraint(id int64, kind string, text string) error {
-	ret := _mock.Called(id, kind, text)
+func (_mock *MockTaskConstraintStore) UpdateConstraint(expID int64, id int64, kind string, text string) error {
+	ret := _mock.Called(expID, id, kind, text)
 
 	if len(ret) == 0 {
 		panic("no return value specified for UpdateConstraint")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, string) error); ok {
-		r0 = returnFunc(id, kind, text)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, string) error); ok {
+		r0 = returnFunc(expID, id, kind, text)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -246,31 +265,37 @@ type MockTaskConstraintStore_UpdateConstraint_Call struct {
 }
 
 // UpdateConstraint is a helper method to define mock.On call
+//   - expID int64
 //   - id int64
 //   - kind string
 //   - text string
-func (_e *MockTaskConstraintStore_Expecter) UpdateConstraint(id any, kind any, text any) *MockTaskConstraintStore_UpdateConstraint_Call {
-	return &MockTaskConstraintStore_UpdateConstraint_Call{Call: _e.mock.On("UpdateConstraint", id, kind, text)}
+func (_e *MockTaskConstraintStore_Expecter) UpdateConstraint(expID any, id any, kind any, text any) *MockTaskConstraintStore_UpdateConstraint_Call {
+	return &MockTaskConstraintStore_UpdateConstraint_Call{Call: _e.mock.On("UpdateConstraint", expID, id, kind, text)}
 }
 
-func (_c *MockTaskConstraintStore_UpdateConstraint_Call) Run(run func(id int64, kind string, text string)) *MockTaskConstraintStore_UpdateConstraint_Call {
+func (_c *MockTaskConstraintStore_UpdateConstraint_Call) Run(run func(expID int64, id int64, kind string, text string)) *MockTaskConstraintStore_UpdateConstraint_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 string
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(int64)
 		}
 		var arg2 string
 		if args[2] != nil {
 			arg2 = args[2].(string)
 		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -281,7 +306,7 @@ func (_c *MockTaskConstraintStore_UpdateConstraint_Call) Return(err error) *Mock
 	return _c
 }
 
-func (_c *MockTaskConstraintStore_UpdateConstraint_Call) RunAndReturn(run func(id int64, kind string, text string) error) *MockTaskConstraintStore_UpdateConstraint_Call {
+func (_c *MockTaskConstraintStore_UpdateConstraint_Call) RunAndReturn(run func(expID int64, id int64, kind string, text string) error) *MockTaskConstraintStore_UpdateConstraint_Call {
 	_c.Call.Return(run)
 	return _c
 }

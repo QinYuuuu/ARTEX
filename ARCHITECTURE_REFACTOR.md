@@ -18,14 +18,14 @@
 ## 运行时与一致性
 
 - **启动与退出**　`InitDB`、`MigrateDB` 完成 schema 和 seed 后才发布共享连接。`GetDB` 只读，初始化失败可重试。重复构造组件不得重置状态或启动后台任务。请求取消不影响已准入的后台工作。退出时先停止接收请求，再由 [Lifetime](server/lifetime.go) 取消并等待使用者、刷盘和解除绑定，最后由入口关闭数据库。
-- **任务边界**　[存储适配](server/task_storage.go) 将 [db.Task](db/tasks.go) 转换为创建时的 [TaskInfo](common/dto/task_info.go)、生命周期和模型链初值。创建和恢复使用同一[句柄构造函数](internal/runtime/task/handle.go)，每个句柄独立持有状态和审计钩子。执行侧按句柄的 `ExplorationID` 从共享连接池获取 Store，注册表不保存 Store。
+- **任务边界**　[存储适配](server/task_storage.go) 将 [db.Task](db/tasks.go) 转换为创建时的 [TaskInfo](common/dto/task_info.go)、生命周期和模型链初值。创建和恢复使用同一[句柄构造函数](internal/runtime/task/handle.go)，每个句柄独立持有状态和审计钩子。执行侧从句柄读取 `ExplorationID`，注册表不保存 Store。
 - **任务状态**　[Registry](internal/runtime/task/registry.go) 管索引、选中项和锁，单次请求固定首次选择。[State](internal/runtime/task/state.go) 管生命周期、模型链、通知和触发队列。[任务组件](component/tasks/snapshot.go) 从独立快照组装响应。保留模型链版本检查、非阻塞唤醒和批量取出顺序。排队时间用纳秒，生命周期时间用秒。
 - **写入与恢复**　沿用锁顺序，事务内复用当前执行器，跨 Store 事务由 `db` 协调。[生命周期写入](internal/runtime/task/writes.go) 提交后才发布内存状态。文件独立暂存，失败时逆序恢复，提交后清理。父任务引用在句柄发布前填好，发布后、执行前尽力持久化。
 - **删除与归档**　共用[准入屏障](internal/runtime/task/lifecycle.go)，等待可取消，上限 10 秒。提交前失败恢复屏障。删除提交后先移除句柄、来源引用和选中项，再停止执行并清缓存，清理失败返回 `cleanup_warning`。[归档](internal/runtime/task/archive.go) 提交后先停止执行并清缓存，再移除句柄。
 - **[旁路提问](docs/siderequest/README.md)**　[运行时](internal/runtime/siderequest/)捕获主 Agent 的结构化快照并绑定实际模型。[组件](component/siderequest/)负责上下文预算、历史摘要和独立回答。[Store](db/side_questions.go) 通过共享 DTO 读写快照与请求。
 - **Agent、模型与对话**　[Agent](db/agents.go)、[模型配置](db/config.go)和[对话](db/conversation.go)使用 Bun。绑定模型时先锁引用行，再锁模型。删除模型按任务、Agent、对话顺序锁定引用，获得模型锁后复查，发现新引用则回滚重试。对话历史与探索活动共用游标及翻页逻辑。
 - **拦截与审批**　[拦截存储](db/intercept.go)通过 Bun 复用分页和计数的筛选条件。只有详情读取审计快照。审批通过待处理状态条件保证只有一个决定生效，结果回写校验运行和调用标识。
-- **探索存储**　[ExplorationStore](db/exploration.go) 负责探索主表、直接来源和漏洞关联事务。[节点](db/exploration_nodes.go)、[边](db/exploration_edges.go)、[资产锚点](db/exploration_anchors.go)、[活动](db/activity_store.go)、[主会话](db/main_sessions.go)和[任务约束](db/task_constraints.go)分别提供独立的 Store，调用方按探索 ID 直接获取。各 Store 复用同一连接池，跨来源查询归相应表的 Store。[继承活动](db/exploration_sources.go)同时检查来源、意图终态和记录类型。取消意图在同一事务内锁定意图、保留共享节点、按 UTC 日汇总 Token 并清理独占记录。
+- **探索存储**　[ExplorationStore](db/exploration.go) 负责探索主表、直接来源和漏洞关联事务。[节点](db/exploration_nodes.go)、[边](db/exploration_edges.go)、[资产锚点](db/exploration_anchors.go)、[活动](db/activity_store.go)、[主会话](db/main_sessions.go)和[任务约束](db/task_constraints.go)分别提供独立的 Store。各 Store 无状态，复用同一连接池。组件和 Blackboard 在调用时传入探索 ID，读取直接来源时用同一个 Store 传入来源探索 ID。[继承活动](db/exploration_sources.go)同时检查来源、意图终态和记录类型。取消意图在同一事务内锁定意图、保留共享节点、按 UTC 日汇总 Token 并清理独占记录。
 - **漏洞与证据**　[列表、分组和导出](db/findings.go)与[资产树](db/finding_assets.go)共用 Bun 筛选条件，勾选导出按指定 ID 查询。漏洞登记和流量绑定共用[证据事务](db/evidence.go)，旧 SQL 事务入口将查询绑定到调用方的事务。[复测](db/finding_retests.go)先锁漏洞再更新复测记录，确认修复后复用人工处置的状态变更和通知逻辑。
 - **通知**　[组件](component/notify/)管理渠道配置、事件匹配和投递重试，[传输适配](builder/notify/)负责渲染与发送。[Store](db/notification.go) 分别提供管理和后台投递接口。漏洞写入事务通过保存点登记[事件快照](common/dto/notify.go)，分派事务调用组件的纯匹配函数，把投递写入和事件标记一起提交。
 - **资产范围**　[范围组件](component/assetscope/)统一解析企业和任务范围。企业创建与追加允许部分成功，替换和任务批量登记在写入前校验整批。[任务范围 Store](db/task_scope.go) 在[批量登记](db/task_assets.go)时复用资产事务，范围、资产和来源一起提交。

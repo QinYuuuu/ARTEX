@@ -113,13 +113,13 @@ func TestPrepareTaskAndWorkerValidation(t *testing.T) {
 				if !tc.taskMissing && tc.taskErr == nil {
 					queries.EXPECT().IsDeleting(key).Return(tc.deleting).Once()
 					if !tc.deleting && tc.worker && tc.intentID > 0 {
-						nodes.EXPECT().GetNode(tc.intentID).Return(tc.node, tc.nodeErr).Once()
+						nodes.EXPECT().GetNode(int64(70), tc.intentID).Return(tc.node, tc.nodeErr).Once()
 					}
 				}
 			}
 			s := &service{
 				store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}, registry: registry, queries: queries, tasks: tasks,
-				nodes: func(id int64) db.ExplorationNodeStore { require.EqualValues(t, 70, id); return nodes },
+				nodes: nodes,
 			}
 			kind := "main"
 			if tc.worker {

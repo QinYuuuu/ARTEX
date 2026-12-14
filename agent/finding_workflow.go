@@ -111,7 +111,7 @@ func (t *ToolSet) findingRefsFromHint(hintID int64, explicit []db.TrafficRef) ([
 	if hintID <= 0 {
 		return db.NormalizeTrafficRefs(explicit)
 	}
-	n, err := t.ts.nodes().GetNode(hintID) // local store only: inherited hints cannot supply evidence
+	n, err := t.ts.nodes.GetNode(t.ts.id, hintID) // local store only: inherited hints cannot supply evidence
 	if err != nil {
 		return nil, err
 	}

@@ -51,8 +51,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	if !ok {
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Conflict, "finding origin task is no longer available")
 	}
-	store := s.store(explorationID)
-	if store == nil {
+	if s.store == nil {
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
 	}
 	end, ok := s.registry.BeginOperation(taskID)
@@ -62,7 +61,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	defer end()
 
 	audit := db.Activity{Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary, Detail: description}
-	intentID, committed, err := store.AddFindingFollowUpIntent(in.FindingID, *finding.NodeID, description, audit)
+	intentID, committed, err := s.store.AddFindingFollowUpIntent(explorationID, in.FindingID, *finding.NodeID, description, audit)
 	if errors.Is(err, db.ErrFindingOriginUnavailable) {
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Conflict, "finding origin task or node is no longer available")
 	}
@@ -73,7 +72,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	if err != nil {
 		// The intent was committed before admission; discard it so a failed
 		// admission cannot leave work the task will never own.
-		if rollbackErr := s.nodes(explorationID).DiscardOpenIntent(intentID); rollbackErr != nil {
+		if rollbackErr := s.nodes.DiscardOpenIntent(explorationID, intentID); rollbackErr != nil {
 			err = errors.Join(err, fmt.Errorf("discard follow-up intent %d: %w", intentID, rollbackErr))
 		}
 		return dto.FindingDeepenResult{}, err
@@ -89,7 +88,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	// task-level queued flag remains separate because a queued task intentionally
 	// keeps its Worker intent open until it receives a concurrency slot.
 	state := "open"
-	if current, err := s.nodes(explorationID).GetNode(intentID); err == nil && current != nil {
+	if current, err := s.nodes.GetNode(explorationID, intentID); err == nil && current != nil {
 		state = current.State
 	}
 	return dto.FindingDeepenResult{TaskID: taskID, IntentID: i64s(intentID), State: state, Queued: queued}, nil

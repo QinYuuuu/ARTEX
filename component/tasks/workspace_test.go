@@ -21,11 +21,8 @@ func workspaceRegistry(t *testing.T, coverage bool) *mockruntime.MockTaskRegistr
 
 func TestAssetRefsUsesExplorationAnchorStore(t *testing.T) {
 	store := dbmock.NewMockExplorationAnchorStore(t)
-	s := &service{registry: workspaceRegistry(t, false), anchors: func(id int64) db.ExplorationAnchorStore {
-		require.Equal(t, int64(70), id)
-		return store
-	}}
-	store.EXPECT().AssetRefsWithSources(int64(9)).Return([]db.AssetRef{{
+	s := &service{registry: workspaceRegistry(t, false), anchors: store}
+	store.EXPECT().AssetRefsWithSources(int64(70), int64(9)).Return([]db.AssetRef{{
 		ID: 3, Kind: "fact", State: "open", Summary: "reference", Inherited: true, SourceTaskID: 5,
 	}}, nil).Once()
 	out, err := s.AssetRefs(t.Context(), "7", 9)
@@ -36,7 +33,7 @@ func TestAssetRefsUsesExplorationAnchorStore(t *testing.T) {
 	require.Empty(t, out.Findings)
 	require.NotNil(t, out.Findings)
 
-	s.anchors = func(int64) db.ExplorationAnchorStore { return nil }
+	s.anchors = nil
 	_, err = s.AssetRefs(t.Context(), "7", 9)
 	var unavailable *apperrors.Error
 	require.ErrorAs(t, err, &unavailable)

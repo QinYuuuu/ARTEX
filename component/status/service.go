@@ -20,7 +20,7 @@ type service struct {
 	runtime taskruntime.TaskReader
 	traffic trafficstore.Store
 	assets  db.AssetStore
-	store   func(int64) db.ExplorationNodeStore
+	store   db.ExplorationNodeStore
 }
 
 func New(cfg *config.Config, version string) (component.Status, error) {
@@ -34,7 +34,7 @@ func New(cfg *config.Config, version string) (component.Status, error) {
 	}
 	s := &service{version: version, runtime: runtime,
 		traffic: trafficstore.New(traffic.Recorder),
-		store:   db.NewExplorationNodeStore,
+		store:   db.NewExplorationNodeStore(),
 	}
 	s.assets = db.NewAssetStore()
 	return s, nil
@@ -68,17 +68,16 @@ func (s *service) Stats(_ context.Context, taskID string) (dto.StatusStats, erro
 	}
 	out.LLMConfigured = task.Ready()
 	info := task.Info()
-	store := s.store(info.ExplorationID)
-	stats, _ := store.Stats()
+	stats, _ := s.store.Stats(info.ExplorationID)
 	out.Exploration = &stats
-	intents, _ := store.ListByKind(db.KindIntent, 100000)
+	intents, _ := s.store.ListByKind(info.ExplorationID, db.KindIntent, 100000)
 	inFlight := 0
 	for _, intent := range intents {
 		if intent.State == "running" {
 			inFlight++
 		}
 	}
-	goals, _ := store.ListByKind(db.KindGoal, 10000)
+	goals, _ := s.store.ListByKind(info.ExplorationID, db.KindGoal, 10000)
 	goalsMet := 0
 	for _, goal := range goals {
 		if goal.State == "met" {

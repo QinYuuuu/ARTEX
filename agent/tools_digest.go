@@ -17,10 +17,10 @@ import (
 )
 
 // digestMemberEntry builds the compact per-member view expand_digest returns —
-// same shape as recent_facts / recent_done_intents (§6.1 middle level). store is
-// the digest's OWNING store (the current task, or a read-only source task §2).
-func (t *ToolSet) digestMemberEntry(store db.ExplorationNodeStore, id int64) map[string]any {
-	n, _ := store.GetNode(id)
+// same shape as recent_facts / recent_done_intents (§6.1 middle level). expID identifies
+// the current task's exploration or a read-only source exploration.
+func (t *ToolSet) digestMemberEntry(store db.ExplorationNodeStore, expID, id int64) map[string]any {
+	n, _ := store.GetNode(expID, id)
 	if n == nil {
 		return map[string]any{"id": id, "missing": true}
 	}
@@ -43,7 +43,7 @@ func (t *ToolSet) digestMemberEntry(store db.ExplorationNodeStore, id int64) map
 // only exit for folded cold nodes. Shared by the current task overview and the
 // read-only related-task overview (§2 cross-task reuse).
 func coldDigestsRecent(store *Blackboard, cap int) (shown []map[string]any, moreIDs []int64) {
-	ads, err := store.nodes().ActiveDigests()
+	ads, err := store.nodes.ActiveDigests(store.id)
 	if err != nil || len(ads) == 0 {
 		return nil, nil
 	}
@@ -58,7 +58,7 @@ func coldDigestsRecent(store *Blackboard, cap int) (shown []map[string]any, more
 			Body string `json:"body"`
 		}
 		_ = json.Unmarshal(d.Payload, &p)
-		ms, _ := store.edges().DigestMembers(d.ID) // sorted asc → last = freshest
+		ms, _ := store.edges.DigestMembers(store.id, d.ID) // sorted asc → last = freshest
 		var fresh int64
 		if len(ms) > 0 {
 			fresh = ms[len(ms)-1]
@@ -87,7 +87,7 @@ func coldDigestsRecent(store *Blackboard, cap int) (shown []map[string]any, more
 // hidden (§6 render-time revival check). Returns a never-hidden predicate when the
 // store has no digests.
 func hiddenMembersFor(store *Blackboard) func(int64) bool {
-	covered, err := store.edges().CoveredMembers()
+	covered, err := store.edges.CoveredMembers(store.id)
 	if err != nil || len(covered) == 0 {
 		return func(int64) bool { return false }
 	}
@@ -102,13 +102,13 @@ func hiddenMembersFor(store *Blackboard) func(int64) bool {
 // source task (read-only, §2). Returns the node, its owning store, and the source
 // task id (0 = current task).
 func (t *ToolSet) resolveDigest(id int64) (*db.Node, *Blackboard, int64) {
-	if n, _ := t.ts.nodes().GetNode(id); n != nil && n.Kind == db.KindDigest {
+	if n, _ := t.ts.nodes.GetNode(t.ts.id, id); n != nil && n.Kind == db.KindDigest {
 		return n, t.ts, 0
 	}
-	srcs, _ := t.ts.root().DirectSources()
+	srcs, _ := t.ts.explorations.DirectSources(t.ts.id)
 	for _, source := range srcs {
 		store := t.ts.source(source.ExplorationID)
-		if n, _ := store.nodes().GetNode(id); n != nil && n.Kind == db.KindDigest {
+		if n, _ := store.nodes.GetNode(store.id, id); n != nil && n.Kind == db.KindDigest {
 			return n, store, source.TaskID
 		}
 	}
@@ -141,10 +141,10 @@ func (t *ToolSet) expandDigest() actool.CoreTool {
 				Body string `json:"body"`
 			}
 			_ = json.Unmarshal(n.Payload, &p)
-			members, _ := store.edges().DigestMembers(in.ID)
+			members, _ := store.edges.DigestMembers(store.id, in.ID)
 			list := make([]map[string]any, 0, len(members))
 			for _, m := range members {
-				entry := t.digestMemberEntry(store.nodes(), m)
+				entry := t.digestMemberEntry(store.nodes, store.id, m)
 				if srcTaskID > 0 { // 关联任务的成员：只读，带继承标记（§2）
 					entry["inherited"] = true
 					entry["source_task_id"] = srcTaskID

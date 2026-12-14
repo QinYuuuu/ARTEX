@@ -46,8 +46,8 @@ func (_m *MockExplorationEdgeStore) EXPECT() *MockExplorationEdgeStore_Expecter 
 }
 
 // CoveredMembers provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) CoveredMembers() (map[int64]int64, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationEdgeStore) CoveredMembers(expID int64) (map[int64]int64, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CoveredMembers")
@@ -55,18 +55,18 @@ func (_mock *MockExplorationEdgeStore) CoveredMembers() (map[int64]int64, error)
 
 	var r0 map[int64]int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (map[int64]int64, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (map[int64]int64, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() map[int64]int64); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) map[int64]int64); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(map[int64]int64)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -79,13 +79,20 @@ type MockExplorationEdgeStore_CoveredMembers_Call struct {
 }
 
 // CoveredMembers is a helper method to define mock.On call
-func (_e *MockExplorationEdgeStore_Expecter) CoveredMembers() *MockExplorationEdgeStore_CoveredMembers_Call {
-	return &MockExplorationEdgeStore_CoveredMembers_Call{Call: _e.mock.On("CoveredMembers")}
+//   - expID int64
+func (_e *MockExplorationEdgeStore_Expecter) CoveredMembers(expID any) *MockExplorationEdgeStore_CoveredMembers_Call {
+	return &MockExplorationEdgeStore_CoveredMembers_Call{Call: _e.mock.On("CoveredMembers", expID)}
 }
 
-func (_c *MockExplorationEdgeStore_CoveredMembers_Call) Run(run func()) *MockExplorationEdgeStore_CoveredMembers_Call {
+func (_c *MockExplorationEdgeStore_CoveredMembers_Call) Run(run func(expID int64)) *MockExplorationEdgeStore_CoveredMembers_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -95,14 +102,14 @@ func (_c *MockExplorationEdgeStore_CoveredMembers_Call) Return(int64ToInt64 map[
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_CoveredMembers_Call) RunAndReturn(run func() (map[int64]int64, error)) *MockExplorationEdgeStore_CoveredMembers_Call {
+func (_c *MockExplorationEdgeStore_CoveredMembers_Call) RunAndReturn(run func(expID int64) (map[int64]int64, error)) *MockExplorationEdgeStore_CoveredMembers_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // DigestMembers provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) DigestMembers(digestID int64) ([]int64, error) {
-	ret := _mock.Called(digestID)
+func (_mock *MockExplorationEdgeStore) DigestMembers(expID int64, digestID int64) ([]int64, error) {
+	ret := _mock.Called(expID, digestID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for DigestMembers")
@@ -110,18 +117,18 @@ func (_mock *MockExplorationEdgeStore) DigestMembers(digestID int64) ([]int64, e
 
 	var r0 []int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) ([]int64, error)); ok {
-		return returnFunc(digestID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) ([]int64, error)); ok {
+		return returnFunc(expID, digestID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) []int64); ok {
-		r0 = returnFunc(digestID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) []int64); ok {
+		r0 = returnFunc(expID, digestID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]int64)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(digestID)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, digestID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -134,19 +141,25 @@ type MockExplorationEdgeStore_DigestMembers_Call struct {
 }
 
 // DigestMembers is a helper method to define mock.On call
+//   - expID int64
 //   - digestID int64
-func (_e *MockExplorationEdgeStore_Expecter) DigestMembers(digestID any) *MockExplorationEdgeStore_DigestMembers_Call {
-	return &MockExplorationEdgeStore_DigestMembers_Call{Call: _e.mock.On("DigestMembers", digestID)}
+func (_e *MockExplorationEdgeStore_Expecter) DigestMembers(expID any, digestID any) *MockExplorationEdgeStore_DigestMembers_Call {
+	return &MockExplorationEdgeStore_DigestMembers_Call{Call: _e.mock.On("DigestMembers", expID, digestID)}
 }
 
-func (_c *MockExplorationEdgeStore_DigestMembers_Call) Run(run func(digestID int64)) *MockExplorationEdgeStore_DigestMembers_Call {
+func (_c *MockExplorationEdgeStore_DigestMembers_Call) Run(run func(expID int64, digestID int64)) *MockExplorationEdgeStore_DigestMembers_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -157,14 +170,14 @@ func (_c *MockExplorationEdgeStore_DigestMembers_Call) Return(int64s []int64, er
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_DigestMembers_Call) RunAndReturn(run func(digestID int64) ([]int64, error)) *MockExplorationEdgeStore_DigestMembers_Call {
+func (_c *MockExplorationEdgeStore_DigestMembers_Call) RunAndReturn(run func(expID int64, digestID int64) ([]int64, error)) *MockExplorationEdgeStore_DigestMembers_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Edges provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) Edges(limit int) ([]db.Edge, error) {
-	ret := _mock.Called(limit)
+func (_mock *MockExplorationEdgeStore) Edges(expID int64, limit int) ([]db.Edge, error) {
+	ret := _mock.Called(expID, limit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Edges")
@@ -172,18 +185,18 @@ func (_mock *MockExplorationEdgeStore) Edges(limit int) ([]db.Edge, error) {
 
 	var r0 []db.Edge
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int) ([]db.Edge, error)); ok {
-		return returnFunc(limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int) ([]db.Edge, error)); ok {
+		return returnFunc(expID, limit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int) []db.Edge); ok {
-		r0 = returnFunc(limit)
+	if returnFunc, ok := ret.Get(0).(func(int64, int) []db.Edge); ok {
+		r0 = returnFunc(expID, limit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Edge)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int) error); ok {
-		r1 = returnFunc(limit)
+	if returnFunc, ok := ret.Get(1).(func(int64, int) error); ok {
+		r1 = returnFunc(expID, limit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -196,19 +209,25 @@ type MockExplorationEdgeStore_Edges_Call struct {
 }
 
 // Edges is a helper method to define mock.On call
+//   - expID int64
 //   - limit int
-func (_e *MockExplorationEdgeStore_Expecter) Edges(limit any) *MockExplorationEdgeStore_Edges_Call {
-	return &MockExplorationEdgeStore_Edges_Call{Call: _e.mock.On("Edges", limit)}
+func (_e *MockExplorationEdgeStore_Expecter) Edges(expID any, limit any) *MockExplorationEdgeStore_Edges_Call {
+	return &MockExplorationEdgeStore_Edges_Call{Call: _e.mock.On("Edges", expID, limit)}
 }
 
-func (_c *MockExplorationEdgeStore_Edges_Call) Run(run func(limit int)) *MockExplorationEdgeStore_Edges_Call {
+func (_c *MockExplorationEdgeStore_Edges_Call) Run(run func(expID int64, limit int)) *MockExplorationEdgeStore_Edges_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].(int)
+			arg0 = args[0].(int64)
+		}
+		var arg1 int
+		if args[1] != nil {
+			arg1 = args[1].(int)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -219,14 +238,14 @@ func (_c *MockExplorationEdgeStore_Edges_Call) Return(edges []db.Edge, err error
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_Edges_Call) RunAndReturn(run func(limit int) ([]db.Edge, error)) *MockExplorationEdgeStore_Edges_Call {
+func (_c *MockExplorationEdgeStore_Edges_Call) RunAndReturn(run func(expID int64, limit int) ([]db.Edge, error)) *MockExplorationEdgeStore_Edges_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // EdgesTouching provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) EdgesTouching(ids []int64) ([]db.Edge, error) {
-	ret := _mock.Called(ids)
+func (_mock *MockExplorationEdgeStore) EdgesTouching(expID int64, ids []int64) ([]db.Edge, error) {
+	ret := _mock.Called(expID, ids)
 
 	if len(ret) == 0 {
 		panic("no return value specified for EdgesTouching")
@@ -234,18 +253,18 @@ func (_mock *MockExplorationEdgeStore) EdgesTouching(ids []int64) ([]db.Edge, er
 
 	var r0 []db.Edge
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func([]int64) ([]db.Edge, error)); ok {
-		return returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) ([]db.Edge, error)); ok {
+		return returnFunc(expID, ids)
 	}
-	if returnFunc, ok := ret.Get(0).(func([]int64) []db.Edge); ok {
-		r0 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(0).(func(int64, []int64) []db.Edge); ok {
+		r0 = returnFunc(expID, ids)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.Edge)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func([]int64) error); ok {
-		r1 = returnFunc(ids)
+	if returnFunc, ok := ret.Get(1).(func(int64, []int64) error); ok {
+		r1 = returnFunc(expID, ids)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -258,19 +277,25 @@ type MockExplorationEdgeStore_EdgesTouching_Call struct {
 }
 
 // EdgesTouching is a helper method to define mock.On call
+//   - expID int64
 //   - ids []int64
-func (_e *MockExplorationEdgeStore_Expecter) EdgesTouching(ids any) *MockExplorationEdgeStore_EdgesTouching_Call {
-	return &MockExplorationEdgeStore_EdgesTouching_Call{Call: _e.mock.On("EdgesTouching", ids)}
+func (_e *MockExplorationEdgeStore_Expecter) EdgesTouching(expID any, ids any) *MockExplorationEdgeStore_EdgesTouching_Call {
+	return &MockExplorationEdgeStore_EdgesTouching_Call{Call: _e.mock.On("EdgesTouching", expID, ids)}
 }
 
-func (_c *MockExplorationEdgeStore_EdgesTouching_Call) Run(run func(ids []int64)) *MockExplorationEdgeStore_EdgesTouching_Call {
+func (_c *MockExplorationEdgeStore_EdgesTouching_Call) Run(run func(expID int64, ids []int64)) *MockExplorationEdgeStore_EdgesTouching_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 []int64
+		var arg0 int64
 		if args[0] != nil {
-			arg0 = args[0].([]int64)
+			arg0 = args[0].(int64)
+		}
+		var arg1 []int64
+		if args[1] != nil {
+			arg1 = args[1].([]int64)
 		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -281,14 +306,14 @@ func (_c *MockExplorationEdgeStore_EdgesTouching_Call) Return(edges []db.Edge, e
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_EdgesTouching_Call) RunAndReturn(run func(ids []int64) ([]db.Edge, error)) *MockExplorationEdgeStore_EdgesTouching_Call {
+func (_c *MockExplorationEdgeStore_EdgesTouching_Call) RunAndReturn(run func(expID int64, ids []int64) ([]db.Edge, error)) *MockExplorationEdgeStore_EdgesTouching_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // FactsYielded provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) FactsYielded(intentID int64) ([]int64, error) {
-	ret := _mock.Called(intentID)
+func (_mock *MockExplorationEdgeStore) FactsYielded(expID int64, intentID int64) ([]int64, error) {
+	ret := _mock.Called(expID, intentID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for FactsYielded")
@@ -296,18 +321,18 @@ func (_mock *MockExplorationEdgeStore) FactsYielded(intentID int64) ([]int64, er
 
 	var r0 []int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) ([]int64, error)); ok {
-		return returnFunc(intentID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) ([]int64, error)); ok {
+		return returnFunc(expID, intentID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) []int64); ok {
-		r0 = returnFunc(intentID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) []int64); ok {
+		r0 = returnFunc(expID, intentID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]int64)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(intentID)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) error); ok {
+		r1 = returnFunc(expID, intentID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -320,19 +345,25 @@ type MockExplorationEdgeStore_FactsYielded_Call struct {
 }
 
 // FactsYielded is a helper method to define mock.On call
+//   - expID int64
 //   - intentID int64
-func (_e *MockExplorationEdgeStore_Expecter) FactsYielded(intentID any) *MockExplorationEdgeStore_FactsYielded_Call {
-	return &MockExplorationEdgeStore_FactsYielded_Call{Call: _e.mock.On("FactsYielded", intentID)}
+func (_e *MockExplorationEdgeStore_Expecter) FactsYielded(expID any, intentID any) *MockExplorationEdgeStore_FactsYielded_Call {
+	return &MockExplorationEdgeStore_FactsYielded_Call{Call: _e.mock.On("FactsYielded", expID, intentID)}
 }
 
-func (_c *MockExplorationEdgeStore_FactsYielded_Call) Run(run func(intentID int64)) *MockExplorationEdgeStore_FactsYielded_Call {
+func (_c *MockExplorationEdgeStore_FactsYielded_Call) Run(run func(expID int64, intentID int64)) *MockExplorationEdgeStore_FactsYielded_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -343,14 +374,14 @@ func (_c *MockExplorationEdgeStore_FactsYielded_Call) Return(int64s []int64, err
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_FactsYielded_Call) RunAndReturn(run func(intentID int64) ([]int64, error)) *MockExplorationEdgeStore_FactsYielded_Call {
+func (_c *MockExplorationEdgeStore_FactsYielded_Call) RunAndReturn(run func(expID int64, intentID int64) ([]int64, error)) *MockExplorationEdgeStore_FactsYielded_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // FindingIntents provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) FindingIntents() (map[int64]int64, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationEdgeStore) FindingIntents(expID int64) (map[int64]int64, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for FindingIntents")
@@ -358,18 +389,18 @@ func (_mock *MockExplorationEdgeStore) FindingIntents() (map[int64]int64, error)
 
 	var r0 map[int64]int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (map[int64]int64, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (map[int64]int64, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() map[int64]int64); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) map[int64]int64); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(map[int64]int64)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -382,13 +413,20 @@ type MockExplorationEdgeStore_FindingIntents_Call struct {
 }
 
 // FindingIntents is a helper method to define mock.On call
-func (_e *MockExplorationEdgeStore_Expecter) FindingIntents() *MockExplorationEdgeStore_FindingIntents_Call {
-	return &MockExplorationEdgeStore_FindingIntents_Call{Call: _e.mock.On("FindingIntents")}
+//   - expID int64
+func (_e *MockExplorationEdgeStore_Expecter) FindingIntents(expID any) *MockExplorationEdgeStore_FindingIntents_Call {
+	return &MockExplorationEdgeStore_FindingIntents_Call{Call: _e.mock.On("FindingIntents", expID)}
 }
 
-func (_c *MockExplorationEdgeStore_FindingIntents_Call) Run(run func()) *MockExplorationEdgeStore_FindingIntents_Call {
+func (_c *MockExplorationEdgeStore_FindingIntents_Call) Run(run func(expID int64)) *MockExplorationEdgeStore_FindingIntents_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -398,14 +436,14 @@ func (_c *MockExplorationEdgeStore_FindingIntents_Call) Return(int64ToInt64 map[
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_FindingIntents_Call) RunAndReturn(run func() (map[int64]int64, error)) *MockExplorationEdgeStore_FindingIntents_Call {
+func (_c *MockExplorationEdgeStore_FindingIntents_Call) RunAndReturn(run func(expID int64) (map[int64]int64, error)) *MockExplorationEdgeStore_FindingIntents_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // FindingIntentsTerminal provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) FindingIntentsTerminal() (map[int64]int64, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationEdgeStore) FindingIntentsTerminal(expID int64) (map[int64]int64, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for FindingIntentsTerminal")
@@ -413,18 +451,18 @@ func (_mock *MockExplorationEdgeStore) FindingIntentsTerminal() (map[int64]int64
 
 	var r0 map[int64]int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (map[int64]int64, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (map[int64]int64, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() map[int64]int64); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) map[int64]int64); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(map[int64]int64)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -437,13 +475,20 @@ type MockExplorationEdgeStore_FindingIntentsTerminal_Call struct {
 }
 
 // FindingIntentsTerminal is a helper method to define mock.On call
-func (_e *MockExplorationEdgeStore_Expecter) FindingIntentsTerminal() *MockExplorationEdgeStore_FindingIntentsTerminal_Call {
-	return &MockExplorationEdgeStore_FindingIntentsTerminal_Call{Call: _e.mock.On("FindingIntentsTerminal")}
+//   - expID int64
+func (_e *MockExplorationEdgeStore_Expecter) FindingIntentsTerminal(expID any) *MockExplorationEdgeStore_FindingIntentsTerminal_Call {
+	return &MockExplorationEdgeStore_FindingIntentsTerminal_Call{Call: _e.mock.On("FindingIntentsTerminal", expID)}
 }
 
-func (_c *MockExplorationEdgeStore_FindingIntentsTerminal_Call) Run(run func()) *MockExplorationEdgeStore_FindingIntentsTerminal_Call {
+func (_c *MockExplorationEdgeStore_FindingIntentsTerminal_Call) Run(run func(expID int64)) *MockExplorationEdgeStore_FindingIntentsTerminal_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -453,14 +498,14 @@ func (_c *MockExplorationEdgeStore_FindingIntentsTerminal_Call) Return(int64ToIn
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_FindingIntentsTerminal_Call) RunAndReturn(run func() (map[int64]int64, error)) *MockExplorationEdgeStore_FindingIntentsTerminal_Call {
+func (_c *MockExplorationEdgeStore_FindingIntentsTerminal_Call) RunAndReturn(run func(expID int64) (map[int64]int64, error)) *MockExplorationEdgeStore_FindingIntentsTerminal_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // FindingIntentsWithSources provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) FindingIntentsWithSources() (map[int64]int64, error) {
-	ret := _mock.Called()
+func (_mock *MockExplorationEdgeStore) FindingIntentsWithSources(expID int64) (map[int64]int64, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for FindingIntentsWithSources")
@@ -468,18 +513,18 @@ func (_mock *MockExplorationEdgeStore) FindingIntentsWithSources() (map[int64]in
 
 	var r0 map[int64]int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (map[int64]int64, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (map[int64]int64, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() map[int64]int64); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) map[int64]int64); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(map[int64]int64)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -492,13 +537,20 @@ type MockExplorationEdgeStore_FindingIntentsWithSources_Call struct {
 }
 
 // FindingIntentsWithSources is a helper method to define mock.On call
-func (_e *MockExplorationEdgeStore_Expecter) FindingIntentsWithSources() *MockExplorationEdgeStore_FindingIntentsWithSources_Call {
-	return &MockExplorationEdgeStore_FindingIntentsWithSources_Call{Call: _e.mock.On("FindingIntentsWithSources")}
+//   - expID int64
+func (_e *MockExplorationEdgeStore_Expecter) FindingIntentsWithSources(expID any) *MockExplorationEdgeStore_FindingIntentsWithSources_Call {
+	return &MockExplorationEdgeStore_FindingIntentsWithSources_Call{Call: _e.mock.On("FindingIntentsWithSources", expID)}
 }
 
-func (_c *MockExplorationEdgeStore_FindingIntentsWithSources_Call) Run(run func()) *MockExplorationEdgeStore_FindingIntentsWithSources_Call {
+func (_c *MockExplorationEdgeStore_FindingIntentsWithSources_Call) Run(run func(expID int64)) *MockExplorationEdgeStore_FindingIntentsWithSources_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -508,14 +560,14 @@ func (_c *MockExplorationEdgeStore_FindingIntentsWithSources_Call) Return(int64T
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_FindingIntentsWithSources_Call) RunAndReturn(run func() (map[int64]int64, error)) *MockExplorationEdgeStore_FindingIntentsWithSources_Call {
+func (_c *MockExplorationEdgeStore_FindingIntentsWithSources_Call) RunAndReturn(run func(expID int64) (map[int64]int64, error)) *MockExplorationEdgeStore_FindingIntentsWithSources_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // FindingLineage provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) FindingLineage(nodeID int64) ([]*db.Node, []db.Edge, error) {
-	ret := _mock.Called(nodeID)
+func (_mock *MockExplorationEdgeStore) FindingLineage(expID int64, nodeID int64) ([]*db.Node, []db.Edge, error) {
+	ret := _mock.Called(expID, nodeID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for FindingLineage")
@@ -524,25 +576,25 @@ func (_mock *MockExplorationEdgeStore) FindingLineage(nodeID int64) ([]*db.Node,
 	var r0 []*db.Node
 	var r1 []db.Edge
 	var r2 error
-	if returnFunc, ok := ret.Get(0).(func(int64) ([]*db.Node, []db.Edge, error)); ok {
-		return returnFunc(nodeID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) ([]*db.Node, []db.Edge, error)); ok {
+		return returnFunc(expID, nodeID)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64) []*db.Node); ok {
-		r0 = returnFunc(nodeID)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64) []*db.Node); ok {
+		r0 = returnFunc(expID, nodeID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]*db.Node)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64) []db.Edge); ok {
-		r1 = returnFunc(nodeID)
+	if returnFunc, ok := ret.Get(1).(func(int64, int64) []db.Edge); ok {
+		r1 = returnFunc(expID, nodeID)
 	} else {
 		if ret.Get(1) != nil {
 			r1 = ret.Get(1).([]db.Edge)
 		}
 	}
-	if returnFunc, ok := ret.Get(2).(func(int64) error); ok {
-		r2 = returnFunc(nodeID)
+	if returnFunc, ok := ret.Get(2).(func(int64, int64) error); ok {
+		r2 = returnFunc(expID, nodeID)
 	} else {
 		r2 = ret.Error(2)
 	}
@@ -555,19 +607,25 @@ type MockExplorationEdgeStore_FindingLineage_Call struct {
 }
 
 // FindingLineage is a helper method to define mock.On call
+//   - expID int64
 //   - nodeID int64
-func (_e *MockExplorationEdgeStore_Expecter) FindingLineage(nodeID any) *MockExplorationEdgeStore_FindingLineage_Call {
-	return &MockExplorationEdgeStore_FindingLineage_Call{Call: _e.mock.On("FindingLineage", nodeID)}
+func (_e *MockExplorationEdgeStore_Expecter) FindingLineage(expID any, nodeID any) *MockExplorationEdgeStore_FindingLineage_Call {
+	return &MockExplorationEdgeStore_FindingLineage_Call{Call: _e.mock.On("FindingLineage", expID, nodeID)}
 }
 
-func (_c *MockExplorationEdgeStore_FindingLineage_Call) Run(run func(nodeID int64)) *MockExplorationEdgeStore_FindingLineage_Call {
+func (_c *MockExplorationEdgeStore_FindingLineage_Call) Run(run func(expID int64, nodeID int64)) *MockExplorationEdgeStore_FindingLineage_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
 		run(
 			arg0,
+			arg1,
 		)
 	})
 	return _c
@@ -578,22 +636,22 @@ func (_c *MockExplorationEdgeStore_FindingLineage_Call) Return(nodes []*db.Node,
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_FindingLineage_Call) RunAndReturn(run func(nodeID int64) ([]*db.Node, []db.Edge, error)) *MockExplorationEdgeStore_FindingLineage_Call {
+func (_c *MockExplorationEdgeStore_FindingLineage_Call) RunAndReturn(run func(expID int64, nodeID int64) ([]*db.Node, []db.Edge, error)) *MockExplorationEdgeStore_FindingLineage_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Link provides a mock function for the type MockExplorationEdgeStore
-func (_mock *MockExplorationEdgeStore) Link(from int64, rel string, to int64) error {
-	ret := _mock.Called(from, rel, to)
+func (_mock *MockExplorationEdgeStore) Link(expID int64, from int64, rel string, to int64) error {
+	ret := _mock.Called(expID, from, rel, to)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Link")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string, int64) error); ok {
-		r0 = returnFunc(from, rel, to)
+	if returnFunc, ok := ret.Get(0).(func(int64, int64, string, int64) error); ok {
+		r0 = returnFunc(expID, from, rel, to)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -606,31 +664,37 @@ type MockExplorationEdgeStore_Link_Call struct {
 }
 
 // Link is a helper method to define mock.On call
+//   - expID int64
 //   - from int64
 //   - rel string
 //   - to int64
-func (_e *MockExplorationEdgeStore_Expecter) Link(from any, rel any, to any) *MockExplorationEdgeStore_Link_Call {
-	return &MockExplorationEdgeStore_Link_Call{Call: _e.mock.On("Link", from, rel, to)}
+func (_e *MockExplorationEdgeStore_Expecter) Link(expID any, from any, rel any, to any) *MockExplorationEdgeStore_Link_Call {
+	return &MockExplorationEdgeStore_Link_Call{Call: _e.mock.On("Link", expID, from, rel, to)}
 }
 
-func (_c *MockExplorationEdgeStore_Link_Call) Run(run func(from int64, rel string, to int64)) *MockExplorationEdgeStore_Link_Call {
+func (_c *MockExplorationEdgeStore_Link_Call) Run(run func(expID int64, from int64, rel string, to int64)) *MockExplorationEdgeStore_Link_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 string
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(string)
+			arg1 = args[1].(int64)
 		}
-		var arg2 int64
+		var arg2 string
 		if args[2] != nil {
-			arg2 = args[2].(int64)
+			arg2 = args[2].(string)
+		}
+		var arg3 int64
+		if args[3] != nil {
+			arg3 = args[3].(int64)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -641,7 +705,7 @@ func (_c *MockExplorationEdgeStore_Link_Call) Return(err error) *MockExploration
 	return _c
 }
 
-func (_c *MockExplorationEdgeStore_Link_Call) RunAndReturn(run func(from int64, rel string, to int64) error) *MockExplorationEdgeStore_Link_Call {
+func (_c *MockExplorationEdgeStore_Link_Call) RunAndReturn(run func(expID int64, from int64, rel string, to int64) error) *MockExplorationEdgeStore_Link_Call {
 	_c.Call.Return(run)
 	return _c
 }

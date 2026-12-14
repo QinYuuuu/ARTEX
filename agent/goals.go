@@ -189,7 +189,7 @@ func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, go
 	if ts == nil {
 		return nil
 	}
-	nodes, _ := ts.nodes().ListByKind(db.KindGoal, 10000)
+	nodes, _ := ts.nodes.ListByKind(ts.id, db.KindGoal, 10000)
 	var out []GoalSpec
 	for _, n := range nodes {
 		var p struct {

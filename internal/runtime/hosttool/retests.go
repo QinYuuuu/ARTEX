@@ -11,15 +11,11 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-type ConstraintsReader interface {
-	TaskConstraints(id int64) db.TaskConstraintStore
-}
-
 type Retests struct {
-	Registry *taskruntime.Registry
-	Records  db.FindingStore
-	Store    db.FindingRetestStore
-	Reader   ConstraintsReader
+	Registry    *taskruntime.Registry
+	Records     db.FindingStore
+	Store       db.FindingRetestStore
+	Constraints db.TaskConstraintStore
 }
 
 // Both tools derive the finding from server-owned conversation context. Tool
@@ -42,7 +38,7 @@ func (s Retests) Tools() []actool.CoreTool {
 				}
 				if f != nil && f.TaskID != nil {
 					if expID, ok := s.Registry.ExplorationID(strconv.FormatInt(*f.TaskID, 10)); ok {
-						constraints, err = s.Reader.TaskConstraints(expID).ListConstraints()
+						constraints, err = s.Constraints.ListConstraints(expID)
 						if err != nil {
 							return actool.Errorf(err.Error()), nil
 						}

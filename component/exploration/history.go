@@ -41,15 +41,15 @@ func inheritedGraphSnapshot(nodes []*db.Node, edges []db.Edge, sourceTaskID int6
 	return filteredNodes, filteredEdges
 }
 
-func taskIntentHistoryPage(store db.ExplorationNodeStore, before int64, limit int, inherited bool, sourceTaskID int64) ([]*db.Node, bool, error) {
+func taskIntentHistoryPage(store db.ExplorationNodeStore, expID, before int64, limit int, inherited bool, sourceTaskID int64) ([]*db.Node, bool, error) {
 	if !inherited {
-		return store.ListByKindPage(db.KindIntent, before, limit)
+		return store.ListByKindPage(expID, db.KindIntent, before, limit)
 	}
 	batch := max(limit, 300)
 	cursor := before
 	out := make([]*db.Node, 0, limit+1)
 	for {
-		page, more, err := store.ListByKindPage(db.KindIntent, cursor, batch)
+		page, more, err := store.ListByKindPage(expID, db.KindIntent, cursor, batch)
 		if err != nil {
 			return nil, false, err
 		}
@@ -94,31 +94,31 @@ func parseActivitySession(sess string) (db.ActivitySessionFilter, bool) {
 	return db.ActivitySessionFilter{}, false
 }
 
-func (s *service) activitySessionStore(expID int64, filter db.ActivitySessionFilter) (db.ExplorationActivityStore, int64, error) {
+func (s *service) activitySessionIDs(expID int64, filter db.ActivitySessionFilter) (sessionExpID, sourceTaskID int64, err error) {
 	if filter.NodeID == nil {
-		return s.activity(expID), 0, nil
+		return expID, 0, nil
 	}
-	node, err := s.nodes(expID).GetNodeWithSources(*filter.NodeID)
+	node, err := s.nodes.GetNodeWithSources(expID, *filter.NodeID)
 	if err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
 	if node == nil || node.Kind != db.KindIntent {
-		return nil, 0, nil
+		return 0, 0, nil
 	}
 	if !node.Inherited {
-		return s.activity(expID), 0, nil
+		return expID, 0, nil
 	}
 	if !inheritedIntentResult(node.State) {
-		return nil, 0, nil
+		return 0, 0, nil
 	}
-	sources, err := s.store(expID).DirectSources()
+	sources, err := s.store.DirectSources(expID)
 	if err != nil {
-		return nil, 0, err
+		return 0, 0, err
 	}
 	for _, source := range sources {
 		if source.TaskID == node.SourceTaskID {
-			return s.activity(source.ExplorationID), source.TaskID, nil
+			return source.ExplorationID, source.TaskID, nil
 		}
 	}
-	return nil, 0, nil
+	return 0, 0, nil
 }

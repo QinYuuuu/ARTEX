@@ -23,10 +23,10 @@ func (r *Runtime) customToolRunner() hosttool.CustomRunner {
 
 func retestTools(r *Runtime) []actool.CoreTool {
 	return hosttool.Retests{
-		Registry: r.taskRegistry(),
-		Reader:   r.pg,
-		Records:  db.NewFindingStoreWithDB(r.pg),
-		Store:    db.NewFindingRetestStoreWithDB(r.pg),
+		Registry:    r.taskRegistry(),
+		Constraints: db.NewTaskConstraintStoreWithDB(r.pg),
+		Records:     db.NewFindingStoreWithDB(r.pg),
+		Store:       db.NewFindingRetestStoreWithDB(r.pg),
 	}.Tools()
 }
 

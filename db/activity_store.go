@@ -11,52 +11,50 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// ExplorationActivityStore reads and writes activity for one exploration.
+// ExplorationActivityStore reads and writes activity.
 type ExplorationActivityStore interface {
-	ID() int64
-	ActivityTraceWithSources(nodeID int64, limit int) ([]Activity, error)
-	ActivityListWithSources(nodeID, sinceID int64, limit int) ([]Activity, int64, error)
-	ActivityDetailWithSources(id int64) (string, error)
-	ActivityTraceSearchWithSources(nodeID int64, q string, limit int) ([]Activity, error)
-	ActivityTraceSearchAllWithSources(excludeNodeID int64, q string, limit int) ([]Activity, error)
-	ActivityByIDsWithSources(ids []int64) ([]Activity, error)
+	ActivityTraceWithSources(expID, nodeID int64, limit int) ([]Activity, error)
+	ActivityListWithSources(expID, nodeID, sinceID int64, limit int) ([]Activity, int64, error)
+	ActivityDetailWithSources(expID, id int64) (string, error)
+	ActivityTraceSearchWithSources(expID, nodeID int64, q string, limit int) ([]Activity, error)
+	ActivityTraceSearchAllWithSources(expID, excludeNodeID int64, q string, limit int) ([]Activity, error)
+	ActivityByIDsWithSources(expID int64, ids []int64) ([]Activity, error)
 
-	AppendActivity(a Activity) (int64, error)
-	ActivityList(nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error)
-	ActivityListForTerminalIntent(nodeID, sinceID int64, limit int) ([]Activity, int64, error)
-	ActivityPage(f ActivitySessionFilter, before int64, limit int) ([]Activity, bool, error)
-	ActivityPageForTerminalIntent(nodeID, before int64, limit int) ([]Activity, bool, error)
-	ActivityMaxID() (int64, error)
-	ActivityDetail(id int64) (string, error)
-	ActivityTrace(nodeID int64, limit int) ([]Activity, error)
-	ActivityTraceForTerminalIntent(nodeID int64, limit int) ([]Activity, error)
-	ActivityTraceSearch(nodeID *int64, q string, limit int) ([]Activity, error)
-	ActivityTraceSearchForTerminalIntent(nodeID int64, q string, limit int) ([]Activity, error)
-	ActivityTraceSearchTerminalIntents(q string, limit int) ([]Activity, error)
-	ActivityTraceSearchExcluding(excludeNodeID int64, q string, limit int) ([]Activity, error)
-	ActivityByIDs(ids []int64) ([]Activity, error)
-	ActivityByIDsForTerminalIntents(ids []int64) ([]Activity, error)
+	AppendActivity(expID int64, a Activity) (int64, error)
+	ActivityList(expID int64, nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error)
+	ActivityListForTerminalIntent(expID, nodeID, sinceID int64, limit int) ([]Activity, int64, error)
+	ActivityPage(expID int64, f ActivitySessionFilter, before int64, limit int) ([]Activity, bool, error)
+	ActivityPageForTerminalIntent(expID, nodeID, before int64, limit int) ([]Activity, bool, error)
+	ActivityMaxID(expID int64) (int64, error)
+	ActivityDetail(expID, id int64) (string, error)
+	ActivityTrace(expID, nodeID int64, limit int) ([]Activity, error)
+	ActivityTraceForTerminalIntent(expID, nodeID int64, limit int) ([]Activity, error)
+	ActivityTraceSearch(expID int64, nodeID *int64, q string, limit int) ([]Activity, error)
+	ActivityTraceSearchForTerminalIntent(expID, nodeID int64, q string, limit int) ([]Activity, error)
+	ActivityTraceSearchTerminalIntents(expID int64, q string, limit int) ([]Activity, error)
+	ActivityTraceSearchExcluding(expID, excludeNodeID int64, q string, limit int) ([]Activity, error)
+	ActivityByIDs(expID int64, ids []int64) ([]Activity, error)
+	ActivityByIDsForTerminalIntents(expID int64, ids []int64) ([]Activity, error)
 
-	TokenTotal() (TokenUsage, error)
-	TokenStatsByWorker() ([]TokenUsage, error)
-	TokenStatsBySession() ([]SessionTokenUsage, error)
+	TokenTotal(expID int64) (TokenUsage, error)
+	TokenStatsByWorker(expID int64) ([]TokenUsage, error)
+	TokenStatsBySession(expID int64) ([]SessionTokenUsage, error)
 }
 
-type explorationActivityStore struct{ explorationScope }
+type explorationActivityStore struct{ explorationSourceStore }
 
 // NewExplorationActivityStore uses the initialized shared pool.
-func NewExplorationActivityStore(id int64) ExplorationActivityStore {
-	return GetDB().ExplorationActivities(id)
+func NewExplorationActivityStore() ExplorationActivityStore {
+	return NewExplorationActivityStoreWithDB(GetDB())
 }
 
-func (d *DB) ExplorationActivities(id int64) ExplorationActivityStore {
+// NewExplorationActivityStoreWithDB borrows the caller's database.
+func NewExplorationActivityStoreWithDB(d *DB) ExplorationActivityStore {
 	if d == nil {
 		return nil
 	}
-	return &explorationActivityStore{explorationScope{db: d, expID: id}}
+	return &explorationActivityStore{explorationSourceStore{db: d}}
 }
-
-func (s *explorationActivityStore) ID() int64 { return s.expID }
 
 // Activity is one worker execution step (= old task_activity).
 type Activity struct {
@@ -104,8 +102,8 @@ type SessionTokenUsage struct {
 }
 
 // AppendActivity records one worker step and returns its id.
-func (s *explorationActivityStore) AppendActivity(a Activity) (int64, error) {
-	q := activityInsert(s.db.Core, s.expID, a)
+func (s *explorationActivityStore) AppendActivity(expID int64, a Activity) (int64, error) {
+	q := activityInsert(s.db.Core, expID, a)
 	var id int64
 	err := q.Returning("id").Scan(context.Background(), &id)
 	return id, err
@@ -140,14 +138,14 @@ func activityInsert(core bun.IDB, expID int64, a Activity) *bun.InsertQuery {
 	return q.Model(&values)
 }
 
-func (s *explorationActivityStore) activities() *bun.SelectQuery {
-	return s.db.Core.NewSelect().TableExpr("activity AS a").Where("a.exploration_id = ?", s.expID)
+func (s *explorationActivityStore) activities(expID int64) *bun.SelectQuery {
+	return s.db.Core.NewSelect().TableExpr("activity AS a").Where("a.exploration_id = ?", expID)
 }
 
 // Keep the ownership and state predicates in the query that reads inherited rows.
 // A source intent can be reopened at any time.
-func (s *explorationActivityStore) terminalActivities() *bun.SelectQuery {
-	return s.activities().Join("JOIN exploration_nodes AS n ON n.id = a.node_id AND n.exploration_id = a.exploration_id").
+func (s *explorationActivityStore) terminalActivities(expID int64) *bun.SelectQuery {
+	return s.activities(expID).Join("JOIN exploration_nodes AS n ON n.id = a.node_id AND n.exploration_id = a.exploration_id").
 		Where("n.kind = 'intent'").Where("n.state IN ('done','blocked','exhausted','stopped')").
 		Where("a.kind NOT IN ('thinking','usage')")
 }
@@ -158,12 +156,12 @@ func activitySummary(q *bun.SelectQuery) *bun.SelectQuery {
 		"a.created_at", "a.input_tokens", "a.output_tokens", "a.cache_read_tokens", "a.cache_write_tokens")
 }
 
-func (s *explorationActivityStore) localHistory() *bun.SelectQuery {
-	return activitySummary(s.activities()).Column("a.metadata", "a.main_seg")
+func (s *explorationActivityStore) localHistory(expID int64) *bun.SelectQuery {
+	return activitySummary(s.activities(expID)).Column("a.metadata", "a.main_seg")
 }
 
-func (s *explorationActivityStore) terminalHistory(nodeID int64) *bun.SelectQuery {
-	return activitySummary(s.terminalActivities()).Where("a.node_id = ?", nodeID)
+func (s *explorationActivityStore) terminalHistory(expID, nodeID int64) *bun.SelectQuery {
+	return activitySummary(s.terminalActivities(expID)).Where("a.node_id = ?", nodeID)
 }
 
 func readActivities(q *bun.SelectQuery) ([]Activity, error) {
@@ -187,8 +185,8 @@ func activitySince(q *bun.SelectQuery, sinceID int64, limit int) ([]Activity, in
 
 // ActivityList returns steps after sinceID (exclusive), optionally filtered by node.
 // Returns items and the new cursor (max id seen).
-func (s *explorationActivityStore) ActivityList(nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error) {
-	q := s.localHistory()
+func (s *explorationActivityStore) ActivityList(expID int64, nodeID *int64, sinceID int64, limit int) ([]Activity, int64, error) {
+	q := s.localHistory(expID)
 	if nodeID != nil {
 		q.Where("a.node_id = ?", *nodeID)
 	}
@@ -199,8 +197,8 @@ func (s *explorationActivityStore) ActivityList(nodeID *int64, sinceID int64, li
 // The intent state check and activity read happen in one statement so a source
 // intent reopened between API-level checks cannot expose its new in-flight trace.
 // Model reasoning and accounting rows are never inherited.
-func (s *explorationActivityStore) ActivityListForTerminalIntent(nodeID, sinceID int64, limit int) ([]Activity, int64, error) {
-	return activitySince(s.terminalHistory(nodeID), sinceID, limit)
+func (s *explorationActivityStore) ActivityListForTerminalIntent(expID, nodeID, sinceID int64, limit int) ([]Activity, int64, error) {
+	return activitySince(s.terminalHistory(expID, nodeID), sinceID, limit)
 }
 
 // ActivitySessionFilter selects one UI "session" within a task's activity stream.
@@ -263,39 +261,39 @@ func activityBefore(q *bun.SelectQuery, before int64, limit int) ([]Activity, bo
 // page), returned in ASCENDING id order for direct display. hasMore reports whether
 // still-older steps exist before the returned window (so the client can stop loading
 // on scroll-up). Summary-only columns — detail is lazy-loaded via ActivityDetail.
-func (s *explorationActivityStore) ActivityPage(f ActivitySessionFilter, before int64, limit int) ([]Activity, bool, error) {
-	return activityBefore(f.apply(s.localHistory()), before, limit)
+func (s *explorationActivityStore) ActivityPage(expID int64, f ActivitySessionFilter, before int64, limit int) ([]Activity, bool, error) {
+	return activityBefore(f.apply(s.localHistory(expID)), before, limit)
 }
 
 // ActivityPageForTerminalIntent is the inherited session-history boundary. It
 // combines ownership, terminal-state and row-kind checks in one query, closing
 // the race where a previously completed source intent is reopened before paging.
-func (s *explorationActivityStore) ActivityPageForTerminalIntent(nodeID, before int64, limit int) ([]Activity, bool, error) {
-	return activityBefore(s.terminalHistory(nodeID), before, limit)
+func (s *explorationActivityStore) ActivityPageForTerminalIntent(expID, nodeID, before int64, limit int) ([]Activity, bool, error) {
+	return activityBefore(s.terminalHistory(expID, nodeID), before, limit)
 }
 
 // ActivityMaxID returns the task's current maximum activity id (0 when empty). It is
 // the task-level snapshot cursor handed to the SSE stream so history (id<=cursor) and
 // the live tail (id>cursor) meet with no gap — deliberately task-level, not per
 // session, since one SSE covers the whole task.
-func (s *explorationActivityStore) ActivityMaxID() (int64, error) {
+func (s *explorationActivityStore) ActivityMaxID(expID int64) (int64, error) {
 	var id int64
-	err := s.activities().ColumnExpr("COALESCE(MAX(a.id),0)").Scan(context.Background(), &id)
+	err := s.activities(expID).ColumnExpr("COALESCE(MAX(a.id),0)").Scan(context.Background(), &id)
 	return id, err
 }
 
 // ActivityDetail lazily returns the full detail blob for one step.
-func (s *explorationActivityStore) ActivityDetail(id int64) (string, error) {
+func (s *explorationActivityStore) ActivityDetail(expID, id int64) (string, error) {
 	var detail string
-	err := s.activities().Column("a.detail").Where("a.id = ?", id).Scan(context.Background(), &detail)
+	err := s.activities(expID).Column("a.detail").Where("a.id = ?", id).Scan(context.Background(), &detail)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
 	return detail, err
 }
 
-func (s *explorationActivityStore) localTrace() *bun.SelectQuery {
-	return s.activities().Where("a.node_id IS NOT NULL").Where("a.kind NOT IN ('thinking','usage')")
+func (s *explorationActivityStore) localTrace(expID int64) *bun.SelectQuery {
+	return s.activities(expID).Where("a.node_id IS NOT NULL").Where("a.kind NOT IN ('thinking','usage')")
 }
 
 func readTrace(q *bun.SelectQuery, limit int) ([]Activity, error) {
@@ -320,22 +318,22 @@ func searchTrace(q *bun.SelectQuery, term string, limit int) ([]Activity, error)
 // summaries only (detail is lazy — fetch via ActivityByIDs). thinking/usage rows
 // are dropped so the caller sees the work's actions + observations, not the
 // model's internal reasoning or token-accounting noise.
-func (s *explorationActivityStore) ActivityTrace(nodeID int64, limit int) ([]Activity, error) {
-	return readTrace(s.localTrace().Where("a.node_id = ?", nodeID), limit)
+func (s *explorationActivityStore) ActivityTrace(expID, nodeID int64, limit int) ([]Activity, error) {
+	return readTrace(s.localTrace(expID).Where("a.node_id = ?", nodeID), limit)
 }
 
 // ActivityTraceForTerminalIntent returns one inherited work trace only while its
 // source intent is still terminal at query time.
-func (s *explorationActivityStore) ActivityTraceForTerminalIntent(nodeID int64, limit int) ([]Activity, error) {
-	return readTrace(s.terminalActivities().Where("a.node_id = ?", nodeID), limit)
+func (s *explorationActivityStore) ActivityTraceForTerminalIntent(expID, nodeID int64, limit int) ([]Activity, error) {
+	return readTrace(s.terminalActivities(expID).Where("a.node_id = ?", nodeID), limit)
 }
 
 // ActivityTraceSearch finds steps whose summary OR detail matches q
 // (case-insensitive), returning summaries only. nodeID != nil scopes to one work;
 // nil searches across ALL works (node_id IS NOT NULL — planner/main steps have no
 // node_id, so this cleanly means "worker traces"). thinking/usage rows dropped.
-func (s *explorationActivityStore) ActivityTraceSearch(nodeID *int64, q string, limit int) ([]Activity, error) {
-	query := s.localTrace()
+func (s *explorationActivityStore) ActivityTraceSearch(expID int64, nodeID *int64, q string, limit int) ([]Activity, error) {
+	query := s.localTrace(expID)
 	if nodeID != nil {
 		query.Where("a.node_id = ?", *nodeID)
 	}
@@ -344,22 +342,22 @@ func (s *explorationActivityStore) ActivityTraceSearch(nodeID *int64, q string, 
 
 // ActivityTraceSearchForTerminalIntent is the scoped inherited search variant;
 // terminal eligibility is evaluated by the same statement that reads the rows.
-func (s *explorationActivityStore) ActivityTraceSearchForTerminalIntent(nodeID int64, q string, limit int) ([]Activity, error) {
-	return searchTrace(s.terminalActivities().Where("a.node_id = ?", nodeID), q, limit)
+func (s *explorationActivityStore) ActivityTraceSearchForTerminalIntent(expID, nodeID int64, q string, limit int) ([]Activity, error) {
+	return searchTrace(s.terminalActivities(expID).Where("a.node_id = ?", nodeID), q, limit)
 }
 
 // ActivityTraceSearchTerminalIntents searches inherited worker history without
 // exposing planner/main rows or work that is still open/running in the source.
-func (s *explorationActivityStore) ActivityTraceSearchTerminalIntents(q string, limit int) ([]Activity, error) {
-	return searchTrace(s.terminalActivities(), q, limit)
+func (s *explorationActivityStore) ActivityTraceSearchTerminalIntents(expID int64, q string, limit int) ([]Activity, error) {
+	return searchTrace(s.terminalActivities(expID), q, limit)
 }
 
 // ActivityTraceSearchExcluding keyword-searches every node's steps in this
 // exploration EXCEPT one node's own (excludeNodeID) — so a worker's
 // search_all_worker_traces doesn't return its own in-progress trace (which is
 // already in its context). excludeNodeID<=0 → no exclusion (searches all nodes).
-func (s *explorationActivityStore) ActivityTraceSearchExcluding(excludeNodeID int64, q string, limit int) ([]Activity, error) {
-	query := s.localTrace()
+func (s *explorationActivityStore) ActivityTraceSearchExcluding(expID, excludeNodeID int64, q string, limit int) ([]Activity, error) {
+	query := s.localTrace(expID)
 	if excludeNodeID > 0 {
 		query.Where("a.node_id <> ?", excludeNodeID)
 	}
@@ -377,16 +375,16 @@ func readActivityDetails(q *bun.SelectQuery, ids []int64) ([]Activity, error) {
 // ActivityByIDs loads full detail for specific step ids (the trace drill-down),
 // scoped to this exploration. thinking rows are skipped (never returned, even if
 // their id is asked for). Order is ascending id, not the input order.
-func (s *explorationActivityStore) ActivityByIDs(ids []int64) ([]Activity, error) {
-	return readActivityDetails(s.activities().Where("a.kind <> 'thinking'"), ids)
+func (s *explorationActivityStore) ActivityByIDs(expID int64, ids []int64) ([]Activity, error) {
+	return readActivityDetails(s.activities(expID).Where("a.kind <> 'thinking'"), ids)
 }
 
 // ActivityByIDsForTerminalIntents is the inherited-detail read boundary. It
 // deliberately excludes node-less planner/main rows, non-intent activities, live
 // source work, and thinking. Local callers that need legacy behavior use
 // ActivityByIDs instead.
-func (s *explorationActivityStore) ActivityByIDsForTerminalIntents(ids []int64) ([]Activity, error) {
-	return readActivityDetails(s.terminalActivities(), ids)
+func (s *explorationActivityStore) ActivityByIDsForTerminalIntents(expID int64, ids []int64) ([]Activity, error) {
+	return readActivityDetails(s.terminalActivities(expID), ids)
 }
 
 func resultTokens(core bun.IDB) *bun.SelectQuery {
@@ -399,9 +397,9 @@ func resultTokens(core bun.IDB) *bun.SelectQuery {
 
 // TokenTotal sums token usage across ALL workers for this exploration (whole-task
 // total). Same source as TokenStatsByWorker (kind='result' rows), just ungrouped.
-func (s *explorationActivityStore) TokenTotal() (TokenUsage, error) {
+func (s *explorationActivityStore) TokenTotal(expID int64) (TokenUsage, error) {
 	var u TokenUsage
-	err := resultTokens(s.db.Core).Where("a.exploration_id = ?", s.expID).Scan(context.Background(), &u)
+	err := resultTokens(s.db.Core).Where("a.exploration_id = ?", expID).Scan(context.Background(), &u)
 	return u, err
 }
 
@@ -434,9 +432,9 @@ func (d *DB) LastActivityAll() (map[int64]int64, error) {
 
 // TokenStatsByWorker sums token usage per worker for this exploration (from the
 // kind='result' records that carry usage). Used by the per-agent token display.
-func (s *explorationActivityStore) TokenStatsByWorker() ([]TokenUsage, error) {
+func (s *explorationActivityStore) TokenStatsByWorker(expID int64) ([]TokenUsage, error) {
 	out := []TokenUsage{}
-	err := resultTokens(s.db.Core).Column("a.worker").Where("a.exploration_id = ?", s.expID).
+	err := resultTokens(s.db.Core).Column("a.worker").Where("a.exploration_id = ?", expID).
 		Group("a.worker").Order("a.worker").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err
@@ -447,7 +445,7 @@ func (s *explorationActivityStore) TokenStatsByWorker() ([]TokenUsage, error) {
 // TokenStatsBySession aggregates every persisted completed run, independent of
 // activity-history pagination. Main/planner use fixed keys; Worker executions use
 // their intent node id, even when a different work#N process handled a retry.
-func (s *explorationActivityStore) TokenStatsBySession() ([]SessionTokenUsage, error) {
+func (s *explorationActivityStore) TokenStatsBySession(expID int64) ([]SessionTokenUsage, error) {
 	out := []SessionTokenUsage{}
 	err := resultTokens(s.db.Core).ColumnExpr(`CASE
 			WHEN a.worker = 'mainagent' THEN 'main:' || COALESCE(a.main_seg,0)::text
@@ -456,7 +454,7 @@ func (s *explorationActivityStore) TokenStatsBySession() ([]SessionTokenUsage, e
 			ELSE ''
 		END AS session`).
 		Join("LEFT JOIN exploration_nodes AS n ON n.id = a.node_id AND n.exploration_id = a.exploration_id AND n.kind = 'intent'").
-		Where("a.exploration_id = ?", s.expID).Where("a.worker IN ('mainagent','planner') OR n.id IS NOT NULL").
+		Where("a.exploration_id = ?", expID).Where("a.worker IN ('mainagent','planner') OR n.id IS NOT NULL").
 		Group("session").Order("session").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err

@@ -34,7 +34,7 @@ func (e chatExecution) MainSegment(taskID string) int {
 	if !ok {
 		return 0
 	}
-	seg, _ := e.r.pg.MainSessions(t.Info().ExplorationID).CurrentMainSeg()
+	seg, _ := db.NewMainSessionStoreWithDB(e.r.pg).CurrentMainSeg(t.Info().ExplorationID)
 	return seg
 }
 

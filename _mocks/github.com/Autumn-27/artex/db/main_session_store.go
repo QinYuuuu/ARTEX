@@ -46,8 +46,8 @@ func (_m *MockMainSessionStore) EXPECT() *MockMainSessionStore_Expecter {
 }
 
 // CurrentMainSeg provides a mock function for the type MockMainSessionStore
-func (_mock *MockMainSessionStore) CurrentMainSeg() (int, error) {
-	ret := _mock.Called()
+func (_mock *MockMainSessionStore) CurrentMainSeg(expID int64) (int, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CurrentMainSeg")
@@ -55,16 +55,16 @@ func (_mock *MockMainSessionStore) CurrentMainSeg() (int, error) {
 
 	var r0 int
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (int, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (int, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() int); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) int); ok {
+		r0 = returnFunc(expID)
 	} else {
 		r0 = ret.Get(0).(int)
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -77,13 +77,20 @@ type MockMainSessionStore_CurrentMainSeg_Call struct {
 }
 
 // CurrentMainSeg is a helper method to define mock.On call
-func (_e *MockMainSessionStore_Expecter) CurrentMainSeg() *MockMainSessionStore_CurrentMainSeg_Call {
-	return &MockMainSessionStore_CurrentMainSeg_Call{Call: _e.mock.On("CurrentMainSeg")}
+//   - expID int64
+func (_e *MockMainSessionStore_Expecter) CurrentMainSeg(expID any) *MockMainSessionStore_CurrentMainSeg_Call {
+	return &MockMainSessionStore_CurrentMainSeg_Call{Call: _e.mock.On("CurrentMainSeg", expID)}
 }
 
-func (_c *MockMainSessionStore_CurrentMainSeg_Call) Run(run func()) *MockMainSessionStore_CurrentMainSeg_Call {
+func (_c *MockMainSessionStore_CurrentMainSeg_Call) Run(run func(expID int64)) *MockMainSessionStore_CurrentMainSeg_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -93,14 +100,14 @@ func (_c *MockMainSessionStore_CurrentMainSeg_Call) Return(n int, err error) *Mo
 	return _c
 }
 
-func (_c *MockMainSessionStore_CurrentMainSeg_Call) RunAndReturn(run func() (int, error)) *MockMainSessionStore_CurrentMainSeg_Call {
+func (_c *MockMainSessionStore_CurrentMainSeg_Call) RunAndReturn(run func(expID int64) (int, error)) *MockMainSessionStore_CurrentMainSeg_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // ListMainSessions provides a mock function for the type MockMainSessionStore
-func (_mock *MockMainSessionStore) ListMainSessions() ([]db.MainSession, error) {
-	ret := _mock.Called()
+func (_mock *MockMainSessionStore) ListMainSessions(expID int64) ([]db.MainSession, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListMainSessions")
@@ -108,18 +115,18 @@ func (_mock *MockMainSessionStore) ListMainSessions() ([]db.MainSession, error) 
 
 	var r0 []db.MainSession
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() ([]db.MainSession, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.MainSession, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() []db.MainSession); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) []db.MainSession); ok {
+		r0 = returnFunc(expID)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]db.MainSession)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -132,13 +139,20 @@ type MockMainSessionStore_ListMainSessions_Call struct {
 }
 
 // ListMainSessions is a helper method to define mock.On call
-func (_e *MockMainSessionStore_Expecter) ListMainSessions() *MockMainSessionStore_ListMainSessions_Call {
-	return &MockMainSessionStore_ListMainSessions_Call{Call: _e.mock.On("ListMainSessions")}
+//   - expID int64
+func (_e *MockMainSessionStore_Expecter) ListMainSessions(expID any) *MockMainSessionStore_ListMainSessions_Call {
+	return &MockMainSessionStore_ListMainSessions_Call{Call: _e.mock.On("ListMainSessions", expID)}
 }
 
-func (_c *MockMainSessionStore_ListMainSessions_Call) Run(run func()) *MockMainSessionStore_ListMainSessions_Call {
+func (_c *MockMainSessionStore_ListMainSessions_Call) Run(run func(expID int64)) *MockMainSessionStore_ListMainSessions_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -148,14 +162,14 @@ func (_c *MockMainSessionStore_ListMainSessions_Call) Return(mainSessions []db.M
 	return _c
 }
 
-func (_c *MockMainSessionStore_ListMainSessions_Call) RunAndReturn(run func() ([]db.MainSession, error)) *MockMainSessionStore_ListMainSessions_Call {
+func (_c *MockMainSessionStore_ListMainSessions_Call) RunAndReturn(run func(expID int64) ([]db.MainSession, error)) *MockMainSessionStore_ListMainSessions_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // NewMainSession provides a mock function for the type MockMainSessionStore
-func (_mock *MockMainSessionStore) NewMainSession() (db.MainSession, error) {
-	ret := _mock.Called()
+func (_mock *MockMainSessionStore) NewMainSession(expID int64) (db.MainSession, error) {
+	ret := _mock.Called(expID)
 
 	if len(ret) == 0 {
 		panic("no return value specified for NewMainSession")
@@ -163,16 +177,16 @@ func (_mock *MockMainSessionStore) NewMainSession() (db.MainSession, error) {
 
 	var r0 db.MainSession
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() (db.MainSession, error)); ok {
-		return returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) (db.MainSession, error)); ok {
+		return returnFunc(expID)
 	}
-	if returnFunc, ok := ret.Get(0).(func() db.MainSession); ok {
-		r0 = returnFunc()
+	if returnFunc, ok := ret.Get(0).(func(int64) db.MainSession); ok {
+		r0 = returnFunc(expID)
 	} else {
 		r0 = ret.Get(0).(db.MainSession)
 	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -185,13 +199,20 @@ type MockMainSessionStore_NewMainSession_Call struct {
 }
 
 // NewMainSession is a helper method to define mock.On call
-func (_e *MockMainSessionStore_Expecter) NewMainSession() *MockMainSessionStore_NewMainSession_Call {
-	return &MockMainSessionStore_NewMainSession_Call{Call: _e.mock.On("NewMainSession")}
+//   - expID int64
+func (_e *MockMainSessionStore_Expecter) NewMainSession(expID any) *MockMainSessionStore_NewMainSession_Call {
+	return &MockMainSessionStore_NewMainSession_Call{Call: _e.mock.On("NewMainSession", expID)}
 }
 
-func (_c *MockMainSessionStore_NewMainSession_Call) Run(run func()) *MockMainSessionStore_NewMainSession_Call {
+func (_c *MockMainSessionStore_NewMainSession_Call) Run(run func(expID int64)) *MockMainSessionStore_NewMainSession_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
 	})
 	return _c
 }
@@ -201,7 +222,7 @@ func (_c *MockMainSessionStore_NewMainSession_Call) Return(mainSession db.MainSe
 	return _c
 }
 
-func (_c *MockMainSessionStore_NewMainSession_Call) RunAndReturn(run func() (db.MainSession, error)) *MockMainSessionStore_NewMainSession_Call {
+func (_c *MockMainSessionStore_NewMainSession_Call) RunAndReturn(run func(expID int64) (db.MainSession, error)) *MockMainSessionStore_NewMainSession_Call {
 	_c.Call.Return(run)
 	return _c
 }
