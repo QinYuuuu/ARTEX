@@ -33,20 +33,20 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	createdTaskIDs = append(createdTaskIDs, mustTaskID(t, taskA.ID))
+	createdTaskIDs = append(createdTaskIDs, mustTaskID(t, taskA.TaskID()))
 	taskB, err := createTestTask(s, "finding group B", "goal", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	createdTaskIDs = append(createdTaskIDs, mustTaskID(t, taskB.ID))
+	createdTaskIDs = append(createdTaskIDs, mustTaskID(t, taskB.TaskID()))
 
 	for i, seed := range []struct {
 		taskID   string
 		severity string
 	}{
-		{taskA.ID, db.SeverityCritical},
-		{taskA.ID, db.SeverityHigh},
-		{taskB.ID, db.SeverityLow},
+		{taskA.TaskID(), db.SeverityCritical},
+		{taskA.TaskID(), db.SeverityHigh},
+		{taskB.TaskID(), db.SeverityLow},
 	} {
 		if _, err := s.pg.AddFinding(mustTaskID(t, seed.taskID), 0, marker, "", seed.severity,
 			fmt.Sprintf("finding %d", i), "", "test", nil); err != nil {
@@ -83,7 +83,7 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 	if len(page.Items) != 1 || page.Total != 2 || page.FindingTotal != 3 || page.Page != 1 || page.PageSize != 1 {
 		t.Fatalf("unexpected grouped page: %+v", page)
 	}
-	if page.Items[0].TaskID == nil || *page.Items[0].TaskID != mustTaskID(t, taskA.ID) ||
+	if page.Items[0].TaskID == nil || *page.Items[0].TaskID != mustTaskID(t, taskA.TaskID()) ||
 		page.Items[0].Count != 2 || page.Items[0].Critical != 1 || page.Items[0].High != 1 {
 		t.Fatalf("unexpected first group: %+v", page.Items[0])
 	}
@@ -106,7 +106,7 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(page.Items) != 1 || page.Total != 1 || page.FindingTotal != 1 || page.Items[0].TaskID == nil ||
-		*page.Items[0].TaskID != mustTaskID(t, taskB.ID) {
+		*page.Items[0].TaskID != mustTaskID(t, taskB.TaskID()) {
 		t.Fatalf("unexpected searched group page: %+v", page)
 	}
 
@@ -139,19 +139,19 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := task.Store
+	store := s.pg.Exploration(task.Info().ExplorationID)
 	findingNodeID, err := store.AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
+	taskID, _ := strconv.ParseInt(task.TaskID(), 10, 64)
 	defer s.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil)
 	findingID, err := s.pg.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.pg.DeleteFinding(findingID)
-	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.ID, "done"); err != nil {
+	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.TaskID(), "done"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -160,7 +160,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	s.engine = s.buildEngine()
 	s.ctx = ctx
 	h := explorationHandlerForTest(t, s)
-	live, unsubscribe := s.engine.Broadcaster().Subscribe(task.ID)
+	live, unsubscribe := s.engine.Broadcaster().Subscribe(task.TaskID())
 	defer unsubscribe()
 	body := bytes.NewBufferString(`{"description":"验证完整利用链并保留可复现证据"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/exploration/findings/1/deepen", body)
@@ -180,7 +180,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	intentID, err := strconv.ParseInt(response.IntentID, 10, 64)
-	if err != nil || intentID <= 0 || response.TaskID != task.ID || response.State != "open" || response.Queued {
+	if err != nil || intentID <= 0 || response.TaskID != task.TaskID() || response.State != "open" || response.Queued {
 		t.Fatalf("unexpected response: %+v", response)
 	}
 	intent, err := store.GetNode(intentID)
@@ -190,7 +190,7 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	if intent.Priority != 10 || intent.Origin != "human" || intent.State != "open" {
 		t.Fatalf("intent metadata: %+v", intent)
 	}
-	state := task.state.SnapshotLifecycle()
+	state := task.SnapshotLifecycle()
 	if state.Status != "running" || state.Paused || state.Queued {
 		t.Fatalf("task was not revived through admission: %+v", task)
 	}
@@ -244,12 +244,12 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
+	taskID, _ := strconv.ParseInt(task.TaskID(), 10, 64)
 	defer func() {
 		_, _ = s.pg.Exec(`UPDATE tasks SET deleted_at=NULL WHERE id=$1`, taskID)
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 	}()
-	findingNodeID, err := task.Store.AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
+	findingNodeID, err := s.pg.Exploration(task.Info().ExplorationID).AddNode(db.KindFinding, map[string]any{"summary": "source"}, 5, "confirmed", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,15 +257,15 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := task.Store.ListByKind(db.KindIntent, 1000)
+	before, err := s.pg.Exploration(task.Info().ExplorationID).ListByKind(db.KindIntent, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var activitiesBefore int
-	if err := s.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Store.ID()).Scan(&activitiesBefore); err != nil {
+	if err := s.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Info().ExplorationID).Scan(&activitiesBefore); err != nil {
 		t.Fatal(err)
 	}
-	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.ID, "done"); err != nil {
+	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.TaskID(), "done"); err != nil {
 		t.Fatal(err)
 	}
 	// Keep the in-memory handle and graph available while forcing the atomic
@@ -287,7 +287,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	after, err := task.Store.ListByKind(db.KindIntent, 1000)
+	after, err := s.pg.Exploration(task.Info().ExplorationID).ListByKind(db.KindIntent, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 		t.Fatalf("failed admission left an orphan follow-up: before=%d after=%d nodes=%+v", len(before), len(after), after)
 	}
 	var activitiesAfter int
-	if err := s.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Store.ID()).Scan(&activitiesAfter); err != nil {
+	if err := s.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Info().ExplorationID).Scan(&activitiesAfter); err != nil {
 		t.Fatal(err)
 	}
 	if activitiesAfter != activitiesBefore {

@@ -20,19 +20,18 @@ import (
 // Only the registry publishes or removes handles.
 type taskStorage struct {
 	tasks       db.TaskStore
-	pg          *db.DB
 	interceptor component.InterceptPolicy
 	cfg         *config.Config
 	dir         string
 }
 
 func (s *Runtime) taskStorage() taskStorage {
-	return taskStorage{tasks: s.taskStore, pg: s.pg, interceptor: s.interceptor, cfg: s.resourceConfig, dir: s.dir}
+	return taskStorage{tasks: s.taskStore, interceptor: s.interceptor, cfg: s.resourceConfig, dir: s.dir}
 }
 
 // loadExisting rebuilds in-memory task handles from the PG task registry. It is
 // used on startup and by archive restoration.
-func (store taskStorage) loadExisting(registry *taskruntime.Registry) []*Task {
+func (store taskStorage) loadExisting(registry *taskruntime.Registry) []taskruntime.Handle {
 	if store.tasks == nil {
 		return nil
 	}
@@ -41,30 +40,26 @@ func (store taskStorage) loadExisting(registry *taskruntime.Registry) []*Task {
 		log.Printf("[task] reload: %v", err)
 		return nil
 	}
-	var loaded []*Task
+	var loaded []taskruntime.Handle
 	registry.Write(func(tasks taskruntime.Writer) {
 		for _, pt := range pts {
 			id := strconv.FormatInt(pt.ID, 10)
 			if tasks.Get(id) != nil {
 				continue
 			}
-			var exploration db.ExplorationStore
-			if store.pg != nil {
-				exploration = store.pg.Exploration(pt.ExplorationID)
-			}
-			t := taskFromPG(pt, exploration, store.interceptor)
+			t := taskFromPG(pt, store.interceptor)
 			tasks.Put(t)
 			loaded = append(loaded, t)
 		}
 		if tasks.ActiveID() == "" {
-			var newest *Task
-			for _, t := range taskHandles(tasks.List()) {
-				if newest == nil || t.CreatedAt > newest.CreatedAt {
+			var newest taskruntime.Handle
+			for _, t := range tasks.List() {
+				if newest == nil || t.Info().CreatedAt > newest.Info().CreatedAt {
 					newest = t
 				}
 			}
 			if newest != nil {
-				tasks.SetActive(newest.ID)
+				tasks.SetActive(newest.TaskID())
 			}
 		}
 	})
@@ -151,7 +146,7 @@ func (store taskStorage) SetStatus(id, status string) (bool, error) {
 	if err := store.tasks.SetStatus(n, status); err != nil {
 		return false, err
 	}
-	return db.IsTerminal(status), nil
+	return dto.IsTaskTerminal(status), nil
 }
 
 func parseTaskID(id string) (int64, error) {
@@ -159,7 +154,7 @@ func parseTaskID(id string) (int64, error) {
 }
 
 func (store taskStorage) Insert(in dto.TaskCreate) (taskruntime.Handle, error) {
-	return store.insert(in.Description, in.Goal, db.TaskCreateOptions{
+	return store.insert(in.Description, in.Goal, "", db.TaskCreateOptions{
 		Name:                 in.Name,
 		CategoryID:           in.CategoryID,
 		SourceTaskIDs:        parseTaskIDStrings(in.SourceTaskIDs),
@@ -172,12 +167,19 @@ func (store taskStorage) Insert(in dto.TaskCreate) (taskruntime.Handle, error) {
 	})
 }
 
-func (store taskStorage) insert(description, goal string, opts db.TaskCreateOptions) (taskruntime.Handle, error) {
+func (store taskStorage) insert(description, goal, parent string, opts db.TaskCreateOptions) (taskruntime.Handle, error) {
 	row, err := store.tasks.CreateTaskWithOptions(description, goal, opts)
 	if err != nil {
 		return nil, err
 	}
-	return taskFromPG(row, store.pg.Exploration(row.ExplorationID), store.interceptor), nil
+	// A spawned task's parent must be visible at first publication. The
+	// caller persists the reference best effort before starting execution.
+	if parent != "" {
+		child := *row
+		child.ParentRef = parent
+		row = &child
+	}
+	return taskFromPG(row, store.interceptor), nil
 }
 
 func (store taskStorage) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
@@ -233,30 +235,25 @@ func unixNanoOrZero(t *time.Time) int64 {
 	return t.UnixNano()
 }
 
-func taskFromPG(pt *db.Task, store db.ExplorationStore, ic component.InterceptPolicy) *Task {
-	t := &Task{
-		TaskInfo: dto.TaskInfo{
-			ID: strconv.FormatInt(pt.ID, 10), ExplorationID: pt.ExplorationID,
-			Description: pt.Description, Goal: pt.Goal, CreatedAt: pt.CreatedAt.Unix(), ParentRef: pt.ParentRef,
-			TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
-			CoverageEnabled: pt.CoverageEnabled,
-		},
-		Store: store, Guard: guard.NewWithInterceptor(ic),
+func taskFromPG(pt *db.Task, ic component.InterceptPolicy) taskruntime.Handle {
+	info := dto.TaskInfo{
+		ID: strconv.FormatInt(pt.ID, 10), ExplorationID: pt.ExplorationID,
+		Description: pt.Description, Goal: pt.Goal, CreatedAt: pt.CreatedAt.Unix(), ParentRef: pt.ParentRef,
+		TimeoutSeconds: pt.TimeoutSeconds, PlanHeartbeatSeconds: pt.PlanHeartbeatSeconds,
+		CoverageEnabled: pt.CoverageEnabled,
 	}
-	t.state.UpdateLifecycle(func(state *taskruntime.LifecycleSnapshot) {
-		*state = taskruntime.LifecycleSnapshot{
-			Name: pt.Name, CategoryID: pt.CategoryID, CategoryName: pt.CategoryName,
-			PinnedAt: unixOrZero(pt.PinnedAt),
-			Paused:   pt.Paused, Queued: pt.Queued,
-			QueuedAt: unixNanoOrZero(pt.QueuedAt), QueueMode: pt.QueueMode,
-			CompletedAt: unixOrZero(pt.CompletedAt), Status: pt.Status,
-			SourceTaskIDs: pt.SourceTaskIDs, CompanyIDs: pt.CompanyIDs,
-			FirstRunAt: unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
-		}
-	})
-	t.SetTaskLLMState(taskruntime.LLMState{
+	lifecycle := taskruntime.LifecycleSnapshot{
+		Name: pt.Name, CategoryID: pt.CategoryID, CategoryName: pt.CategoryName,
+		PinnedAt: unixOrZero(pt.PinnedAt),
+		Paused:   pt.Paused, Queued: pt.Queued,
+		QueuedAt: unixNanoOrZero(pt.QueuedAt), QueueMode: pt.QueueMode,
+		CompletedAt: unixOrZero(pt.CompletedAt), Status: pt.Status,
+		SourceTaskIDs: pt.SourceTaskIDs, CompanyIDs: pt.CompanyIDs,
+		FirstRunAt: unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
+	}
+	llm := taskruntime.LLMState{
 		ProfileID: pt.LLMProfileID, ActiveID: pt.ActiveLLMProfileID, ProfileIDs: pt.LLMProfileIDs,
 		ChainRevision: pt.LLMChainRevision, FailoverState: pt.LLMFailoverState, FailoverReason: pt.LLMFailoverReason,
-	})
-	return t
+	}
+	return taskruntime.NewHandle(info, lifecycle, llm, guard.NewWithInterceptor(ic))
 }

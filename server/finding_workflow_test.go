@@ -77,28 +77,28 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		t.Fatal("switch was not persisted")
 	}
 	f, _ := pg.GetFinding(initial.FindingID)
-	task := taskHandle(s.taskRegistry().Resolve(fmt.Sprint(*f.TaskID)))
+	task := s.taskRegistry().Resolve(fmt.Sprint(*f.TaskID))
 	refs := []db.TrafficRef{{TrafficID: "handoff-baseline", Role: "baseline", Note: "normal response"}, {TrafficID: "handoff-proof", Role: "proof", Note: "proves the finding"}, {TrafficID: "handoff-verification", Role: "verification", Note: "binary verification"}}
 	// Real cross-task Auto hint handler -> persisted graph -> Planner tool.
-	hintResult := workflowCall(t, ctx, hostToolForTest(t, s, "add_task_hint"), map[string]any{"task_id": task.ID, "hints": []any{map[string]any{"text": "Report the confirmed local finding with its verified evidence", "traffic_refs": refs}}}, false)
+	hintResult := workflowCall(t, ctx, hostToolForTest(t, s, "add_task_hint"), map[string]any{"task_id": task.TaskID(), "hints": []any{map[string]any{"text": "Report the confirmed local finding with its verified evidence", "traffic_refs": refs}}}, false)
 	var hints struct {
 		IDs []int64 `json:"ids"`
 	}
 	if err := json.Unmarshal([]byte(hintResult), &hints); err != nil || len(hints.IDs) != 1 || hints.IDs[0] == 0 {
 		t.Fatal(hintResult, err)
 	}
-	graph := workflowCall(t, ctx, hostToolForTest(t, s, "get_task_graph"), map[string]any{"task_id": task.ID}, false)
+	graph := workflowCall(t, ctx, hostToolForTest(t, s, "get_task_graph"), map[string]any{"task_id": task.TaskID()}, false)
 	for _, ref := range refs {
 		if !strings.Contains(graph, ref.TrafficID) {
 			t.Fatal("handoff lost reference", ref.TrafficID)
 		}
 	}
 	for range 6 {
-		if _, err := task.Store.AddNode(db.KindFact, map[string]any{"summary": "ID separation"}, 0, "confirmed", "test", nil); err != nil {
+		if _, err := s.pg.Exploration(task.Info().ExplorationID).AddNode(db.KindFact, map[string]any{"summary": "ID separation"}, 0, "confirmed", "test", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ts := agent.NewToolSet(task.Store, "planner")
+	ts := agent.NewToolSet(s.pg.Exploration(task.Info().ExplorationID), "planner")
 	ts.SetTaskID(*f.TaskID)
 	ts.SetFindingRecorder(s.evidence)
 	notices := 0
@@ -122,7 +122,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 			t.Fatalf("handoff mismatch: %+v", b)
 		}
 	}
-	list := workflowCall(t, ctx, hostToolForTest(t, s, "list_task_findings"), map[string]any{"task_id": task.ID}, false)
+	list := workflowCall(t, ctx, hostToolForTest(t, s, "list_task_findings"), map[string]any{"task_id": task.TaskID()}, false)
 	var nodes []struct {
 		ID            int64 `json:"id"`
 		FindingID     int64 `json:"finding_id"`
@@ -154,7 +154,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 		t.Fatal("duplicate changed evidence", after, err)
 	}
 	// A malformed handoff must not create a partial finding or notify Planner.
-	badHint := workflowCall(t, ctx, hostToolForTest(t, s, "add_task_hint"), map[string]any{"task_id": task.ID, "text": "missing packet", "traffic_refs": []db.TrafficRef{{TrafficID: "missing"}}}, false)
+	badHint := workflowCall(t, ctx, hostToolForTest(t, s, "add_task_hint"), map[string]any{"task_id": task.TaskID(), "text": "missing packet", "traffic_refs": []db.TrafficRef{{TrafficID: "missing"}}}, false)
 	var badID int64
 	fmt.Sscanf(badHint, "hint added: %d", &badID)
 	workflowCall(t, ctx, report, map[string]any{"vulnclass": "TEST", "severity": "low", "summary": "must fail", "evidence_hint_id": badID}, true)
@@ -165,7 +165,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	childID, _ := strconv.ParseInt(child.ID, 10, 64)
+	childID, _ := strconv.ParseInt(child.TaskID(), 10, 64)
 	childRow, _ := db.NewTaskStoreWithDB(pg).GetTask(childID)
 	t.Cleanup(func() { db.NewTaskStoreWithDB(pg).DeleteTaskCascadePrepared(childRow.ID, false, false, false, nil) })
 	childCtx := agent.WithRunInfo(ctx, agent.RunInfo{TaskID: childRow.ID})

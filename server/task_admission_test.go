@@ -16,12 +16,12 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-func configureAdmissionForTest(s *Server, available func(*Task) bool) {
+func configureAdmissionForTest(s *Server, available func(taskruntime.Handle) bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	e := s.buildEngine()
 	planner, worker := new(agent.Planner), new(agent.Worker)
-	e.SetAuthoritativeAgentResolver(func(task *Task) (*agent.Planner, *agent.Worker) {
+	e.SetAuthoritativeAgentResolver(func(task taskruntime.Handle) (*agent.Planner, *agent.Worker) {
 		if available == nil || available(task) {
 			return planner, worker
 		}
@@ -61,19 +61,19 @@ func TestAdmitAlreadyRunningTaskDoesNotQueueAfterLimitDecrease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(running.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(running.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.TaskID(), dto.TaskDeleteOptions{})
 	}()
 
 	configureAdmissionForTest(s, nil)
 	// Simulate a task whose long-lived loops were admitted before the limit was
 	// lowered. The other live task makes the current count exceed the new limit.
-	s.engine.started.Store(running.ID, true)
+	s.engine.started.Store(running.TaskID(), true)
 	queued, err := s.admitTask(running, "resume")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if queued || running.state.SnapshotLifecycle().Queued {
+	if queued || running.SnapshotLifecycle().Queued {
 		t.Fatalf("already-running task was re-queued: queued=%v task=%+v", queued, running)
 	}
 }
@@ -89,12 +89,12 @@ func TestAdmissionDoesNotOverwriteConcurrentTerminalStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { s.deleteTestTask(task.ID, dto.TaskDeleteOptions{}) }()
+	defer func() { s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{}) }()
 
 	// Model an Engine terminal commit after admission captured its in-memory
 	// snapshot but before the scheduler UPDATE. Direct DB use intentionally leaves
 	// the live handle stale at its old status for this deterministic interleaving.
-	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
+	taskID, _ := strconv.ParseInt(task.TaskID(), 10, 64)
 	if err := s.taskStore.SetStatus(taskID, "done"); err != nil {
 		t.Fatal(err)
 	}
@@ -128,20 +128,20 @@ func TestAdmitKeepsQueuedBootstrapMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(queuedTask.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(queuedTask.TaskID(), dto.TaskDeleteOptions{})
 	}()
-	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), queuedTask.ID, "bootstrap"); err != nil {
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), queuedTask.TaskID(), "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
-	firstQueuedAt := queuedTask.state.SnapshotLifecycle().QueuedAt
+	firstQueuedAt := queuedTask.SnapshotLifecycle().QueuedAt
 
 	configureAdmissionForTest(s, nil)
 	queued, err := s.admitTask(queuedTask, "resume")
 	if err != nil {
 		t.Fatal(err)
 	}
-	queuedState := queuedTask.state.SnapshotLifecycle()
+	queuedState := queuedTask.SnapshotLifecycle()
 	if !queued || queuedState.QueueMode != "bootstrap" || queuedState.QueuedAt != firstQueuedAt {
 		t.Fatalf("re-admission changed bootstrap FIFO state: queued=%v task=%+v", queued, queuedTask)
 	}
@@ -163,14 +163,14 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 	}()
-	intentID, err := task.Store.AddIntent(map[string]any{"summary": "follow-up"}, 10, nil, "human")
+	intentID, err := s.pg.Exploration(task.Info().ExplorationID).AddIntent(map[string]any{"summary": "follow-up"}, 10, nil, "human")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.ID, "done"); err != nil {
+	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.TaskID(), "done"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -179,14 +179,14 @@ func TestTerminalTaskQueuedByAdmissionKeepsExecutionBarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := task.state.SnapshotLifecycle()
-	if !queued || !state.Queued || state.Status != "running" || !s.engine.IsPaused(task.ID) {
-		t.Fatalf("queued terminal admission lost gate: queued=%v task=%+v enginePaused=%v", queued, task, s.engine.IsPaused(task.ID))
+	state := task.SnapshotLifecycle()
+	if !queued || !state.Queued || state.Status != "running" || !s.engine.IsPaused(task.TaskID()) {
+		t.Fatalf("queued terminal admission lost gate: queued=%v task=%+v enginePaused=%v", queued, task, s.engine.IsPaused(task.TaskID()))
 	}
-	if execCtx := s.engine.execContextFor(context.Background(), task.ID); execCtx.Err() == nil {
+	if execCtx := s.engine.execContextFor(context.Background(), task.TaskID()); execCtx.Err() == nil {
 		t.Fatal("queued terminal task received a live execution context")
 	}
-	node, err := task.Store.GetNode(intentID)
+	node, err := s.pg.Exploration(task.Info().ExplorationID).GetNode(intentID)
 	if err != nil || node == nil || node.State != "open" {
 		t.Fatalf("queued intent changed before admission: node=%+v err=%v", node, err)
 	}
@@ -208,17 +208,17 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 	}()
-	if _, err := taskruntime.StampFirstRun(s.taskRegistry(), s.taskStorage(), task.ID, task.TimeoutSeconds); err != nil {
+	if _, err := taskruntime.StampFirstRun(s.taskRegistry(), s.taskStorage(), task.TaskID(), task.Info().TimeoutSeconds); err != nil {
 		t.Fatal(err)
 	}
-	oldClock := task.state.SnapshotLifecycle()
+	oldClock := task.SnapshotLifecycle()
 	if oldClock.FirstRunAt == 0 || oldClock.DeadlineAt == 0 {
 		t.Fatalf("test setup did not stamp the original clock: %+v", oldClock)
 	}
-	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.ID, "timeout"); err != nil {
+	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.TaskID(), "timeout"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -226,31 +226,31 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 	// A live lifecycle is required to register a replacement coordinator. Mark
 	// the main loops as already started so this fixture never runs real agents.
 	s.ctx = t.Context()
-	s.engine.started.Store(task.ID, true)
-	s.engine.settling.Store(task.ID, true)
-	s.engine.deadline.Store(task.ID, oldClock.DeadlineAt)
-	s.engine.stamped.Store(task.ID, true)
-	s.engine.coordStarted.Store(task.ID, true)
+	s.engine.started.Store(task.TaskID(), true)
+	s.engine.settling.Store(task.TaskID(), true)
+	s.engine.deadline.Store(task.TaskID(), oldClock.DeadlineAt)
+	s.engine.stamped.Store(task.TaskID(), true)
+	s.engine.coordStarted.Store(task.TaskID(), true)
 
 	queued, err := s.admitTask(task, "resume")
 	if err != nil {
 		t.Fatal(err)
 	}
-	queuedState := task.state.SnapshotLifecycle()
+	queuedState := task.SnapshotLifecycle()
 	if !queued || !queuedState.Queued || queuedState.Status != "running" ||
 		queuedState.FirstRunAt != 0 || queuedState.DeadlineAt != 0 {
 		t.Fatalf("timed-out task was not reset before FIFO wait: queued=%v state=%+v", queued, queuedState)
 	}
-	if s.engine.isSettling(task.ID) {
+	if s.engine.isSettling(task.TaskID()) {
 		t.Fatal("timed-out task retained the old settling gate while queued")
 	}
-	if _, ok := s.engine.deadline.Load(task.ID); ok {
+	if _, ok := s.engine.deadline.Load(task.TaskID()); ok {
 		t.Fatal("timed-out task retained the old in-memory deadline")
 	}
-	if _, ok := s.engine.stamped.Load(task.ID); ok {
+	if _, ok := s.engine.stamped.Load(task.TaskID()); ok {
 		t.Fatal("timed-out task retained the old first-run stamp")
 	}
-	stored, err := s.taskStore.GetTask(mustTaskID(t, task.ID))
+	stored, err := s.taskStore.GetTask(mustTaskID(t, task.TaskID()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,20 +260,20 @@ func TestTimedOutTaskRevivalResetsClockAndSettlingAcrossFIFO(t *testing.T) {
 
 	// Release the only slot and promote the revived task. The existing-loop
 	// marker keeps Agent calls out of this coordinator lifecycle test.
-	s.engine.Pause(holder.ID, agent.AbortPausedByUser)
-	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), holder.ID); err != nil {
+	s.engine.Pause(holder.TaskID(), agent.AbortPausedByUser)
+	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), holder.TaskID()); err != nil {
 		t.Fatal(err)
 	}
 	s.reconcileConcurrency()
-	runningState := task.state.SnapshotLifecycle()
-	if runningState.Queued || runningState.Paused || s.engine.IsPaused(task.ID) || s.engine.isSettling(task.ID) {
+	runningState := task.SnapshotLifecycle()
+	if runningState.Queued || runningState.Paused || s.engine.IsPaused(task.TaskID()) || s.engine.isSettling(task.TaskID()) {
 		t.Fatalf("revived task did not leave FIFO ready to execute: state=%+v enginePaused=%v settling=%v",
-			runningState, s.engine.IsPaused(task.ID), s.engine.isSettling(task.ID))
+			runningState, s.engine.IsPaused(task.TaskID()), s.engine.isSettling(task.TaskID()))
 	}
-	if execCtx := s.engine.execContextFor(context.Background(), task.ID); execCtx.Err() != nil {
+	if execCtx := s.engine.execContextFor(context.Background(), task.TaskID()); execCtx.Err() != nil {
 		t.Fatalf("revived task did not receive a live execution context: %v", context.Cause(execCtx))
 	}
-	if _, ok := s.engine.coordStarted.Load(task.ID); !ok {
+	if _, ok := s.engine.coordStarted.Load(task.TaskID()); !ok {
 		t.Fatal("revived timeout task did not start a fresh deadline coordinator")
 	}
 }
@@ -295,34 +295,34 @@ func TestQueuedTaskCanPauseAndResumeAtFIFOTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 	}()
 	configureAdmissionForTest(s, nil)
-	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), task.ID); err != nil {
+	if err := taskruntime.ApplyPause(s.taskRegistry(), s.taskStorage(), task.TaskID()); err != nil {
 		t.Fatal(err)
 	}
-	s.engine.Pause(task.ID, agent.AbortPausedByUser)
+	s.engine.Pause(task.TaskID(), agent.AbortPausedByUser)
 	tasks := taskComponentForTest(t, s)
 
-	first, err := tasks.Control(t.Context(), task.ID, "resume")
-	if err != nil || !first.Queued || task.state.SnapshotLifecycle().QueuedAt == 0 {
+	first, err := tasks.Control(t.Context(), task.TaskID(), "resume")
+	if err != nil || !first.Queued || task.SnapshotLifecycle().QueuedAt == 0 {
 		t.Fatalf("first resume: result=%+v task=%+v err=%v", first, task, err)
 	}
-	firstQueuedAt := task.state.SnapshotLifecycle().QueuedAt
-	if _, err := tasks.Control(t.Context(), task.ID, "pause"); err != nil {
+	firstQueuedAt := task.SnapshotLifecycle().QueuedAt
+	if _, err := tasks.Control(t.Context(), task.TaskID(), "pause"); err != nil {
 		t.Fatal(err)
 	}
-	pausedState := task.state.SnapshotLifecycle()
+	pausedState := task.SnapshotLifecycle()
 	if !pausedState.Paused || pausedState.Queued || pausedState.QueuedAt != 0 {
 		t.Fatalf("pause did not leave queue: %+v", task)
 	}
 	time.Sleep(2 * time.Millisecond)
-	second, err := tasks.Control(t.Context(), task.ID, "resume")
+	second, err := tasks.Control(t.Context(), task.TaskID(), "resume")
 	if err != nil || !second.Queued {
 		t.Fatalf("second resume: result=%+v task=%+v err=%v", second, task, err)
 	}
-	resumedState := task.state.SnapshotLifecycle()
+	resumedState := task.SnapshotLifecycle()
 	if resumedState.QueuedAt <= firstQueuedAt {
 		t.Fatalf("resumed task did not move to FIFO tail: first=%d second=%d", firstQueuedAt, resumedState.QueuedAt)
 	}
@@ -348,25 +348,25 @@ func TestReadyFIFOIsAdmittedBeforeNewTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(holder.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(older.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(incoming.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(holder.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(older.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(incoming.TaskID(), dto.TaskDeleteOptions{})
 	}()
 	configureAdmissionForTest(s, nil)
-	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), older.ID, "resume"); err != nil {
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), older.TaskID(), "resume"); err != nil {
 		t.Fatal(err)
 	}
-	s.engine.Pause(older.ID, agent.AbortPausedByOrchestrator)
+	s.engine.Pause(older.TaskID(), agent.AbortPausedByOrchestrator)
 
 	queued, err := s.admitTask(incoming, "resume")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !queued || !incoming.state.SnapshotLifecycle().Queued || incoming.state.SnapshotLifecycle().QueuedAt <= older.state.SnapshotLifecycle().QueuedAt {
+	if !queued || !incoming.SnapshotLifecycle().Queued || incoming.SnapshotLifecycle().QueuedAt <= older.SnapshotLifecycle().QueuedAt {
 		t.Fatalf("new task bypassed ready FIFO: queued=%v older=%+v incoming=%+v", queued, older, incoming)
 	}
 	s.reconcileConcurrency()
-	if older.state.SnapshotLifecycle().Queued || !incoming.state.SnapshotLifecycle().Queued {
+	if older.SnapshotLifecycle().Queued || !incoming.SnapshotLifecycle().Queued {
 		t.Fatalf("FIFO promotion order wrong: older=%+v incoming=%+v", older, incoming)
 	}
 }
@@ -387,21 +387,21 @@ func TestUnavailableTaskReleasesSlotForReadyQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(unavailable.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(ready.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(unavailable.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(ready.TaskID(), dto.TaskDeleteOptions{})
 	}()
-	configureAdmissionForTest(s, func(task *Task) bool { return task.ID != unavailable.ID })
-	s.engine.started.Store(unavailable.ID, true)
-	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), ready.ID, "resume"); err != nil {
+	configureAdmissionForTest(s, func(task taskruntime.Handle) bool { return task.TaskID() != unavailable.TaskID() })
+	s.engine.started.Store(unavailable.TaskID(), true)
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), ready.TaskID(), "resume"); err != nil {
 		t.Fatal(err)
 	}
-	s.engine.Pause(ready.ID, agent.AbortPausedByOrchestrator)
+	s.engine.Pause(ready.TaskID(), agent.AbortPausedByOrchestrator)
 
 	s.reconcileConcurrency()
-	if !unavailable.state.SnapshotLifecycle().Queued || !s.engine.IsPaused(unavailable.ID) {
+	if !unavailable.SnapshotLifecycle().Queued || !s.engine.IsPaused(unavailable.TaskID()) {
 		t.Fatalf("unavailable task still occupies slot: %+v", unavailable)
 	}
-	if ready.state.SnapshotLifecycle().Queued || s.engine.IsPaused(ready.ID) {
+	if ready.SnapshotLifecycle().Queued || s.engine.IsPaused(ready.TaskID()) {
 		t.Fatalf("ready task was not promoted: %+v", ready)
 	}
 }
@@ -422,36 +422,36 @@ func TestUnavailableTaskWaitsForActiveLLMCallBeforeParking(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(active.ID, dto.TaskDeleteOptions{})
-		s.deleteTestTask(waiting.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(active.TaskID(), dto.TaskDeleteOptions{})
+		s.deleteTestTask(waiting.TaskID(), dto.TaskDeleteOptions{})
 	}()
 
-	available := map[string]bool{active.ID: true, waiting.ID: true}
-	configureAdmissionForTest(s, func(task *Task) bool { return available[task.ID] })
-	s.engine.started.Store(active.ID, true)
-	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), waiting.ID, "resume"); err != nil {
+	available := map[string]bool{active.TaskID(): true, waiting.TaskID(): true}
+	configureAdmissionForTest(s, func(task taskruntime.Handle) bool { return available[task.TaskID()] })
+	s.engine.started.Store(active.TaskID(), true)
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), waiting.TaskID(), "resume"); err != nil {
 		t.Fatal(err)
 	}
-	s.engine.Pause(waiting.ID, agent.AbortPausedByOrchestrator)
+	s.engine.Pause(waiting.TaskID(), agent.AbortPausedByOrchestrator)
 
 	// Model a manual chain edit that makes the task's next-call resolution
 	// unavailable while its old provider is still serving the current call.
-	s.engine.BeginLLMCall(active.ID)
-	available[active.ID] = false
+	s.engine.BeginLLMCall(active.TaskID())
+	available[active.TaskID()] = false
 	s.reconcileConcurrency()
-	if active.state.SnapshotLifecycle().Queued || s.engine.IsPaused(active.ID) {
+	if active.SnapshotLifecycle().Queued || s.engine.IsPaused(active.TaskID()) {
 		t.Fatalf("active LLM call was cancelled/parked after profile edit: %+v", active)
 	}
-	if !waiting.state.SnapshotLifecycle().Queued {
+	if !waiting.SnapshotLifecycle().Queued {
 		t.Fatalf("waiting task bypassed active provider call: %+v", waiting)
 	}
 
-	s.engine.EndLLMCall(active.ID)
+	s.engine.EndLLMCall(active.TaskID())
 	s.reconcileConcurrency()
-	if !active.state.SnapshotLifecycle().Queued || !s.engine.IsPaused(active.ID) {
+	if !active.SnapshotLifecycle().Queued || !s.engine.IsPaused(active.TaskID()) {
 		t.Fatalf("unavailable task was not parked after its call ended: %+v", active)
 	}
-	if waiting.state.SnapshotLifecycle().Queued || s.engine.IsPaused(waiting.ID) {
+	if waiting.SnapshotLifecycle().Queued || s.engine.IsPaused(waiting.TaskID()) {
 		t.Fatalf("ready FIFO task was not admitted after active call ended: %+v", waiting)
 	}
 }
@@ -477,13 +477,13 @@ func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 		_ = s.pg.DeleteProfile(profileID)
 	}()
 
 	s.engine = s.buildEngine()
 	s.ctx = t.Context()
-	roles, err := taskComponentForTest(t, s).LLMResolution(t.Context(), task.ID)
+	roles, err := taskComponentForTest(t, s).LLMResolution(t.Context(), task.TaskID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 		_ = s.pg.SetAgentLLMProfile("worker", nil)
 		_ = s.pg.DeleteProfile(boundID)
 		_ = s.pg.DeleteProfile(chainID)
@@ -532,7 +532,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 	s.engine = s.buildEngine()
 	s.ctx = t.Context()
 	tasks := taskComponentForTest(t, s)
-	roles, err := tasks.LLMResolution(t.Context(), task.ID)
+	roles, err := tasks.LLMResolution(t.Context(), task.TaskID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +543,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 	if err := s.pg.SetAgentLLMProfile("worker", &boundID); err != nil {
 		t.Fatal(err)
 	}
-	roles, err = tasks.LLMResolution(t.Context(), task.ID)
+	roles, err = tasks.LLMResolution(t.Context(), task.TaskID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +551,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 		t.Fatalf("resolution=%+v, want the agent binding to outrank the task chain", got)
 	}
 
-	roles, err = tasks.LLMResolution(t.Context(), task.ID)
+	roles, err = tasks.LLMResolution(t.Context(), task.TaskID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestTaskLLMResolutionReportsDatabaseFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := tasks.LLMResolution(t.Context(), task.ID); err == nil {
+	if _, err := tasks.LLMResolution(t.Context(), task.TaskID()); err == nil {
 		t.Fatal("expected database failure")
 	}
 }
@@ -584,25 +584,25 @@ func TestPauseTaskToolPersistsAndDequeuesTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { s.deleteTestTask(task.ID, dto.TaskDeleteOptions{}) }()
-	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), task.ID, "bootstrap"); err != nil {
+	defer func() { s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{}) }()
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), task.TaskID(), "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
 
 	configureAdmissionForTest(s, nil)
-	s.engine.Pause(task.ID, agent.Causef("queued_for_admission", "queued", "test queue barrier"))
-	input, err := json.Marshal(map[string]string{"task_id": task.ID})
+	s.engine.Pause(task.TaskID(), agent.Causef("queued_for_admission", "queued", "test queue barrier"))
+	input, err := json.Marshal(map[string]string{"task_id": task.TaskID()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := hostToolForTest(t, s, "pause_task").Call(context.Background(), input, nil); err != nil {
 		t.Fatal(err)
 	}
-	state := task.state.SnapshotLifecycle()
-	if !state.Paused || state.Queued || state.QueueMode != "bootstrap" || !s.engine.IsPaused(task.ID) {
-		t.Fatalf("tool pause did not persist/dequeue task: %+v enginePaused=%v", task, s.engine.IsPaused(task.ID))
+	state := task.SnapshotLifecycle()
+	if !state.Paused || state.Queued || state.QueueMode != "bootstrap" || !s.engine.IsPaused(task.TaskID()) {
+		t.Fatalf("tool pause did not persist/dequeue task: %+v enginePaused=%v", task, s.engine.IsPaused(task.TaskID()))
 	}
-	stored, err := s.taskStore.GetTask(mustTaskID(t, task.ID))
+	stored, err := s.taskStore.GetTask(mustTaskID(t, task.TaskID()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,11 +617,11 @@ func TestPauseTaskToolUsesOrchestratorCancellationCause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { s.deleteTestTask(task.ID, dto.TaskDeleteOptions{}) }()
+	defer func() { s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{}) }()
 
 	configureAdmissionForTest(s, nil)
-	execCtx := s.engine.execContextFor(context.Background(), task.ID)
-	input, err := json.Marshal(map[string]string{"task_id": task.ID})
+	execCtx := s.engine.execContextFor(context.Background(), task.TaskID())
+	input, err := json.Marshal(map[string]string{"task_id": task.TaskID()})
 	if err != nil {
 		t.Fatal(err)
 	}

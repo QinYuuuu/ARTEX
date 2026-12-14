@@ -93,20 +93,20 @@ func TestBeginTaskDeleteSerializesWithLifecycleLock(t *testing.T) {
 }
 
 func TestDeletingRunningTaskKeepsConcurrencySlotUntilCommit(t *testing.T) {
-	task := taskWithLifecycleForTest(&Task{TaskInfo: dto.TaskInfo{ID: "42"}}, taskruntime.LifecycleSnapshot{Status: "running"})
+	task := taskWithLifecycleForTest(dto.TaskInfo{ID: "42"}, taskruntime.LifecycleSnapshot{Status: "running"})
 	s := testServer(&Runtime{engine: newEngine()})
-	if !s.engine.BeginDelete(task.ID) {
+	if !s.engine.BeginDelete(task.TaskID()) {
 		t.Fatal("install delete barrier")
 	}
 	if !s.occupiesConcurrencySlot(task) {
 		t.Fatal("temporary delete pause released the running task's slot before commit")
 	}
-	s.engine.AbortDelete(task.ID, false)
+	s.engine.AbortDelete(task.TaskID(), false)
 }
 
 func TestTaskLifecycleRechecksDeleteBarrierAfterConcLock(t *testing.T) {
-	task := &Task{TaskInfo: dto.TaskInfo{ID: "42"}}
-	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{task.ID: task}, "")})
+	task := newTestHandle(dto.TaskInfo{ID: "42"})
+	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("", task)})
 	s.engine = s.buildEngine()
 	tasks := taskComponentForTest(t, s)
 
@@ -115,18 +115,18 @@ func TestTaskLifecycleRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 	pauseDone := make(chan error, 1)
 	go func() {
 		close(started)
-		_, err := tasks.Control(context.Background(), task.ID, "pause")
+		_, err := tasks.Control(context.Background(), task.TaskID(), "pause")
 		pauseDone <- err
 	}()
 	<-started
-	if !s.engine.BeginDelete(task.ID) {
+	if !s.engine.BeginDelete(task.TaskID()) {
 		t.Fatal("install delete barrier")
 	}
 	s.concMu.Unlock()
 	if err := <-pauseDone; err == nil || !strings.Contains(err.Error(), "正在删除") {
 		t.Fatalf("pause passed a delete barrier installed while waiting for concMu: %v", err)
 	}
-	s.engine.AbortDelete(task.ID, false)
+	s.engine.AbortDelete(task.TaskID(), false)
 
 	s.concMu.Lock()
 	started = make(chan struct{})
@@ -137,14 +137,14 @@ func TestTaskLifecycleRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 		admitDone <- err
 	}()
 	<-started
-	if !s.engine.BeginDelete(task.ID) {
+	if !s.engine.BeginDelete(task.TaskID()) {
 		t.Fatal("install second delete barrier")
 	}
 	s.concMu.Unlock()
 	if err := <-admitDone; err == nil || !strings.Contains(err.Error(), "being deleted") {
 		t.Fatalf("admission passed a delete barrier installed while waiting for concMu: %v", err)
 	}
-	s.engine.AbortDelete(task.ID, false)
+	s.engine.AbortDelete(task.TaskID(), false)
 }
 
 func TestAbortTaskDeleteUsesPersistedPauseAndQueueState(t *testing.T) {
@@ -153,30 +153,30 @@ func TestAbortTaskDeleteUsesPersistedPauseAndQueueState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { s.deleteTestTask(task.ID, dto.TaskDeleteOptions{}) }()
+	defer func() { s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{}) }()
 	s.engine = s.buildEngine()
 
 	// An engine-only pause is not authoritative. The committed task is running,
 	// so aborting deletion must clear this stale in-memory barrier.
-	s.engine.Pause(task.ID, agent.AbortPausedByUser)
-	if !s.beginTaskDelete(task.ID) {
+	s.engine.Pause(task.TaskID(), agent.AbortPausedByUser)
+	if !s.beginTaskDelete(task.TaskID()) {
 		t.Fatal("install first delete barrier")
 	}
-	s.abortTaskDelete(task.ID)
-	if s.engine.IsPaused(task.ID) {
+	s.abortTaskDelete(task.TaskID())
+	if s.engine.IsPaused(task.TaskID()) {
 		t.Fatal("stale engine pause survived although the persisted task is running")
 	}
 
 	// A queued row must retain its execution barrier even when BeginDelete saw the
 	// engine as running. This specifically guards against restoring a stale snapshot.
-	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), task.ID, "resume"); err != nil {
+	if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), task.TaskID(), "resume"); err != nil {
 		t.Fatal(err)
 	}
-	if !s.beginTaskDelete(task.ID) {
+	if !s.beginTaskDelete(task.TaskID()) {
 		t.Fatal("install second delete barrier")
 	}
-	s.abortTaskDelete(task.ID)
-	if !s.engine.IsPaused(task.ID) {
+	s.abortTaskDelete(task.TaskID())
+	if !s.engine.IsPaused(task.TaskID()) {
 		t.Fatal("persisted queued task lost its execution barrier after abort")
 	}
 }
@@ -285,7 +285,7 @@ func TestWaitTaskQuiescentHonorsContext(t *testing.T) {
 }
 
 func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
-	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest(map[string]*Task{"7": {TaskInfo: dto.TaskInfo{ID: "7"}}}, "")})
+	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("", newTestHandle(dto.TaskInfo{ID: "7"}))})
 	startChatForTest(t, s, "7", nil)
 	req := httptest.NewRequest(http.MethodGet, "/api/tasks/7/chat/status", nil)
 	req.SetPathValue("id", "7")
@@ -308,7 +308,7 @@ func TestTaskChatStatusUsesAuthoritativeBusyState(t *testing.T) {
 
 func TestTaskChatUploadRejectsDeleteBarrierBeforeCreatingDirectory(t *testing.T) {
 	dataDir := t.TempDir()
-	s := testServer(&Runtime{life: &Lifetime{}, dir: dataDir, registry: registryForTest(map[string]*Task{"7": {TaskInfo: dto.TaskInfo{ID: "7"}}}, "")})
+	s := testServer(&Runtime{life: &Lifetime{}, dir: dataDir, registry: registryForTest("", newTestHandle(dto.TaskInfo{ID: "7"}))})
 	s.engine = s.buildEngine()
 	if !s.engine.BeginDelete("7") {
 		t.Fatal("delete barrier should be installed")

@@ -20,12 +20,12 @@ func TestSeedAssociatesTargetAssetWithTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{DeleteAssets: true})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{DeleteAssets: true})
 	})
 
-	host := fmt.Sprintf("seed-%s.example.test", task.ID)
-	s.seed(task, "https://"+host)
-	taskID := mustTaskID(t, task.ID)
+	host := fmt.Sprintf("seed-%s.example.test", task.TaskID())
+	s.seed(task.Info(), "https://"+host)
+	taskID := mustTaskID(t, task.TaskID())
 	assets, err := s.assets.QueryByTask(taskID, "", 20, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func TestSeedAssociatesTargetAssetWithTask(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("seed target was not associated with task %s: %+v", task.ID, assets)
+		t.Fatalf("seed target was not associated with task %s: %+v", task.TaskID(), assets)
 	}
 }
 
@@ -50,13 +50,13 @@ func TestDeleteTaskRestoresFilesAndTrafficWhenPostgresDeleteFails(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskID := mustTaskID(t, task.ID)
+	taskID := mustTaskID(t, task.TaskID())
 	triggerName := fmt.Sprintf("test_fail_task_delete_%d", taskID)
 	functionName := triggerName + "_fn"
 	cleanupDB := func() {
 		_, _ = s.pg.Exec(fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON tasks`, triggerName))
 		_, _ = s.pg.Exec(fmt.Sprintf(`DROP FUNCTION IF EXISTS %s()`, functionName))
-		s.deleteTestTask(task.ID, dto.TaskDeleteOptions{DeleteAssets: true, DeleteTraffic: true, DeleteFiles: true})
+		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{DeleteAssets: true, DeleteTraffic: true, DeleteFiles: true})
 	}
 	t.Cleanup(cleanupDB)
 
@@ -64,8 +64,8 @@ func TestDeleteTaskRestoresFilesAndTrafficWhenPostgresDeleteFails(t *testing.T) 
 	if _, err := s.assets.UpsertHTTPService(pgdb.UpsertHTTPServiceReq{URL: "https://" + host, TaskID: taskID}); err != nil {
 		t.Fatal(err)
 	}
-	createDeleteFixture(t, dataDir, filepath.Join("tasks", task.ID), true)
-	transcriptPath := filepath.Join(dataDir, "transcripts", fmt.Sprintf("exp%d-main.jsonl", task.ExplorationID))
+	createDeleteFixture(t, dataDir, filepath.Join("tasks", task.TaskID()), true)
+	transcriptPath := filepath.Join(dataDir, "transcripts", fmt.Sprintf("exp%d-main.jsonl", task.Info().ExplorationID))
 	createDeleteFixture(t, dataDir, filepath.Join("transcripts", filepath.Base(transcriptPath)), false)
 
 	tr := s.traffic
@@ -104,17 +104,17 @@ FOR EACH ROW WHEN (OLD.id = %d) EXECUTE FUNCTION %s()`, triggerName, taskID, fun
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = tasks.Delete(t.Context(), task.ID, dto.TaskDeleteOptions{DeleteTraffic: true, DeleteFiles: true})
+	_, err = tasks.Delete(t.Context(), task.TaskID(), dto.TaskDeleteOptions{DeleteTraffic: true, DeleteFiles: true})
 	if err == nil || !strings.Contains(err.Error(), "forced task delete failure") {
 		t.Fatalf("delete err=%v, want injected PostgreSQL failure", err)
 	}
-	if s.engine.IsDeleting(task.ID) || s.engine.IsPaused(task.ID) || !s.taskRegistry().Exists(task.ID) {
+	if s.engine.IsDeleting(task.TaskID()) || s.engine.IsPaused(task.TaskID()) || !s.taskRegistry().Exists(task.TaskID()) {
 		t.Fatal("rollback did not restore the live task and execution barrier")
 	}
 	if got, err := s.taskStore.GetTask(taskID); err != nil || got == nil {
 		t.Fatalf("task row was lost after failed delete: task=%+v err=%v", got, err)
 	}
-	assertPathExists(t, filepath.Join(dataDir, "tasks", task.ID))
+	assertPathExists(t, filepath.Join(dataDir, "tasks", task.TaskID()))
 	assertPathExists(t, transcriptPath)
 	if got, err := os.ReadFile(trafficMarker); err != nil || string(got) != "original traffic" {
 		t.Fatalf("traffic tree was not restored: content=%q err=%v", got, err)

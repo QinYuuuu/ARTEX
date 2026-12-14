@@ -30,7 +30,7 @@ type lifecycleRunner struct {
 }
 
 func (r lifecycleRunner) BeginOperation(id string) (func(), bool) { return r.begin(id) }
-func (r lifecycleRunner) RunHandle(ctx context.Context, h Handle) { r.run(ctx, h) }
+func (r lifecycleRunner) Run(ctx context.Context, h Handle)       { r.run(ctx, h) }
 func (r lifecycleRunner) StopTask(id string)                      { r.stop(id) }
 
 func (r lifecycleRunner) RestoreTask(ctx context.Context, id int64) { r.restore(ctx, id) }

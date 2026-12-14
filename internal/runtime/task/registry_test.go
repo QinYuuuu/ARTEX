@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/norma/hook"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,6 +34,14 @@ func (h fixtureHandle) SetMetadata(dto.TaskMetadata)           {}
 func (h fixtureHandle) UpdateCompanyIDs(func([]int64) []int64) {}
 
 func (h fixtureHandle) UpdateCategory(func(*int64, string) (*int64, string)) {}
+
+func (h fixtureHandle) SnapshotLifecycle() LifecycleSnapshot  { return LifecycleSnapshot{} }
+func (h fixtureHandle) Hooks() *hook.Registry                 { return nil }
+func (h fixtureHandle) Wakeups() <-chan struct{}              { return nil }
+func (h fixtureHandle) DrainTriggers() []dto.TaskTriggerEvent { return nil }
+func (h fixtureHandle) NotifyDone(int64)                      {}
+func (h fixtureHandle) NotifyFinding(int64, string)           {}
+func (h fixtureHandle) NotifyHint([]string)                   {}
 
 type sourceHandle struct {
 	fixtureHandle

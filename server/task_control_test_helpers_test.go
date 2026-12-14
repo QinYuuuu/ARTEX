@@ -3,6 +3,7 @@ package server
 import (
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	taskcomponent "github.com/Autumn-27/artex/component/tasks"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -18,8 +19,10 @@ func taskComponentForTest(t *testing.T, s *Server) component.Tasks {
 	return tasks
 }
 
-// taskWithLifecycleForTest seeds the sole runtime state owner before publication.
-func taskWithLifecycleForTest(task *Task, state taskruntime.LifecycleSnapshot) *Task {
-	task.state.UpdateLifecycle(func(current *taskruntime.LifecycleSnapshot) { *current = state })
-	return task
+func newTestHandle(info dto.TaskInfo) taskruntime.Handle {
+	return taskWithLifecycleForTest(info, taskruntime.LifecycleSnapshot{})
+}
+
+func taskWithLifecycleForTest(info dto.TaskInfo, state taskruntime.LifecycleSnapshot) taskruntime.Handle {
+	return taskruntime.NewHandle(info, state, taskruntime.LLMState{}, nil)
 }

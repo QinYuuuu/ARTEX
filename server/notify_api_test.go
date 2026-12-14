@@ -49,7 +49,7 @@ func newNotifyFixture(t *testing.T) *notifyFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskID, err := strconv.ParseInt(task.ID, 10, 64)
+	taskID, err := strconv.ParseInt(task.TaskID(), 10, 64)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func newNotifyFixture(t *testing.T) *notifyFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &notifyFixture{s: s, pg: pg, request: request, n: delivery, taskID: taskID, expID: task.ExplorationID, cleanupMark: mark}
+	f := &notifyFixture{s: s, pg: pg, request: request, n: delivery, taskID: taskID, expID: task.Info().ExplorationID, cleanupMark: mark}
 	t.Cleanup(func() {
 		if _, err := pg.Exec(`DELETE FROM notification_events WHERE id > $1`, f.cleanupMark); err != nil {
 			t.Logf("清理通知事件失败: %v", err)

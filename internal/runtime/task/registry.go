@@ -6,11 +6,11 @@ import (
 	"sync"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/norma/hook"
 )
 
 // Handle identifies a live task and exposes detached values and synchronized
-// state publication. Storage and execution resources stay with the implementing
-// owner; readers do not need a concrete server task or response DTO assembler.
+// state publication. Components read detached snapshots through TaskReader.
 type Handle interface {
 	TaskID() string
 	// Info returns identity and creation-time configuration by value.
@@ -19,6 +19,7 @@ type Handle interface {
 	Snapshot() TaskSnapshot
 	// LifecycleState returns the live pause/queue/terminal flags used by control.
 	LifecycleState() LifecycleState
+	SnapshotLifecycle() LifecycleSnapshot
 	// Lifecycle returns the complete mutable lifecycle under the handle's lock.
 	Lifecycle() Lifecycle
 	// ApplyLifecycle publishes a committed lifecycle transition. The handle keeps
@@ -31,6 +32,12 @@ type Handle interface {
 	SetTaskLLMState(LLMState)
 	RemoveSource(int64)
 	AuditSnapshot() (dto.TaskAudit, bool)
+	Hooks() *hook.Registry
+	Wakeups() <-chan struct{}
+	DrainTriggers() []dto.TaskTriggerEvent
+	NotifyDone(int64)
+	NotifyFinding(int64, string)
+	NotifyHint([]string)
 	Notify()
 	NotifyCancelled(int64, string, string)
 	NotifyGoal([]string)
