@@ -1135,7 +1135,7 @@ func TestTaskBunMetadataAndLifecycle(t *testing.T) {
 	require.Empty(t, state.QueueMode)
 
 	failure := errors.New("external preparation failed")
-	require.NoError(t, d.InsertLLMRecord(&LLMRecord{TaskID: strconv.FormatInt(task.ID, 10)}))
+	require.NoError(t, d.LLM().InsertLLMRecord(&LLMRecord{TaskID: strconv.FormatInt(task.ID, 10)}))
 	_, err = store.DeleteTaskCascadePrepared(task.ID, true, true, true, func(preparation TaskDeletePreparation) error {
 		require.Equal(t, task.ExplorationID, preparation.ExplorationID)
 		return failure

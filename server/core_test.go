@@ -123,7 +123,7 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 	if err := s.pg.EnsureLLMRecordsTable(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.pg.InsertLLMRecord(&db.LLMRecord{TaskID: id, SessionID: "delete-test", Status: "ok", RequestBody: "secret"}); err != nil {
+	if err := s.pg.LLM().InsertLLMRecord(&db.LLMRecord{TaskID: id, SessionID: "delete-test", Status: "ok", RequestBody: "secret"}); err != nil {
 		t.Fatal(err)
 	}
 	// A non-canonical path still resolves to the one canonical task key for the

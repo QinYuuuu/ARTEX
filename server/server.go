@@ -13,7 +13,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/component/skillsync"
 	toolcomponent "github.com/Autumn-27/artex/component/tool"
@@ -134,10 +133,7 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 		}
 		s.life.cron.StartEvidenceGC(s.ctx, s.evidence)
 		toolcomponent.NewInterpreter().Seed() // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
-		conversations, convErr := conversation.New(runtimeConfig)
-		if convErr != nil {
-			log.Printf("[trigger] conversation service: %v", convErr)
-		} else if triggers, err := triggercomponent.New(runtimeConfig, conversations, models.ChatReady); err != nil {
+		if triggers, err := triggercomponent.New(runtimeConfig); err != nil {
 			log.Printf("[trigger] initialize: %v", err)
 		} else {
 			s.life.cron.StartScheduler(s.ctx, triggers.Init, func() {

@@ -117,8 +117,9 @@ func TestDeleteCleanupRemainsBestEffortAndOrdered(t *testing.T) {
 	store := mockdb.NewMockAgentStore(t)
 	first := store.On("DeleteAgent", "custom").Return(nil).Once()
 	second := store.On("RemoveAgentFromToolBindings", "custom").Return(errors.New("tools failed")).Once().NotBefore(first)
-	store.On("DeleteTriggersForAgent", "custom").Return(errors.New("triggers failed")).Once().NotBefore(second)
-	require.NoError(t, (&service{store: store}).Delete(t.Context(), dto.AgentTarget{Key: "custom"}))
+	triggers := mockdb.NewMockTriggerStore(t)
+	triggers.On("DeleteTriggersForAgent", "custom").Return(errors.New("triggers failed")).Once().NotBefore(second)
+	require.NoError(t, (&service{store: store, triggers: triggers}).Delete(t.Context(), dto.AgentTarget{Key: "custom"}))
 }
 
 func TestWrapupPreservesSeparateWritesAndOmittedTimeoutBudget(t *testing.T) {
@@ -157,8 +158,9 @@ func TestTriggerValidationAndReplacementValues(t *testing.T) {
 		require.Error(t, err)
 	}
 	store := mockdb.NewMockAgentStore(t)
-	store.On("UpdateTrigger", mock.MatchedBy(func(in *db.AgentTrigger) bool {
+	triggers := mockdb.NewMockTriggerStore(t)
+	triggers.On("UpdateTrigger", mock.MatchedBy(func(in *db.AgentTrigger) bool {
 		return in.ID == 42 && in.IntervalSec == 0 && in.OnTaskCreate && !in.Enabled && in.ToolNames == nil
 	})).Return(nil).Once()
-	require.NoError(t, (&service{store: store}).UpdateTrigger(t.Context(), 42, dto.AgentTriggerInput{IntervalSec: -1, OnTaskCreate: true}))
+	require.NoError(t, (&service{store: store, triggers: triggers}).UpdateTrigger(t.Context(), 42, dto.AgentTriggerInput{IntervalSec: -1, OnTaskCreate: true}))
 }

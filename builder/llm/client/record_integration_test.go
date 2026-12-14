@@ -86,7 +86,7 @@ func TestRecorderPersistsRawWireBodies(t *testing.T) {
 	if err := pg.QueryRow(`SELECT id FROM llm_records WHERE session_id=$1 ORDER BY id DESC LIMIT 1`, session).Scan(&id); err != nil {
 		t.Fatalf("no record written: %v", err)
 	}
-	got, err := pg.GetLLMRecord(id)
+	got, err := pg.LLM().GetLLMRecord(id)
 	if err != nil {
 		t.Fatalf("GetLLMRecord: %v", err)
 	}

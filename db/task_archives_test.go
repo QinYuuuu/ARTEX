@@ -136,34 +136,34 @@ func TestRecoverInterruptedArchiveRequiresManualRetry(t *testing.T) {
 
 func TestArchiveRestoreReferenceErrors(t *testing.T) {
 	d, _ := initTestDB(t)
-	tx, err := d.Begin()
+	tx, err := d.Core.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	store := &taskArchiveStoreImpl{db: d}
+
 	referenceID := int64(1)
 	for name, restore := range map[string]func() error{
 		"task": func() error {
-			_, err := store.restoreArchivedTask(tx, &dto.TaskArchiveSnapshot{Tables: dto.TaskArchiveTables{Tasks: []dto.TaskArchiveTask{{ID: 1, CategoryID: &referenceID}}}}, 1, 1, 0)
+			_, err := restoreArchivedTask(t.Context(), tx, &dto.TaskArchiveSnapshot{Tables: dto.TaskArchiveTables{Tasks: []dto.TaskArchiveTask{{ID: 1, CategoryID: &referenceID}}}}, 1, 1, 0)
 			return err
 		},
 		"asset company": func() error {
-			_, _, err := store.restoreArchiveAssets(tx, 1, []dto.TaskArchiveAsset{{ID: 1, CompanyID: &referenceID}})
+			_, _, err := restoreArchiveAssets(t.Context(), tx, 1, []dto.TaskArchiveAsset{{ID: 1, CompanyID: &referenceID}})
 			return err
 		},
 		"task relation": func() error {
-			_, err := store.restoreTaskRelations(tx, 1, []dto.TaskArchiveTaskRelation{{SourceTaskID: 1}})
+			_, err := restoreTaskRelations(t.Context(), tx, 1, []dto.TaskArchiveTaskRelation{{SourceTaskID: 1}})
 			return err
 		},
 		"scope company": func() error {
-			_, err := store.restoreTaskScopes(tx, []dto.TaskArchiveTaskScope{{CompanyID: &referenceID}})
+			_, err := restoreTaskScopes(t.Context(), tx, []dto.TaskArchiveTaskScope{{CompanyID: &referenceID}})
 			return err
 		},
 		"LLM profile": func() error {
-			_, err := store.restoreTaskLLMProfiles(tx, []dto.TaskArchiveTaskLLMProfile{{ProfileID: 1}})
+			_, err := restoreTaskLLMProfiles(t.Context(), tx, []dto.TaskArchiveTaskLLMProfile{{ProfileID: 1}})
 			return err
 		},
 	} {
@@ -209,7 +209,7 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "snapshot.example", TaskID: task.ID})
 	require.NoError(t, err)
 	usage := &LLMUsage{TaskID: fmt.Sprint(task.ID), ExplorationID: task.ExplorationID, InputTokens: 10}
-	require.NoError(t, d.InsertLLMUsage(usage))
+	require.NoError(t, d.LLM().InsertLLMUsage(usage))
 	count := 2*archiveLLMRecordPageSize + 1
 	var wantIDs []int64
 	for i := 0; i < count; i++ {
@@ -241,7 +241,7 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 			require.Zero(t, *row.InputTokens)
 			require.Nil(t, row.OutputTokens)
 			// Commit changes on another connection while the export is between pages.
-			require.NoError(t, d.InsertLLMUsage(usage))
+			require.NoError(t, d.LLM().InsertLLMUsage(usage))
 			_, err = d.Exec(`DELETE FROM llm_records WHERE id=$1`, wantIDs[len(wantIDs)-1])
 			require.NoError(t, err)
 			_, err = d.Exec(`INSERT INTO llm_records(id,task_id) VALUES(9999,$1)`, fmt.Sprint(task.ID))
@@ -277,7 +277,7 @@ func TestTaskArchiveReadCancellationClosesChannelAndTransaction(t *testing.T) {
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("cancel archive", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
 	for i := 0; i < 3; i++ {
-		require.NoError(t, d.InsertLLMRecord(&LLMRecord{TaskID: fmt.Sprint(task.ID)}))
+		require.NoError(t, d.LLM().InsertLLMRecord(&LLMRecord{TaskID: fmt.Sprint(task.ID)}))
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -326,7 +326,7 @@ func TestTaskArchiveStatisticsQueries(t *testing.T) {
 	require.NoError(t, d.EnsureLLMUsageTable())
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("archive statistics", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
-	reader := &taskArchiveStoreImpl{db: d}
+	reader := &taskArchiveStoreImpl{executor: d.Core}
 	tx, err := d.Core.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
@@ -354,7 +354,7 @@ func TestTaskArchiveStatisticsQueries(t *testing.T) {
 		{ExplorationID: task.ExplorationID, ProfileName: "profile", InputTokens: 5, OutputTokens: 4, CacheRead: 2, CacheWrite: 1},
 		{TaskID: "unrelated", ExplorationID: task.ExplorationID + 100, ProfileName: "other", InputTokens: 999},
 	} {
-		require.NoError(t, d.InsertLLMUsage(&usage))
+		require.NoError(t, d.LLM().InsertLLMUsage(&usage))
 	}
 	// A timestamp crossing midnight outside UTC verifies daily bucketing.
 	_, err = d.Exec(`UPDATE llm_usage SET ts='2026-01-02T01:00:00+08:00'`)

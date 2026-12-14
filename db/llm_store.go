@@ -2,9 +2,9 @@ package db
 
 import (
 	"context"
-	"database/sql"
-	"fmt"
 	"time"
+
+	"github.com/uptrace/bun"
 )
 
 // LLMStore owns model management persistence. Profile deletion retains the
@@ -18,6 +18,8 @@ type LLMStore interface {
 	DeleteProfileContext(ctx context.Context, id int64) error
 	LLMRetryPolicy() LLMRetryPolicy
 	SetLLMRetryPolicy(p LLMRetryPolicy) error
+	InsertLLMRecord(*LLMRecord) error
+	InsertLLMUsage(*LLMUsage) error
 	ListLLMRecords(model, session, task string, page, size int) ([]LLMRecord, int, error)
 	LLMTasks() ([]LLMTask, error)
 	DeleteLLMRecords(task string) (int64, error)
@@ -55,45 +57,31 @@ func (s *llmStore) LLMRetryPolicy() LLMRetryPolicy { return s.db.LLMRetryPolicy(
 
 func (s *llmStore) SetLLMRetryPolicy(p LLMRetryPolicy) error { return s.db.SetLLMRetryPolicy(p) }
 
-func (s *llmStore) ListLLMRecords(model, session, task string, page, size int) ([]LLMRecord, int, error) {
-	return s.db.ListLLMRecords(model, session, task, page, size)
-}
-
-func (s *llmStore) LLMTasks() ([]LLMTask, error) { return s.db.LLMTasks() }
-
-func (s *llmStore) DeleteLLMRecords(task string) (int64, error) { return s.db.DeleteLLMRecords(task) }
-
-func (s *llmStore) GetLLMRecord(id int64) (*LLMRecord, error) { return s.db.GetLLMRecord(id) }
-
-func (s *llmStore) TokenByModel(task string) ([]ModelTokenStat, error) {
-	return s.db.TokenByModel(task)
-}
-
 // LLMRecord is one recorded LLM API call (request + response).
 type LLMRecord struct {
 	ID           int64     `json:"id"`
 	Ts           time.Time `json:"ts"`
 	Model        string    `json:"model"`
-	ProfileName  string    `json:"profile_name"`
+	ProfileName  string    `json:"profile_name" bun:",nullzero"`
 	SessionID    string    `json:"session_id"`
-	TaskID       string    `json:"task_id"`
-	Worker       string    `json:"worker"`
+	TaskID       string    `json:"task_id" bun:",nullzero"`
+	Worker       string    `json:"worker" bun:",nullzero"`
 	LatencyMs    int       `json:"latency_ms"`
 	InputTokens  int       `json:"input_tokens"`
 	OutputTokens int       `json:"output_tokens"`
 	CacheRead    int       `json:"cache_read"`
 	CacheWrite   int       `json:"cache_write"`
 	Status       string    `json:"status"`
-	Error        string    `json:"error,omitempty"`
-	RequestBody  string    `json:"request_body,omitempty"`
-	ResponseBody string    `json:"response_body,omitempty"`
+	Error        string    `json:"error,omitempty" bun:",nullzero"`
+	RequestBody  string    `json:"request_body,omitempty" bun:",nullzero"`
+	ResponseBody string    `json:"response_body,omitempty" bun:",nullzero"`
 	// RawRequest / RawResponse are the untouched HTTP bodies exchanged with the
 	// provider — the request as buildBody() sent it (full tool schemas included)
 	// and the raw SSE frames. RequestBody/ResponseBody above are the normalized
 	// view, which drops tool schemas and tool_use blocks entirely. Empty for
 	// records written before this was added, or when the call never reached HTTP.
-	RawRequest  string `json:"raw_request,omitempty"`
-	RawResponse string `json:"raw_response,omitempty"`
+	RawRequest  string `json:"raw_request,omitempty" bun:",nullzero"`
+	RawResponse string `json:"raw_response,omitempty" bun:",nullzero"`
 }
 
 const llmRecordsSchema = `
@@ -132,91 +120,66 @@ ALTER TABLE llm_records ADD COLUMN IF NOT EXISTS raw_response TEXT;
 
 // EnsureLLMRecordsTable creates the llm_records table if it does not exist.
 func (d *DB) EnsureLLMRecordsTable() error {
-	tx, err := d.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() //nolint:errcheck
-	if err := coordinateWithSchemaMigration(tx); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(llmRecordsSchema); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(llmRecordsMigrate); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return d.ensureLLMTables(llmRecordsSchema, llmRecordsMigrate)
 }
 
-// InsertLLMRecord stores one LLM call record.
-func (d *DB) InsertLLMRecord(r *LLMRecord) error {
-	_, err := d.Exec(`
-INSERT INTO llm_records(model, profile_name, session_id, task_id, worker, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status, error, request_body, response_body, raw_request, raw_response)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-		r.Model, nullIfEmpty(r.ProfileName), r.SessionID, nullIfEmpty(r.TaskID), nullIfEmpty(r.Worker),
-		r.LatencyMs, r.InputTokens, r.OutputTokens, r.CacheRead, r.CacheWrite,
-		r.Status, nullIfEmpty(r.Error), nullIfEmpty(r.RequestBody), nullIfEmpty(r.ResponseBody),
-		nullIfEmpty(r.RawRequest), nullIfEmpty(r.RawResponse))
+// Serialize optional LLM schema upgrades with startup and archive operations.
+// Keep the lock, DDL and any migration on the same connection until commit.
+func (d *DB) ensureLLMTables(statements ...string) error {
+	return d.Core.RunInTx(context.Background(), nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := coordinateWithSchemaMigration(ctx, tx); err != nil {
+			return err
+		}
+		for _, stmt := range statements {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// InsertLLMRecord lets PostgreSQL assign the id and timestamp. Empty optional
+// fields use SQL NULL, while model, session and status preserve empty strings.
+func (s *llmStore) InsertLLMRecord(r *LLMRecord) error {
+	if err := postgresTextError(r.Model, r.ProfileName, r.SessionID, r.TaskID, r.Worker, r.Status,
+		r.Error, r.RequestBody, r.ResponseBody, r.RawRequest, r.RawResponse); err != nil {
+		return err
+	}
+	_, err := s.db.Core.NewInsert().Model(r).ModelTableExpr("llm_records").
+		ExcludeColumn("id", "ts").Returning("NULL").Exec(context.Background())
 	return err
 }
 
-// ListLLMRecords returns paginated LLM records with optional filters.
-func (d *DB) ListLLMRecords(model, session, task string, page, size int) ([]LLMRecord, int, error) {
+// ListLLMRecords counts the same filtered rows before selecting the page.
+// Only the detail query reads the four potentially large body columns.
+func (s *llmStore) ListLLMRecords(model, session, task string, page, size int) ([]LLMRecord, int, error) {
 	if size <= 0 {
 		size = 50
 	}
-	if page < 0 {
-		page = 0
-	}
-	offset := page * size
-
-	where := `WHERE true`
-	args := []any{}
-	argN := 1
+	ctx := context.Background()
+	out := []LLMRecord{}
+	q := s.db.Core.NewSelect().Model(&out).Err(postgresTextError(model, session, task))
 	if model != "" {
-		where += fmt.Sprintf(` AND model = $%d`, argN)
-		args = append(args, model)
-		argN++
+		q.Where("model = ?", model)
 	}
 	if session != "" {
-		where += fmt.Sprintf(` AND session_id ILIKE $%d`, argN)
-		args = append(args, "%"+session+"%")
-		argN++
+		q.Where("session_id ILIKE ?", "%"+session+"%")
 	}
 	if task != "" {
-		where += fmt.Sprintf(` AND COALESCE(task_id,'') = $%d`, argN)
-		args = append(args, task)
-		argN++
+		q.Where("COALESCE(task_id,'') = ?", task)
 	}
-
-	var total int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM llm_records `+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-
-	dataQ := `SELECT id, ts, COALESCE(model,''), COALESCE(profile_name,''), COALESCE(session_id,''), COALESCE(task_id,''), COALESCE(worker,''),
-		COALESCE(latency_ms,0), COALESCE(input_tokens,0), COALESCE(output_tokens,0), COALESCE(cache_read,0), COALESCE(cache_write,0),
-		COALESCE(status,''), COALESCE(error,'')
-		FROM llm_records ` + where + ` ORDER BY id DESC LIMIT $` + fmt.Sprintf("%d", argN) + ` OFFSET $` + fmt.Sprintf("%d", argN+1)
-	args = append(args, size, offset)
-
-	rows, err := d.Query(dataQ, args...)
+	total, err := q.Count(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
-
-	out := []LLMRecord{}
-	for rows.Next() {
-		var r LLMRecord
-		if err := rows.Scan(&r.ID, &r.Ts, &r.Model, &r.ProfileName, &r.SessionID, &r.TaskID, &r.Worker, &r.LatencyMs,
-			&r.InputTokens, &r.OutputTokens, &r.CacheRead, &r.CacheWrite, &r.Status, &r.Error); err != nil {
-			return nil, 0, err
-		}
-		out = append(out, r)
+	// Bun's Limit and Offset narrow to int32.
+	err = q.ExcludeColumn("request_body", "response_body", "raw_request", "raw_response").
+		OrderExpr("id DESC LIMIT ? OFFSET ?", size, int64(max(page, 0))*int64(size)).Scan(ctx)
+	if err != nil {
+		return nil, 0, err
 	}
-	return out, total, rows.Err()
+	return out, total, nil
 }
 
 // ModelTokenStat is one model's aggregated token usage for a task, summed from the
@@ -239,52 +202,33 @@ type LLMTask struct {
 
 // LLMTasks returns distinct non-empty task_ids with record counts, most recent
 // first — powers the LLM-records page's task picker.
-func (d *DB) LLMTasks() ([]LLMTask, error) {
-	rows, err := d.Query(`SELECT task_id, COUNT(*) AS n FROM llm_records
-WHERE COALESCE(task_id,'') <> '' GROUP BY task_id ORDER BY MAX(id) DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+func (s *llmStore) LLMTasks() ([]LLMTask, error) {
 	var out []LLMTask
-	for rows.Next() {
-		var t LLMTask
-		if err := rows.Scan(&t.TaskID, &t.Count); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	err := s.db.Core.NewSelect().Table("llm_records").Column("task_id").ColumnExpr("COUNT(*) AS count").
+		Where("COALESCE(task_id,'') <> ''").Group("task_id").OrderExpr("MAX(id) DESC").
+		Scan(context.Background(), &out)
+	return out, err
 }
 
-// DeleteLLMRecords removes every LLM record for one exact task_id — the same
-// match the page's task picker/filter uses. Returns rows deleted.
-func (d *DB) DeleteLLMRecords(task string) (int64, error) {
-	res, err := d.Exec(`DELETE FROM llm_records WHERE COALESCE(task_id,'') = $1`, task)
+// The records page, task deletion and archive compaction use the same exact
+// task match. The caller supplies a query bound to its current executor.
+func deleteLLMRecordsForTask(q *bun.DeleteQuery, task string) *bun.DeleteQuery {
+	return q.Table("llm_records").Where("COALESCE(task_id, '') = ?", task).Err(postgresTextError(task))
+}
+
+func (s *llmStore) DeleteLLMRecords(task string) (int64, error) {
+	res, err := deleteLLMRecordsForTask(s.db.Core.NewDelete(), task).Exec(context.Background())
 	if err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
 }
 
-// GetLLMRecord returns a single LLM record with full request/response bodies.
-func (d *DB) GetLLMRecord(id int64) (*LLMRecord, error) {
+func (s *llmStore) GetLLMRecord(id int64) (*LLMRecord, error) {
 	var r LLMRecord
-	var reqBody, respBody, rawReq, rawResp sql.NullString
-	err := d.QueryRow(`SELECT id, ts, COALESCE(model,''), COALESCE(profile_name,''), COALESCE(session_id,''), COALESCE(task_id,''), COALESCE(worker,''),
-		COALESCE(latency_ms,0), COALESCE(input_tokens,0), COALESCE(output_tokens,0), COALESCE(cache_read,0), COALESCE(cache_write,0),
-		COALESCE(status,''), COALESCE(error,''), request_body, response_body, raw_request, raw_response
-		FROM llm_records WHERE id=$1`, id).
-		Scan(&r.ID, &r.Ts, &r.Model, &r.ProfileName, &r.SessionID, &r.TaskID, &r.Worker, &r.LatencyMs,
-			&r.InputTokens, &r.OutputTokens, &r.CacheRead, &r.CacheWrite, &r.Status, &r.Error,
-			&reqBody, &respBody, &rawReq, &rawResp)
-	if err != nil {
+	if err := s.db.Core.NewSelect().Model(&r).Where("id = ?", id).Scan(context.Background()); err != nil {
 		return nil, err
 	}
-	r.RequestBody = reqBody.String
-	r.ResponseBody = respBody.String
-	r.RawRequest = rawReq.String
-	r.RawResponse = rawResp.String
 	return &r, nil
 }
 

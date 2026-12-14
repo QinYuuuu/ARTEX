@@ -44,7 +44,7 @@ func workerFrom(ctx context.Context) string {
 // Recorder wraps an llm.Provider and records every completion call.
 type Recorder struct {
 	inner llm.Provider
-	pg    *db.DB
+	store db.LLMStore
 	model string // model name (from config, not in CompletionRequest)
 	prof  string // LLM profile name (from llm_profiles)
 	// thinkingType / reasoningEffort 是配置级思考参数(思考开关 / 思考强度)。它们在
@@ -61,7 +61,7 @@ type Recorder struct {
 // (empty = not sent). A nil enabled predicate records unconditionally.
 func Wrap(inner llm.Provider, pg *db.DB, model, profName, thinkingType, reasoningEffort string, enabled func() bool) *Recorder {
 	return &Recorder{
-		inner: inner, pg: pg, model: model, prof: profName,
+		inner: inner, store: pg.LLM(), model: model, prof: profName,
 		thinkingType: thinkingType, reasoningEffort: reasoningEffort, enabled: enabled,
 	}
 }
@@ -246,14 +246,14 @@ func thinkingText(msg llm.Message) string {
 // recordUsage appends one lightweight metering row to llm_usage (no bodies). Skips
 // zero-token calls with no model, which carry nothing worth metering.
 func (r *Recorder) recordUsage(taskID string, expID int64, worker string, usage llm.Usage, latencyMs int, status string) {
-	if r.pg == nil {
+	if r.store == nil {
 		return
 	}
 	if r.model == "" && usage.InputTokens == 0 && usage.OutputTokens == 0 &&
 		usage.CacheReadTokens == 0 && usage.CacheWriteTokens == 0 {
 		return
 	}
-	err := r.pg.InsertLLMUsage(&db.LLMUsage{
+	err := r.store.InsertLLMUsage(&db.LLMUsage{
 		TaskID:        taskID,
 		ExplorationID: expID,
 		Worker:        worker,
@@ -327,7 +327,7 @@ func (r *Recorder) record(req llm.CompletionRequest, session, taskID, worker, re
 		RawResponse: capt.RawResponse(),
 	}
 
-	if err := r.pg.InsertLLMRecord(rec); err != nil {
+	if err := r.store.InsertLLMRecord(rec); err != nil {
 		log.Printf("[llmrec] insert: %v", err)
 	}
 }

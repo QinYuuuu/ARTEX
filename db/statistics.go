@@ -24,7 +24,7 @@ func NewStatisticsStore() StatisticsStore {
 func NewStatisticsStoreWithDB(db *DB) StatisticsStore { return &statisticsStoreImpl{db: db} }
 
 func (s *statisticsStoreImpl) initialized() error {
-	if s.db == nil || s.db.DB == nil {
+	if s.db == nil || s.db.Core == nil {
 		return ErrDBUninitialized
 	}
 	return nil

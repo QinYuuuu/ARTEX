@@ -22,8 +22,9 @@ type agentRuntime interface {
 }
 
 type service struct {
-	store   db.AgentStore
-	runtime agentRuntime
+	store    db.AgentStore
+	triggers db.TriggerStore
+	runtime  agentRuntime
 }
 
 var _ component.AgentConfigs = (*service)(nil)
@@ -34,7 +35,7 @@ func New(cfg *config.Config) (component.AgentConfigs, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: db.NewAgentStore(), runtime: runtime}, nil
+	return &service{store: db.NewAgentStore(), triggers: db.NewTriggerStore(), runtime: runtime}, nil
 }
 
 func (s *service) Ready(context.Context) error {
@@ -151,7 +152,7 @@ func (s *service) Delete(ctx context.Context, a dto.AgentTarget) error {
 	if err := s.store.RemoveAgentFromToolBindings(a.Key); err != nil {
 		log.Printf("[agents] 清理 %s 工具绑定失败: %v", a.Key, err)
 	}
-	if err := s.store.DeleteTriggersForAgent(a.Key); err != nil {
+	if err := s.triggers.DeleteTriggersForAgent(a.Key); err != nil {
 		log.Printf("[agents] 清理 %s 触发器失败: %v", a.Key, err)
 	}
 	return nil

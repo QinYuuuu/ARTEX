@@ -61,7 +61,7 @@ func (s *toolSeeds) upgradeReporterTriggerMessage() {
 		return
 	}
 	defer func() { _ = s.settings.SetSetting(flag, "true") }() // 只尝试一次
-	triggers, err := s.agents.ListTriggersFor("reporter")
+	triggers, err := s.triggers.ListTriggersFor("reporter")
 	if err != nil {
 		log.Printf("[reporter] 读取触发器失败: %v", err)
 		return
@@ -71,7 +71,7 @@ func (s *toolSeeds) upgradeReporterTriggerMessage() {
 			continue // 用户改过或不是 finding 触发器，不动。
 		}
 		t.ToolCallMessage = reporterToolCallMessage
-		if err := s.agents.UpdateTrigger(t); err != nil {
+		if err := s.triggers.UpdateTrigger(t); err != nil {
 			log.Printf("[reporter] 升级触发消息失败: %v", err)
 			return
 		}
@@ -118,7 +118,7 @@ func (s *toolSeeds) seedReporterAgent() {
 	}
 	// 触发器：report_finding 被调用即触发（工具返回 "finding recorded: <id>" 带上 finding_id，
 	// 任务 id 也在触发消息里）。
-	if _, err := s.agents.CreateTrigger(&db.AgentTrigger{
+	if _, err := s.triggers.CreateTrigger(&db.AgentTrigger{
 		AgentKey:        "reporter",
 		Enabled:         true,
 		OnToolCall:      true,

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -58,7 +59,7 @@ func TestLLMStoreProfileAndRecordContracts(t *testing.T) {
 	require.NotNil(t, rows)
 	require.Zero(t, total)
 	for _, task := range []string{"7", "70", ""} {
-		require.NoError(t, d.InsertLLMRecord(&LLMRecord{Model: "local", TaskID: task, SessionID: "conversation-1", Status: "ok",
+		require.NoError(t, store.InsertLLMRecord(&LLMRecord{Model: "local", TaskID: task, SessionID: "conversation-1", Status: "ok",
 			RequestBody: "request", ResponseBody: "response", RawRequest: "raw-request", RawResponse: "raw-response"}))
 	}
 	rows, total, err = store.ListLLMRecords("local", "versation", "7", -1, 0)
@@ -87,16 +88,9 @@ func TestLLMStoreProfileAndRecordContracts(t *testing.T) {
 	require.Empty(t, models)
 }
 
-// The raw-body columns were added after release, so existing installs only get
-// them through llmRecordsMigrate. This runs the real migration against the dev
-// PG on a table stripped back to its pre-upgrade shape, inside a transaction
-// that is always rolled back — PG does transactional DDL, so nothing persists.
+// Exercise the pre-upgrade table shape in an isolated PostgreSQL transaction.
 func TestLLMRecordsMigrateAddsRawColumnsToOldTable(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 	if err := d.EnsureLLMRecordsTable(); err != nil {
 		t.Fatalf("ensure: %v", err)
 	}
@@ -142,4 +136,65 @@ func TestLLMRecordsMigrateAddsRawColumnsToOldTable(t *testing.T) {
 	if got != "data: x" {
 		t.Errorf("raw_response=%q want %q", got, "data: x")
 	}
+}
+
+func TestLLMRecordsPaginationAndNulls(t *testing.T) {
+	d, _ := initTestDB(t)
+	pg := &DB{Operator: d.Operator}
+	require.NoError(t, pg.EnsureLLMRecordsTable())
+	store := pg.LLM()
+	require.NoError(t, store.InsertLLMRecord(&LLMRecord{}))
+	var empty bool
+	require.NoError(t, d.QueryRow(`SELECT task_id IS NULL AND worker IS NULL AND profile_name IS NULL
+        AND error IS NULL AND request_body IS NULL AND response_body IS NULL AND raw_request IS NULL AND raw_response IS NULL
+        AND model='' AND session_id='' AND status='' FROM llm_records`).Scan(&empty))
+	require.True(t, empty)
+	_, err := d.Exec("INSERT INTO llm_records DEFAULT VALUES")
+	require.NoError(t, err)
+	records, total, err := store.ListLLMRecords("", "", "", 0, 10)
+	require.NoError(t, err)
+	require.Equal(t, 2, total)
+	require.Len(t, records, 2)
+	for _, record := range records {
+		require.Equal(t, LLMRecord{ID: record.ID, Ts: record.Ts}, record)
+	}
+	n, err := store.DeleteLLMRecords("")
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	_, err = store.GetLLMRecord(records[0].ID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	rec := LLMRecord{Model: "m'1", TaskID: "7", SessionID: "Abc", ProfileName: "profile", Worker: "main", LatencyMs: 17,
+		InputTokens: 10, OutputTokens: 11, CacheRead: 3, CacheWrite: 4, Status: "error", Error: "message",
+		RequestBody: "req", ResponseBody: "resp", RawRequest: "raw req", RawResponse: "raw resp"}
+	require.NoError(t, store.InsertLLMRecord(&rec))
+	require.Zero(t, rec.ID)
+	require.Zero(t, rec.Ts)
+	for _, r := range []LLMRecord{
+		{Model: "m'1", TaskID: "70", SessionID: "abc"},
+		{Model: "m'1", TaskID: "7", SessionID: "other"},
+		{Model: "m'1", TaskID: "7", SessionID: "ABC-2"},
+		{Model: "other", TaskID: "7", SessionID: "abc"},
+	} {
+		require.NoError(t, store.InsertLLMRecord(&r))
+	}
+	records, total, err = store.ListLLMRecords("m'1", "bc", "7", 1, 1)
+	require.NoError(t, err)
+	require.Equal(t, 2, total)
+	require.Len(t, records, 1)
+	rec.ID, rec.Ts = records[0].ID, records[0].Ts
+	detail, err := store.GetLLMRecord(rec.ID)
+	require.NoError(t, err)
+	require.Equal(t, rec, *detail)
+	rec.RequestBody, rec.ResponseBody, rec.RawRequest, rec.RawResponse = "", "", "", ""
+	require.Equal(t, rec, records[0])
+	records, total, err = store.ListLLMRecords("", "", "", 1<<30, 4)
+	require.NoError(t, err)
+	require.Equal(t, 5, total)
+	require.Equal(t, []LLMRecord{}, records)
+	tasks, err := store.LLMTasks()
+	require.NoError(t, err)
+	require.Equal(t, []LLMTask{{TaskID: "7", Count: 4}, {TaskID: "70", Count: 1}}, tasks)
+	require.Error(t, store.InsertLLMRecord(&LLMRecord{RawResponse: "bad\x00data"}))
+	_, err = store.DeleteLLMRecords("7\x00")
+	require.Error(t, err)
 }

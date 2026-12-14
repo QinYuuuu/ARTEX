@@ -271,24 +271,24 @@ func TestInterceptDetails(t *testing.T) {
 				delete(row, "decision_source")
 			}
 			archived, _ := json.Marshal([]map[string]any{row})
-			tx, err := d.Begin()
+			tx, err := d.Core.BeginTx(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.Exec(`DELETE FROM intercept_pending WHERE id=$1`, id); err != nil {
+			if _, err := tx.Exec(`DELETE FROM intercept_pending WHERE id=?`, id); err != nil {
 				t.Fatal(err)
 			}
 			var archiveRows []dto.TaskArchiveInterceptPending
 			if err := json.Unmarshal(archived, &archiveRows); err != nil {
 				t.Fatal(err)
 			}
-			if err := (&taskArchiveStoreImpl{db: d}).restoreInterceptRows(tx, archiveRows); err != nil {
+			if err := restoreInterceptRows(t.Context(), tx, archiveRows); err != nil {
 				t.Fatalf("legacy=%t: %v", legacy, err)
 			}
 			var status, source string
 			var auditJSON []byte
-			if err := tx.QueryRow(`SELECT status, decision_source, audit FROM intercept_pending WHERE id=$1`, id).Scan(&status, &source, &auditJSON); err != nil {
+			if err := tx.QueryRow(`SELECT status, decision_source, audit FROM intercept_pending WHERE id=?`, id).Scan(&status, &source, &auditJSON); err != nil {
 				t.Fatal(err)
 			}
 			if status != "timeout" || source != "model" {

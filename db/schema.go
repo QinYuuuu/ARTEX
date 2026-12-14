@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/uptrace/bun"
 )
 
 //go:embed schema.sql
@@ -71,8 +72,8 @@ func withSchemaMigrationLock(ctx context.Context, sqlDB *sql.DB, action func(*sq
 // coordinateWithSchemaMigration makes long, multi-table archive transactions
 // mutually exclusive with startup DDL while allowing ordinary runtime queries
 // to continue normally.
-func coordinateWithSchemaMigration(tx *sql.Tx) error {
-	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1)`, schemaMigrationLockKey); err != nil {
+func coordinateWithSchemaMigration(ctx context.Context, tx bun.Tx) error {
+	if _, err := tx.NewSelect().ColumnExpr("pg_advisory_xact_lock(?)", schemaMigrationLockKey).Exec(ctx); err != nil {
 		return fmt.Errorf("coordinate with schema migration: %w", err)
 	}
 	return nil

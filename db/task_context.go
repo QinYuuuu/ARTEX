@@ -260,10 +260,13 @@ func (d *taskStoreImpl) taskSourceIDs(taskID int64) ([]int64, error) {
 		return nil, err
 	}
 	var out []int64
-	err = core.NewSelect().Table("task_relations").Column("source_task_id").
-		Where("task_id = ?", taskID).Order("created_at", "source_task_id").
-		Scan(context.Background(), &out)
+	err = taskSourceIDsQuery(core, taskID).Scan(context.Background(), &out)
 	return out, err
+}
+
+func taskSourceIDsQuery(core bun.IDB, taskID int64) *bun.SelectQuery {
+	return core.NewSelect().Table("task_relations").Column("source_task_id").
+		Where("task_id = ?", taskID).Order("created_at", "source_task_id")
 }
 
 // taskCompanyIDs returns the companies whose asset scopes are available to the

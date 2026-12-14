@@ -1,6 +1,9 @@
 package db
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // ModelRuntimeStore supplies configuration and persisted circuit-breaker state
 // to the model resource owner. It borrows the application connection pool.
@@ -31,9 +34,6 @@ func (s *modelRuntimeStore) LLMRetryPolicy() LLMRetryPolicy            { return 
 func (s *modelRuntimeStore) GetBool(key string, fallback bool) bool {
 	return s.db.GetBool(key, fallback)
 }
-func (s *modelRuntimeStore) LoadLLMHealth() ([]LLMHealth, error) { return s.db.LoadLLMHealth() }
-func (s *modelRuntimeStore) SaveLLMHealth(h LLMHealth) error     { return s.db.SaveLLMHealth(h) }
-func (s *modelRuntimeStore) ClearLLMHealth(id int64) error       { return s.db.ClearLLMHealth(id) }
 
 // LLM failover health: one row per profile tracking its circuit-breaker state.
 // The authoritative copy lives in memory (llmpool.Registry); this table only
@@ -53,38 +53,24 @@ type LLMHealth struct {
 // Expired rows are deliberately skipped: after a restart a profile that has
 // finished cooling should be treated as healthy again and re-probed on its next
 // call, not resurrected as broken.
-func (d *DB) LoadLLMHealth() ([]LLMHealth, error) {
-	rows, err := d.Query(`SELECT profile_id,fails,trips,open_until,COALESCE(last_error,''),last_at
-FROM llm_profile_health WHERE open_until IS NOT NULL AND open_until > now()`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+func (s *modelRuntimeStore) LoadLLMHealth() ([]LLMHealth, error) {
 	var out []LLMHealth
-	for rows.Next() {
-		var h LLMHealth
-		if err := rows.Scan(&h.ProfileID, &h.Fails, &h.Trips, &h.OpenUntil, &h.LastError, &h.LastAt); err != nil {
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
+	err := s.db.Core.NewSelect().Table("llm_profile_health").
+		Column("profile_id", "fails", "trips", "open_until", "last_error", "last_at").
+		Where("open_until > now()").Scan(context.Background(), &out)
+	return out, err
 }
 
-// SaveLLMHealth upserts one profile's circuit-breaker state.
-func (d *DB) SaveLLMHealth(h LLMHealth) error {
-	_, err := d.Exec(`
-INSERT INTO llm_profile_health(profile_id,fails,trips,open_until,last_error,last_at)
-VALUES ($1,$2,$3,$4,$5,now())
-ON CONFLICT (profile_id) DO UPDATE SET
-  fails=EXCLUDED.fails, trips=EXCLUDED.trips, open_until=EXCLUDED.open_until,
-  last_error=EXCLUDED.last_error, last_at=now()`,
-		h.ProfileID, h.Fails, h.Trips, h.OpenUntil, h.LastError)
+func (s *modelRuntimeStore) SaveLLMHealth(h LLMHealth) error {
+	_, err := s.db.Core.NewInsert().Model(&h).ModelTableExpr("llm_profile_health").
+		Value("last_at", "now()").On("CONFLICT (profile_id) DO UPDATE").
+		Set("fails = EXCLUDED.fails").Set("trips = EXCLUDED.trips").
+		Set("open_until = EXCLUDED.open_until").Set("last_error = EXCLUDED.last_error").
+		Set("last_at = EXCLUDED.last_at").Err(postgresTextError(h.LastError)).Exec(context.Background())
 	return err
 }
 
-// ClearLLMHealth drops one profile's state (manual "recover now" from the UI).
-func (d *DB) ClearLLMHealth(profileID int64) error {
-	_, err := d.Exec(`DELETE FROM llm_profile_health WHERE profile_id=$1`, profileID)
+func (s *modelRuntimeStore) ClearLLMHealth(profileID int64) error {
+	_, err := s.db.Core.NewDelete().Table("llm_profile_health").Where("profile_id = ?", profileID).Exec(context.Background())
 	return err
 }

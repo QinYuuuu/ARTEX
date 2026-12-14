@@ -415,8 +415,7 @@ func ArchiveEvidenceSnapshots(snapshot *dto.TaskArchiveSnapshot) ([]TrafficEvide
 	return out, nil
 }
 
-func (d *taskArchiveStoreImpl) restoreFindingTrafficTx(tx *sql.Tx, snapshot *dto.TaskArchiveSnapshot) error {
-	ctx := context.Background()
+func restoreFindingTrafficTx(ctx context.Context, tx bun.Tx, snapshot *dto.TaskArchiveSnapshot) error {
 	snapshots, err := ArchiveEvidenceSnapshots(snapshot)
 	if err != nil {
 		return err
@@ -427,7 +426,7 @@ func (d *taskArchiveStoreImpl) restoreFindingTrafficTx(tx *sql.Tx, snapshot *dto
 			return errors.New("duplicate archived evidence snapshot")
 		}
 		allowed[v.ID] = true
-		if err = insertEvidenceSnapshot(ctx, d.db.Core.NewInsert().Conn(tx), v); err != nil {
+		if err = insertEvidenceSnapshot(ctx, tx.NewInsert(), v); err != nil {
 			return err
 		}
 	}
@@ -444,7 +443,7 @@ func (d *taskArchiveStoreImpl) restoreFindingTrafficTx(tx *sql.Tx, snapshot *dto
 		if !allowed[sid] || !ValidTrafficRole(role) {
 			return errors.New("invalid archived evidence binding")
 		}
-		owned, err := d.db.Core.NewSelect().Conn(tx).Table("findings").
+		owned, err := tx.NewSelect().Table("findings").
 			Where("id = ?", fid).Where("task_id = ?", snapshot.TaskID).Exists(ctx)
 		if err != nil {
 			return err
@@ -458,14 +457,14 @@ func (d *taskArchiveStoreImpl) restoreFindingTrafficTx(tx *sql.Tx, snapshot *dto
 			if err := postgresTextError(row.Note); err != nil {
 				return err
 			}
-			if _, err = d.db.Core.NewInsert().Conn(tx).Model(&row).ModelTableExpr("finding_traffic_bindings").
+			if _, err = tx.NewInsert().Model(&row).ModelTableExpr("finding_traffic_bindings").
 				Column("id", "finding_id", "snapshot_id", "role", "note", "position", "created_at").Exec(ctx); err != nil {
 				return err
 			}
 		}
-		bound := d.db.Core.NewSelect().TableExpr("finding_traffic_bindings AS b").
+		bound := tx.NewSelect().TableExpr("finding_traffic_bindings AS b").
 			ColumnExpr("1").Where("b.snapshot_id = traffic_evidence_snapshots.id")
-		_, err = d.db.Core.NewUpdate().Conn(tx).Table("traffic_evidence_snapshots").Set("unreferenced_at = NULL").
+		_, err = tx.NewUpdate().Table("traffic_evidence_snapshots").Set("unreferenced_at = NULL").
 			Where("EXISTS (?)", bound).Exec(ctx)
 	}
 	return err
