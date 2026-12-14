@@ -97,7 +97,7 @@ func TestTaskArchiveRestoreAssetOwnershipAndRollback(t *testing.T) {
 	require.NoError(t, err)
 	add := func(domain string, taskID int64) int64 {
 		t.Helper()
-		id, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: domain, TaskID: taskID})
+		id, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: domain, TaskID: taskID})
 		require.NoError(t, err)
 		return id
 	}

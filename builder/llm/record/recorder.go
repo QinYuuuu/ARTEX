@@ -61,7 +61,7 @@ type Recorder struct {
 // (empty = not sent). A nil enabled predicate records unconditionally.
 func Wrap(inner llm.Provider, pg *db.DB, model, profName, thinkingType, reasoningEffort string, enabled func() bool) *Recorder {
 	return &Recorder{
-		inner: inner, store: pg.LLM(), model: model, prof: profName,
+		inner: inner, store: db.NewLLMStoreWithDB(pg), model: model, prof: profName,
 		thinkingType: thinkingType, reasoningEffort: reasoningEffort, enabled: enabled,
 	}
 }

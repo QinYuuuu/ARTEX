@@ -1,24 +1,22 @@
-package db_test
+package db
 
 import (
 	"context"
 	"testing"
 	"time"
 
-	"github.com/Autumn-27/artex/common/tests"
-	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTokenStoreQueries(t *testing.T) {
-	pg := tests.InitTestDB(t)
-	store := db.NewTokenStoreWithDB(pg)
+	pg, _ := initTestDB(t)
+	store := NewTokenStoreWithDB(pg)
 	daily, err := store.Daily(t.Context(), 7)
 	require.NoError(t, err)
 	require.Empty(t, daily)
 	conversations, err := store.Conversations(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, []db.ConvTokenSummary{}, conversations)
+	require.Equal(t, []ConvTokenSummary{}, conversations)
 
 	// Keep the session timezone different from the UTC grouping boundary.
 	pg.SetMaxOpenConns(1)
@@ -48,23 +46,24 @@ func TestTokenStoreQueries(t *testing.T) {
 	}
 	daily, err = store.Daily(t.Context(), 7)
 	require.NoError(t, err)
-	require.Equal(t, []db.DailyTokenBucket{
+	require.Equal(t, []DailyTokenBucket{
 		{Day: midnight.Add(-time.Second).Format("2006-01-02"), InputTokens: 3, OutputTokens: 6, CacheReadTokens: 9},
 		{Day: midnight.Format("2006-01-02"), InputTokens: 4, OutputTokens: 8, CacheReadTokens: 12},
 	}, daily)
 
 	var profile int64
 	require.NoError(t, pg.QueryRow(`INSERT INTO llm_profiles(name, format, model) VALUES('token-fixture','openai','fixture') RETURNING id`).Scan(&profile))
-	empty, err := pg.CreateConversation("planner", "empty", nil)
+	chats := &conversationStore{db: pg}
+	empty, err := chats.CreateConversation("planner", "empty", nil)
 	require.NoError(t, err)
-	used, err := pg.CreateConversation("planner", "used", &profile)
+	used, err := chats.CreateConversation("planner", "used", &profile)
 	require.NoError(t, err)
-	for _, activity := range []db.Activity{
+	for _, activity := range []Activity{
 		{Kind: "result", InputTokens: new(1), OutputTokens: new(2), CacheReadTokens: new(3), CacheWriteTokens: new(4)},
 		{Kind: "result", InputTokens: new(10), OutputTokens: new(20), CacheReadTokens: new(30), CacheWriteTokens: new(40)},
 		{Kind: "tool_use", InputTokens: new(1000), OutputTokens: new(2000), CacheReadTokens: new(3000), CacheWriteTokens: new(4000)},
 	} {
-		_, err := pg.AppendConvActivity(used.ID, activity)
+		_, err := chats.AppendConvActivity(used.ID, activity)
 		require.NoError(t, err)
 	}
 	var emptyTime, usedTime string
@@ -72,7 +71,7 @@ func TestTokenStoreQueries(t *testing.T) {
 	require.NoError(t, pg.QueryRow(`SELECT created_at::text FROM conversations WHERE id=$1`, used.ID).Scan(&usedTime))
 	conversations, err = store.Conversations(t.Context())
 	require.NoError(t, err)
-	require.ElementsMatch(t, []db.ConvTokenSummary{
+	require.ElementsMatch(t, []ConvTokenSummary{
 		{CreatedAt: emptyTime},
 		{LLMProfileID: &profile, CreatedAt: usedTime, InputTokens: 11, OutputTokens: 22, CacheReadTokens: 33, CacheWriteTokens: 44},
 	}, conversations)
@@ -87,9 +86,9 @@ func TestTokenStoreQueries(t *testing.T) {
 }
 
 func TestTokenStoreRequiresInitializedDatabase(t *testing.T) {
-	store := db.NewTokenStoreWithDB(nil)
+	store := NewTokenStoreWithDB(nil)
 	_, err := store.Daily(t.Context(), 7)
-	require.ErrorIs(t, err, db.ErrDBUninitialized)
+	require.ErrorIs(t, err, ErrDBUninitialized)
 	_, err = store.Conversations(t.Context())
-	require.ErrorIs(t, err, db.ErrDBUninitialized)
+	require.ErrorIs(t, err, ErrDBUninitialized)
 }

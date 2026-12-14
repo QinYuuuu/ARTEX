@@ -31,7 +31,7 @@ func hostToolForTest(t *testing.T, s *Server, key string) actool.CoreTool {
 // Each call must observe catalog edits without re-seeding or re-binding.
 func TestHostToolAssemblyMatchesCatalog(t *testing.T) {
 	pg := tests.InitTestDB(t)
-	rt := &Runtime{pg: pg, assets: pg.Assets()}
+	rt := &Runtime{pg: pg, assets: db.NewAssetStoreWithDB(pg)}
 	provider := hostTools(&TaskCoordinator{Runtime: rt})
 	tools, deferred := provider()
 	require.Empty(t, deferred)
@@ -48,12 +48,12 @@ func TestHostToolAssemblyMatchesCatalog(t *testing.T) {
 		require.JSONEq(t, string(expected[i].Schema), string(schema))
 	}
 	row := &db.Tool{Key: "custom_fixture", Kind: "command", Agents: []string{"fixture"}, Enabled: true, Deferred: true}
-	require.NoError(t, pg.Tools().CreateCustomTool(t.Context(), row))
+	require.NoError(t, db.NewToolStoreWithDB(pg).CreateCustomTool(t.Context(), row))
 	next, bindings := provider()
 	require.Len(t, next, len(tools)+1)
 	require.Equal(t, row.Key, next[len(tools)].Name())
 	require.Equal(t, row.Agents, bindings[row.Key])
-	require.NoError(t, pg.Tools().DeleteCustomTool(t.Context(), row.Key))
+	require.NoError(t, db.NewToolStoreWithDB(pg).DeleteCustomTool(t.Context(), row.Key))
 	again, bindings := provider()
 	require.Len(t, again, len(tools))
 	require.Empty(t, bindings)

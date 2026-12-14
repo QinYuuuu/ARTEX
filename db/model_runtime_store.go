@@ -27,12 +27,20 @@ func NewModelRuntimeStore() ModelRuntimeStore {
 	return nil
 }
 
-func (s *modelRuntimeStore) ActiveProfile() (*LLMProfile, error)       { return s.db.ActiveProfile() }
-func (s *modelRuntimeStore) ProfileByID(id int64) (*LLMProfile, error) { return s.db.ProfileByID(id) }
-func (s *modelRuntimeStore) PoolProfiles() ([]*LLMProfile, error)      { return s.db.PoolProfiles() }
-func (s *modelRuntimeStore) LLMRetryPolicy() LLMRetryPolicy            { return s.db.LLMRetryPolicy() }
+func (s *modelRuntimeStore) ActiveProfile() (*LLMProfile, error) {
+	return NewLLMStoreWithDB(s.db).ActiveProfile()
+}
+
+func (s *modelRuntimeStore) ProfileByID(id int64) (*LLMProfile, error) {
+	return NewLLMStoreWithDB(s.db).ProfileByID(id)
+}
+
+func (s *modelRuntimeStore) LLMRetryPolicy() LLMRetryPolicy {
+	return NewLLMStoreWithDB(s.db).LLMRetryPolicy()
+}
+
 func (s *modelRuntimeStore) GetBool(key string, fallback bool) bool {
-	return s.db.GetBool(key, fallback)
+	return NewSettingsStoreWithDB(s.db).GetBool(key, fallback)
 }
 
 // LLM failover health: one row per profile tracking its circuit-breaker state.

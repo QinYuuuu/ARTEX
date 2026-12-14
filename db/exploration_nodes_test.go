@@ -111,7 +111,7 @@ func TestIntentPauseResumeAndCancelCleanup(t *testing.T) {
 	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	es := NewExplorationNodeStoreWithDB(d)
 
-	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{
+	assetID, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{
 		Domain: fmt.Sprintf("cancel-intent-%d.invalid", expID),
 	})
 	if err != nil {

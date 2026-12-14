@@ -11,9 +11,9 @@ func TestLLMHealthRecoveryByProfile(t *testing.T) {
 	d, _ := initTestDB(t)
 	pg := &DB{Operator: d.Operator}
 	store := &modelRuntimeStore{db: pg}
-	id, err := pg.LLM().SaveProfile(&LLMProfile{Name: "one", Format: "openai", Model: "m", APIKey: "key"})
+	id, err := NewLLMStoreWithDB(pg).SaveProfile(&LLMProfile{Name: "one", Format: "openai", Model: "m", APIKey: "key"})
 	require.NoError(t, err)
-	other, err := pg.LLM().SaveProfile(&LLMProfile{Name: "two", Format: "openai", Model: "m", APIKey: "key"})
+	other, err := NewLLMStoreWithDB(pg).SaveProfile(&LLMProfile{Name: "two", Format: "openai", Model: "m", APIKey: "key"})
 	require.NoError(t, err)
 	var now time.Time
 	require.NoError(t, d.QueryRow("SELECT now()").Scan(&now))

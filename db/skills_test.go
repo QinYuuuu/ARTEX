@@ -10,7 +10,7 @@ import (
 func TestSkillStoreQueries(t *testing.T) {
 	d, _ := initTestDB(t)
 	ledger := NewUsageStoreWithDB(d)
-	store := d.Skills()
+	store := NewSkillStoreWithDB(d)
 	require.NoError(t, ledger.InsertSkillUsage(&SkillUsage{Skill: "demo", AgentKey: "worker", TaskID: 42, SessionID: "session", ArgsLen: 12, Found: true}))
 	require.NoError(t, ledger.InsertSkillUsage(&SkillUsage{Skill: "demo", Found: false}))
 	require.NoError(t, ledger.InsertSkillUsage(&SkillUsage{Skill: "demo", Found: true}))

@@ -6,12 +6,13 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAuthStorePostgres(t *testing.T) {
 	pg := tests.InitTestDB(t)
-	store := pg.Auth()
+	store := db.NewAuthStoreWithDB(pg)
 	ctx := t.Context()
 	hash, ok, err := store.PasswordHash(ctx)
 	require.NoError(t, err)

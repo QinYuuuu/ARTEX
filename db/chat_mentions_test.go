@@ -12,13 +12,13 @@ import (
 )
 
 func TestChatMentionStoreWithoutDatabase(t *testing.T) {
-	_, err := (*db.DB)(nil).ChatMentions().Search(t.Context(), "", "", "")
+	_, err := db.NewChatMentionStoreWithDB(nil).Search(t.Context(), "", "", "")
 	require.ErrorIs(t, err, db.ErrChatMentionUnavailable)
 }
 
 func TestChatMentionPagination(t *testing.T) {
 	pg := tests.InitTestDB(t)
-	store := pg.ChatMentions()
+	store := db.NewChatMentionStoreWithDB(pg)
 	fid, err := pg.AddFinding(0, 0, "reference", "引用测试", "low", "summary", "proof", "test", nil)
 	require.NoError(t, err)
 	query := fmt.Sprintf("mention-pages-%d", fid)
@@ -94,7 +94,7 @@ func TestChatMentionPagination(t *testing.T) {
 
 func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 	pg := tests.InitTestDB(t)
-	store := pg.ChatMentions()
+	store := db.NewChatMentionStoreWithDB(pg)
 	var cid int64
 	require.NoError(t, pg.QueryRow(`INSERT INTO companies(name,nkey) VALUES('引用测试公司','mention-test-company') RETURNING id`).Scan(&cid))
 	_, err := pg.Exec(`INSERT INTO company_scope(company_id,kind,domain,raw) VALUES($1,'domain','mention.example','mention.example')`, cid)
@@ -162,7 +162,7 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 
 func TestChatMentionCrossTableCursor(t *testing.T) {
 	pg := tests.InitTestDB(t)
-	store := pg.ChatMentions()
+	store := db.NewChatMentionStoreWithDB(pg)
 	ctx := t.Context()
 	// 精确 ID 优先，随后 18 条文本匹配让第 20 条落在三个同 ID 结果之间。
 	_, err := pg.Exec(`INSERT INTO companies(id,name,nkey) VALUES (42,'exact','exact'), (100,'item 42','company')`)

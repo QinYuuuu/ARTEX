@@ -15,7 +15,7 @@ func TestPoolProfilesOrder(t *testing.T) {
 	d, _ := initTestDB(t)
 
 	mk := func(name string, priority int, exclude bool, key string) int64 {
-		id, err := d.SaveProfile(&LLMProfile{
+		id, err := NewLLMStoreWithDB(d).SaveProfile(&LLMProfile{
 			Name: name, Format: "openai", Model: "m", APIKey: key,
 			Priority: priority, PoolExclude: exclude,
 		})
@@ -30,7 +30,8 @@ func TestPoolProfilesOrder(t *testing.T) {
 	mk("t-pool-excluded", 99, true, "k3") // excluded despite the top priority
 	mk("t-pool-nokey", 50, false, "")     // no key → cannot serve anything
 
-	chain, err := d.PoolProfiles()
+	runtime := &modelRuntimeStore{db: d}
+	chain, err := runtime.PoolProfiles()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,32 +55,33 @@ func TestDeleteProfileContextHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var d DB
-	if err := d.DeleteProfileContext(ctx, 1); !errors.Is(err, context.Canceled) {
+	if err := NewLLMStoreWithDB(&d).DeleteProfileContext(ctx, 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("DeleteProfileContext error=%v, want context cancellation", err)
 	}
 }
 
 func TestConfigStores(t *testing.T) {
 	d, _ := initTestDB(t)
+	llmStore := NewLLMStoreWithDB(d)
 
 	// LLM profile: save, active, key never serialized
-	pid, err := d.SaveProfile(&LLMProfile{Name: "t-default", Format: "openai", Model: "gpt-x", APIKey: "secret123"})
+	pid, err := llmStore.SaveProfile(&LLMProfile{Name: "t-default", Format: "openai", Model: "gpt-x", APIKey: "secret123"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, pid)
-	if err := d.SetActiveProfile(pid); err != nil {
+	if err := llmStore.SetActiveProfile(pid); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.DeleteProfile(pid); !errors.Is(err, ErrActiveLLMProfileDelete) {
+	if err := llmStore.DeleteProfileContext(t.Context(), pid); !errors.Is(err, ErrActiveLLMProfileDelete) {
 		t.Fatalf("deleting active profile error=%v, want %v", err, ErrActiveLLMProfileDelete)
 	}
-	act, err := d.ActiveProfile()
+	act, err := llmStore.ActiveProfile()
 	if err != nil || act == nil || act.APIKey != "secret123" {
 		t.Fatalf("active profile/key: %+v err=%v", act, err)
 	}
 	// list must hide the key, expose hint
-	list, _ := d.ListProfiles()
+	list, _ := llmStore.ListProfiles()
 	for _, p := range list {
 		if p.ID == pid {
 			b, _ := json.Marshal(p)
@@ -191,8 +193,9 @@ func indexOf(s, sub string) int {
 // and an update must not drop them.
 func TestProfileMaxTokensRoundTrip(t *testing.T) {
 	d, _ := initTestDB(t)
+	llmStore := NewLLMStoreWithDB(d)
 
-	id, err := d.SaveProfile(&LLMProfile{
+	id, err := llmStore.SaveProfile(&LLMProfile{
 		Name: "t-maxtok", Format: "openai", Model: "m", APIKey: "k",
 		MaxTokens: 8192, MaxTokensField: "max_completion_tokens",
 	})
@@ -202,7 +205,7 @@ func TestProfileMaxTokensRoundTrip(t *testing.T) {
 	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 
 	// Keyed single-row load.
-	p, err := d.ProfileByID(id)
+	p, err := llmStore.ProfileByID(id)
 	if err != nil || p == nil {
 		t.Fatalf("ProfileByID: %v, p=%v", err, p)
 	}
@@ -211,7 +214,7 @@ func TestProfileMaxTokensRoundTrip(t *testing.T) {
 	}
 
 	// List load (hint only).
-	ps, err := d.ListProfiles()
+	ps, err := llmStore.ListProfiles()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,10 +236,10 @@ func TestProfileMaxTokensRoundTrip(t *testing.T) {
 	p.APIKey = ""
 	p.MaxTokens = 4096
 	p.MaxTokensField = ""
-	if _, err := d.SaveProfile(p); err != nil {
+	if _, err := llmStore.SaveProfile(p); err != nil {
 		t.Fatal(err)
 	}
-	after, err := d.ProfileByID(id)
+	after, err := llmStore.ProfileByID(id)
 	if err != nil || after == nil {
 		t.Fatalf("reload: %v", err)
 	}
@@ -252,14 +255,15 @@ func TestProfileMaxTokensRoundTrip(t *testing.T) {
 // classic field name" — the pre-feature behaviour old rows also get.
 func TestProfileMaxTokensDefaults(t *testing.T) {
 	d, _ := initTestDB(t)
+	llmStore := NewLLMStoreWithDB(d)
 
-	id, err := d.SaveProfile(&LLMProfile{Name: "t-maxtok-default", Format: "openai", Model: "m", APIKey: "k"})
+	id, err := llmStore.SaveProfile(&LLMProfile{Name: "t-maxtok-default", Format: "openai", Model: "m", APIKey: "k"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 
-	p, err := d.ProfileByID(id)
+	p, err := llmStore.ProfileByID(id)
 	if err != nil || p == nil {
 		t.Fatalf("ProfileByID: %v", err)
 	}
@@ -274,13 +278,14 @@ func TestProfileMaxTokensDefaults(t *testing.T) {
 // path, since that UPDATE has its own parameter numbering.
 func TestProfileRetryRoundTrip(t *testing.T) {
 	d, _ := initTestDB(t)
+	llmStore := NewLLMStoreWithDB(d)
 
 	want := RetryOverride{
 		Connect: RetryRule{Attempts: 5, IntervalMS: 2000},
 		Empty:   RetryRule{Attempts: -1},
 		Stream:  RetryRule{IntervalMS: 250},
 	}
-	id, err := d.SaveProfile(&LLMProfile{
+	id, err := llmStore.SaveProfile(&LLMProfile{
 		Name: "t-retry-roundtrip", Format: "openai", Model: "m", APIKey: "k", Retry: want,
 	})
 	if err != nil {
@@ -288,7 +293,7 @@ func TestProfileRetryRoundTrip(t *testing.T) {
 	}
 	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 
-	got, err := d.ProfileByID(id)
+	got, err := llmStore.ProfileByID(id)
 	if err != nil || got == nil {
 		t.Fatalf("ProfileByID: %v", err)
 	}
@@ -298,10 +303,10 @@ func TestProfileRetryRoundTrip(t *testing.T) {
 	// Keyless update path (the UI sends no key when the user didn't retype it).
 	got.APIKey = ""
 	got.Retry.Stream = RetryRule{Attempts: 3, IntervalMS: 700}
-	if _, err := d.SaveProfile(got); err != nil {
+	if _, err := llmStore.SaveProfile(got); err != nil {
 		t.Fatal(err)
 	}
-	after, err := d.ProfileByID(id)
+	after, err := llmStore.ProfileByID(id)
 	if err != nil || after == nil {
 		t.Fatalf("ProfileByID after update: %v", err)
 	}
@@ -312,7 +317,7 @@ func TestProfileRetryRoundTrip(t *testing.T) {
 		t.Fatalf("untouched rules changed: %+v", after.Retry)
 	}
 	// The listing query reads a different column list — it must agree.
-	profiles, err := d.ListProfiles()
+	profiles, err := llmStore.ListProfiles()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,8 +332,9 @@ func TestProfileRetryRoundTrip(t *testing.T) {
 // never what the user hears about.
 func TestProfileRetryClampedOnSave(t *testing.T) {
 	d, _ := initTestDB(t)
+	llmStore := NewLLMStoreWithDB(d)
 
-	id, err := d.SaveProfile(&LLMProfile{
+	id, err := llmStore.SaveProfile(&LLMProfile{
 		Name: "t-retry-clamp", Format: "openai", Model: "m", APIKey: "k",
 		Retry: RetryOverride{Connect: RetryRule{Attempts: -99, IntervalMS: -5}},
 	})
@@ -336,7 +342,7 @@ func TestProfileRetryClampedOnSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
-	got, err := d.ProfileByID(id)
+	got, err := llmStore.ProfileByID(id)
 	if err != nil || got == nil {
 		t.Fatalf("ProfileByID: %v", err)
 	}
@@ -349,6 +355,7 @@ func TestProfileRetryClampedOnSave(t *testing.T) {
 // "everything on its built-in default".
 func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 	d, _ := initTestDB(t)
+	llmStore := NewLLMStoreWithDB(d)
 
 	before, hadBefore, err := d.GetSetting(settingLLMRetryPolicy)
 	if err != nil {
@@ -367,10 +374,10 @@ func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 		Breaker: RetryRule{Attempts: 2, IntervalMS: 90_000},
 		Intent:  RetryRule{Attempts: -1},
 	}
-	if err := d.SetLLMRetryPolicy(want); err != nil {
+	if err := llmStore.SetLLMRetryPolicy(want); err != nil {
 		t.Fatal(err)
 	}
-	got := d.LLMRetryPolicy()
+	got := llmStore.LLMRetryPolicy()
 	if got != want {
 		t.Fatalf("policy=%+v, want %+v", got, want)
 	}
@@ -379,10 +386,10 @@ func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 	}
 
 	// 越界值写进去也会被夹回区间，读出来是夹紧后的值。
-	if err := d.SetLLMRetryPolicy(LLMRetryPolicy{Stream: RetryRule{Attempts: 999, IntervalMS: 99_999_999}}); err != nil {
+	if err := llmStore.SetLLMRetryPolicy(LLMRetryPolicy{Stream: RetryRule{Attempts: 999, IntervalMS: 99_999_999}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.LLMRetryPolicy().Stream; got.Attempts != 20 || got.IntervalMS != 3600_000 {
+	if got := llmStore.LLMRetryPolicy().Stream; got.Attempts != 20 || got.IntervalMS != 3600_000 {
 		t.Fatalf("stream=%+v, want the 20 / 1h caps", got)
 	}
 
@@ -390,7 +397,7 @@ func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 	if _, err := d.Exec(`DELETE FROM settings WHERE key=$1`, settingLLMRetryPolicy); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.LLMRetryPolicy(); got != (LLMRetryPolicy{}) {
+	if got := llmStore.LLMRetryPolicy(); got != (LLMRetryPolicy{}) {
 		t.Fatalf("unset policy=%+v, want zero", got)
 	}
 }

@@ -81,7 +81,7 @@ func TestTaskScopeStorePersistence(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, deleted)
 
-	companyID, _, err := d.Companies().UpsertCompany("scope store company", "")
+	companyID, _, err := NewCompanyStoreWithDB(d).UpsertCompany("scope store company", "")
 	require.NoError(t, err)
 	added, err = store.Upsert(ctx, dto.TaskScope{TaskID: current.ID, Kind: "company", CompanyID: &companyID, Source: "manual"})
 	require.NoError(t, err)

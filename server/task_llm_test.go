@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -58,7 +59,8 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 		w.WriteHeader(http.StatusBadRequest)
 	}))
 	defer local.Close()
-	profileID, err := s.pg.SaveProfile(&db.LLMProfile{
+	llmStore := db.NewLLMStoreWithDB(s.pg)
+	profileID, err := llmStore.SaveProfile(&db.LLMProfile{
 		Name:    fmt.Sprintf("delete-quota-fallback-%d", time.Now().UnixNano()),
 		Format:  "openai",
 		Model:   "test-model",
@@ -72,12 +74,12 @@ func TestProfileDeleteRestoresQuotaBlockedIntentWhenFallbackAvailable(t *testing
 		LLMProfileIDs: []int64{profileID},
 	})
 	if err != nil {
-		_ = s.pg.DeleteProfile(profileID)
+		_ = llmStore.DeleteProfileContext(context.Background(), profileID)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
-		_ = s.pg.DeleteProfile(profileID)
+		_ = llmStore.DeleteProfileContext(context.Background(), profileID)
 	})
 
 	nodeStore := db.NewExplorationNodeStoreWithDB(s.pg)

@@ -130,7 +130,8 @@ func TestRetestDeletionAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.DeleteConversation(c.ID); err != nil {
+	conversations := &conversationStore{db: d}
+	if err := conversations.DeleteConversation(c.ID); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ := d.ListFindingRetests(fid)
@@ -162,7 +163,7 @@ func TestRetestDeletionAndRestart(t *testing.T) {
 	if count != 0 {
 		t.Fatal("finding deletion did not cascade")
 	}
-	_ = d.DeleteConversation(c2.ID)
+	_ = conversations.DeleteConversation(c2.ID)
 }
 
 func TestRetestValidationAndRollback(t *testing.T) {
@@ -256,9 +257,9 @@ func TestFindingBunRetestSnapshotScope(t *testing.T) {
 	require.NoError(t, err)
 	_, err = constraintStore.AddConstraint(other.ExplorationID, "allow", "foreign", "human")
 	require.NoError(t, err)
-	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "local.invalid"})
+	asset, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: "local.invalid"})
 	require.NoError(t, err)
-	_, err = d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "foreign.invalid"})
+	_, err = NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: "foreign.invalid"})
 	require.NoError(t, err)
 	fid, err := d.AddFinding(task.ID, 0, "fixture", "", "medium", "summary", "", "", []int64{asset})
 	require.NoError(t, err)

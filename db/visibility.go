@@ -24,11 +24,10 @@ type visibilityStore struct{ db *DB }
 
 var _ VisibilityStore = (*visibilityStore)(nil)
 
-// Visibility borrows the initialized pool; it never opens or closes a connection.
 // NewVisibilityStore borrows the initialized shared connection.
-func NewVisibilityStore() VisibilityStore { return GetDB().Visibility() }
+func NewVisibilityStore() VisibilityStore { return NewVisibilityStoreWithDB(GetDB()) }
 
-func (d *DB) Visibility() VisibilityStore {
+func NewVisibilityStoreWithDB(d *DB) VisibilityStore {
 	if d == nil {
 		return nil
 	}
@@ -157,33 +156,33 @@ func (s *visibilityStore) ToggleSkillVisibility(ctx context.Context, agentID int
 
 // Legacy runtime callers share this implementation until their slices migrate.
 func (d *DB) AgentVisible(id int64, kind string) ([]int64, error) {
-	return d.Visibility().AgentVisible(context.Background(), id, kind)
+	return NewVisibilityStoreWithDB(d).AgentVisible(context.Background(), id, kind)
 }
 
 func (d *DB) ResourceAgents(kind string, id int64) ([]int64, error) {
-	return d.Visibility().ResourceAgents(context.Background(), kind, id)
+	return NewVisibilityStoreWithDB(d).ResourceAgents(context.Background(), kind, id)
 }
 
 func (d *DB) SetAgentVisibilityKind(id int64, kind string, ids []int64) error {
-	return d.Visibility().SetAgentVisibilityKind(context.Background(), id, kind, ids)
+	return NewVisibilityStoreWithDB(d).SetAgentVisibilityKind(context.Background(), id, kind, ids)
 }
 
 func (d *DB) ToggleVisibility(agentID int64, kind string, id int64, on bool) error {
-	return d.Visibility().ToggleVisibility(context.Background(), agentID, kind, id, on)
+	return NewVisibilityStoreWithDB(d).ToggleVisibility(context.Background(), agentID, kind, id, on)
 }
 
 func (d *DB) AgentSkillNames(id int64) ([]string, error) {
-	return d.Visibility().AgentSkillNames(context.Background(), id)
+	return NewVisibilityStoreWithDB(d).AgentSkillNames(context.Background(), id)
 }
 
 func (d *DB) SkillAgents(name string) ([]int64, error) {
-	return d.Visibility().SkillAgents(context.Background(), name)
+	return NewVisibilityStoreWithDB(d).SkillAgents(context.Background(), name)
 }
 
 func (d *DB) SetAgentSkillVisibility(id int64, names []string) error {
-	return d.Visibility().SetAgentSkillVisibility(context.Background(), id, names)
+	return NewVisibilityStoreWithDB(d).SetAgentSkillVisibility(context.Background(), id, names)
 }
 
 func (d *DB) ToggleSkillVisibility(id int64, name string, on bool) error {
-	return d.Visibility().ToggleSkillVisibility(context.Background(), id, name, on)
+	return NewVisibilityStoreWithDB(d).ToggleSkillVisibility(context.Background(), id, name, on)
 }

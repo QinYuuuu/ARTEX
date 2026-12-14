@@ -18,12 +18,14 @@ type SettingsStore interface {
 type settingsStore struct{ db *DB }
 
 // ActiveProfile reads the credentials borrowed by the DeepSeek search check.
-func (s *settingsStore) ActiveProfile() (*LLMProfile, error) { return s.db.ActiveProfile() }
+func (s *settingsStore) ActiveProfile() (*LLMProfile, error) {
+	return NewLLMStoreWithDB(s.db).ActiveProfile()
+}
 
 // NewSettingsStore borrows the initialized shared connection.
-func NewSettingsStore() SettingsStore { return GetDB().Settings() }
+func NewSettingsStore() SettingsStore { return NewSettingsStoreWithDB(GetDB()) }
 
-func (d *DB) Settings() SettingsStore {
+func NewSettingsStoreWithDB(d *DB) SettingsStore {
 	if d == nil {
 		return nil
 	}
@@ -75,12 +77,12 @@ func (s *settingsStore) SetBool(key string, val bool) error {
 // GetSetting returns the stored value and ok=false when the key is unset.
 // These DB methods retain compatibility for callers not yet migrated to a Store.
 func (d *DB) GetSetting(key string) (value string, ok bool, err error) {
-	return d.Settings().GetSetting(key)
+	return NewSettingsStoreWithDB(d).GetSetting(key)
 }
 
 // SetSetting upserts a setting value.
 func (d *DB) SetSetting(key, value string) error {
-	return d.Settings().SetSetting(key, value)
+	return NewSettingsStoreWithDB(d).SetSetting(key, value)
 }
 
 // InsertSettingIfAbsent 只在 key 尚未存在时写入，已存在则原样保留并返回 inserted=false。
@@ -107,10 +109,10 @@ func (s *settingsStore) insertSettingIfAbsent(ctx context.Context, key, value st
 // GetBool returns true for "true"/"1", false for other stored values, or def
 // when the key is missing or cannot be read.
 func (d *DB) GetBool(key string, def bool) bool {
-	return d.Settings().GetBool(key, def)
+	return NewSettingsStoreWithDB(d).GetBool(key, def)
 }
 
 // SetBool stores a boolean setting as "true"/"false".
 func (d *DB) SetBool(key string, val bool) error {
-	return d.Settings().SetBool(key, val)
+	return NewSettingsStoreWithDB(d).SetBool(key, val)
 }

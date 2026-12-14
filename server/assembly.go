@@ -188,9 +188,9 @@ func idSet(ids []int64) map[int64]bool {
 func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	usage := db.NewUsageStoreWithDB(pg)
 	agents := db.NewAgentStoreWithDB(pg)
-	settings, catalog := pg.Settings(), pg.Tools()
+	settings, catalog := db.NewSettingsStoreWithDB(pg), db.NewToolStoreWithDB(pg)
 	agent.FindingTrafficBindingEnabled = func() bool { return settings.GetBool(settingAgentTrafficBinding, false) }
-	startup.SeedBuiltinTools(pg.ToolSeeds())
+	startup.SeedBuiltinTools(db.NewToolSeedStoreWithDB(pg))
 	// bashInteractiveShellNote is appended to Bash's description ONLY for agents whose
 	// interactive_shell is on, so Bash points at shell_open for interactive programs
 	// without ever referencing a tool that isn't injected (§14.1/§14.2).

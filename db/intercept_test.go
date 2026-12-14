@@ -22,15 +22,16 @@ func TestInterceptApprovalFilters(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
+	store := NewInterceptStoreWithDB(d)
 	scope := "approval-filter-" + t.Name()
 	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM intercept_pending WHERE task_id IN ($1,$2)`, scope, scope+"-other") })
-	rule, err := d.CreateInterceptRule("filter fixture", "tool_name", "string", "Bash", "deny", "fixture", 1, true, false, 0, "deny")
+	rule, err := store.CreateInterceptRule("filter fixture", "tool_name", "string", "Bash", "deny", "fixture", 1, true, false, 0, "deny")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM intercept_rules WHERE id=$1`, rule.ID) })
 	filter := InterceptApprovalFilter{Status: "denied", DecisionSource: "model"}
-	_, baseline, err := d.ListAllInterceptsPage(1, 20, filter)
+	_, baseline, err := store.ListAllInterceptsPage(1, 20, filter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,7 @@ func TestInterceptApprovalFilters(t *testing.T) {
 					if source == "model" {
 						reason = "[模型] fixture"
 					}
-					id, err := d.CreateDecidedIntercept(ruleID, 0, task, "test", "Bash", []byte(`{"command":"fixture"}`), status, reason)
+					id, err := store.CreateDecidedIntercept(ruleID, 0, task, "test", "Bash", []byte(`{"command":"fixture"}`), status, reason)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -94,7 +95,7 @@ func TestInterceptApprovalFilters(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, total, err := d.ListTaskInterceptsPage(scope, 1, 100, tc.filter)
+			rows, total, err := store.ListTaskInterceptsPage(scope, 1, 100, tc.filter)
 			if err != nil || total != tc.want || len(rows) != tc.want {
 				t.Fatalf("count=%d rows=%d err=%v", total, len(rows), err)
 			}
@@ -108,7 +109,7 @@ func TestInterceptApprovalFilters(t *testing.T) {
 	slices.Reverse(expected)
 	var seen []int64
 	for page := 1; page <= 2; page++ {
-		rows, total, err := d.ListTaskInterceptsPage(scope, page, 2, filter)
+		rows, total, err := store.ListTaskInterceptsPage(scope, page, 2, filter)
 		if err != nil || total != 3 {
 			t.Fatalf("page %d total=%d err=%v", page, total, err)
 		}
@@ -119,16 +120,16 @@ func TestInterceptApprovalFilters(t *testing.T) {
 	if !slices.Equal(seen, expected) {
 		t.Fatalf("unstable combined-filter pagination: got %v want %v", seen, expected)
 	}
-	rows, total, err := d.ListTaskInterceptsPage(scope, 3, 2, filter)
+	rows, total, err := store.ListTaskInterceptsPage(scope, 3, 2, filter)
 	if err != nil || len(rows) != 0 || total != 3 {
 		t.Fatalf("empty page count=%d rows=%d err=%v", total, len(rows), err)
 	}
-	_, total, err = d.ListAllInterceptsPage(1, 100, filter)
+	_, total, err = store.ListAllInterceptsPage(1, 100, filter)
 	if err != nil || total != baseline+4 {
 		t.Fatalf("global filter count=%d want=%d err=%v", total, baseline+4, err)
 	}
 	// Values must remain SQL parameters even for direct store callers.
-	rows, total, err = d.ListTaskInterceptsPage(scope, 1, 20, InterceptApprovalFilter{Status: "denied' OR 1=1 --"})
+	rows, total, err = store.ListTaskInterceptsPage(scope, 1, 20, InterceptApprovalFilter{Status: "denied' OR 1=1 --"})
 	if err != nil || total != 0 || len(rows) != 0 {
 		t.Fatalf("invalid value escaped filter: %d %v", total, err)
 	}
@@ -137,10 +138,10 @@ func TestInterceptApprovalFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = d.DeleteInterceptRule(rule.ID); err != nil {
+	if err = store.DeleteInterceptRule(rule.ID); err != nil {
 		t.Fatal(err)
 	}
-	rows, total, err = d.ListTaskInterceptsPage(scope, 1, 100, InterceptApprovalFilter{DecisionSource: "rule"})
+	rows, total, err = store.ListTaskInterceptsPage(scope, 1, 100, InterceptApprovalFilter{DecisionSource: "rule"})
 	if err != nil || total != 12 {
 		t.Fatalf("deleted-rule source count=%d err=%v", total, err)
 	}
@@ -157,9 +158,10 @@ func TestInterceptDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
+	store := NewInterceptStoreWithDB(d)
 	create := func(t *testing.T, audit *InterceptAudit) int64 {
 		t.Helper()
-		id, err := d.CreateInterceptPending(0, 0, "approval-detail-test", "test", "Write", []byte(`{"path":"report.md"}`), "[模型] 请确认", audit)
+		id, err := store.CreateInterceptPending(0, 0, "approval-detail-test", "test", "Write", []byte(`{"path":"report.md"}`), "[模型] 请确认", audit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,12 +170,12 @@ func TestInterceptDetails(t *testing.T) {
 	}
 	t.Run("legacy and lazy payload", func(t *testing.T) {
 		id := create(t, nil)
-		got, err := d.GetInterceptDetail(id)
+		got, err := store.GetInterceptDetail(id)
 		if err != nil || got == nil || got.Audit != nil {
 			t.Fatalf("legacy: %+v %v", got, err)
 		}
 		create(t, &InterceptAudit{UserMessage: "snapshot-only-marker", InitialAction: "ask"})
-		items, err := d.ListTaskIntercepts("approval-detail-test")
+		items, err := store.ListTaskIntercepts("approval-detail-test")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +183,7 @@ func TestInterceptDetails(t *testing.T) {
 		if strings.Contains(string(raw), "snapshot-only-marker") || strings.Contains(string(raw), `"audit"`) {
 			t.Fatal("snapshot leaked into list response")
 		}
-		missing, err := d.GetInterceptDetail(-1)
+		missing, err := store.GetInterceptDetail(-1)
 		if err != nil || missing != nil {
 			t.Fatal("missing record not reported")
 		}
@@ -192,7 +194,7 @@ func TestInterceptDetails(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
-				ok, err := d.ResolveIntercept(id, "allowed", "allow", "人工允许执行")
+				ok, err := store.ResolveIntercept(id, "allowed", "allow", "人工允许执行")
 				if err != nil {
 					t.Error(err)
 				}
@@ -205,52 +207,52 @@ func TestInterceptDetails(t *testing.T) {
 		if wins.Load() != 1 {
 			t.Fatalf("%d decisions won", wins.Load())
 		}
-		ok, err := d.ResolveIntercept(id, "timeout", "deny", "late timeout")
+		ok, err := store.ResolveIntercept(id, "timeout", "deny", "late timeout")
 		if err != nil || ok {
 			t.Fatal("timeout overwrote decision")
 		}
-		if err := d.CompleteIntercept(id, "different-run", "call", "succeeded", "WRONG", false); err != nil {
+		if err := store.CompleteIntercept(id, "different-run", "call", "succeeded", "WRONG", false); err != nil {
 			t.Fatal(err)
 		}
-		got, _ := d.GetInterceptDetail(id)
+		got, _ := store.GetInterceptDetail(id)
 		if got.Audit.Output != "" {
 			t.Fatal("cross-run result attached")
 		}
-		if err := d.CompleteIntercept(id, "run", "call", "failed", "permission denied", true); err != nil {
+		if err := store.CompleteIntercept(id, "run", "call", "failed", "permission denied", true); err != nil {
 			t.Fatal(err)
 		}
-		got, err = d.GetInterceptDetail(id)
+		got, err = store.GetInterceptDetail(id)
 		if err != nil || got.Status != "allowed" || got.Audit.InitialAction != "ask" || got.Audit.ExecutionStatus != "failed" || !got.Audit.OutputTruncated {
 			t.Fatalf("wrong details: %+v %v", got, err)
 		}
-		if err := d.CompleteIntercept(id, "run", "call", "succeeded", "late duplicate", false); err != nil {
+		if err := store.CompleteIntercept(id, "run", "call", "succeeded", "late duplicate", false); err != nil {
 			t.Fatal(err)
 		}
-		got, _ = d.GetInterceptDetail(id)
+		got, _ = store.GetInterceptDetail(id)
 		if got.Audit.Output != "permission denied" {
 			t.Fatal("duplicate result rewrote output")
 		}
 	})
 	t.Run("denied output and timeout allow", func(t *testing.T) {
 		id := create(t, &InterceptAudit{RunID: "run", ToolUseID: "call", ExecutionStatus: "not_started"})
-		if _, err := d.ResolveIntercept(id, "denied", "deny", "人工拒绝"); err != nil {
+		if _, err := store.ResolveIntercept(id, "denied", "deny", "人工拒绝"); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.CompleteIntercept(id, "run", "call", "failed", "Blocked by hook", false); err != nil {
+		if err := store.CompleteIntercept(id, "run", "call", "failed", "Blocked by hook", false); err != nil {
 			t.Fatal(err)
 		}
-		got, _ := d.GetInterceptDetail(id)
+		got, _ := store.GetInterceptDetail(id)
 		if got.Audit.ExecutionStatus != "not_executed" || got.Audit.Output != "" {
 			t.Fatal("denial presented as executed")
 		}
 		id = create(t, &InterceptAudit{RunID: "run2", ToolUseID: "call2", Correlation: "exact", InitialAction: "ask"})
-		if _, err := d.ResolveIntercept(id, "timeout", "allow", "超时允许"); err != nil {
+		if _, err := store.ResolveIntercept(id, "timeout", "allow", "超时允许"); err != nil {
 			t.Fatal(err)
 		}
-		if err := d.CompleteIntercept(id, "run2", "call2", "succeeded", "ok", false); err != nil {
+		if err := store.CompleteIntercept(id, "run2", "call2", "succeeded", "ok", false); err != nil {
 			t.Fatal(err)
 		}
-		got, _ = d.GetInterceptDetail(id)
+		got, _ = store.GetInterceptDetail(id)
 		if got.Status != "timeout" || got.Audit.EffectiveAction != "allow" || got.Audit.ExecutionStatus != "succeeded" {
 			t.Fatal("timeout action lost")
 		}
@@ -319,13 +321,14 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
+	store := NewInterceptStoreWithDB(d)
 	approval := func(conv int64, task, id string, exact bool) int64 {
 		t.Helper()
 		audit := &InterceptAudit{ToolUseID: id, Correlation: "exact"}
 		if !exact {
 			audit.Correlation = "ambiguous"
 		}
-		n, err := d.CreateInterceptPending(0, conv, task, "display-name-is-not-a-session-id", "Bash", []byte(`{"command":"pwd"}`), "review", audit)
+		n, err := store.CreateInterceptPending(0, conv, task, "display-name-is-not-a-session-id", "Bash", []byte(`{"command":"pwd"}`), "review", audit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -334,7 +337,8 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 	}
 	conv := func() int64 {
 		t.Helper()
-		c, err := d.CreateConversation("test", "navigation", nil)
+		conversations := &conversationStore{db: d}
+		c, err := conversations.CreateConversation("test", "navigation", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -343,7 +347,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 	}
 	addConv := func(c int64, kind, id string) int64 {
 		t.Helper()
-		seq, err := d.AppendConvActivity(c, Activity{Worker: "test", Kind: kind, Tool: "Bash", ToolUseID: id, Summary: "pwd"})
+		seq, err := store.AppendConvActivity(c, Activity{Worker: "test", Kind: kind, Tool: "Bash", ToolUseID: id, Summary: "pwd"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -359,12 +363,12 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 			addConv(c1, "text", "")
 		}
 		id := approval(c1, "", "same-id", true)
-		got, err := d.GetInterceptExecution(id)
+		got, err := store.GetInterceptExecution(id)
 		if err != nil || got.Seq != seq || len(got.Items) != 2 || *got.ConversationID != c1 {
 			t.Fatalf("wrong conversation target: %+v %v", got, err)
 		}
 		addConv(c1, "tool_use", "same-id")
-		if _, err := d.GetInterceptExecution(id); !errors.Is(err, ErrInterceptExecutionUnavailable) {
+		if _, err := store.GetInterceptExecution(id); !errors.Is(err, ErrInterceptExecutionUnavailable) {
 			t.Fatal("duplicate call ID selected an arbitrary execution")
 		}
 	})
@@ -399,7 +403,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 			if _, err := es.AppendActivity(exp, a); err != nil {
 				t.Fatal(err)
 			}
-			got, err := d.GetInterceptExecution(approval(0, fmt.Sprint(task.ID), callID, true))
+			got, err := store.GetInterceptExecution(approval(0, fmt.Sprint(task.ID), callID, true))
 			if err != nil || got.Seq != seq || got.Session != tc.key || len(got.Items) != 2 {
 				t.Fatalf("wrong task session: %+v %v", got, err)
 			}
@@ -413,13 +417,13 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		if _, err = d.Exec(`DELETE FROM activity WHERE id=$1`, deletedSeq); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = d.GetInterceptExecution(deletedApproval); !errors.Is(err, ErrInterceptSessionDeleted) {
+		if _, err = store.GetInterceptExecution(deletedApproval); !errors.Is(err, ErrInterceptSessionDeleted) {
 			t.Fatalf("deleted session: %v", err)
 		}
 		if _, err = d.Exec(`UPDATE tasks SET archived_at=NOW() WHERE id=$1`, task.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = d.GetInterceptExecution(deletedApproval); !errors.Is(err, ErrInterceptTaskDeleted) {
+		if _, err = store.GetInterceptExecution(deletedApproval); !errors.Is(err, ErrInterceptTaskDeleted) {
 			t.Fatalf("archived task: %v", err)
 		}
 		if _, err = d.Exec(`UPDATE tasks SET archived_at=NULL WHERE id=$1`, task.ID); err != nil {
@@ -430,7 +434,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := approval(0, fmt.Sprint(task.ID), "unpaired", true)
-		got, err := d.GetInterceptExecution(id)
+		got, err := store.GetInterceptExecution(id)
 		if err != nil || len(got.Items) != 1 {
 			t.Fatal("pending call is not navigable")
 		}
@@ -439,19 +443,19 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		if _, err := es.AppendActivity(exp, a); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.GetInterceptExecution(id); !errors.Is(err, ErrInterceptExecutionUnavailable) {
+		if _, err := store.GetInterceptExecution(id); !errors.Is(err, ErrInterceptExecutionUnavailable) {
 			t.Fatal("cross-worker result was paired")
 		}
 	})
-	if _, err := d.GetInterceptExecution(approval(conv(), "", "missing", true)); !errors.Is(err, ErrInterceptSessionDeleted) {
+	if _, err := store.GetInterceptExecution(approval(conv(), "", "missing", true)); !errors.Is(err, ErrInterceptSessionDeleted) {
 		t.Fatalf("missing call: %v", err)
 	}
 	for _, id := range []int64{approval(conv(), "", "", true), approval(conv(), "", "duplicate", false)} {
-		if _, err := d.GetInterceptExecution(id); !errors.Is(err, ErrInterceptExecutionUnavailable) {
+		if _, err := store.GetInterceptExecution(id); !errors.Is(err, ErrInterceptExecutionUnavailable) {
 			t.Fatalf("invented execution for %d", id)
 		}
 	}
-	if got, err := d.GetInterceptExecution(-1); err != nil || got != nil {
+	if got, err := store.GetInterceptExecution(-1); err != nil || got != nil {
 		t.Fatal("missing approval")
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) {
 	d, _ := initTestDB(t)
+	assetStore := NewAssetStoreWithDB(d)
 
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("manual scope registration", "goal", TaskCreateOptions{})
 	if err != nil {
@@ -28,14 +29,14 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "keyword", Value: "acme security"},
 	}
 
-	first, err := d.Assets().RegisterTaskAssetScopes(inputs)
+	first, err := assetStore.RegisterTaskAssetScopes(inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Requested != 5 || first.AssetsLinked != 2 || first.AssetsExisting != 0 || first.ScopesAdded != 5 || first.ScopesExisting != 0 {
 		t.Fatalf("unexpected first mutation: %+v", first)
 	}
-	assets, err := d.Assets().QueryByTask(task.ID, "", 10, 0)
+	assets, err := assetStore.QueryByTask(task.ID, "", 10, 0)
 	if err != nil || len(assets) != 2 {
 		t.Fatalf("task assets=%+v err=%v", assets, err)
 	}
@@ -44,7 +45,7 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 			t.Fatalf("unexpected task asset provenance: %+v", asset)
 		}
 	}
-	scopes, err := d.Assets().TaskScopes().List(t.Context(), task.ID)
+	scopes, err := assetStore.TaskScopes().List(t.Context(), task.ID)
 	if err != nil || len(scopes) != 5 {
 		t.Fatalf("task scope=%+v err=%v", scopes, err)
 	}
@@ -56,7 +57,7 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 		t.Fatalf("text scope not normalized: %+v", values)
 	}
 
-	second, err := d.Assets().RegisterTaskAssetScopes(inputs)
+	second, err := assetStore.RegisterTaskAssetScopes(inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 	}
 
 	rollbackDomain := fmt.Sprintf("rollback-%d.example.test", suffix)
-	_, err = d.Assets().RegisterTaskAssetScopes([]dto.TaskScope{
+	_, err = assetStore.RegisterTaskAssetScopes([]dto.TaskScope{
 		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "root_domain", Domain: rollbackDomain},
 		{TaskID: task.ID, Source: "manual", Reason: summary, Kind: "cidr", Net: "invalid"},
 	})
@@ -79,7 +80,7 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 	if rollbackAssets != 0 {
 		t.Fatalf("invalid request created %d assets", rollbackAssets)
 	}
-	remaining, err := d.Assets().TaskScopes().List(t.Context(), task.ID)
+	remaining, err := assetStore.TaskScopes().List(t.Context(), task.ID)
 	if err != nil || len(remaining) != len(scopes) {
 		t.Fatalf("failed registration changed task scope: %+v err=%v", remaining, err)
 	}
@@ -87,24 +88,25 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 
 func TestTaskAssetAttachDetachPreservesGlobalAssetAndAnchors(t *testing.T) {
 	d, _ := initTestDB(t)
+	assetStore := NewAssetStoreWithDB(d)
 
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("asset editing", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assetID, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: fmt.Sprintf("manual-%d.example.test", time.Now().UnixNano())})
+	assetID, err := assetStore.UpsertRootDomain(UpsertRootDomainReq{Domain: fmt.Sprintf("manual-%d.example.test", time.Now().UnixNano())})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	mutation, err := d.Assets().AttachAssetsToTask(task.ID, []int64{assetID, assetID}, "授权资产清单第 3 项")
+	mutation, err := assetStore.AttachAssetsToTask(task.ID, []int64{assetID, assetID}, "授权资产清单第 3 项")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if mutation.Requested != 1 || mutation.Attached != 1 || mutation.Existing != 0 {
 		t.Fatalf("unexpected first mutation: %+v", mutation)
 	}
-	assets, err := d.Assets().QueryByTask(task.ID, "", 10, 0)
+	assets, err := assetStore.QueryByTask(task.ID, "", 10, 0)
 	if err != nil || len(assets) != 1 {
 		t.Fatalf("task assets=%+v err=%v", assets, err)
 	}
@@ -116,11 +118,11 @@ func TestTaskAssetAttachDetachPreservesGlobalAssetAndAnchors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	detached, err := d.Assets().DetachAssetFromTask(task.ID, assetID)
+	detached, err := assetStore.DetachAssetFromTask(task.ID, assetID)
 	if err != nil || !detached {
 		t.Fatalf("detach=%v err=%v", detached, err)
 	}
-	if assets, err := d.Assets().QueryByTask(task.ID, "", 10, 0); err != nil || len(assets) != 0 {
+	if assets, err := assetStore.QueryByTask(task.ID, "", 10, 0); err != nil || len(assets) != 0 {
 		t.Fatalf("detached task assets=%+v err=%v", assets, err)
 	}
 	var global, anchors, links int
@@ -134,6 +136,7 @@ func TestTaskAssetAttachDetachPreservesGlobalAssetAndAnchors(t *testing.T) {
 
 func TestIntentAssetsIncludesDirectSourceProvenance(t *testing.T) {
 	d, _ := initTestDB(t)
+	assetStore := NewAssetStoreWithDB(d)
 
 	source, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("source assets", "goal", TaskCreateOptions{})
 	if err != nil {
@@ -144,7 +147,7 @@ func TestIntentAssetsIncludesDirectSourceProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	assetID, err := d.Assets().UpsertHTTPService(UpsertHTTPServiceReq{
+	assetID, err := assetStore.UpsertHTTPService(UpsertHTTPServiceReq{
 		URL: fmt.Sprintf("https://intent-%d.example.test", time.Now().UnixNano()), TaskID: source.ID,
 	})
 	if err != nil {
@@ -159,11 +162,11 @@ func TestIntentAssetsIncludesDirectSourceProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	nodeID := intentID
-	if err := d.Assets().SetTaskAssetSource(source.ID, assetID, "agent", "Worker 通过 insert_assets 登记", &nodeID); err != nil {
+	if err := assetStore.SetTaskAssetSource(source.ID, assetID, "agent", "Worker 通过 insert_assets 登记", &nodeID); err != nil {
 		t.Fatal(err)
 	}
 
-	assets, err := d.Assets().IntentAssets(current.ID)
+	assets, err := assetStore.IntentAssets(current.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

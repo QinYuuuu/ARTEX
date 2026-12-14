@@ -10,7 +10,7 @@ import (
 
 func TestLLMStoreProfileAndRecordContracts(t *testing.T) {
 	d, _ := initTestDB(t)
-	store := d.LLM()
+	store := NewLLMStoreWithDB(d)
 	first := &LLMProfile{Name: "first", Format: "openai", Model: "local", APIKey: "secret-1234", Streaming: true,
 		Retry: RetryOverride{Connect: RetryRule{Attempts: 999}}}
 	id, err := store.SaveProfile(first)
@@ -142,7 +142,7 @@ func TestLLMRecordsPaginationAndNulls(t *testing.T) {
 	d, _ := initTestDB(t)
 	pg := &DB{Operator: d.Operator}
 	require.NoError(t, pg.EnsureLLMRecordsTable())
-	store := pg.LLM()
+	store := NewLLMStoreWithDB(pg)
 	require.NoError(t, store.InsertLLMRecord(&LLMRecord{}))
 	var empty bool
 	require.NoError(t, d.QueryRow(`SELECT task_id IS NULL AND worker IS NULL AND profile_name IS NULL

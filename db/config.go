@@ -80,8 +80,8 @@ type RetryOverride struct {
 }
 
 // Only runtime reads select the key. Management lists select the hint instead.
-func (d *DB) profiles() *bun.SelectQuery {
-	return d.Core.NewSelect().Table("llm_profiles").
+func llmProfiles(core bun.IDB) *bun.SelectQuery {
+	return core.NewSelect().Table("llm_profiles").
 		Column("id", "name", "format", "base_url", "proxy", "model", "rate_per_second", "rate_per_minute",
 			"context_window_k", "reasoning_effort", "is_default", "priority", "pool_exclude", "thinking_type",
 			"max_tokens", "max_tokens_field", "session_header_key", "retry_connect_attempts", "retry_connect_interval_ms",
@@ -89,9 +89,9 @@ func (d *DB) profiles() *bun.SelectQuery {
 		ColumnExpr("COALESCE(streaming, true) AS streaming")
 }
 
-func (d *DB) ListProfiles() ([]*LLMProfile, error) {
+func (s *llmStore) ListProfiles() ([]*LLMProfile, error) {
 	var out []*LLMProfile
-	err := d.profiles().Column("api_key_hint").Order("id").Scan(context.Background(), &out)
+	err := llmProfiles(s.db.Core).Column("api_key_hint").Order("id").Scan(context.Background(), &out)
 	return out, err
 }
 
@@ -105,26 +105,26 @@ func keyedProfile(q *bun.SelectQuery) (*LLMProfile, error) {
 }
 
 // ActiveProfile returns the default (active) profile with its api key, or nil.
-func (d *DB) ActiveProfile() (*LLMProfile, error) {
-	return keyedProfile(d.profiles().Where("is_default").Limit(1))
+func (s *llmStore) ActiveProfile() (*LLMProfile, error) {
+	return keyedProfile(llmProfiles(s.db.Core).Where("is_default").Limit(1))
 }
 
 // ProfileByID returns one profile with its api key by id, or nil if not found.
-func (d *DB) ProfileByID(id int64) (*LLMProfile, error) {
-	return keyedProfile(d.profiles().Where("id = ?", id))
+func (s *llmStore) ProfileByID(id int64) (*LLMProfile, error) {
+	return keyedProfile(llmProfiles(s.db.Core).Where("id = ?", id))
 }
 
 // PoolProfiles returns the active profile first, then keyed fallback profiles
 // by descending priority, with stable ID ordering for equal priorities.
-func (d *DB) PoolProfiles() ([]*LLMProfile, error) {
+func (s *modelRuntimeStore) PoolProfiles() ([]*LLMProfile, error) {
 	var out []*LLMProfile
-	err := d.profiles().Column("api_key").Where("api_key <> ''").Where("is_default OR NOT pool_exclude").
+	err := llmProfiles(s.db.Core).Column("api_key").Where("api_key <> ''").Where("is_default OR NOT pool_exclude").
 		Order("is_default DESC", "priority DESC", "id").Scan(context.Background(), &out)
 	return out, err
 }
 
 // SaveProfile inserts (id==0) or updates a profile. Empty apiKey on update keeps existing.
-func (d *DB) SaveProfile(p *LLMProfile) (int64, error) {
+func (s *llmStore) SaveProfile(p *LLMProfile) (int64, error) {
 	if err := postgresTextError(p.Name, p.Format, p.BaseURL, p.Proxy, p.Model, p.ReasoningEffort, p.ThinkingType, p.MaxTokensField, p.SessionHeaderKey); err != nil {
 		return p.ID, err
 	}
@@ -153,10 +153,10 @@ func (d *DB) SaveProfile(p *LLMProfile) (int64, error) {
 	ctx := context.Background()
 	if p.ID == 0 {
 		var id int64
-		err := d.Core.NewInsert().Table("llm_profiles").Model(&values).Returning("id").Scan(ctx, &id)
+		err := s.db.Core.NewInsert().Table("llm_profiles").Model(&values).Returning("id").Scan(ctx, &id)
 		return id, err
 	}
-	_, err := d.Core.NewUpdate().Table("llm_profiles").Model(&values).Where("id = ?", p.ID).Exec(ctx)
+	_, err := s.db.Core.NewUpdate().Table("llm_profiles").Model(&values).Where("id = ?", p.ID).Exec(ctx)
 	return p.ID, err
 }
 
@@ -166,16 +166,12 @@ var (
 	ErrLLMProfileNotFound          = errors.New("LLM profile not found")
 )
 
-func (d *DB) DeleteProfile(id int64) error {
-	return d.DeleteProfileContext(context.Background(), id)
-}
-
 // DeleteProfileContext removes a non-default profile while preserving the task
 // failover cursor. Reference changes are retried because a task, agent, or
 // conversation may start pointing at the profile between the initial scan and
 // the profile row lock. A bound prevents a continuously changing workload from
 // keeping an HTTP request alive forever.
-func (d *DB) DeleteProfileContext(ctx context.Context, id int64) error {
+func (s *llmStore) DeleteProfileContext(ctx context.Context, id int64) error {
 	const (
 		maxAttempts = 8
 		maxDuration = 15 * time.Second
@@ -186,7 +182,7 @@ func (d *DB) DeleteProfileContext(ctx context.Context, id int64) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := d.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
+		err := s.db.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
 			return deleteProfile(ctx, tx.Core, id)
 		})
 		if !errors.Is(err, ErrLLMProfileReferencesChanged) {
@@ -296,8 +292,8 @@ func deleteProfile(ctx context.Context, tx bun.IDB, id int64) error {
 }
 
 // SetActiveProfile makes one profile the global default (single-default invariant).
-func (d *DB) SetActiveProfile(id int64) error {
-	return d.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+func (s *llmStore) SetActiveProfile(id int64) error {
+	return s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
 		if _, err := tx.Core.NewUpdate().Table("llm_profiles").Set("is_default = false").Where("is_default").Exec(ctx); err != nil {
 			return err
 		}
@@ -312,26 +308,8 @@ func (d *DB) SetActiveProfile(id int64) error {
 	})
 }
 
-// Agent and conversation bindings both lock their child before the profile.
-// Updating an unknown child remains a no-op even if the requested profile is missing.
-func (d *DB) setProfileReference(table, column string, value any, profileID *int64) error {
-	return d.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
-		var id int64
-		err := tx.Core.NewSelect().Table(table).Column("id").Where("? = ?", bun.Ident(column), value).For("UPDATE").Scan(ctx, &id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if err := lockLLMProfileForReference(ctx, tx.Core, profileID); err != nil {
-			return err
-		}
-		_, err = tx.Core.NewUpdate().Table(table).Set("llm_profile_id = ?", profileID).Where("id = ?", id).Exec(ctx)
-		return err
-	})
-}
-
+// Callers must first lock or insert the referencing row in this transaction
+// to match the lock order used by DeleteProfileContext.
 func lockLLMProfileForReference(ctx context.Context, tx bun.IDB, profileID *int64) error {
 	if profileID == nil {
 		return nil
@@ -441,12 +419,12 @@ func (p LLMRetryPolicy) Clamped() LLMRetryPolicy {
 
 // LLMRetryPolicy reads the global retry policy. A missing or unparseable value
 // yields the zero policy — i.e. every layer on its built-in default.
-func (d *DB) LLMRetryPolicy() LLMRetryPolicy {
+func (s *llmStore) LLMRetryPolicy() LLMRetryPolicy {
 	var p LLMRetryPolicy
-	if d == nil {
+	if s == nil || s.db == nil {
 		return p
 	}
-	raw, ok, err := d.GetSetting(settingLLMRetryPolicy)
+	raw, ok, err := NewSettingsStoreWithDB(s.db).GetSetting(settingLLMRetryPolicy)
 	if err != nil || !ok || raw == "" {
 		return p
 	}
@@ -457,10 +435,10 @@ func (d *DB) LLMRetryPolicy() LLMRetryPolicy {
 }
 
 // SetLLMRetryPolicy persists the global retry policy (values are clamped first).
-func (d *DB) SetLLMRetryPolicy(p LLMRetryPolicy) error {
+func (s *llmStore) SetLLMRetryPolicy(p LLMRetryPolicy) error {
 	raw, err := json.Marshal(p.Clamped())
 	if err != nil {
 		return err
 	}
-	return d.SetSetting(settingLLMRetryPolicy, string(raw))
+	return NewSettingsStoreWithDB(s.db).SetSetting(settingLLMRetryPolicy, string(raw))
 }

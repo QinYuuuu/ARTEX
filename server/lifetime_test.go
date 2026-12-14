@@ -220,7 +220,7 @@ func TestRuntimeBorrowsSharedDatabase(t *testing.T) {
 	require.Nil(t, pending)
 	require.NoError(t, db.MigrateDB(t.Context()))
 	pg := db.GetDB()
-	s := testServer(&Runtime{life: &app, pg: pg, assets: pg.Assets(), taskStore: db.NewTaskStoreWithDB(pg), registry: taskruntime.Get()})
+	s := testServer(&Runtime{life: &app, pg: pg, assets: db.NewAssetStoreWithDB(pg), taskStore: db.NewTaskStoreWithDB(pg), registry: taskruntime.Get()})
 	require.NoError(t, s.initRuntimeResources(&appconfig.Config{DataDir: t.TempDir()}))
 	require.Same(t, &app, s.life)
 	require.Same(t, pg, s.pg)

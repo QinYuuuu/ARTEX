@@ -39,14 +39,14 @@ func hostTools(coordinator *TaskCoordinator) func() ([]actool.CoreTool, map[stri
 		Registry:   registry,
 		Engine:     r.engine,
 		Actions:    taskToolActions{tasks: coordinator},
-		Activities: r.pg.Activities(),
-		Profiles:   r.pg.LLM(),
+		Activities: db.NewActivityStoreWithDB(r.pg),
+		Profiles:   db.NewLLMStoreWithDB(r.pg),
 	}
 	findings := hosttool.Findings{
 		Registry: registry,
 		Records:  db.NewFindingStoreWithDB(r.pg),
 		Bindings: db.NewFindingTrafficBindingStoreWithDB(r.pg),
-		Settings: r.pg.Settings(),
+		Settings: db.NewSettingsStoreWithDB(r.pg),
 		Evidence: r.evidence,
 	}
 	skillTools := hosttool.Skills{
@@ -55,7 +55,7 @@ func hostTools(coordinator *TaskCoordinator) func() ([]actool.CoreTool, map[stri
 		Files:   skills.New(&config.Config{SkillDir: r.skillDir}),
 	}
 	platform := hosttool.Platform{
-		Catalog: r.pg.Tools(),
+		Catalog: db.NewToolStoreWithDB(r.pg),
 		MCP:     db.NewMCPStoreWithDB(r.pg),
 		Assets:  r.assets,
 	}

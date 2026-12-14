@@ -44,7 +44,7 @@ func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, erro
 	s := &Server{Runtime: &Runtime{
 		life:      life,
 		pg:        pg,
-		assets:    pg.Assets(),
+		assets:    db.NewAssetStoreWithDB(pg),
 		taskStore: db.NewTaskStoreWithDB(pg),
 		models:    llmruntime.Get(),
 		registry:  taskruntime.Get(),

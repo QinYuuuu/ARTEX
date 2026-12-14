@@ -323,7 +323,7 @@ func TestCommandHistoryFiltersAndTotals(t *testing.T) {
 	appendStep(other, Activity{Kind: "tool_use", Tool: "Other", Detail: "list"})
 	appendStep(other, Activity{Kind: "text", Detail: "list"})
 
-	store := d.Activities()
+	store := NewActivityStoreWithDB(d)
 	rows, total, err := store.ListCommands(&id, "LiSt", 1, 1)
 	require.NoError(t, err)
 	require.Equal(t, 3, total)

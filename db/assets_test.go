@@ -20,7 +20,7 @@ func testSetup(t *testing.T) (*DB, AssetStore, CompanyStore) {
 	if err != nil {
 		t.Fatalf("initialize PostgreSQL: %v", err)
 	}
-	return d, NewAssetStoreWithDB(d), d.Companies()
+	return d, NewAssetStoreWithDB(d), NewCompanyStoreWithDB(d)
 }
 
 // deleteAsset removes one v2 asset by id.
@@ -1123,7 +1123,7 @@ func TestAssetReadsBunOnly(t *testing.T) {
 	store := NewAssetStoreWithDB(&DB{Operator: d.Operator})
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("read", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
-	company, err := d.Companies().UpsertByName("fixture")
+	company, err := NewCompanyStoreWithDB(d).UpsertByName("fixture")
 	require.NoError(t, err)
 	const title = "Owner's ?0"
 	var id int64
@@ -1140,7 +1140,7 @@ func TestAssetReadsBunOnly(t *testing.T) {
 	require.NoError(t, err)
 	node, err := NewExplorationNodeStoreWithDB(d).AddNode(task.ExplorationID, KindFact, map[string]any{"summary": "fixture"}, 0, "confirmed", "worker", []int64{id})
 	require.NoError(t, err)
-	require.NoError(t, d.Assets().SetTaskAssetSource(task.ID, id, "manual", "fixture", &node))
+	require.NoError(t, NewAssetStoreWithDB(d).SetTaskAssetSource(task.ID, id, "manual", "fixture", &node))
 	port, status, size := 443, 200, int64(5000000000)
 	want := &Asset{ID: id, Type: "service", CompanyID: &company, TaskIDs: []int64{task.ID}, Domain: "api.example.org", RootDomain: "example.org",
 		IP: "192.0.2.7", CSegment: "192.0.2.0/24", Port: &port, ICP: "ICP 1", BoundDomains: []string{"example.org"},
@@ -1250,7 +1250,7 @@ func TestAssetReadsUseCallerTransaction(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"example.org"}, hosts)
 	require.NoError(t, tx.Rollback())
-	counts, err = d.Assets().CountsByType()
+	counts, err = NewAssetStoreWithDB(d).CountsByType()
 	require.NoError(t, err)
 	require.Equal(t, map[string]int{}, counts)
 }
@@ -1272,7 +1272,7 @@ func TestAssetReadsBatchGraphConnectors(t *testing.T) {
 			edges = append(edges, CoverageGraphEdge{Src: assetKey(child), Dst: "r:" + root})
 			continue
 		}
-		company, err := d.Companies().UpsertByName(root)
+		company, err := NewCompanyStoreWithDB(d).UpsertByName(root)
 		require.NoError(t, err)
 		var parent int64
 		err = d.QueryRow("INSERT INTO assets(type,domain,company_id) VALUES ('root_domain',$1,$2) RETURNING id", root, company).Scan(&parent)
@@ -1376,17 +1376,17 @@ func TestAssetWritesBorrowCallerTransaction(t *testing.T) {
 	require.Equal(t, "manual fixture", inside[0].TaskSourceSummary)
 	require.Len(t, inside[0].OpenPorts, 1)
 	require.Equal(t, []string{"example.org"}, inside[0].BoundDomains)
-	outside, err := d.Assets().CountsByType()
+	outside, err := NewAssetStoreWithDB(d).CountsByType()
 	require.NoError(t, err)
 	require.Empty(t, outside)
 	detached, err := s.DetachAssetFromTask(task.ID, id)
 	require.NoError(t, err)
 	require.True(t, detached)
 	require.NoError(t, tx.Rollback())
-	scopes, err := d.Assets().TaskScopes().List(t.Context(), task.ID)
+	scopes, err := NewAssetStoreWithDB(d).TaskScopes().List(t.Context(), task.ID)
 	require.NoError(t, err)
 	require.Empty(t, scopes)
-	outside, err = d.Assets().CountsByType()
+	outside, err = NewAssetStoreWithDB(d).CountsByType()
 	require.NoError(t, err)
 	require.Empty(t, outside)
 }

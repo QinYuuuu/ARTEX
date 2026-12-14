@@ -79,7 +79,7 @@ func TestExplorationBunDigestAndAnchorTransactions(t *testing.T) {
 	anchorStore := NewExplorationAnchorStoreWithDB(d)
 	edgeStore := NewExplorationEdgeStoreWithDB(d)
 	nodeStore := NewExplorationNodeStoreWithDB(d)
-	asset, err := d.Assets().UpsertRootDomain(UpsertRootDomainReq{Domain: "graph.invalid"})
+	asset, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: "graph.invalid"})
 	require.NoError(t, err)
 	// The second FK fails after the first anchor has been written.
 	_, err = nodeStore.AddIntent(expID, nil, 0, []int64{asset, -1}, "")

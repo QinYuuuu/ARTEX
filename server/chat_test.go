@@ -129,26 +129,27 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	startTestServer(t, s)
 
 	// Start from a clean profile table; other tests in the shared DB may have left rows.
-	existing, _ := s.pg.ListProfiles()
+	llmStore := db.NewLLMStoreWithDB(s.pg)
+	existing, _ := llmStore.ListProfiles()
 	for _, p := range existing {
 		if p.IsDefault {
 			// The active profile cannot be deleted directly; clear the flag first.
 			_, _ = s.pg.Exec(`UPDATE llm_profiles SET is_default=false WHERE id=$1`, p.ID)
 		}
-		_ = s.pg.DeleteProfile(p.ID)
+		_ = llmStore.DeleteProfileContext(context.Background(), p.ID)
 	}
 
 	if reason := s.agents.ChatUnavailableReason(); !strings.Contains(reason, "尚未配置") {
 		t.Fatalf("no-profile reason=%q, want 尚未配置", reason)
 	}
 
-	id, err := s.pg.SaveProfile(&db.LLMProfile{Name: "p1", Format: "anthropic", Model: "claude-x", APIKey: "sk-test"})
+	id, err := llmStore.SaveProfile(&db.LLMProfile{Name: "p1", Format: "anthropic", Model: "claude-x", APIKey: "sk-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_, _ = s.pg.Exec(`UPDATE llm_profiles SET is_default=false WHERE id=$1`, id)
-		_ = s.pg.DeleteProfile(id)
+		_ = llmStore.DeleteProfileContext(context.Background(), id)
 	})
 
 	// Profile exists but is not activated.
@@ -157,7 +158,7 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	}
 
 	// Once activated, the reason no longer claims a missing/inactive config.
-	if err := s.pg.SetActiveProfile(id); err != nil {
+	if err := llmStore.SetActiveProfile(id); err != nil {
 		t.Fatal(err)
 	}
 	if reason := s.agents.ChatUnavailableReason(); strings.Contains(reason, "尚未配置") || strings.Contains(reason, "没有已激活") {
@@ -175,11 +176,12 @@ func TestResolveChatAgentHonoursConversationProfile(t *testing.T) {
 	// Use an isolated runtime without applying the host environment.
 	startTestServer(t, s)
 	models := s.agents
-	id, err := s.pg.SaveProfile(&db.LLMProfile{Name: "conv-pick", Format: "anthropic", Model: "claude-x", APIKey: "sk-test"})
+	llmStore := db.NewLLMStoreWithDB(s.pg)
+	id, err := llmStore.SaveProfile(&db.LLMProfile{Name: "conv-pick", Format: "anthropic", Model: "claude-x", APIKey: "sk-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.pg.DeleteProfile(id) })
+	t.Cleanup(func() { _ = llmStore.DeleteProfileContext(context.Background(), id) })
 
 	// A conversation that pinned this profile resolves a chat agent despite the
 	// nil global fallback; without the fix the send precheck rejected it outright.
@@ -196,18 +198,19 @@ func TestResolveChatAgentHonoursConversationProfile(t *testing.T) {
 func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 	s := newTestServer(t, t.TempDir(), "")
 	h, token := newTestRouter(t, s)
-	first, err := s.pg.CreateConversation("mainagent", "batch-http-first", nil)
+	conversations := db.NewConversationStore()
+	first, err := conversations.CreateConversation("mainagent", "batch-http-first", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.pg.CreateConversation("mainagent", "batch-http-second", nil)
+	second, err := conversations.CreateConversation("mainagent", "batch-http-second", nil)
 	if err != nil {
-		_ = s.pg.DeleteConversation(first.ID)
+		_ = conversations.DeleteConversation(first.ID)
 		t.Fatal(err)
 	}
 	defer func() {
-		_ = s.pg.DeleteConversation(first.ID)
-		_ = s.pg.DeleteConversation(second.ID)
+		_ = conversations.DeleteConversation(first.ID)
+		_ = conversations.DeleteConversation(second.ID)
 	}()
 	missing := int64(1<<62 - 1)
 	body, _ := json.Marshal(map[string]any{"ids": []int64{first.ID, missing, second.ID}})
@@ -228,7 +231,7 @@ func TestConversationBatchDeleteReportsMissing(t *testing.T) {
 		t.Fatalf("batch delete response=%+v", response.Items)
 	}
 	for _, id := range []int64{first.ID, second.ID} {
-		if conversation, err := s.pg.GetConversation(id); err != nil || conversation != nil {
+		if conversation, err := conversations.GetConversation(id); err != nil || conversation != nil {
 			t.Fatalf("conversation %d still exists: %+v err=%v", id, conversation, err)
 		}
 	}

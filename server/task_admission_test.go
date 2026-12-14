@@ -460,7 +460,8 @@ func TestUnavailableTaskWaitsForActiveLLMCallBeforeParking(t *testing.T) {
 func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 	s := newTestServer(t, t.TempDir(), "")
 
-	profileID, err := s.pg.SaveProfile(&db.LLMProfile{
+	llmStore := db.NewLLMStoreWithDB(s.pg)
+	profileID, err := llmStore.SaveProfile(&db.LLMProfile{
 		Name:   fmt.Sprintf("invalid-resolution-%d", time.Now().UnixNano()),
 		Format: "openai",
 		Model:  "invalid-model",
@@ -474,12 +475,12 @@ func TestTaskLLMResolutionRejectsInvalidExplicitProfile(t *testing.T) {
 		LLMProfileIDs: []int64{profileID},
 	})
 	if err != nil {
-		_ = s.pg.DeleteProfile(profileID)
+		_ = llmStore.DeleteProfileContext(context.Background(), profileID)
 		t.Fatal(err)
 	}
 	defer func() {
 		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
-		_ = s.pg.DeleteProfile(profileID)
+		_ = llmStore.DeleteProfileContext(context.Background(), profileID)
 	}()
 
 	s.engine = s.buildEngine()
@@ -500,34 +501,35 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 	s := newTestServer(t, t.TempDir(), "")
 
 	stamp := time.Now().UnixNano()
-	boundID, err := s.pg.SaveProfile(&db.LLMProfile{
+	llmStore := db.NewLLMStoreWithDB(s.pg)
+	boundID, err := llmStore.SaveProfile(&db.LLMProfile{
 		Name: fmt.Sprintf("bound-resolution-%d", stamp), Format: "openai",
 		Model: "bound-model", APIKey: "test-key",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	chainID, err := s.pg.SaveProfile(&db.LLMProfile{
+	chainID, err := llmStore.SaveProfile(&db.LLMProfile{
 		Name: fmt.Sprintf("chain-resolution-%d", stamp), Format: "openai",
 		Model: "chain-model", APIKey: "test-key",
 	})
 	if err != nil {
-		_ = s.pg.DeleteProfile(boundID)
+		_ = llmStore.DeleteProfileContext(context.Background(), boundID)
 		t.Fatal(err)
 	}
 	task, err := s.createTaskWithOptions("binding precedence", "prefer the bound profile", db.TaskCreateOptions{
 		LLMProfileIDs: []int64{chainID},
 	})
 	if err != nil {
-		_ = s.pg.DeleteProfile(boundID)
-		_ = s.pg.DeleteProfile(chainID)
+		_ = llmStore.DeleteProfileContext(context.Background(), boundID)
+		_ = llmStore.DeleteProfileContext(context.Background(), chainID)
 		t.Fatal(err)
 	}
 	defer func() {
 		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 		_ = s.pg.SetAgentLLMProfile("worker", nil)
-		_ = s.pg.DeleteProfile(boundID)
-		_ = s.pg.DeleteProfile(chainID)
+		_ = llmStore.DeleteProfileContext(context.Background(), boundID)
+		_ = llmStore.DeleteProfileContext(context.Background(), chainID)
 	}()
 
 	s.engine = s.buildEngine()

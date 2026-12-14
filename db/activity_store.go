@@ -427,7 +427,7 @@ func (d *DB) TokenTotalsAll() (map[int64]TokenUsage, error) {
 // Persisted (unlike Engine.LastActivity's in-memory map), so it survives restarts
 // and gives终态任务 a stable "ran until" time for computing run duration.
 func (d *DB) LastActivityAll() (map[int64]int64, error) {
-	return d.Activities().LastActivityAll()
+	return NewActivityStoreWithDB(d).LastActivityAll()
 }
 
 // TokenStatsByWorker sums token usage per worker for this exploration (from the
@@ -582,9 +582,9 @@ type ActivityStore interface {
 type activityStore struct{ db *DB }
 
 // NewActivityStore borrows the initialized shared connection.
-func NewActivityStore() ActivityStore { return GetDB().Activities() }
+func NewActivityStore() ActivityStore { return NewActivityStoreWithDB(GetDB()) }
 
-func (d *DB) Activities() ActivityStore {
+func NewActivityStoreWithDB(d *DB) ActivityStore {
 	if d == nil {
 		return nil
 	}
@@ -592,11 +592,11 @@ func (d *DB) Activities() ActivityStore {
 }
 
 func (d *DB) ListCommands(id *int64, q string, page, size int) ([]CommandRecord, int, error) {
-	return d.Activities().ListCommands(id, q, page, size)
+	return NewActivityStoreWithDB(d).ListCommands(id, q, page, size)
 }
 
 func (d *DB) ToolStats(id *int64, q string) ([]ToolStat, error) {
-	return d.Activities().ToolStats(id, q)
+	return NewActivityStoreWithDB(d).ToolStats(id, q)
 }
 
 func (s *activityStore) LastActivityAll() (map[int64]int64, error) {

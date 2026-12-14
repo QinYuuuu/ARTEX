@@ -14,6 +14,43 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// InterceptStore owns rule, approval and execution queries.
+type InterceptStore interface {
+	ActiveInterceptProfileID() (int64, error)
+	CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error)
+	CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error)
+	ResolveIntercept(id int64, status, action, reason string) (bool, error)
+	CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error
+	AppendConvActivity(convID int64, a Activity) (int64, error)
+	ListInterceptRules() ([]InterceptRule, error)
+	CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error)
+	UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error)
+	DeleteInterceptRule(id int64) error
+	ToggleInterceptRule(id int64, enabled bool) error
+	ListPendingIntercepts() ([]InterceptPending, error)
+	GetInterceptPending(id int64) (*InterceptPending, error)
+	ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error)
+	ListTaskInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error)
+	ListAllIntercepts(limit int) ([]InterceptApprovalRow, error)
+	ListAllInterceptsPage(page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error)
+	GetInterceptDetail(id int64) (*InterceptDetail, error)
+	GetInterceptExecution(id int64) (*InterceptExecution, error)
+	JudgeUsageStats(days int) (JudgeUsage, error)
+	ConversationExists(int64) (bool, error)
+}
+
+type interceptStore struct{ db *DB }
+
+// NewInterceptStore borrows the initialized shared connection.
+func NewInterceptStore() InterceptStore { return NewInterceptStoreWithDB(GetDB()) }
+
+func NewInterceptStoreWithDB(d *DB) InterceptStore {
+	if d == nil {
+		return nil
+	}
+	return &interceptStore{db: d}
+}
+
 // InterceptRule is one row of intercept_rules.
 type InterceptRule struct {
 	ID             int64     `json:"id"`
@@ -62,71 +99,64 @@ func interceptRuleValues(name, matchTarget, matchType, pattern, action, message 
 }
 
 // ListInterceptRules returns all rules ordered by priority DESC then id.
-func (d *DB) ListInterceptRules() ([]InterceptRule, error) {
+func (s *interceptStore) ListInterceptRules() ([]InterceptRule, error) {
 	var out []InterceptRule
-	err := d.Core.NewSelect().Table("intercept_rules").ColumnExpr(interceptRuleCols).Order("priority DESC", "id").Scan(context.Background(), &out)
+	err := s.db.Core.NewSelect().Table("intercept_rules").ColumnExpr(interceptRuleCols).Order("priority DESC", "id").Scan(context.Background(), &out)
 	return out, err
 }
 
 // CreateInterceptRule inserts a new rule.
-func (d *DB) CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
+func (s *interceptStore) CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
 	var rule InterceptRule
 	values, err := interceptRuleValues(name, matchTarget, matchType, pattern, action, message, priority, enabled, timeoutEnabled, timeoutSeconds, timeoutAction)
 	if err != nil {
 		return rule, err
 	}
-	err = d.Core.NewInsert().Table("intercept_rules").Model(&values).
+	err = s.db.Core.NewInsert().Table("intercept_rules").Model(&values).
 		Returning(interceptRuleCols).Scan(context.Background(), &rule)
 	return rule, err
 }
 
 // UpdateInterceptRule replaces all editable fields of an existing rule.
-func (d *DB) UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
+func (s *interceptStore) UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
 	var rule InterceptRule
 	values, err := interceptRuleValues(name, matchTarget, matchType, pattern, action, message, priority, enabled, timeoutEnabled, timeoutSeconds, timeoutAction)
 	if err != nil {
 		return rule, err
 	}
-	err = d.Core.NewUpdate().Table("intercept_rules").Model(&values).Where("id = ?", id).
+	err = s.db.Core.NewUpdate().Table("intercept_rules").Model(&values).Where("id = ?", id).
 		Returning(interceptRuleCols).Scan(context.Background(), &rule)
 	return rule, err
 }
 
 // DeleteInterceptRule removes a rule.
-func (d *DB) DeleteInterceptRule(id int64) error {
-	_, err := d.Core.NewDelete().Table("intercept_rules").Where("id = ?", id).Exec(context.Background())
+func (s *interceptStore) DeleteInterceptRule(id int64) error {
+	_, err := s.db.Core.NewDelete().Table("intercept_rules").Where("id = ?", id).Exec(context.Background())
 	return err
 }
 
 // ToggleInterceptRule flips the enabled state of a rule.
-func (d *DB) ToggleInterceptRule(id int64, enabled bool) error {
-	_, err := d.Core.NewUpdate().Table("intercept_rules").Set("enabled = ?", enabled).Where("id = ?", id).Exec(context.Background())
+func (s *interceptStore) ToggleInterceptRule(id int64, enabled bool) error {
+	_, err := s.db.Core.NewUpdate().Table("intercept_rules").Set("enabled = ?", enabled).Where("id = ?", id).Exec(context.Background())
 	return err
 }
 
 // CreateInterceptPending inserts a pending approval record and returns its ID.
 // convID == 0 → conversation_id stored as NULL (background task).
 // taskID == "" → task_id stored as NULL.
-func (d *DB) CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error) {
-	return d.insertIntercept(ruleID, convID, taskID, agentName, toolName, input, nil, reason, audits)
-}
-
-// DecideInterceptPending updates a pending record's status (allowed/denied/timeout).
-func (d *DB) DecideInterceptPending(id int64, status string) error {
-	_, err := d.Core.NewUpdate().Table("intercept_pending").Set("status = ?", status).Set("decided_at = now()").
-		Where("id = ?", id).Err(postgresTextError(status)).Exec(context.Background())
-	return err
+func (s *interceptStore) CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error) {
+	return s.insertIntercept(ruleID, convID, taskID, agentName, toolName, input, nil, reason, audits)
 }
 
 // CreateDecidedIntercept inserts an intercept_pending row ALREADY in a final state
 // (status = 'allowed' | 'denied'), decided_at stamped now. Used to log allow/deny
 // rule matches for observability — they don't block and need no user action, so unlike
 // CreateInterceptPending (which starts 'pending') this records the outcome directly.
-func (d *DB) CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error) {
-	return d.insertIntercept(ruleID, convID, taskID, agentName, toolName, input, &status, reason, audits)
+func (s *interceptStore) CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error) {
+	return s.insertIntercept(ruleID, convID, taskID, agentName, toolName, input, &status, reason, audits)
 }
 
-func (d *DB) insertIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status *string, reason string, audits []*InterceptAudit) (int64, error) {
+func (s *interceptStore) insertIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status *string, reason string, audits []*InterceptAudit) (int64, error) {
 	raw := string(input)
 	if raw == "" {
 		raw = "{}"
@@ -147,27 +177,27 @@ func (d *DB) insertIntercept(ruleID, convID int64, taskID, agentName, toolName s
 		values["decided_at"] = bun.Safe("now()")
 	}
 	var id int64
-	err := d.Core.NewInsert().Table("intercept_pending").Model(&values).Returning("id").Scan(context.Background(), &id)
+	err := s.db.Core.NewInsert().Table("intercept_pending").Model(&values).Returning("id").Scan(context.Background(), &id)
 	return id, err
 }
 
 const interceptPendingCols = `id, rule_id, conversation_id, task_id, agent_name, tool_name, tool_input, status, reason, decided_at, created_at, decision_source`
 
-func (d *DB) intercepts() *bun.SelectQuery {
-	return d.Core.NewSelect().Table("intercept_pending").ColumnExpr(interceptPendingCols)
+func (s *interceptStore) intercepts() *bun.SelectQuery {
+	return s.db.Core.NewSelect().Table("intercept_pending").ColumnExpr(interceptPendingCols)
 }
 
 // ListPendingIntercepts returns all unresolved approval requests, newest first.
-func (d *DB) ListPendingIntercepts() ([]InterceptPending, error) {
+func (s *interceptStore) ListPendingIntercepts() ([]InterceptPending, error) {
 	var out []InterceptPending
-	err := d.intercepts().Where("status = 'pending'").Order("created_at DESC").Scan(context.Background(), &out)
+	err := s.intercepts().Where("status = 'pending'").Order("created_at DESC").Scan(context.Background(), &out)
 	return out, err
 }
 
 // GetInterceptPending returns one pending record (nil if absent).
-func (d *DB) GetInterceptPending(id int64) (*InterceptPending, error) {
+func (s *interceptStore) GetInterceptPending(id int64) (*InterceptPending, error) {
 	var p InterceptPending
-	err := d.intercepts().Where("id = ?", id).Scan(context.Background(), &p)
+	err := s.intercepts().Where("id = ?", id).Scan(context.Background(), &p)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -193,8 +223,8 @@ const approvalRowColumns = `ip.id, ip.rule_id, ip.conversation_id, ip.task_id, i
        COALESCE(c.agent_key,'') AS conv_agent_key,
        COALESCE(ir.name,'') AS rule_name`
 
-func (d *DB) approvals() *bun.SelectQuery {
-	return d.Core.NewSelect().TableExpr("intercept_pending AS ip")
+func (s *interceptStore) approvals() *bun.SelectQuery {
+	return s.db.Core.NewSelect().TableExpr("intercept_pending AS ip")
 }
 
 func approvalDetails(q *bun.SelectQuery) *bun.SelectQuery {
@@ -226,7 +256,7 @@ func firstAudit(audits []*InterceptAudit) any {
 
 // ListAllIntercepts returns up to limit intercept_pending rows (newest first)
 // joined with conversation and rule info.
-func (d *DB) ListAllIntercepts(limit int) ([]InterceptApprovalRow, error) {
+func (s *interceptStore) ListAllIntercepts(limit int) ([]InterceptApprovalRow, error) {
 	var out []InterceptApprovalRow
 	if limit == 0 {
 		return nil, nil
@@ -234,7 +264,7 @@ func (d *DB) ListAllIntercepts(limit int) ([]InterceptApprovalRow, error) {
 	if limit < 0 {
 		return nil, errors.New("LIMIT must not be negative")
 	}
-	err := approvalDetails(d.approvals()).Order("ip.created_at DESC").Limit(limit).Scan(context.Background(), &out)
+	err := approvalDetails(s.approvals()).Order("ip.created_at DESC").Limit(limit).Scan(context.Background(), &out)
 	return out, err
 }
 
@@ -246,24 +276,24 @@ type InterceptApprovalFilter struct {
 }
 
 // ListAllInterceptsPage returns one 1-based page and the total matching count.
-func (d *DB) ListAllInterceptsPage(page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
-	return d.listInterceptsPage("", page, size, filter)
+func (s *interceptStore) ListAllInterceptsPage(page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
+	return s.listInterceptsPage("", page, size, filter)
 }
 
 // ListTaskIntercepts returns all intercept_pending rows for a specific task (newest first).
-func (d *DB) ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error) {
+func (s *interceptStore) ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error) {
 	var out []InterceptApprovalRow
-	err := approvalDetails(d.approvals()).Where("ip.task_id = ?", taskID).Err(postgresTextError(taskID)).
+	err := approvalDetails(s.approvals()).Where("ip.task_id = ?", taskID).Err(postgresTextError(taskID)).
 		Order("ip.created_at DESC").Scan(context.Background(), &out)
 	return out, err
 }
 
 // ListTaskInterceptsPage is the paginated variant of ListTaskIntercepts.
-func (d *DB) ListTaskInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
-	return d.listInterceptsPage(taskID, page, size, filter)
+func (s *interceptStore) ListTaskInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
+	return s.listInterceptsPage(taskID, page, size, filter)
 }
 
-func (d *DB) listInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
+func (s *interceptStore) listInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -279,7 +309,7 @@ func (d *DB) listInterceptsPage(taskID string, page, size int, filter InterceptA
 		return nil, 0, err
 	}
 	ctx := context.Background()
-	q := d.approvals()
+	q := s.approvals()
 	if taskID != "" {
 		q.Where("ip.task_id = ?", taskID)
 	}
@@ -304,107 +334,20 @@ func (d *DB) listInterceptsPage(taskID string, page, size int, filter InterceptA
 	return out, total, nil
 }
 
-// InterceptStore borrows the owner's pool and reuses the authoritative queries.
-type InterceptStore interface {
-	ActiveInterceptProfileID() (int64, error)
-	CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error)
-	CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error)
-	ResolveIntercept(id int64, status, action, reason string) (bool, error)
-	CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error
-	AppendConvActivity(convID int64, a Activity) (int64, error)
-	ListInterceptRules() ([]InterceptRule, error)
-	CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error)
-	UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error)
-	DeleteInterceptRule(id int64) error
-	ToggleInterceptRule(id int64, enabled bool) error
-	ListPendingIntercepts() ([]InterceptPending, error)
-	GetInterceptPending(id int64) (*InterceptPending, error)
-	ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error)
-	ListTaskInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error)
-	ListAllIntercepts(limit int) ([]InterceptApprovalRow, error)
-	ListAllInterceptsPage(page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error)
-	GetInterceptDetail(id int64) (*InterceptDetail, error)
-	GetInterceptExecution(id int64) (*InterceptExecution, error)
-	JudgeUsageStats(days int) (JudgeUsage, error)
-	ConversationExists(int64) (bool, error)
-}
-type interceptStore struct{ db *DB }
-
-// NewInterceptStore borrows the initialized shared connection.
-func NewInterceptStore() InterceptStore {
-	pg := GetDB()
-	if pg == nil {
-		return nil
-	}
-	return NewInterceptStoreWithDB(pg)
-}
-
-func NewInterceptStoreWithDB(d *DB) InterceptStore { return &interceptStore{db: d} }
-func (s *interceptStore) ListInterceptRules() ([]InterceptRule, error) {
-	return s.db.ListInterceptRules()
-}
-func (s *interceptStore) CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
-	return s.db.CreateInterceptRule(name, matchTarget, matchType, pattern, action, message, priority, enabled, timeoutEnabled, timeoutSeconds, timeoutAction)
-}
-func (s *interceptStore) UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error) {
-	return s.db.UpdateInterceptRule(id, name, matchTarget, matchType, pattern, action, message, priority, enabled, timeoutEnabled, timeoutSeconds, timeoutAction)
-}
-func (s *interceptStore) DeleteInterceptRule(id int64) error { return s.db.DeleteInterceptRule(id) }
-func (s *interceptStore) ToggleInterceptRule(id int64, enabled bool) error {
-	return s.db.ToggleInterceptRule(id, enabled)
-}
-func (s *interceptStore) ListPendingIntercepts() ([]InterceptPending, error) {
-	return s.db.ListPendingIntercepts()
-}
-func (s *interceptStore) GetInterceptPending(id int64) (*InterceptPending, error) {
-	return s.db.GetInterceptPending(id)
-}
-func (s *interceptStore) ListTaskIntercepts(taskID string) ([]InterceptApprovalRow, error) {
-	return s.db.ListTaskIntercepts(taskID)
-}
-func (s *interceptStore) ListTaskInterceptsPage(taskID string, page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
-	return s.db.ListTaskInterceptsPage(taskID, page, size, filter)
-}
-func (s *interceptStore) ListAllIntercepts(limit int) ([]InterceptApprovalRow, error) {
-	return s.db.ListAllIntercepts(limit)
-}
-func (s *interceptStore) ListAllInterceptsPage(page, size int, filter InterceptApprovalFilter) ([]InterceptApprovalRow, int, error) {
-	return s.db.ListAllInterceptsPage(page, size, filter)
-}
-func (s *interceptStore) GetInterceptDetail(id int64) (*InterceptDetail, error) {
-	return s.db.GetInterceptDetail(id)
-}
-func (s *interceptStore) GetInterceptExecution(id int64) (*InterceptExecution, error) {
-	return s.db.GetInterceptExecution(id)
-}
 func (s *interceptStore) ConversationExists(id int64) (bool, error) {
-	c, err := s.db.GetConversation(id)
+	conversations := conversationStore{db: s.db}
+	c, err := conversations.GetConversation(id)
 	return c != nil, err
 }
 
-func (s *interceptStore) CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error) {
-	return s.db.CreateInterceptPending(ruleID, convID, taskID, agentName, toolName, input, reason, audits...)
-}
-
-func (s *interceptStore) CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error) {
-	return s.db.CreateDecidedIntercept(ruleID, convID, taskID, agentName, toolName, input, status, reason, audits...)
-}
-
-func (s *interceptStore) ResolveIntercept(id int64, status, action, reason string) (bool, error) {
-	return s.db.ResolveIntercept(id, status, action, reason)
-}
-
-func (s *interceptStore) CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error {
-	return s.db.CompleteIntercept(id, runID, toolUseID, status, output, truncated)
-}
-
 func (s *interceptStore) AppendConvActivity(convID int64, a Activity) (int64, error) {
-	return s.db.AppendConvActivity(convID, a)
+	conversations := conversationStore{db: s.db}
+	return conversations.AppendConvActivity(convID, a)
 }
 
 // ActiveInterceptProfileID reads the default model without exposing its credentials.
 func (s *interceptStore) ActiveInterceptProfileID() (int64, error) {
-	p, err := s.db.ActiveProfile()
+	p, err := NewLLMStoreWithDB(s.db).ActiveProfile()
 	if err != nil || p == nil {
 		return 0, err
 	}
@@ -423,9 +366,9 @@ type InterceptDetail struct {
 	Audit *InterceptAudit `json:"audit"`
 }
 
-func (d *DB) GetInterceptDetail(id int64) (*InterceptDetail, error) {
+func (s *interceptStore) GetInterceptDetail(id int64) (*InterceptDetail, error) {
 	var out InterceptDetail
-	err := approvalDetails(d.approvals()).Column("ip.audit").Where("ip.id = ?", id).Scan(context.Background(), &out)
+	err := approvalDetails(s.approvals()).Column("ip.audit").Where("ip.id = ?", id).Scan(context.Background(), &out)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -437,7 +380,7 @@ func (d *DB) GetInterceptDetail(id int64) (*InterceptDetail, error) {
 
 // ResolveIntercept atomically settles a pending request. A timeout cannot
 // overwrite a human decision and repeat decisions cannot rewrite history.
-func (d *DB) ResolveIntercept(id int64, status, action, reason string) (bool, error) {
+func (s *interceptStore) ResolveIntercept(id int64, status, action, reason string) (bool, error) {
 	execution := "not_executed"
 	if action == "allow" {
 		execution = "awaiting_result"
@@ -448,7 +391,7 @@ func (d *DB) ResolveIntercept(id int64, status, action, reason string) (bool, er
 	if err != nil {
 		return false, err
 	}
-	r, err := d.Core.NewUpdate().Table("intercept_pending").Set("status = ?", status).Set("decided_at = now()").
+	r, err := s.db.Core.NewUpdate().Table("intercept_pending").Set("status = ?", status).Set("decided_at = now()").
 		Set(`audit = CASE WHEN audit IS NULL THEN NULL ELSE audit || ?::jsonb ||
  CASE WHEN ? = 'allow' AND audit->>'correlation' IS DISTINCT FROM 'exact'
  THEN '{"execution_status":"unknown"}'::jsonb ELSE '{}'::jsonb END END`, string(patch), action).
@@ -463,7 +406,7 @@ func (d *DB) ResolveIntercept(id int64, status, action, reason string) (bool, er
 
 // CompleteIntercept only updates the exact recorded call after it was allowed.
 // A blocked tool_result must never be presented as a failed execution.
-func (d *DB) CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error {
+func (s *interceptStore) CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error {
 	patch, err := json.Marshal(map[string]any{
 		"execution_status": status, "output": output, "output_truncated": truncated,
 		"execution_ended_at": time.Now().UTC(),
@@ -471,7 +414,7 @@ func (d *DB) CompleteIntercept(id int64, runID, toolUseID, status, output string
 	if err != nil {
 		return err
 	}
-	_, err = d.Core.NewUpdate().Table("intercept_pending").Set("audit = audit || ?::jsonb", string(patch)).
+	_, err = s.db.Core.NewUpdate().Table("intercept_pending").Set("audit = audit || ?::jsonb", string(patch)).
 		Where("id = ?", id).Where("audit->>'run_id' = ?", runID).Where("audit->>'tool_use_id' = ?", toolUseID).
 		Where("audit->>'effective_action' = 'allow'").Where("audit->>'execution_status' = 'awaiting_result'").
 		Err(postgresTextError(runID, toolUseID)).Exec(context.Background())
@@ -493,8 +436,8 @@ type InterceptExecution struct {
 	Items          []Activity `json:"-"`
 }
 
-func (d *DB) GetInterceptExecution(id int64) (*InterceptExecution, error) {
-	approval, err := d.GetInterceptDetail(id)
+func (s *interceptStore) GetInterceptExecution(id int64) (*InterceptExecution, error) {
+	approval, err := s.GetInterceptDetail(id)
 	if err != nil || approval == nil {
 		return nil, err
 	}
@@ -503,7 +446,7 @@ func (d *DB) GetInterceptExecution(id int64) (*InterceptExecution, error) {
 		return nil, ErrInterceptExecutionUnavailable
 	}
 	ctx := context.Background()
-	q := d.Core.NewSelect().Column("id", "worker", "kind", "tool", "tool_use_id", "is_error", "summary", "created_at")
+	q := s.db.Core.NewSelect().Column("id", "worker", "kind", "tool", "tool_use_id", "is_error", "summary", "created_at")
 	if approval.ConversationID != nil {
 		q.Table("conversation_activities").Where("conversation_id = ?", *approval.ConversationID)
 	} else if approval.TaskID != nil {
@@ -511,7 +454,7 @@ func (d *DB) GetInterceptExecution(id int64) (*InterceptExecution, error) {
 		if parseErr != nil || taskID <= 0 {
 			return nil, ErrInterceptExecutionUnavailable
 		}
-		task := d.Core.NewSelect().Table("tasks").Column("exploration_id").Where("id = ?", taskID).
+		task := s.db.Core.NewSelect().Table("tasks").Column("exploration_id").Where("id = ?", taskID).
 			Where("archived_at IS NULL").Where("deleted_at IS NULL")
 		exists, err := task.Exists(ctx)
 		if err != nil {
