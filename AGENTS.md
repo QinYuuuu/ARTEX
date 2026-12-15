@@ -58,8 +58,9 @@
 
 ## 测试与迁移验收
 
-- Handler 用 `httptest` 和 mock Component 验证协议；Component 用 mock / fake Store 验证业务，无需真实数据库或完整 Server。需要替换依赖时，在同包测试中构造私有实现，不为测试扩展生产构造接口或并行替换全局单例。
-- PostgreSQL 集成测试验证真实查询、约束、事务与并发语义。沿用 `common/tests` / testcontainers 的隔离设施，不读取业务数据库配置；`-short` 可跳过容器测试，执行集成测试时容器启动失败必须报错。
+- 各包测试只验证本层职责，跨层依赖必须使用 mock，禁止编写跨层集成测试。Handler 用 `httptest` 和 mock Component 验证协议，Component 用 mock Store 和 mock 外部客户端验证业务。
+- 在同包测试中构造私有实现并注入 mock，不为测试扩展生产构造接口或并行替换全局单例。
+- PostgreSQL 集成测试仅在 `db` 包内验证真实查询、约束、事务与并发语义。沿用 `common/tests` / testcontainers 的隔离设施，不读取业务数据库配置；`-short` 可跳过容器测试，执行集成测试时容器启动失败必须报错。
 - 文件测试使用临时目录，外部协议测试使用本地服务；mock 沿用 `.mockery.yaml` 和 `_mocks/`，生成文件不手工修改，生产代码不导入测试设施。
 - 按单个业务功能完成纵向迁移，每条路由和写操作只保留一个权威实现；兼容适配器只转发和转换类型，不复制业务规则或双写新旧路径，完成迁移后删除。
 - 保持既有 HTTP 路径、状态码、JSON 字段、空数组与 `null`、时间单位、流式响应、配置和归档格式兼容。保持单进程部署、现有 HTTP 技术栈及 PostgreSQL / SQLite 存储，不夹带调度策略或业务能力变更。

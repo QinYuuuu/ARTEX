@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
@@ -200,42 +198,4 @@ func TestLookupAndRetryErrors(t *testing.T) {
 	store.EXPECT().RetryDelivery(mock.Anything, int64(7)).Return(errors.New("database failed")).Once()
 	requireKind(t, s.RetryDelivery(t.Context(), 7), apperrors.Invalid)
 	requireKind(t, (&service{}).Ready(t.Context()), apperrors.Unavailable)
-}
-
-func TestTestChannelUsesLocalTransport(t *testing.T) {
-	t.Setenv(transport.AllowLocalTargetsEnv, "1")
-	for _, success := range []bool{true, false} {
-		var payload map[string]any
-		hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Error(err)
-			}
-			if success {
-				fmt.Fprint(w, `{"errcode":0}`)
-			} else {
-				fmt.Fprint(w, `{"errcode":42,"errmsg":"rejected"}`)
-			}
-		}))
-		t.Cleanup(hook.Close)
-		store := mocks.NewMockNotificationStore(t)
-		settings := mocks.NewMockSettingsStore(t)
-		s := &service{store: store, settings: settings}
-		ch := storedChannel()
-		ch.Config, _ = json.Marshal(map[string]any{"webhook": hook.URL})
-		ch.Enabled = ptr(false)
-		store.EXPECT().Channel(mock.Anything, int64(7)).Return(ch, nil).Once()
-		settings.EXPECT().GetSetting("notify_public_base_url").Return("https://example.com///", true, nil).Once()
-		result, err := s.TestChannel(t.Context(), 7)
-		if success {
-			require.NoError(t, err)
-			require.True(t, result.OK)
-			require.GreaterOrEqual(t, result.LatencyMS, int64(0))
-		} else {
-			requireKind(t, err, apperrors.Upstream)
-			require.ErrorContains(t, err, "rejected")
-		}
-		require.Equal(t, "actionCard", payload["msgtype"])
-		card := payload["actionCard"].(map[string]any)
-		require.Equal(t, "https://example.com", card["singleURL"])
-	}
 }

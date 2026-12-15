@@ -267,7 +267,7 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t taskruntime.Handle)
 		Summary: fmt.Sprintf("任务超时收尾·终局判定(第 %d 轮)", e.nextPlannerRound(info.ID))})
 	tTaskID, _ := strconv.ParseInt(info.ID, 10, 64)
 	e.BeginLLMCall(info.ID)
-	met, reason, err := planner.Plan(fctx, tTaskID, e.assets, agent.NewBlackboard(info.ExplorationID), info.Goal, t.DrainTriggers(), emit)
+	met, reason, err := planner.Plan(fctx, tTaskID, agent.NewBlackboard(info.ExplorationID), info.Goal, t.DrainTriggers(), emit)
 	e.EndLLMCall(info.ID)
 	if err != nil {
 		log.Printf("[deadline] task %s 终局规划出错: %v", info.ID, err)

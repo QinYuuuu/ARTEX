@@ -290,9 +290,8 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 //
 // Asset and company tools work without a Blackboard. Exploration tools report
 // the missing task context through ToolSet.needExploration.
-func buildDomainReg(stores agent.AssetStores) map[string]actool.CoreTool {
+func buildDomainReg() map[string]actool.CoreTool {
 	serverTS := agent.NewToolSet(nil, "")
-	serverTS.AssetStores = stores
 	reg := make(map[string]actool.CoreTool)
 	for _, t := range serverTS.AllDomainTools() {
 		reg[t.Name()] = t

@@ -70,3 +70,23 @@ func TestRunErrorsAndCancellation(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRemoteURLRejectsInvalidSources(t *testing.T) {
+	client := NewClient()
+	for _, raw := range []string{
+		"file:///tmp/repo",
+		"ssh://example.invalid/repo",
+		"https://admin@example.invalid/repo",
+		"https://admin:@example.invalid/repo",
+		"https://:secret@example.invalid/repo",
+		"https://ad%3Amin:secret@example.invalid/repo",
+		"https://admin:sec%0Aret@example.invalid/repo",
+		"https://admin:sec%00ret@example.invalid/repo",
+		"https://example.invalid/repo?token=secret",
+		"ext::command",
+	} {
+		if client.ValidateRemoteURL(raw) == nil {
+			t.Errorf("accepted URL %q", raw)
+		}
+	}
+}

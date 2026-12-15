@@ -5,15 +5,15 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
+	mockfiles "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/file/skills"
+	archive "github.com/Autumn-27/artex/builder/zip"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
 	"github.com/klauspost/compress/zstd"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -108,14 +108,24 @@ const (
 	zipMethodDeflate64 = 9
 )
 
-// uploadZip preserves the existing archive regression cases at the use-case boundary.
-func uploadZip(t *testing.T, skillDir string, filename string, data []byte) (dto.SkillInstalled, error) {
+func uploadZip(t *testing.T, files *mockfiles.MockStore, filename string, data []byte) (dto.SkillInstalled, error) {
 	t.Helper()
-	service := &service{files: skillfiles.New(&config.Config{SkillDir: skillDir}), runtime: skillSourceStub{
-		RootFunc:   func() string { return skillDir },
-		StatusFunc: func() (dto.SkillSyncStatus, bool) { return dto.SkillSyncStatus{}, false },
-	}}
-	return service.Upload(t.Context(), dto.SkillUpload{Filename: filename, Data: data})
+	s := &service{files: files, runtime: runtimeFor("", dto.SkillSyncStatus{})}
+	return s.Upload(t.Context(), dto.SkillUpload{Filename: filename, Data: data})
+}
+
+func expectSkillInstall(t *testing.T, names ...string) *mockfiles.MockStore {
+	t.Helper()
+	files := mockfiles.NewMockStore(t)
+	files.EXPECT().Stat("中文技能").Return(os.ErrNotExist).Once()
+	files.EXPECT().Install("中文技能", "中文技能/", mock.Anything, false).Run(func(_, _ string, entries []archive.Entry, _ bool) {
+		var got []string
+		for _, entry := range entries {
+			got = append(got, entry.Name)
+		}
+		require.Equal(t, names, got)
+	}).Return(len(names), nil).Once()
+	return files
 }
 
 const zhSkillMD = "---\nname: 中文技能\ndescription: 测试\n---\n正文\n"
@@ -123,22 +133,15 @@ const zhSkillMD = "---\nname: 中文技能\ndescription: 测试\n---\n正文\n"
 // A zstd-compressed archive (WinZip 的可选压缩方式) used to blow up with
 // "zip: unsupported compression"; it now installs like any Deflate archive.
 func TestUploadSkillZstdAndChineseNames(t *testing.T) {
-	dir := t.TempDir()
 	data := buildZip(t,
 		zipFile{name: "中文技能/SKILL.md", body: zhSkillMD, method: zipMethodZstd},
 		zipFile{name: "中文技能/参考/说明 文档.md", body: "参考", method: zipMethodZstd},
 		zipFile{name: "中文技能/scripts/run.py", body: "print(1)", method: zip.Deflate},
 	)
-	out, err := uploadZip(t, dir, "中文技能.zip", data)
+	files := expectSkillInstall(t, "中文技能/SKILL.md", "中文技能/参考/说明 文档.md", "中文技能/scripts/run.py")
+	out, err := uploadZip(t, files, "中文技能.zip", data)
 	require.NoError(t, err)
-	if out.Name != "中文技能" {
-		t.Fatalf("name = %v, want 中文技能", out.Name)
-	}
-	for _, rel := range []string{"SKILL.md", "参考/说明 文档.md", "scripts/run.py"} {
-		if _, err := os.Stat(filepath.Join(dir, "中文技能", rel)); err != nil {
-			t.Errorf("missing extracted file %q: %v", rel, err)
-		}
-	}
+	require.Equal(t, dto.SkillInstalled{Name: "中文技能", Files: 3}, out)
 }
 
 // GBK-named entries (7-Zip / 资源管理器 on Chinese Windows) must be decoded rather
@@ -151,19 +154,14 @@ func TestUploadSkillGBKNames(t *testing.T) {
 		}
 		return b
 	}
-	dir := t.TempDir()
 	data := buildZip(t,
 		zipFile{name: gbk("中文技能/SKILL.md"), body: zhSkillMD, method: zip.Deflate, nonUTF8: true},
 		zipFile{name: gbk("中文技能/参考资料.md"), body: "内容", method: zip.Deflate, nonUTF8: true},
 	)
-	out, err := uploadZip(t, dir, "skill.zip", data)
+	files := expectSkillInstall(t, "中文技能/SKILL.md", "中文技能/参考资料.md")
+	out, err := uploadZip(t, files, "skill.zip", data)
 	require.NoError(t, err)
-	if out.Name != "中文技能" {
-		t.Fatalf("name = %v, want 中文技能", out.Name)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "中文技能", "参考资料.md")); err != nil {
-		t.Errorf("GBK-named entry not extracted: %v", err)
-	}
+	require.Equal(t, dto.SkillInstalled{Name: "中文技能", Files: 2}, out)
 }
 
 // An archive we genuinely cannot decode should name the method in Chinese instead of
@@ -172,7 +170,7 @@ func TestUploadSkillUnsupportedMethod(t *testing.T) {
 	data := buildZip(t,
 		zipFile{name: "demo/SKILL.md", body: "---\nname: demo\n---\n", method: zipMethodDeflate64},
 	)
-	_, err := uploadZip(t, t.TempDir(), "demo.zip", data)
+	_, err := uploadZip(t, mockfiles.NewMockStore(t), "demo.zip", data)
 	requireKind(t, err, apperrors.Invalid)
 	msg := err.Error()
 	if !strings.Contains(msg, "Deflate64") || !strings.Contains(msg, "不支持的压缩方式") {
@@ -192,7 +190,7 @@ func TestUploadSkillEncrypted(t *testing.T) {
 	data[local+6] |= 1
 	data[central+8] |= 1
 
-	_, err := uploadZip(t, t.TempDir(), "demo.zip", data)
+	_, err := uploadZip(t, mockfiles.NewMockStore(t), "demo.zip", data)
 	requireKind(t, err, apperrors.Invalid)
 	if msg := err.Error(); !strings.Contains(msg, "已加密") {
 		t.Fatalf("error = %q, want 加密 hint", msg)
@@ -205,14 +203,12 @@ func TestUploadSkillRejectsTraversal(t *testing.T) {
 		zipFile{name: "demo/SKILL.md", body: "---\nname: demo\n---\n", method: zip.Deflate},
 		zipFile{name: "demo/../../evil.sh", body: "rm -rf /", method: zip.Deflate},
 	)
-	dir := t.TempDir()
-	_, err := uploadZip(t, dir, "demo.zip", data)
+	files := mockfiles.NewMockStore(t)
+	files.EXPECT().Stat("demo").Return(os.ErrNotExist).Once()
+	_, err := uploadZip(t, files, "demo.zip", data)
 	requireKind(t, err, apperrors.Invalid)
 	if msg := err.Error(); !strings.Contains(msg, "非法路径") {
 		t.Fatalf("error = %q, want 非法路径", msg)
-	}
-	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
-		t.Fatalf("upload left files behind: %v", entries)
 	}
 }
 

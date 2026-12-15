@@ -54,9 +54,10 @@ func overviewTools(t *testing.T, sources []db.TaskSource) (*ToolSet, overviewSto
 	s.nodes.EXPECT().ActiveDigests(localExpID).Return(nil, nil).Once()
 	s.edges.EXPECT().Edges(localExpID, mock.Anything).Return(nil, nil).Twice()
 	s.edges.EXPECT().CoveredMembers(localExpID).Return(nil, nil).Once()
-	tools := NewToolSet(&Blackboard{id: localExpID, explorations: s.explorations, nodes: s.nodes, edges: s.edges}, "planner")
-	tools.SetTaskID(localTaskID)
-	tools.assets = s.assets
+	tools := &ToolSet{
+		ts:     &Blackboard{id: localExpID, explorations: s.explorations, nodes: s.nodes, edges: s.edges},
+		worker: "planner", taskID: localTaskID, assets: s.assets,
+	}
 	return tools, s
 }
 
@@ -65,7 +66,9 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprintf("coverage=%t", enabled), func(t *testing.T) {
 			tools, s := overviewTools(t, nil)
-			tools.SetCoverageEnabled(enabled)
+			s.assets.EXPECT().CoverageEnabled(localTaskID).Return(enabled).Once()
+			tools.bindTask(localTaskID)
+			require.Equal(t, !enabled, tools.CoverageDisabled())
 			if enabled {
 				s.assets.EXPECT().TaskCoverageWithSources(localTaskID).Return(&db.Coverage{Denominator: 1}, nil).Once()
 			}
@@ -93,7 +96,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 
 func TestListAssetsKeepsTaskScopeForCompanyQueries(t *testing.T) {
 	assets := mockdb.NewMockAssetStore(t)
-	tools := NewToolSet(&Blackboard{id: localExpID}, "planner")
+	tools := &ToolSet{ts: &Blackboard{id: localExpID}, worker: "planner"}
 	tools.SetTaskID(localTaskID)
 	tools.assets = assets
 	const domain = "company.example.org"
@@ -173,7 +176,7 @@ func TestBlackboardInheritedNodesAreReadOnly(t *testing.T) {
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	edges := mockdb.NewMockExplorationEdgeStore(t)
 	explorations := mockdb.NewMockExplorationStore(t)
-	tools := NewToolSet(&Blackboard{id: localExpID, nodes: nodes, edges: edges, explorations: explorations}, "worker")
+	tools := &ToolSet{ts: &Blackboard{id: localExpID, nodes: nodes, edges: edges, explorations: explorations}, worker: "worker"}
 	tools.SetTaskID(localTaskID)
 	fact := &db.Node{ID: 31, Kind: db.KindFact, SourceTaskID: 12, Inherited: true}
 	finding := &db.Node{ID: 33, Kind: db.KindFinding, SourceTaskID: 12, Inherited: true}
@@ -210,7 +213,7 @@ func TestBlackboardInheritedNodesAreReadOnly(t *testing.T) {
 func TestBlackboardInheritedActivity(t *testing.T) {
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	activity := mockdb.NewMockExplorationActivityStore(t)
-	tools := NewToolSet(&Blackboard{id: localExpID, nodes: nodes, activity: activity}, "worker")
+	tools := &ToolSet{ts: &Blackboard{id: localExpID, nodes: nodes, activity: activity}, worker: "worker"}
 	intent := &db.Node{ID: 32, Kind: db.KindIntent, SourceTaskID: 12, Inherited: true}
 	steps := []db.Activity{{ID: 51, NodeID: &intent.ID, Kind: "result", Summary: "shared trace marker", Inherited: true, SourceTaskID: 12}}
 	nodes.EXPECT().GetNodeWithSources(localExpID, intent.ID).Return(intent, nil).Twice()
@@ -242,7 +245,7 @@ func TestBlackboardInheritedActivity(t *testing.T) {
 func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	activity := mockdb.NewMockExplorationActivityStore(t)
-	tools := NewToolSet(&Blackboard{id: localExpID, nodes: nodes, activity: activity}, "worker")
+	tools := &ToolSet{ts: &Blackboard{id: localExpID, nodes: nodes, activity: activity}, worker: "worker"}
 	intent := &db.Node{ID: 32, Kind: db.KindIntent}
 	nodes.EXPECT().GetNodeWithSources(localExpID, intent.ID).Return(intent, nil).Twice()
 	ids := []int64{8, 4, 9, 7, 3}

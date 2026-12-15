@@ -52,15 +52,15 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 // One ToolSet is created per planner/worker run; per-run signals live here.
 type ToolSet struct {
 	findingRecorder FindingRecorder
-	AssetStores
-	ts     *Blackboard
-	worker string
-	taskID int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
-	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
-	// zero value (all existing ToolSet constructions) means ENABLED — matching the
-	// DB default (true). When true: graphOverviewData drops the coverage block, the
-	// auto-scope hook (insertAssets) is skipped, and add_task_scope/list_untested_assets
-	// are filtered out of the agent's tool list. The scope field stays regardless.
+	assets          db.AssetStore
+	companies       db.CompanyStore
+	scopes          db.TaskScopeStore
+	rules           db.AssetInterceptStore
+	ts              *Blackboard
+	worker          string
+	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	// Coverage defaults to enabled. Disabling it hides the metrics and
+	// coverage tools but keeps host counts and explicit asset scope writes.
 	coverageDisabled bool
 	// ownerNode is the exploration node that writes attach to: assets this run
 	// touches get anchored to it as lineage/provenance (NOT visibility — the asset
@@ -159,16 +159,30 @@ func (w WriteCounts) String() string {
 // honest breakdown instead of calling assets/findings "facts").
 func (t *ToolSet) Writes() WriteCounts { return t.writes }
 
+// NewToolSet borrows the published database for all four stores. Without
+// a database, asset tools remain unavailable even if a Blackboard is present.
 func NewToolSet(ts *Blackboard, worker string) *ToolSet {
-	return &ToolSet{ts: ts, worker: worker}
+	tools := &ToolSet{ts: ts, worker: worker}
+	if pg := db.GetDB(); pg != nil {
+		tools.assets = db.NewAssetStoreWithDB(pg)
+		tools.companies = db.NewCompanyStoreWithDB(pg)
+		tools.scopes = db.NewTaskScopeStoreWithDB(pg)
+		tools.rules = db.NewAssetInterceptStoreWithDB(pg)
+	}
+	return tools
 }
 
-// SetTaskID sets the PG task id on this ToolSet so that report_finding can
-// dual-write to the standalone findings table (which survives task deletion).
+// bindTask loads the coverage setting once for a planner, worker or chat turn.
+func (t *ToolSet) bindTask(id int64) {
+	t.SetTaskID(id)
+	t.SetCoverageEnabled(t.assets == nil || t.assets.CoverageEnabled(id))
+}
+
+// SetTaskID associates writes with the current task.
 func (t *ToolSet) SetTaskID(id int64) { t.taskID = id }
 
 // SetCoverageEnabled records whether this task has the asset-coverage feature on
-// (default enabled). Passing false makes graphOverviewData omit the coverage block
+// (default enabled). Passing false makes graphOverviewData omit coverage metrics
 // and DropCoverageTools filter the two coverage-only tools out of the agent's tool
 // list. It does NOT stop scope accumulation: insertAssets' auto-scope hook runs
 // either way, because task_scope is the task's range boundary (the filter basis for

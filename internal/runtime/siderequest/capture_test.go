@@ -3,12 +3,10 @@ package siderequest
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"iter"
 	"strings"
 	"testing"
 
-	llmpool "github.com/Autumn-27/artex/builder/llm/pool"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/norma/harness"
@@ -58,12 +56,9 @@ func TestCheckpointDeepCopyAndBoundaries(t *testing.T) {
 	}
 }
 
-func TestSnapshotExcludesPartialStreamAndSelectsPoolMember(t *testing.T) {
+func TestSnapshotExcludesPartialStream(t *testing.T) {
 	var snapshots []dto.SideQuestionSnapshot
-	failed := BindProvider(&testutil.LLMProvider{StreamFunc: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
-		return func(y func(llm.StreamEvent, error) bool) { y(llm.StreamEvent{}, errors.New("HTTP 503 unavailable")) }
-	}}, dto.ModelConfig{Model: "failed", Stream: true}, 1, "failed")
-	good := BindProvider(&testutil.LLMProvider{StreamFunc: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	provider := BindProvider(&testutil.LLMProvider{StreamFunc: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 		return func(y func(llm.StreamEvent, error) bool) {
 			if !y(llm.StreamEvent{Type: llm.SETextDelta, Text: "complete"}, nil) {
 				return
@@ -71,9 +66,8 @@ func TestSnapshotExcludesPartialStreamAndSelectsPoolMember(t *testing.T) {
 			y(llm.StreamEvent{Type: llm.SEMessageStop}, nil)
 		}
 	}}, dto.ModelConfig{Model: "selected", Stream: true}, 2, "selected")
-	pool := llmpool.New([]*llmpool.Member{{ID: 1, Name: "failed", Rank: 2, Prov: failed}, {ID: 2, Name: "selected", Rank: 1, Prov: good}}, nil)
 	ctx := WithPublisher(t.Context(), func(s dto.SideQuestionSnapshot) { snapshots = append(snapshots, s) })
-	ctx, deps := AttachCapture(ctx, dto.SideQuestionParent{ConversationID: 2}, harness.QueryDeps{}, pool)
+	ctx, deps := AttachCapture(ctx, dto.SideQuestionParent{ConversationID: 2}, harness.QueryDeps{}, provider)
 	for ev, err := range deps.CallModel(ctx, testutil.SideRequestFixture()) {
 		if err != nil {
 			t.Fatal(err)
@@ -93,7 +87,7 @@ func TestSnapshotExcludesPartialStreamAndSelectsPoolMember(t *testing.T) {
 	for range deps.CallModel(ctx, testutil.SideRequestFixture()) {
 		break
 	}
-	if len(snapshots) != count+2 || len(snapshots[len(snapshots)-1].Request.Messages) != len(testutil.SideRequestFixture().Messages) {
+	if len(snapshots) != count+1 || len(snapshots[len(snapshots)-1].Request.Messages) != len(testutil.SideRequestFixture().Messages) {
 		t.Fatal("consumer stop published partial reply")
 	}
 }

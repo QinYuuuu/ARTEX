@@ -73,5 +73,6 @@ flowchart LR
 
 ```sh
 go test -race ./component/siderequest ./internal/runtime/siderequest ./api/handler/siderequest ./internal/runtime/llm
-go test -race ./db ./component/taskarchive ./agent ./server -run '^Test(Side|TaskArchive|RuntimeBorrowsSharedDatabase|CaptureRun)'
+go test -race ./agent -run '^TestCaptureRun'
+go test -race ./db -run '^Test(Side|TaskArchive)'
 ```

@@ -392,7 +392,7 @@ func (s *TaskCoordinator) createGoals(ctx context.Context, t taskruntime.Handle,
 	taskID, _ := strconv.ParseInt(info.ID, 10, 64)
 	s.engine.BeginLLMCall(info.ID)
 	goalRuntime := s.agents.AgentsForTask(info.ID).Goals
-	decomposed := goalRuntime.Decompose(ctx, s.dir, info.Goal, info.Description, s.engine.assets, agent.NewBlackboard(info.ExplorationID), taskID, emit)
+	decomposed := goalRuntime.Decompose(ctx, s.dir, info.Goal, info.Description, agent.NewBlackboard(info.ExplorationID), taskID, emit)
 	s.engine.EndLLMCall(info.ID)
 	for _, g := range decomposed {
 		if strings.TrimSpace(g.Text) != "" {

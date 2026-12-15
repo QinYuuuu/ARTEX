@@ -1,9 +1,7 @@
 package tool
 
 import (
-	"context"
 	"errors"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -11,8 +9,6 @@ import (
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
-	toolruntime "github.com/Autumn-27/artex/internal/runtime/tool"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -128,28 +124,4 @@ func TestToolErrorsAndReadiness(t *testing.T) {
 	(&Handler{tools: service}).TestCustom(w, httptest.NewRequest("POST", "/", strings.NewReader("bad JSON")))
 	require.Equal(t, 400, w.Code)
 	require.JSONEq(t, `{"error":"无效的请求体"}`, w.Body.String())
-}
-
-type unusedTester struct{ t *testing.T }
-
-func (u unusedTester) Test(context.Context, dto.ToolTestInput) dto.ToolTestResult {
-	u.t.Fatal("constructor started execution")
-	return dto.ToolTestResult{}
-}
-
-func TestToolConstructorUsesPublishedResources(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := toolruntime.Bind(cfg, nil, unusedTester{t})
-	require.NoError(t, err)
-	t.Cleanup(release)
-	for range 2 {
-		h, err := New(cfg)
-		require.NoError(t, err)
-		w := httptest.NewRecorder()
-		h.List(w, httptest.NewRequest(http.MethodGet, "/", nil))
-		require.Equal(t, 503, w.Code)
-	}
-	release()
-	_, err = New(cfg)
-	require.ErrorContains(t, err, "not initialized")
 }

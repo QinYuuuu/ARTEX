@@ -15,7 +15,7 @@ func TestFindingWorkflowSharedAssemblyAndSwitch(t *testing.T) {
 	ToolAugment = nil
 	on := false
 	FindingTrafficBindingEnabled = func() bool { return on }
-	ts := NewToolSet(nil, "fixture")
+	ts := &ToolSet{worker: "fixture"}
 	ToolResolve = func(_ context.Context, _ string, base []actool.CoreTool) []actool.CoreTool {
 		out := make([]actool.CoreTool, len(base))
 		for i, tool := range base {
