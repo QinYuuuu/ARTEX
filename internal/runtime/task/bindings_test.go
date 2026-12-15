@@ -137,10 +137,14 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
+	_, err = LookupGoalDecomposer(cfg)
+	require.ErrorIs(t, err, errExecutionUnavailable)
 	release()
 	release, err = BindExecution(cfg, registry, nil, exec)
 	require.NoError(t, err)
 	t.Cleanup(release)
+	_, err = LookupGoalDecomposer(cfg)
+	require.ErrorIs(t, err, errExecutionUnavailable)
 	ops, reader, err := LookupExecution(cfg)
 	require.NoError(t, err)
 	bound, err := Lookup(cfg)
@@ -167,6 +171,10 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	otherRuns := 0
 	other := exec
 	other.Context = otherCtx
+	other.Goals = func(ctx context.Context, info dto.TaskInfo) []dto.GoalInput {
+		require.Same(t, otherCtx, ctx)
+		return []dto.GoalInput{{Text: info.Goal}}
+	}
 	var started []string
 	inflight := 0
 	other.Runner = lifecycleRunner{
@@ -189,6 +197,11 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	releaseOther, err := BindExecution(otherCfg, registry, engine, other)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
+	decompose, err := LookupGoalDecomposer(otherCfg)
+	require.NoError(t, err)
+	require.Equal(t, []dto.GoalInput{{Text: "original"}}, decompose(otherCtx, dto.TaskInfo{Goal: "original"}))
+	_, err = LookupGoalDecomposer(cfg)
+	require.ErrorIs(t, err, errExecutionUnavailable)
 	second, otherReader, err := LookupExecution(otherCfg)
 	require.NoError(t, err)
 	require.NotSame(t, ops, second)

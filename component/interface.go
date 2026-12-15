@@ -159,6 +159,12 @@ type Tasks interface {
 	LLMResolution(context.Context, string) (dto.TaskLLMRoles, error)
 }
 
+// TaskGoals prepares initial objectives before the task engine starts.
+type TaskGoals interface {
+	NeedsInitialization(explorationID int64) bool
+	Initialize(context.Context, dto.TaskInfo) []string
+}
+
 // TaskArchive encodes consistent task data into cold archive snapshots.
 type TaskArchive interface {
 	SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*dto.TaskArchiveSnapshot, error)

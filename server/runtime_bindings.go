@@ -6,6 +6,8 @@ import (
 
 	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/component/intercept"
+	"github.com/Autumn-27/artex/component/settings"
+	"github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	"github.com/Autumn-27/artex/internal/explorationruntime"
@@ -142,6 +144,11 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 		return nil, err
 	}
 	if err := releases.add(s.bindModelExecution(&cfg)); err != nil {
+		return nil, err
+	}
+	s.settings = settings.New(&cfg)
+	s.goals, err = tasks.NewGoals(&cfg)
+	if err != nil {
 		return nil, err
 	}
 

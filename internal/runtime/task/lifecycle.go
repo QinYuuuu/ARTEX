@@ -11,6 +11,9 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
+// GoalDecomposer runs the task-bound model and streams its execution activity.
+type GoalDecomposer func(context.Context, dto.TaskInfo) []dto.GoalInput
+
 // Execution provides access to the existing execution and storage owners.
 // The registry and engine are shared with queries for the same application.
 type Execution struct {
@@ -24,6 +27,7 @@ type Execution struct {
 	AbortDelete func(string)
 	Drain       Drain
 	EvictAgents func(string)
+	Goals       GoalDecomposer
 }
 
 // Storage commits durable changes only. The caller publishes them to live tasks.

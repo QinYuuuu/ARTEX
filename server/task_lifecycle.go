@@ -22,6 +22,7 @@ func (s *TaskCoordinator) taskExecution(ctx context.Context) taskruntime.Executi
 		AbortDelete: s.abortTaskDelete,
 		Drain:       s.taskDrain(),
 		EvictAgents: s.modelRuntime().EvictTask,
+		Goals:       s.decomposeGoals,
 	}
 }
 

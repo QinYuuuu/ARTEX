@@ -74,8 +74,8 @@ type GoalSpec struct {
 
 // DecomposeGoals asks the LLM to break a pentest task goal into discrete,
 // independently-verifiable objectives (each becomes a goal node). Returns nil if
-// no provider is configured or the call yields nothing — the caller then falls
-// back to a rule-based split so goal nodes always exist.
+// no provider is configured or the call yields nothing. Task initialization
+// uses the original non-empty goal as a single fallback in that case.
 //
 // prov is supplied by the caller (rather than built here from a Config) so goal
 // decomposition rides the SAME provider instance as the rest of the engine — it
