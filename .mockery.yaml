@@ -528,15 +528,21 @@ packages:
     interfaces:
       Recording:
         config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
           structname: MockRecording
           filename: recording.go
   github.com/Autumn-27/artex/internal/runtime/llm:
     interfaces:
+      ModelRuntime:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockModelRuntime
+          filename: model_runtime.go
       ModelTasks:
         config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
           structname: MockModelTasks
           filename: model_tasks.go
@@ -544,25 +550,25 @@ packages:
     interfaces:
       AgentControl:
         config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
           structname: MockAgentControl
           filename: agent_control.go
       TaskReader:
         config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
           structname: MockTaskReader
           filename: task_reader.go
       CreatedTask:
         config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
           structname: MockCreatedTask
           filename: created_task.go
       TaskRegistry:
         config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
           structname: MockTaskRegistry
           filename: task_registry.go
@@ -570,7 +576,7 @@ packages:
     interfaces:
       categoryRuntime:
         config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
           structname: MockCategoryRuntime
           filename: category_runtime.go
@@ -578,7 +584,7 @@ packages:
     interfaces:
       companyRuntime:
         config:
-          dir: "{{.ConfigDir}}/_mocks/runtime"
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
           structname: MockCompanyRuntime
           filename: company_runtime.go

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
@@ -33,12 +34,6 @@ func (r *recoveryRegistry) LLMRecoveryTarget(id string) (int64, taskruntime.LLMS
 }
 func (r *recoveryRegistry) Notify(id string) { r.notified = append(r.notified, id) }
 
-type recoveryModels struct{ modelState }
-
-func (recoveryModels) TaskAvailable(state taskruntime.LLMState, roles ...string) bool {
-	return len(state.ProfileIDs) == 0 && len(roles) == 2 && roles[0] == "planner" && roles[1] == "worker"
-}
-
 func TestProfileRecoverySkipsMissingTerminalAndUnavailableTasks(t *testing.T) {
 	registry := &recoveryRegistry{ids: []string{"1", "2", "3", "4", "5"}, published: make(map[string]taskruntime.LLMState)}
 	store := mockdb.NewMockTaskStore(t)
@@ -49,7 +44,10 @@ func TestProfileRecoverySkipsMissingTerminalAndUnavailableTasks(t *testing.T) {
 	exploration := mockdb.NewMockExplorationNodeStore(t)
 	exploration.EXPECT().ReopenIntentsByBlockedReason(int64(50), db.IntentBlockedLLMQuota).Return(int64(0), errors.New("best effort")).Once()
 	tasks := profileTasks{registry: registry, store: store, nodes: exploration}
-	tasks.restoreAfterDelete(recoveryModels{})
+	models := mockruntime.NewMockModelRuntime(t)
+	models.EXPECT().TaskAvailable(taskruntime.LLMState{ProfileIDs: []int64{4}}, []string{"planner", "worker"}).Return(false).Once()
+	models.EXPECT().TaskAvailable(taskruntime.LLMState{ChainRevision: 5, FailoverState: "default"}, []string{"planner", "worker"}).Return(true).Once()
+	tasks.restoreAfterDelete(models)
 	require.Equal(t, []string{"3", "4", "5"}, registry.notified)
 	require.Len(t, registry.published, 3)
 	require.Equal(t, taskruntime.LLMState{ChainRevision: 5, FailoverState: "default"}, registry.published["5"])

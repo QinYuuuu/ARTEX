@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	dbmock "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"

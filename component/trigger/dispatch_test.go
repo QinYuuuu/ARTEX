@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
@@ -56,6 +57,13 @@ func (q *fakeQueue) submitted() []triggerruntime.Run {
 	return append([]triggerruntime.Run(nil), q.runs...)
 }
 
+func chatModels(t *testing.T, ready bool) *mockruntime.MockModelRuntime {
+	t.Helper()
+	models := mockruntime.NewMockModelRuntime(t)
+	models.EXPECT().ChatReady().Return(ready).Maybe()
+	return models
+}
+
 func TestTickSkipsFailedFindingReportButAdvancesWatermark(t *testing.T) {
 	store := &fakeStore{
 		triggers: []*db.AgentTrigger{{AgentKey: "reporter", OnToolCall: true, ToolNames: []string{"report_finding"}}},
@@ -65,7 +73,7 @@ func TestTickSkipsFailedFindingReportButAdvancesWatermark(t *testing.T) {
 		},
 	}
 	runtime := &fakeQueue{}
-	s := &service{store: store, runtime: runtime, ready: func() bool { return true }}
+	s := &service{store: store, runtime: runtime, models: chatModels(t, true)}
 	s.Tick()
 	require.Equal(t, "42", store.states[schedKeyLastToolCall], "failed finding must still advance the watermark")
 	require.Empty(t, runtime.submitted(), "a failed finding report must not fire")
@@ -80,7 +88,7 @@ func TestTickFiresSelectedToolCall(t *testing.T) {
 		},
 	}
 	runtime := &fakeQueue{}
-	s := &service{store: store, runtime: runtime, ready: func() bool { return true }}
+	s := &service{store: store, runtime: runtime, models: chatModels(t, true)}
 	s.Tick()
 	require.Equal(t, "43", store.states[schedKeyLastToolCall])
 	runs := runtime.submitted()
@@ -98,7 +106,7 @@ func TestTickSkipsWhenChatUnavailableButAdvancesWatermark(t *testing.T) {
 		toolCalls: []db.TaskEvent{{NodeID: 43, TaskID: 7, Tool: "curl"}},
 	}
 	runtime := &fakeQueue{}
-	s := &service{store: store, runtime: runtime, ready: func() bool { return false }}
+	s := &service{store: store, runtime: runtime, models: chatModels(t, false)}
 	s.Tick()
 	require.Equal(t, "43", store.states[schedKeyLastToolCall])
 	require.Empty(t, runtime.submitted())
@@ -141,7 +149,7 @@ func TestBehaviorDefaultsAndValidation(t *testing.T) {
 
 func TestFireMapsEventToQueueRun(t *testing.T) {
 	runtime := &fakeQueue{}
-	s := &service{store: &fakeStore{states: map[string]string{}}, runtime: runtime, ready: func() bool { return true },
+	s := &service{store: &fakeStore{states: map[string]string{}}, runtime: runtime, models: chatModels(t, true),
 		agents: fakeAgents{agents: map[string]*db.Agent{"custom": {Key: "custom", TriggerRunMode: "serial", TriggerMergeMode: "none"}}}}
 	s.Fire(dtoTrigger("custom", 7, true))
 	runs := runtime.submitted()
@@ -165,8 +173,8 @@ func dtoTrigger(agentKey string, taskID int64, mergeable bool) (out dto.TriggerF
 func TestFireWithoutStoreOrAvailabilityDoesNothing(t *testing.T) {
 	runtime := &fakeQueue{}
 	for _, s := range []*service{
-		{store: nil, runtime: runtime, ready: func() bool { return true }},
-		{store: &fakeStore{}, runtime: runtime, ready: func() bool { return false }},
+		{store: nil, runtime: runtime, models: chatModels(t, true)},
+		{store: &fakeStore{}, runtime: runtime, models: chatModels(t, false)},
 	} {
 		s.Fire(dtoTrigger("custom", 1, false))
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/common/tests"
@@ -16,22 +17,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
-
-type testModels struct {
-	current, cached   dto.ModelConfig
-	exists, available bool
-	provider          llm.Provider
-	cacheReads        int
-}
-
-func (m *testModels) LoadProfileConfig(int64) (dto.ModelConfig, bool) { return m.current, m.exists }
-func (m *testModels) ProviderForProfile(int64) (llm.Provider, dto.ModelConfig, bool) {
-	m.cacheReads++
-	return m.provider, m.cached, m.available
-}
-func (m *testModels) DirectProvider() (llm.Provider, dto.ModelConfig, bool) {
-	return m.provider, m.cached, m.available
-}
 
 func TestProviderValidatesPersistedAndCachedIdentity(t *testing.T) {
 	cfg := dto.ModelConfig{Format: llm.FormatOpenAI, BaseURL: "http://fixture.invalid", APIKey: "test", Model: "fixture", Stream: true}
@@ -55,20 +40,28 @@ func TestProviderValidatesPersistedAndCachedIdentity(t *testing.T) {
 		{name: "nil provider", cached: cfg, available: true, nilProvider: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			models := &testModels{current: tc.current, cached: tc.cached, exists: tc.exists, available: tc.available}
+			models := mockruntime.NewMockModelRuntime(t)
+			var provider llm.Provider
 			if !tc.nilProvider {
-				models.provider = &tests.LLMProvider{}
+				provider = &tests.LLMProvider{}
+			}
+			if tc.profileID > 0 {
+				models.EXPECT().LoadProfileConfig(tc.profileID).Return(tc.current, tc.exists).Once()
+				if tc.cacheReads > 0 {
+					models.EXPECT().ProviderForProfile(tc.profileID).Return(provider, tc.cached, tc.available).Times(tc.cacheReads)
+				}
+			} else {
+				models.EXPECT().DirectProvider().Return(provider, tc.cached, tc.available).Once()
 			}
 			s := &execution{models: models}
 			got, err := s.Provider(sideruntime.ModelForConfig(cfg, tc.profileID, "fixture"))
 			if tc.valid {
 				require.NoError(t, err)
-				require.Same(t, models.provider, got)
+				require.Same(t, provider, got)
 			} else {
 				require.Nil(t, got)
 				require.EqualError(t, err, "模型配置已删除或变化，请先运行主 Agent 更新上下文")
 			}
-			require.Equal(t, tc.cacheReads, models.cacheReads)
 		})
 	}
 }

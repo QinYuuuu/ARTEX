@@ -9,6 +9,7 @@ import (
 
 	mockclient "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/llm/client"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -23,13 +24,19 @@ func fixture(t *testing.T) (*service, *mockdb.MockLLMStore, *mockclient.MockClie
 	store := mockdb.NewMockLLMStore(t)
 	client := mockclient.NewMockClient(t)
 	var events []string
-	models := &llmruntime.Runtime{}
-	models.Initialize()
-	t.Cleanup(models.Close)
+	models := mockruntime.NewMockModelRuntime(t)
+	models.EXPECT().Current().Return(llmruntime.ConfigFrom(dto.LLMConfig{Provider: "openai", APIKey: "global-key"}), "global-key", true).Maybe()
+	models.EXPECT().InvalidateProfiles().Run(func() { events = append(events, "invalidate") }).Maybe()
+	models.EXPECT().ReapplyActive().Run(func() { events = append(events, "reapply") }).Maybe()
+	models.EXPECT().ApplyRetryPolicy().Run(func() { events = append(events, "retry") }).Maybe()
+	models.EXPECT().Apply(mock.Anything, mock.Anything).Run(func(dto.ModelConfig, string) { events = append(events, "apply") }).Return(nil).Maybe()
+	models.EXPECT().ActiveConfig().Run(func() { events = append(events, "load") }).Return(dto.ModelConfig{}, "default", true).Maybe()
+	models.EXPECT().HealthSnapshot().Return(nil).Maybe()
+	models.EXPECT().ResetHealth(mock.Anything).Maybe()
 	s := &service{
 		store: store, client: client,
 		tasks:  profileTasks{registry: &observedRegistry{events: &events}},
-		models: &testModelState{Runtime: models, events: &events},
+		models: models,
 	}
 	return s, store, client, &events
 }
@@ -43,27 +50,6 @@ func (r *observedRegistry) OrderedIDs() []string {
 	*r.events = append(*r.events, "restore")
 	return nil
 }
-
-func (m *testModelState) Current() (dto.ModelConfig, string, bool) {
-	return llmruntime.ConfigFrom(dto.LLMConfig{Provider: "openai", APIKey: "global-key"}), "global-key", true
-}
-func (m *testModelState) InvalidateProfiles() { *m.events = append(*m.events, "invalidate") }
-func (m *testModelState) ReapplyActive()      { *m.events = append(*m.events, "reapply") }
-func (m *testModelState) Apply(dto.ModelConfig, string) error {
-	*m.events = append(*m.events, "apply")
-	return nil
-}
-func (m *testModelState) ActiveConfig() (dto.ModelConfig, string, bool) {
-	*m.events = append(*m.events, "load")
-	return dto.ModelConfig{}, "default", true
-}
-
-type testModelState struct {
-	*llmruntime.Runtime
-	events *[]string
-}
-
-func (m *testModelState) ApplyRetryPolicy() { *m.events = append(*m.events, "retry") }
 
 func TestSaveProfileDefaultsAndNormalization(t *testing.T) {
 	no := false

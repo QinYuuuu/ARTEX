@@ -11,16 +11,11 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
-
-type modelSource interface {
-	LoadProfileConfig(int64) (dto.ModelConfig, bool)
-	ProviderForProfile(int64) (llm.Provider, dto.ModelConfig, bool)
-	DirectProvider() (llm.Provider, dto.ModelConfig, bool)
-}
 
 type executor interface {
 	Provider(dto.SideQuestionModel) (llm.Provider, error)
@@ -29,7 +24,7 @@ type executor interface {
 
 type execution struct {
 	store        db.SideRequestStore
-	models       modelSource
+	models       llmruntime.ModelRuntime
 	outputTokens int
 }
 

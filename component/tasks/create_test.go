@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
@@ -72,7 +72,8 @@ func TestSpawnPreservesProfilePrecedenceAndLaunchOrder(t *testing.T) {
 			created := mockruntime.NewMockCreatedTask(t)
 			tasks := mockdb.NewMockTaskStore(t)
 			nodes := mockdb.NewMockExplorationNodeStore(t)
-			s := &service{registry: registry, tasks: tasks, nodes: nodes, providers: readyProvider{available: explicit}}
+			models := mockruntime.NewMockModelRuntime(t)
+			s := &service{registry: registry, tasks: tasks, nodes: nodes, providers: models}
 			spawn := dto.TaskSpawn{
 				Goal: "goal", ParentRef: "3", SourceTaskIDs: []string{" 02 "},
 				TimeoutSeconds: -1, PlanHeartbeatSeconds: 15, SeedFirstIntent: true,
@@ -80,6 +81,7 @@ func TestSpawnPreservesProfilePrecedenceAndLaunchOrder(t *testing.T) {
 			profile := int64(4)
 			if explicit {
 				spawn.LLMProfileID = 9
+				models.EXPECT().LoadProfileConfig(spawn.LLMProfileID).Return(dto.ModelConfig{}, true).Once()
 				profile = 9
 			} else {
 				registry.EXPECT().TaskLLMState("3").Return(taskruntime.LLMState{ProfileID: &profile}, true).Once()
@@ -106,7 +108,9 @@ func TestSpawnPreservesProfilePrecedenceAndLaunchOrder(t *testing.T) {
 }
 
 func TestSpawnValidatesBeforeCreation(t *testing.T) {
-	s := &service{registry: mockruntime.NewMockTaskRegistry(t), providers: readyProvider{}}
+	models := mockruntime.NewMockModelRuntime(t)
+	models.EXPECT().LoadProfileConfig(int64(5)).Return(dto.ModelConfig{}, false).Once()
+	s := &service{registry: mockruntime.NewMockTaskRegistry(t), providers: models}
 	in := dto.TaskSpawn{Goal: " ", SourceTaskIDs: []string{"invalid"}, LLMProfileID: 5}
 	_, err := s.Spawn(t.Context(), in)
 	require.EqualError(t, err, "goal 为必填")

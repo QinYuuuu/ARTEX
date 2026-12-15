@@ -8,7 +8,7 @@ import (
 	mockassembly "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent/assembly"
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
@@ -264,9 +264,12 @@ func TestExecutionBindingSharesOwnerAndReleasesAccess(t *testing.T) {
 	require.NoError(t, err)
 	r, err := Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, r, second.Runtime)
-	require.Same(t, e.Assembler, first.Assembler)
-	require.Same(t, first.ResolveChat("bound", nil), second.ResolveChat("bound", nil))
+	require.Same(t, r, first)
+	require.Same(t, first, second)
+	bound := first.(*binding)
+	require.Same(t, e.Runtime, bound.Runtime)
+	require.Same(t, e.Assembler, bound.Assembler)
+	require.Same(t, bound.ResolveChat("bound", nil), e.ResolveChat("bound", nil))
 	release()
 	_, err = LookupExecution(cfg)
 	require.Error(t, err)
@@ -281,11 +284,11 @@ func TestExecutionBindingSharesOwnerAndReleasesAccess(t *testing.T) {
 	require.ErrorContains(t, err, "environment")
 	require.False(t, other.Ready())
 	e.AgentsForTask("one")
-	r.Close()
+	e.Runtime.Close()
 	require.False(t, r.Ready())
 	require.False(t, r.ChatReady())
-	require.Empty(t, r.tasks)
-	require.Empty(t, r.provByProfile)
+	require.Empty(t, e.Runtime.tasks)
+	require.Empty(t, e.Runtime.provByProfile)
 }
 
 func TestResolveTaskAgentsTracksBindingAndExhaustion(t *testing.T) {

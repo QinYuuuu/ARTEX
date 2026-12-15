@@ -13,12 +13,6 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-type profileProvider interface {
-	LoadProfileConfig(int64) (dto.ModelConfig, bool)
-	ProfileAvailable(int64) bool
-	Current() (dto.ModelConfig, string, bool)
-}
-
 // Validate in chain order so the first invalid entry determines the error.
 func (s *service) validateProfiles(ids []int64) error {
 	seen := make(map[int64]bool, len(ids))

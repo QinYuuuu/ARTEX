@@ -3,7 +3,7 @@ package tasks
 import (
 	"testing"
 
-	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"

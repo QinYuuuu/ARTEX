@@ -22,6 +22,7 @@ func (s *Setup) bindForTest(t *testing.T) *config.Config {
 	t.Cleanup(s.shutdownForTest)
 	b := &runtimeBindings{ctx: t.Context()}
 	require.NoError(t, b.bind(s))
+	s.agents = b.agents
 	return s.runtimeConfig
 }
 
@@ -89,7 +90,8 @@ func TestBindingFailureUnwindsOnlyItsOwnRegistrations(t *testing.T) {
 	require.Error(t, err)
 	owner, err := llmruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, other, owner)
+	other.SetRecordingEnabled(true)
+	require.True(t, owner.RecordingEnabled())
 	_, err = trafficruntime.Lookup(cfg)
 	require.NoError(t, err)
 	s.shutdownForTest()
@@ -111,10 +113,13 @@ func TestBindingSharesStartupState(t *testing.T) {
 	models, err := llmruntime.LookupExecution(cfg)
 	require.NoError(t, err)
 	require.Same(t, settings, proxy.Settings)
-	require.Same(t, settings, models.Proxy.Settings)
+	require.Same(t, settings, s.agents.Proxy.Settings)
+	borrowed, err := llmruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.Same(t, models, borrowed)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, registry, models.Tasks)
+	require.Same(t, registry, s.agents.Tasks)
 	require.NotSame(t, taskruntime.Get(), s.registry)
 }
 
@@ -124,7 +129,8 @@ func TestModelRuntimeBindingLifecycle(t *testing.T) {
 	cfg := s.bindForTest(t)
 	models, err := llmruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, s.models, models)
+	models.SetRecordingEnabled(true)
+	require.True(t, s.models.RecordingEnabled())
 	require.Nil(t, db.GetDB(), "runtime binding must not initialize the database")
 	s.shutdownForTest()
 	_, err = llmruntime.Lookup(cfg)

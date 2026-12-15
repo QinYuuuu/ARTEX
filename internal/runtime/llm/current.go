@@ -73,6 +73,9 @@ func (e Execution) Apply(cfg dto.ModelConfig, name string) error {
 }
 
 func (e Execution) apply(cfg dto.ModelConfig, name string) error {
+	if !e.hasAgentResources() {
+		return errAgentEnvironment
+	}
 	var direct llm.Provider
 	var activeID int64
 	if e.profiles != nil {
