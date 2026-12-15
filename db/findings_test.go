@@ -896,7 +896,8 @@ func TestFindingBunEvidenceBorrowsCallerTransaction(t *testing.T) {
 		err = pg.RunInTx(ctx, func(ctx context.Context, op Operator) error {
 			borrowed := &DB{Operator: op}
 			if legacy {
-				err := borrowed.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
+				store := &evidenceStore{db: borrowed}
+				err := store.withSQLTx(ctx, func(tx *sql.Tx) error {
 					var err error
 					recorded, err = RecordFindingTx(ctx, tx, in, prepared)
 					if err != nil {

@@ -1816,3 +1816,58 @@ func (_c *MockExplorationActivityStore_TokenTotal_Call) RunAndReturn(run func(ex
 	_c.Call.Return(run)
 	return _c
 }
+
+// TokenTotalsAll provides a mock function for the type MockExplorationActivityStore
+func (_mock *MockExplorationActivityStore) TokenTotalsAll() (map[int64]db.TokenUsage, error) {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for TokenTotalsAll")
+	}
+
+	var r0 map[int64]db.TokenUsage
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func() (map[int64]db.TokenUsage, error)); ok {
+		return returnFunc()
+	}
+	if returnFunc, ok := ret.Get(0).(func() map[int64]db.TokenUsage); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[int64]db.TokenUsage)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func() error); ok {
+		r1 = returnFunc()
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationActivityStore_TokenTotalsAll_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'TokenTotalsAll'
+type MockExplorationActivityStore_TokenTotalsAll_Call struct {
+	*mock.Call
+}
+
+// TokenTotalsAll is a helper method to define mock.On call
+func (_e *MockExplorationActivityStore_Expecter) TokenTotalsAll() *MockExplorationActivityStore_TokenTotalsAll_Call {
+	return &MockExplorationActivityStore_TokenTotalsAll_Call{Call: _e.mock.On("TokenTotalsAll")}
+}
+
+func (_c *MockExplorationActivityStore_TokenTotalsAll_Call) Run(run func()) *MockExplorationActivityStore_TokenTotalsAll_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockExplorationActivityStore_TokenTotalsAll_Call) Return(int64ToTokenUsage map[int64]db.TokenUsage, err error) *MockExplorationActivityStore_TokenTotalsAll_Call {
+	_c.Call.Return(int64ToTokenUsage, err)
+	return _c
+}
+
+func (_c *MockExplorationActivityStore_TokenTotalsAll_Call) RunAndReturn(run func() (map[int64]db.TokenUsage, error)) *MockExplorationActivityStore_TokenTotalsAll_Call {
+	_c.Call.Return(run)
+	return _c
+}

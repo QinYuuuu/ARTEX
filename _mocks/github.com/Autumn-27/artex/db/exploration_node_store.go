@@ -1266,6 +1266,61 @@ func (_c *MockExplorationNodeStore_GetNodeWithSources_Call) RunAndReturn(run fun
 	return _c
 }
 
+// GoalCountsAll provides a mock function for the type MockExplorationNodeStore
+func (_mock *MockExplorationNodeStore) GoalCountsAll() (map[int64]db.GoalCounts, error) {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for GoalCountsAll")
+	}
+
+	var r0 map[int64]db.GoalCounts
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func() (map[int64]db.GoalCounts, error)); ok {
+		return returnFunc()
+	}
+	if returnFunc, ok := ret.Get(0).(func() map[int64]db.GoalCounts); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[int64]db.GoalCounts)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func() error); ok {
+		r1 = returnFunc()
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockExplorationNodeStore_GoalCountsAll_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GoalCountsAll'
+type MockExplorationNodeStore_GoalCountsAll_Call struct {
+	*mock.Call
+}
+
+// GoalCountsAll is a helper method to define mock.On call
+func (_e *MockExplorationNodeStore_Expecter) GoalCountsAll() *MockExplorationNodeStore_GoalCountsAll_Call {
+	return &MockExplorationNodeStore_GoalCountsAll_Call{Call: _e.mock.On("GoalCountsAll")}
+}
+
+func (_c *MockExplorationNodeStore_GoalCountsAll_Call) Run(run func()) *MockExplorationNodeStore_GoalCountsAll_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_GoalCountsAll_Call) Return(int64ToGoalCounts map[int64]db.GoalCounts, err error) *MockExplorationNodeStore_GoalCountsAll_Call {
+	_c.Call.Return(int64ToGoalCounts, err)
+	return _c
+}
+
+func (_c *MockExplorationNodeStore_GoalCountsAll_Call) RunAndReturn(run func() (map[int64]db.GoalCounts, error)) *MockExplorationNodeStore_GoalCountsAll_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // HasActiveIntent provides a mock function for the type MockExplorationNodeStore
 func (_mock *MockExplorationNodeStore) HasActiveIntent(expID int64) (bool, error) {
 	ret := _mock.Called(expID)

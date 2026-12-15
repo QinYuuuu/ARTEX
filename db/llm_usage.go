@@ -50,8 +50,8 @@ CREATE INDEX IF NOT EXISTS idx_llm_usage_exp   ON llm_usage(exploration_id);
 `
 
 // EnsureLLMUsageTable creates the llm_usage metering table if it does not exist.
-func (d *DB) EnsureLLMUsageTable() error {
-	return d.ensureLLMTables(llmUsageSchema)
+func (s *llmStore) EnsureLLMUsageTable() error {
+	return s.ensureLLMTables(llmUsageSchema)
 }
 
 func (s *llmStore) InsertLLMUsage(u *LLMUsage) error {

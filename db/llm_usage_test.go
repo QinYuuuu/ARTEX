@@ -9,8 +9,8 @@ import (
 func TestLLMUsageAggregates(t *testing.T) {
 	d, _ := initTestDB(t)
 	pg := &DB{Operator: d.Operator}
-	require.NoError(t, pg.EnsureLLMUsageTable())
 	store, stats, judge := NewLLMStoreWithDB(pg), NewStatisticsStoreWithDB(pg), NewInterceptStoreWithDB(pg)
+	require.NoError(t, store.EnsureLLMUsageTable())
 	profiles, err := stats.UsageByProfile()
 	require.NoError(t, err)
 	require.Equal(t, []ProfileUsage{}, profiles)

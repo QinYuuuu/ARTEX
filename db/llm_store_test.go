@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -49,8 +50,8 @@ func TestLLMStoreProfileAndRecordContracts(t *testing.T) {
 	policy := LLMRetryPolicy{Stream: RetryRule{Attempts: 88, IntervalMS: -1}, Breaker: RetryRule{Attempts: 4}}
 	require.NoError(t, store.SetLLMRetryPolicy(policy))
 	require.Equal(t, policy.Clamped(), store.LLMRetryPolicy())
-	require.NoError(t, d.EnsureLLMRecordsTable())
-	require.NoError(t, d.EnsureLLMUsageTable())
+	require.NoError(t, store.EnsureLLMRecordsTable())
+	require.NoError(t, store.EnsureLLMUsageTable())
 	tasks, err := store.LLMTasks()
 	require.NoError(t, err)
 	require.Nil(t, tasks)
@@ -91,58 +92,39 @@ func TestLLMStoreProfileAndRecordContracts(t *testing.T) {
 // Exercise the pre-upgrade table shape in an isolated PostgreSQL transaction.
 func TestLLMRecordsMigrateAddsRawColumnsToOldTable(t *testing.T) {
 	d, _ := initTestDB(t)
-	if err := d.EnsureLLMRecordsTable(); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
+	ctx := t.Context()
+	rollback := errors.New("rollback LLM schema changes")
+	err := d.RunInTx(ctx, func(ctx context.Context, op Operator) error {
+		store := NewLLMStoreWithDB(&DB{Operator: op})
+		require.NoError(t, store.EnsureLLMRecordsTable())
+		_, err := op.Core.ExecContext(ctx, "ALTER TABLE llm_records DROP COLUMN raw_request, DROP COLUMN raw_response")
+		require.NoError(t, err)
 
-	tx, err := d.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // the test never commits
-
-	// Roll the table back to how a pre-upgrade install looks.
-	if _, err := tx.Exec(`ALTER TABLE llm_records DROP COLUMN IF EXISTS raw_request, DROP COLUMN IF EXISTS raw_response`); err != nil {
-		t.Fatalf("simulate old table: %v", err)
-	}
-	if _, err := tx.Exec(llmRecordsMigrate); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-
-	for _, col := range []string{"raw_request", "raw_response"} {
-		var n int
-		if err := tx.QueryRow(
-			`SELECT count(*) FROM information_schema.columns
-			 WHERE table_name='llm_records' AND column_name=$1`, col).Scan(&n); err != nil {
-			t.Fatalf("inspect %s: %v", col, err)
+		// Both migrations must be safe to run again on a subsequent startup.
+		for range 2 {
+			require.NoError(t, store.EnsureLLMRecordsTable())
+			require.NoError(t, store.EnsureLLMUsageTable())
 		}
-		if n != 1 {
-			t.Errorf("column %s missing after migrate", col)
-		}
-	}
-
-	// Re-running must stay a no-op (the migration runs on every startup).
-	if _, err := tx.Exec(llmRecordsMigrate); err != nil {
-		t.Fatalf("migrate is not idempotent: %v", err)
-	}
-
-	// An insert carrying raw bodies must round-trip through the migrated table.
-	var got string
-	if err := tx.QueryRow(
-		`INSERT INTO llm_records(model, raw_request, raw_response) VALUES ('m','{"a":1}','data: x')
-		 RETURNING raw_response`).Scan(&got); err != nil {
-		t.Fatalf("insert into migrated table: %v", err)
-	}
-	if got != "data: x" {
-		t.Errorf("raw_response=%q want %q", got, "data: x")
-	}
+		record := &LLMRecord{Model: "m", RawRequest: "{}", RawResponse: "data: x"}
+		require.NoError(t, store.InsertLLMRecord(record))
+		require.NoError(t, store.InsertLLMUsage(&LLMUsage{Model: "m"}))
+		var request, response string
+		require.NoError(t, op.Core.NewSelect().Table("llm_records").Column("raw_request", "raw_response").Scan(ctx, &request, &response))
+		require.Equal(t, record.RawRequest, request)
+		require.Equal(t, record.RawResponse, response)
+		return rollback
+	})
+	require.ErrorIs(t, err, rollback)
+	var absent bool
+	require.NoError(t, d.Core.NewRaw("SELECT to_regclass('llm_records') IS NULL AND to_regclass('llm_usage') IS NULL").Scan(ctx, &absent))
+	require.True(t, absent, "LLM table creation must roll back with the caller's transaction")
 }
 
 func TestLLMRecordsPaginationAndNulls(t *testing.T) {
 	d, _ := initTestDB(t)
 	pg := &DB{Operator: d.Operator}
-	require.NoError(t, pg.EnsureLLMRecordsTable())
 	store := NewLLMStoreWithDB(pg)
+	require.NoError(t, store.EnsureLLMRecordsTable())
 	require.NoError(t, store.InsertLLMRecord(&LLMRecord{}))
 	var empty bool
 	require.NoError(t, d.QueryRow(`SELECT task_id IS NULL AND worker IS NULL AND profile_name IS NULL

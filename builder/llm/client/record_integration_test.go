@@ -23,10 +23,11 @@ import (
 // actually survive all the way into the row an operator opens when debugging.
 func TestRecorderPersistsRawWireBodies(t *testing.T) {
 	pg := tests.InitTestDB(t)
-	if err := pg.EnsureLLMUsageTable(); err != nil {
+	llmStore := db.NewLLMStoreWithDB(pg)
+	if err := llmStore.EnsureLLMUsageTable(); err != nil {
 		t.Fatal(err)
 	}
-	if err := pg.EnsureLLMRecordsTable(); err != nil {
+	if err := llmStore.EnsureLLMRecordsTable(); err != nil {
 		t.Fatalf("ensure table: %v", err)
 	}
 
@@ -87,7 +88,7 @@ func TestRecorderPersistsRawWireBodies(t *testing.T) {
 	if err := pg.QueryRow(`SELECT id FROM llm_records WHERE session_id=$1 ORDER BY id DESC LIMIT 1`, session).Scan(&id); err != nil {
 		t.Fatalf("no record written: %v", err)
 	}
-	got, err := db.NewLLMStoreWithDB(pg).GetLLMRecord(id)
+	got, err := llmStore.GetLLMRecord(id)
 	if err != nil {
 		t.Fatalf("GetLLMRecord: %v", err)
 	}

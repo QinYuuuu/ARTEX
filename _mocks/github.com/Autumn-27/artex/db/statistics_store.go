@@ -155,6 +155,68 @@ func (_c *MockStatisticsStore_MissingSkillStats_Call) RunAndReturn(run func() ([
 	return _c
 }
 
+// SkillCallsByTask provides a mock function for the type MockStatisticsStore
+func (_mock *MockStatisticsStore) SkillCallsByTask(taskID int64) ([]db.SkillStat, error) {
+	ret := _mock.Called(taskID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SkillCallsByTask")
+	}
+
+	var r0 []db.SkillStat
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) ([]db.SkillStat, error)); ok {
+		return returnFunc(taskID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) []db.SkillStat); ok {
+		r0 = returnFunc(taskID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]db.SkillStat)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(taskID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockStatisticsStore_SkillCallsByTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SkillCallsByTask'
+type MockStatisticsStore_SkillCallsByTask_Call struct {
+	*mock.Call
+}
+
+// SkillCallsByTask is a helper method to define mock.On call
+//   - taskID int64
+func (_e *MockStatisticsStore_Expecter) SkillCallsByTask(taskID any) *MockStatisticsStore_SkillCallsByTask_Call {
+	return &MockStatisticsStore_SkillCallsByTask_Call{Call: _e.mock.On("SkillCallsByTask", taskID)}
+}
+
+func (_c *MockStatisticsStore_SkillCallsByTask_Call) Run(run func(taskID int64)) *MockStatisticsStore_SkillCallsByTask_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockStatisticsStore_SkillCallsByTask_Call) Return(skillStats []db.SkillStat, err error) *MockStatisticsStore_SkillCallsByTask_Call {
+	_c.Call.Return(skillStats, err)
+	return _c
+}
+
+func (_c *MockStatisticsStore_SkillCallsByTask_Call) RunAndReturn(run func(taskID int64) ([]db.SkillStat, error)) *MockStatisticsStore_SkillCallsByTask_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // SkillStats provides a mock function for the type MockStatisticsStore
 func (_mock *MockStatisticsStore) SkillStats() ([]db.SkillStat, error) {
 	ret := _mock.Called()

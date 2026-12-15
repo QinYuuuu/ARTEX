@@ -33,6 +33,7 @@ type ExplorationNodeStore interface {
 	ListByKindPage(expID int64, kind string, before int64, limit int) ([]*Node, bool, error)
 	Stats(expID int64) (map[string]int, error)
 	HasOpenGoal(expID int64) (bool, error)
+	GoalCountsAll() (map[int64]GoalCounts, error)
 
 	AddIntent(expID int64, payload map[string]any, priority int, anchors []int64, origin string) (int64, error)
 	ClaimIntent(expID, id int64, owner string) (bool, error)
@@ -471,12 +472,12 @@ type GoalCounts struct{ Total, Met int }
 
 // GoalCountsAll returns goal totals (total / met) per exploration id, one query
 // for all tasks — used by listTasks so the task list shows progress for every task.
-func (d *DB) GoalCountsAll() (map[int64]GoalCounts, error) {
+func (s *explorationNodeStore) GoalCountsAll() (map[int64]GoalCounts, error) {
 	var rows []struct {
 		ExplorationID int64
 		GoalCounts
 	}
-	err := d.Core.NewSelect().Table("exploration_nodes").Column("exploration_id").
+	err := s.db.Core.NewSelect().Table("exploration_nodes").Column("exploration_id").
 		ColumnExpr("count(*) AS total").ColumnExpr("count(*) FILTER (WHERE state = 'met') AS met").
 		Where("kind = 'goal'").Group("exploration_id").Scan(context.Background(), &rows)
 	if err != nil {

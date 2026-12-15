@@ -72,7 +72,8 @@ func TestSkillUsageLedger(t *testing.T) {
 		}
 	}
 
-	stats, err := NewStatisticsStoreWithDB(d).SkillStats()
+	statistics := NewStatisticsStoreWithDB(d)
+	stats, err := statistics.SkillStats()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +103,7 @@ func TestSkillUsageLedger(t *testing.T) {
 		t.Error("last_used must be set")
 	}
 
-	miss, err := NewStatisticsStoreWithDB(d).MissingSkillStats()
+	miss, err := statistics.MissingSkillStats()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +131,7 @@ func TestSkillUsageLedger(t *testing.T) {
 		}
 	}
 
-	byTask, err := d.SkillCallsByTask(991)
+	byTask, err := statistics.SkillCallsByTask(991)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestSkillUsageEmptyGroupsAndRanking(t *testing.T) {
 	missing, err := stats.MissingSkillStats()
 	require.NoError(t, err)
 	check(missing, 0)
-	byTask, err := d.SkillCallsByTask(42)
+	byTask, err := stats.SkillCallsByTask(42)
 	require.NoError(t, err)
 	check(byTask, 0)
 }

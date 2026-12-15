@@ -199,8 +199,9 @@ func TestRemapArchiveAssetReferencesTypedTables(t *testing.T) {
 
 func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 	d, _ := initTestDB(t)
-	require.NoError(t, d.EnsureLLMRecordsTable())
-	require.NoError(t, d.EnsureLLMUsageTable())
+	llmStore := NewLLMStoreWithDB(d)
+	require.NoError(t, llmStore.EnsureLLMRecordsTable())
+	require.NoError(t, llmStore.EnsureLLMUsageTable())
 	tasks := NewTaskStoreWithDB(d)
 	task, err := tasks.CreateTaskWithOptions("atomic archive", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
@@ -209,7 +210,7 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 	assetID, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: "snapshot.example", TaskID: task.ID})
 	require.NoError(t, err)
 	usage := &LLMUsage{TaskID: fmt.Sprint(task.ID), ExplorationID: task.ExplorationID, InputTokens: 10}
-	require.NoError(t, NewLLMStoreWithDB(d).InsertLLMUsage(usage))
+	require.NoError(t, llmStore.InsertLLMUsage(usage))
 	count := 2*archiveLLMRecordPageSize + 1
 	var wantIDs []int64
 	for i := 0; i < count; i++ {
@@ -241,7 +242,7 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 			require.Zero(t, *row.InputTokens)
 			require.Nil(t, row.OutputTokens)
 			// Commit changes on another connection while the export is between pages.
-			require.NoError(t, NewLLMStoreWithDB(d).InsertLLMUsage(usage))
+			require.NoError(t, llmStore.InsertLLMUsage(usage))
 			_, err = d.Exec(`DELETE FROM llm_records WHERE id=$1`, wantIDs[len(wantIDs)-1])
 			require.NoError(t, err)
 			_, err = d.Exec(`INSERT INTO llm_records(id,task_id) VALUES(9999,$1)`, fmt.Sprint(task.ID))
@@ -272,12 +273,13 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 
 func TestTaskArchiveReadCancellationClosesChannelAndTransaction(t *testing.T) {
 	d, _ := initTestDB(t)
-	require.NoError(t, d.EnsureLLMRecordsTable())
-	require.NoError(t, d.EnsureLLMUsageTable())
+	llmStore := NewLLMStoreWithDB(d)
+	require.NoError(t, llmStore.EnsureLLMRecordsTable())
+	require.NoError(t, llmStore.EnsureLLMUsageTable())
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("cancel archive", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
 	for i := 0; i < 3; i++ {
-		require.NoError(t, NewLLMStoreWithDB(d).InsertLLMRecord(&LLMRecord{TaskID: fmt.Sprint(task.ID)}))
+		require.NoError(t, llmStore.InsertLLMRecord(&LLMRecord{TaskID: fmt.Sprint(task.ID)}))
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -323,7 +325,8 @@ func TestTaskArchiveReadFailureClosesChannel(t *testing.T) {
 func TestTaskArchiveStatisticsQueries(t *testing.T) {
 	d, _ := initTestDB(t)
 	ledger := NewUsageStoreWithDB(d)
-	require.NoError(t, d.EnsureLLMUsageTable())
+	llmStore := NewLLMStoreWithDB(d)
+	require.NoError(t, llmStore.EnsureLLMUsageTable())
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("archive statistics", "fixture", TaskCreateOptions{})
 	require.NoError(t, err)
 	reader := &taskArchiveStoreImpl{executor: d.Core}
@@ -354,7 +357,7 @@ func TestTaskArchiveStatisticsQueries(t *testing.T) {
 		{ExplorationID: task.ExplorationID, ProfileName: "profile", InputTokens: 5, OutputTokens: 4, CacheRead: 2, CacheWrite: 1},
 		{TaskID: "unrelated", ExplorationID: task.ExplorationID + 100, ProfileName: "other", InputTokens: 999},
 	} {
-		require.NoError(t, NewLLMStoreWithDB(d).InsertLLMUsage(&usage))
+		require.NoError(t, llmStore.InsertLLMUsage(&usage))
 	}
 	// A timestamp crossing midnight outside UTC verifies daily bucketing.
 	_, err = d.Exec(`UPDATE llm_usage SET ts='2026-01-02T01:00:00+08:00'`)

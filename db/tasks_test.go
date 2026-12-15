@@ -1069,7 +1069,8 @@ func TestTaskBunQueries(t *testing.T) {
 
 func TestTaskBunMetadataAndLifecycle(t *testing.T) {
 	d, _ := initTestDB(t)
-	require.NoError(t, d.EnsureLLMRecordsTable())
+	llmStore := NewLLMStoreWithDB(d)
+	require.NoError(t, llmStore.EnsureLLMRecordsTable())
 	store := NewTaskStoreWithDB(&DB{Operator: d.Operator})
 	category, err := NewTaskCategoryStoreWithDB(d).Create(t.Context(), "metadata")
 	require.NoError(t, err)
@@ -1142,7 +1143,7 @@ func TestTaskBunMetadataAndLifecycle(t *testing.T) {
 	require.Empty(t, state.QueueMode)
 
 	failure := errors.New("external preparation failed")
-	require.NoError(t, NewLLMStoreWithDB(d).InsertLLMRecord(&LLMRecord{TaskID: strconv.FormatInt(task.ID, 10)}))
+	require.NoError(t, llmStore.InsertLLMRecord(&LLMRecord{TaskID: strconv.FormatInt(task.ID, 10)}))
 	_, err = store.DeleteTaskCascadePrepared(task.ID, true, true, true, func(preparation TaskDeletePreparation) error {
 		require.Equal(t, task.ExplorationID, preparation.ExplorationID)
 		return failure

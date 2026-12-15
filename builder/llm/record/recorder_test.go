@@ -7,6 +7,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 	"github.com/google/uuid"
@@ -84,7 +85,7 @@ func (meteredStreamProvider) Stream(context.Context, llm.CompletionRequest) iter
 
 func TestSideUsageRecordedOnceOnConsumerCancellation(t *testing.T) {
 	pg := tests.InitTestDB(t)
-	if err := pg.EnsureLLMUsageTable(); err != nil {
+	if err := db.NewLLMStoreWithDB(pg).EnsureLLMUsageTable(); err != nil {
 		t.Fatal(err)
 	}
 	for _, early := range []bool{false, true} {

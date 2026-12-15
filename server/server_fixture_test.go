@@ -47,10 +47,11 @@ func createTestTask(s *Server, description, goal string, llmProfileID *int64, ti
 func newTestServer(t *testing.T, dir, proxyAddr string) *Server {
 	t.Helper()
 	pg := tests.InitSharedTestDB(t)
-	if err := pg.EnsureLLMRecordsTable(); err != nil {
+	llmStore := db.NewLLMStoreWithDB(pg)
+	if err := llmStore.EnsureLLMRecordsTable(); err != nil {
 		t.Fatal(err)
 	}
-	if err := pg.EnsureLLMUsageTable(); err != nil {
+	if err := llmStore.EnsureLLMUsageTable(); err != nil {
 		t.Fatal(err)
 	}
 	var app Lifetime

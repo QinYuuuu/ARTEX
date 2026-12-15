@@ -146,10 +146,11 @@ func MigrateDB(ctx context.Context) error {
 		return err
 	}
 	// Preserve the existing best-effort setup of recording and usage tables.
-	if err := d.EnsureLLMRecordsTable(); err != nil {
+	llm := NewLLMStoreWithDB(d)
+	if err := llm.EnsureLLMRecordsTable(); err != nil {
 		slog.Warn("initialize LLM recording table", "error", err)
 	}
-	if err := d.EnsureLLMUsageTable(); err != nil {
+	if err := llm.EnsureLLMUsageTable(); err != nil {
 		slog.Warn("initialize LLM usage table", "error", err)
 	}
 	shared.ready = true
