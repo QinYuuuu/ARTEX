@@ -59,7 +59,7 @@ func TestRuntimeBindingAllowsMissingStream(t *testing.T) {
 
 type fakeChat struct{ ready bool }
 
-func (f *fakeChat) Available(string) bool     { return f.ready }
-func (f *fakeChat) UnavailableReason() string { return "" }
+func (f *fakeChat) ChatAvailable(string) bool     { return f.ready }
+func (f *fakeChat) ChatUnavailableReason() string { return "" }
 
 var _ ChatAvailability = (*fakeChat)(nil)

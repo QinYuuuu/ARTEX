@@ -1,5 +1,16 @@
 package dto
 
+import "encoding/json"
+
+// MinPlanHeartbeatSeconds is shared by persisted tasks and the engine timer.
+const MinPlanHeartbeatSeconds = 600
+
+// WorkerIntent is the execution input detached from the exploration record.
+type WorkerIntent struct {
+	ID      int64
+	Payload json.RawMessage
+}
+
 // TaskInfo holds a task's identity and creation-time configuration. It contains
 // only values and is independent of persistence, execution state and clients.
 // CreatedAt is Unix seconds; these JSON tags preserve the legacy task payload.

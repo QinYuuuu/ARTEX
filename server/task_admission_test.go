@@ -66,7 +66,7 @@ func TestReconcileRechecksQueuedTaskBeforePromotion(t *testing.T) {
 			require.True(t, task.LifecycleState().Queued)
 			require.Empty(t, task.Wakeups())
 			require.False(t, s.engine.Started("7"))
-			require.Zero(t, s.engine.inflightCount("7"))
+			require.Zero(t, s.engine.InflightCount("7"))
 		})
 	}
 }
@@ -90,7 +90,7 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 	})
 	for _, task := range tasks {
 		s.engine.Pause(task.TaskID(), agent.AbortPausedByUser)
-		s.engine.started.Store(task.TaskID(), true)
+		startIdleTask(t, s.engine, task)
 	}
 	mock.InOrder(
 		store.EXPECT().ApplyTaskAdmission(int64(2), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, sql.ErrNoRows).Once(),
@@ -103,7 +103,7 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 		require.Equal(t, !promoted, task.LifecycleState().Queued, id)
 		require.Equal(t, !promoted, s.engine.IsPaused(id), id)
 		require.Equal(t, promoted, len(task.Wakeups()) > 0, id)
-		require.Zero(t, s.engine.inflightCount(id), id)
+		require.Zero(t, s.engine.InflightCount(id), id)
 	}
 }
 
@@ -118,7 +118,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
 	s.engine.SetAuthoritativeAgentResolver(readyForAdmission)
 	for _, task := range tasks {
-		s.engine.started.Store(task.TaskID(), true)
+		startIdleTask(t, s.engine, task)
 		s.engine.Pause(task.TaskID(), agent.AbortPausedByUser)
 	}
 	at := time.Unix(20, 1)
@@ -126,9 +126,9 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 		store.EXPECT().ApplyTaskAdmission(mock.Anything, "running", false, "", false, "running").Return(db.TaskAdmissionState{}, nil).Once(),
 		store.EXPECT().ApplyTaskAdmission(mock.Anything, "running", true, "resume", false, "running").Return(db.TaskAdmissionState{QueuedAt: &at, QueueMode: "resume"}, nil).Once(),
 	)
-	activity := mockdb.NewMockExplorationActivityStore(t)
-	s.engine.activity = activity
-	activity.EXPECT().AppendActivity(int64(0), db.Activity{
+	activity := mockcomponent.NewMockActivityWriter(t)
+	s.engine.events.Writer = activity
+	activity.EXPECT().Append(mock.Anything, dto.ActivityEvent{
 		Worker: "system", Kind: "text", Summary: "已排队：达到并发上限 1，等待空位后自动开始",
 	}).Return(1, nil).Once()
 
@@ -150,7 +150,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 		require.Equal(t, queued[i], task.LifecycleState().Queued)
 		require.False(t, task.LifecycleState().Paused)
 		require.Equal(t, queued[i], s.engine.IsPaused(task.TaskID()))
-		require.Zero(t, s.engine.inflightCount(task.TaskID()))
+		require.Zero(t, s.engine.InflightCount(task.TaskID()))
 	}
 	require.Equal(t, 1, s.runningTaskCount(""))
 }
@@ -183,7 +183,7 @@ func TestAdmissionFailureRestoresOnlyNewBarrier(t *testing.T) {
 			require.ErrorIs(t, err, failure)
 			require.Equal(t, tc.state, task.SnapshotLifecycle())
 			require.Equal(t, tc.held, s.engine.IsPaused("7"))
-			require.Zero(t, s.engine.inflightCount("7"))
+			require.Zero(t, s.engine.InflightCount("7"))
 		})
 	}
 }
@@ -209,14 +209,14 @@ func TestReconcileUnavailableModelWaitsForCallsAndCompensatesOnFailure(t *testin
 func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 	task := taskWithLifecycleForTest(dto.TaskInfo{ID: "7", ExplorationID: 70}, taskruntime.LifecycleSnapshot{Status: "running", FirstRunAt: 1})
 	s, store, settings := admissionServer(t, task)
-	s.engine.started.Store("7", true)
+	startIdleTask(t, s.engine, task)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
 	at := time.Unix(20, 1)
-	activity := mockdb.NewMockExplorationActivityStore(t)
-	s.engine.activity = activity
+	activity := mockcomponent.NewMockActivityWriter(t)
+	s.engine.events.Writer = activity
 	mock.InOrder(
 		store.EXPECT().EnqueueTask(int64(7), "resume").Return(at, "resume", nil).Once(),
-		activity.EXPECT().AppendActivity(int64(70), db.Activity{
+		activity.EXPECT().Append(task.Info(), dto.ActivityEvent{
 			Worker: "system", Kind: "text", Summary: "已排队：当前没有可运行的 LLM 配置，配置恢复后自动开始",
 		}).Return(1, nil).Once(),
 	)

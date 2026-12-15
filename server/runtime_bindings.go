@@ -99,9 +99,11 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 	var activities explorationruntime.Stream
 	if s.engine != nil {
 		reader = s.engine
-		activities = s.engine.Broadcaster()
+		activities = &s.engine.events
 	}
-	if err := releases.add(explorationruntime.Bind(&cfg, ctx, activities, explorationChat{s: s.Runtime})); err != nil {
+	// Bind the field by address so both chat bindings see the execution
+	// installed later by bindModelExecution.
+	if err := releases.add(explorationruntime.Bind(&cfg, ctx, activities, &s.agents.Execution)); err != nil {
 		return nil, err
 	}
 

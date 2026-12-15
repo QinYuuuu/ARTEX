@@ -31,30 +31,27 @@ func (s *TaskCoordinator) startTaskArchiveWorker(cfg *config.Config) {
 
 // RestoreTask rebuilds persisted handles and restores only the selected task's
 // pause and deadline state under the application's lifetime.
-func (e *Engine) RestoreTask(ctx context.Context, taskID int64) {
+func (c taskEngineControl) RestoreTask(ctx context.Context, taskID int64) {
 	id := strconv.FormatInt(taskID, 10)
+	registry := c.s.taskRegistry()
 	var restored taskruntime.Handle
-	if e.tasks != nil && e.registry != nil {
-		for _, task := range e.tasks.loadExisting(e.registry) {
-			if task.TaskID() == id {
-				restored = task
-				break
-			}
+	for _, task := range c.s.taskStorage().loadExisting(registry) {
+		if task.TaskID() == id {
+			restored = task
+			break
 		}
 	}
-	if restored == nil && e.registry != nil {
-		if task, ok := e.registry.LookupExact(id); ok {
-			restored = task
-		}
+	if restored == nil {
+		restored, _ = registry.LookupExact(id)
 	}
 	if restored == nil {
 		return
 	}
 	lifecycle := restored.LifecycleState()
 	if lifecycle.Paused {
-		e.Pause(id, agent.AbortPausedOnReload)
+		c.s.engine.Pause(id, agent.AbortPausedOnReload)
 	}
 	if !lifecycle.Terminal {
-		e.startDeadlineCoordinator(ctx, restored)
+		c.s.engine.startDeadlineCoordinator(ctx, restored)
 	}
 }

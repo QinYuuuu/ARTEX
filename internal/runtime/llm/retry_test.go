@@ -4,9 +4,29 @@ import (
 	"testing"
 	"time"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	"github.com/stretchr/testify/require"
 )
+
+func TestWorkerRetryRulesReadLiveGlobalSettings(t *testing.T) {
+	r := &Runtime{}
+	intent, empty := r.WorkerRetryRules()
+	require.Zero(t, intent)
+	require.Zero(t, empty)
+	profiles := mockdb.NewMockLLMStore(t)
+	r.profiles = profiles
+	for _, p := range []db.LLMRetryPolicy{
+		{Intent: db.RetryRule{Attempts: 4, IntervalMS: 250}, Empty: db.RetryRule{Attempts: -1}},
+		{Intent: db.RetryRule{Attempts: -1}, Empty: db.RetryRule{Attempts: 3}},
+	} {
+		profiles.EXPECT().LLMRetryPolicy().Return(p).Once()
+		intent, empty := r.WorkerRetryRules()
+		require.Equal(t, dto.RetryRule(p.Intent), intent)
+		require.Equal(t, dto.RetryRule(p.Empty), empty)
+	}
+}
 
 // 没有任何配置时，解析结果必须是全零 —— 也就是 SDK 与 task_llm 各自的内置默认，
 // 与「重试可配」这个特性上线之前逐字节一致。

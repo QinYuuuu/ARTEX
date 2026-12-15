@@ -7,23 +7,20 @@ import (
 )
 
 // Stream is the live activity fan-out. Subscribers receive rows appended by the
-// engine, and Publish re-fans an already-committed row without persisting it.
+// publisher, and Publish re-fans an already-committed row without persisting it.
 type Stream interface {
 	Subscribe(string) (<-chan db.Activity, func())
 	Publish(string, db.Activity)
 }
 
-// Broadcaster is a per-task in-process pub/sub for live activity events. The
-// engine publishes each appended activity at its single emit point; SSE handlers
-// subscribe per task. Storage (activity table) and the live stream come from the
-// same Publish call, so they never diverge.
+// Broadcaster fans out committed rows by task. Its zero value is ready to use.
 type Broadcaster struct {
 	mu   sync.Mutex
 	subs map[string]map[chan db.Activity]struct{} // task id -> set of subscriber channels
 }
 
 func NewBroadcaster() *Broadcaster {
-	return &Broadcaster{subs: map[string]map[chan db.Activity]struct{}{}}
+	return &Broadcaster{}
 }
 
 // Subscribe returns a buffered channel of activities for a task plus an
@@ -31,6 +28,9 @@ func NewBroadcaster() *Broadcaster {
 func (b *Broadcaster) Subscribe(task string) (<-chan db.Activity, func()) {
 	ch := make(chan db.Activity, 256)
 	b.mu.Lock()
+	if b.subs == nil {
+		b.subs = make(map[string]map[chan db.Activity]struct{})
+	}
 	if b.subs[task] == nil {
 		b.subs[task] = map[chan db.Activity]struct{}{}
 	}

@@ -6,7 +6,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -86,10 +85,10 @@ func (s *TaskCoordinator) admitTaskWhen(t taskruntime.Handle, mode string, requi
 	if !exists || current != t || s.engine.IsDeleting(id) {
 		return false, fmt.Errorf("task is being deleted")
 	}
-	if !s.engine.beginTaskOperation(id) {
+	if !s.engine.BeginTaskOperation(id) {
 		return false, fmt.Errorf("task is being deleted")
 	}
-	defer s.engine.decInflight(id)
+	defer s.engine.EndTaskOperation(id)
 	lifecycle := t.SnapshotLifecycle()
 	if requirePaused {
 		if dto.IsTaskTerminal(lifecycle.Status) {
@@ -146,7 +145,7 @@ func (s *TaskCoordinator) admitTaskWhen(t taskruntime.Handle, mode string, requi
 		// ApplyTaskAdmission reset this timed-out run's persisted clock. Clear the
 		// matching Engine gates before either parking it in FIFO or starting work;
 		// otherwise the old settling flag would make every worker skip forever.
-		s.engine.resetTimeoutRevival(id)
+		s.engine.timeouts.Reset(id)
 	}
 	if shouldQueue {
 		if !lifecycle.Queued {
@@ -157,7 +156,7 @@ func (s *TaskCoordinator) admitTaskWhen(t taskruntime.Handle, mode string, requi
 			case taskruntime.ReadyBacklog:
 				summary = "已排队：已有更早的任务等待运行，将按 FIFO 顺序自动开始"
 			}
-			s.engine.emitActivity(t.Info(), db.Activity{Worker: "system", Kind: "text", Summary: summary})
+			s.engine.events.Emit(t.Info(), dto.ActivityEvent{Worker: "system", Kind: "text", Summary: summary})
 		}
 		return true, nil
 	}
@@ -182,20 +181,20 @@ func (s *TaskCoordinator) startAdmittedTask(t taskruntime.Handle, mode string) {
 		if !ok {
 			return
 		}
-		if !s.engine.beginTaskOperation(id) {
+		if !s.engine.BeginTaskOperation(id) {
 			finish()
 			return
 		}
 		// A first-run task may have kept the Engine pause barrier while waiting
 		// in the concurrency queue. Clear it only after operation admission, or
-		// startTaskEngine's first execContextFor call would return a cancelled
+		// startTaskEngine's first ExecContext call would return a cancelled
 		// context and silently strand the dequeued task.
 		if s.engine.IsPaused(id) {
 			s.engine.Resume(t)
 		}
 		go func() {
 			defer finish()
-			defer s.engine.decInflight(id)
+			defer s.engine.EndTaskOperation(id)
 			s.startTaskEngine(t)
 		}()
 		return
@@ -203,7 +202,7 @@ func (s *TaskCoordinator) startAdmittedTask(t taskruntime.Handle, mode string) {
 	s.engine.Run(s.ctx, t)
 	s.engine.Resume(t)
 	// Run returns early for an already-started task. Explicitly ensure a timeout
-	// coordinator exists after resume; resetTimeoutRevival cleared the completed
+	// coordinator exists after resume; Reset cleared the completed
 	// coordinator's marker and the next real call will stamp a fresh deadline.
 	s.engine.startDeadlineCoordinator(s.ctx, t)
 }
@@ -232,7 +231,7 @@ func (s *TaskCoordinator) reconcileConcurrency() {
 				log.Printf("[concurrency] task %s 因 LLM 不可用入队失败: %v", id, err)
 				continue
 			}
-			s.engine.emitActivity(task.Info(), db.Activity{Worker: "system", Kind: "text",
+			s.engine.events.Emit(task.Info(), dto.ActivityEvent{Worker: "system", Kind: "text",
 				Summary: "已排队：当前没有可运行的 LLM 配置，配置恢复后自动开始"})
 		}
 	}
@@ -265,10 +264,10 @@ func (s *TaskCoordinator) promoteQueuedTask(task taskruntime.Handle, limited boo
 		mode = s.resumeAdmissionMode(task)
 	}
 	id := task.TaskID()
-	if !s.engine.beginTaskOperation(id) {
+	if !s.engine.BeginTaskOperation(id) {
 		return false
 	}
-	defer s.engine.decInflight(id)
+	defer s.engine.EndTaskOperation(id)
 	if err := taskruntime.ApplyAdmission(s.taskRegistry(), s.taskStorage(), id, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
 		return false
 	}

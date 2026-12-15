@@ -3,11 +3,13 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
 )
 
@@ -57,30 +59,8 @@ func NewExplorationActivityStoreWithDB(d *DB) ExplorationActivityStore {
 	return &explorationActivityStore{explorationSourceStore{db: d}}
 }
 
-// Activity is one worker execution step (= old task_activity).
-type Activity struct {
-	ID        int64           `json:"id"`
-	NodeID    *int64          `json:"node_id,omitempty"`
-	Worker    string          `json:"worker,omitempty"`
-	Kind      string          `json:"kind,omitempty"`
-	Tool      string          `json:"tool,omitempty"`
-	ToolUseID string          `json:"tool_use_id,omitempty"`
-	IsError   bool            `json:"is_error"`
-	Summary   string          `json:"summary,omitempty"`
-	Detail    string          `json:"-"` // full blob; lazy-loaded, omitted from list payloads
-	Metadata  json.RawMessage `json:"metadata,omitempty"`
-	CreatedAt time.Time       `json:"created_at"`
-	// Token usage — set only on the terminal kind='result' record; nil elsewhere.
-	InputTokens      *int  `json:"input_tokens,omitempty"`
-	OutputTokens     *int  `json:"output_tokens,omitempty"`
-	CacheReadTokens  *int  `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens *int  `json:"cache_write_tokens,omitempty"`
-	SourceTaskID     int64 `json:"source_task_id,omitempty"`
-	Inherited        bool  `json:"inherited,omitempty"`
-	// MainSeg is the main-agent conversation segment (nil for non-mainagent rows;
-	// nil/0 == the original session). Lets the UI route a mainagent row to its segment.
-	MainSeg *int `json:"main_seg,omitempty"`
-}
+// Activity is the stored representation of an execution event.
+type Activity dto.ActivityEvent
 
 // TokenUsage is a per-worker token aggregate (TokenStatsByWorker).
 type TokenUsage struct {
@@ -100,6 +80,23 @@ type SessionTokenUsage struct {
 	OutputTokens     int    `json:"output_tokens"`
 	CacheReadTokens  int    `json:"cache_read_tokens"`
 	CacheWriteTokens int    `json:"cache_write_tokens"`
+}
+
+// ActivityWriteFailure classifies a failed append and identifies the one
+// error for which a parent exploration diagnostic is useful.
+func ActivityWriteFailure(err error) (reason string, probeParent bool) {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return "write_error", false
+	}
+	switch pgErr.Code {
+	case "23503":
+		return "fk_violation(23503,父exploration不存在)", true
+	case "23505":
+		return "unique_violation(23505)", false
+	default:
+		return "pg_error(" + pgErr.Code + ")", false
+	}
 }
 
 // AppendActivity records one worker step and returns its id.

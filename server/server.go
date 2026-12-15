@@ -23,7 +23,6 @@ import (
 // Server owns application startup and runtime bindings. Task admission and
 // lifecycle coordination use the shared runtime.
 type Server struct {
-	*Runtime
 	*TaskCoordinator
 }
 
@@ -36,15 +35,14 @@ func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, erro
 	if pg == nil {
 		return nil, db.ErrDBUninitialized
 	}
-	s := &Server{Runtime: &Runtime{
+	rt := &Runtime{
 		life:      life,
 		pg:        pg,
-		assets:    db.NewAssetStoreWithDB(pg),
 		taskStore: db.NewTaskStoreWithDB(pg),
 		models:    llmruntime.Get(),
 		registry:  taskruntime.Get(),
-	}}
-	s.TaskCoordinator = &TaskCoordinator{Runtime: s.Runtime}
+	}
+	s := &Server{TaskCoordinator: &TaskCoordinator{Runtime: rt}}
 	// Publish the application runtime resources once, before any component
 	// binding observes them. Failure leaves the shared database open.
 	if err := s.initRuntimeResources(cfg); err != nil {

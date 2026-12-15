@@ -353,8 +353,8 @@ type fakeChatRuntime struct {
 	reason string
 }
 
-func (c fakeChatRuntime) Available(string) bool     { return c.ready }
-func (c fakeChatRuntime) UnavailableReason() string { return c.reason }
+func (c fakeChatRuntime) ChatAvailable(string) bool     { return c.ready }
+func (c fakeChatRuntime) ChatUnavailableReason() string { return c.reason }
 
 var _ explorationruntime.ChatAvailability = fakeChatRuntime{}
 

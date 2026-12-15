@@ -9,9 +9,7 @@ import (
 // testServer wires the composition owners around rt exactly as New does, so
 // fixtures exercise the same ownership structure as production.
 func testServer(rt *Runtime) *Server {
-	s := &Server{Runtime: rt}
-	s.TaskCoordinator = &TaskCoordinator{Runtime: rt}
-	return s
+	return &Server{TaskCoordinator: &TaskCoordinator{Runtime: rt}}
 }
 
 func registryForTest(active string, tasks ...taskruntime.Handle) *taskruntime.Registry {

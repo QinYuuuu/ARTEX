@@ -133,6 +133,17 @@ func (r *Runtime) HealthSnapshot() map[int64]dto.LLMHealthState {
 	return out
 }
 func (r *Runtime) ResetHealth(id int64) { r.llmHealth.Reset(id) }
+
+// WorkerRetryRules reads the live global rules, independent of profile changes
+// that can occur during a single worker run.
+func (r *Runtime) WorkerRetryRules() (intent, empty dto.RetryRule) {
+	if r.profiles == nil {
+		return dto.RetryRule{}, dto.RetryRule{}
+	}
+	p := r.profiles.LLMRetryPolicy()
+	return dto.RetryRule(p.Intent), dto.RetryRule(p.Empty)
+}
+
 func (r *Runtime) ApplyRetryPolicy() {
 	var pol db.LLMRetryPolicy
 	if r.profiles != nil {
