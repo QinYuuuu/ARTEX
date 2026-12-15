@@ -16,21 +16,14 @@ type Blackboard struct {
 
 // NewBlackboard binds a run to the initialized shared pool.
 func NewBlackboard(id int64) *Blackboard {
-	return newBlackboard(db.GetDB(), id)
-}
-
-func newBlackboard(pg *db.DB, id int64) *Blackboard {
-	if pg == nil {
-		return nil
-	}
 	return &Blackboard{
 		id:           id,
-		explorations: db.NewExplorationStoreWithDB(pg),
-		nodes:        db.NewExplorationNodeStoreWithDB(pg),
-		edges:        db.NewExplorationEdgeStoreWithDB(pg),
-		anchors:      db.NewExplorationAnchorStoreWithDB(pg),
-		activity:     db.NewExplorationActivityStoreWithDB(pg),
-		constraints:  db.NewTaskConstraintStoreWithDB(pg),
+		explorations: db.NewExplorationStore(),
+		nodes:        db.NewExplorationNodeStore(),
+		edges:        db.NewExplorationEdgeStore(),
+		anchors:      db.NewExplorationAnchorStore(),
+		activity:     db.NewExplorationActivityStore(),
+		constraints:  db.NewTaskConstraintStore(),
 	}
 }
 
