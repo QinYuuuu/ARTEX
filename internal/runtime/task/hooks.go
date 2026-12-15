@@ -1,4 +1,4 @@
-package taskloop
+package task
 
 import (
 	"context"
@@ -21,7 +21,7 @@ type steerHooks struct {
 	// nudges 是本条意图已注入的空转续跑次数，上限 limit。指针:harness 持有的是
 	// steerHooks 的值拷贝，计数必须共享同一份。
 	nudges *atomic.Int64
-	// limit 是空转续跑的次数上限，由 Workers.emptyTurnNudgeLimit() 从「空响应重试
+	// limit 是空转续跑的次数上限，由 workers.emptyTurnNudgeLimit() 从「空响应重试
 	// 次数」解析而来。<=0 = 不介入(用户显式关掉了这层)。
 	limit int
 	// label 形如 "worker-1 · #42"，只用于日志。
@@ -30,7 +30,7 @@ type steerHooks struct {
 
 // 空转回合(只有思考、既无正文也无工具调用)续跑次数的默认值，与 SDK 空响应重试的
 // 内置默认(norma/llm/openai.go 的 emptyResponseRetries)保持一致——两层共用同一个
-// 旋钮，不配置时的行为也该对齐。解析见 Workers.emptyTurnNudgeLimit。
+// 旋钮，不配置时的行为也该对齐。解析见 workers.emptyTurnNudgeLimit。
 //
 // 注意这个数是「一条意图的总量」，不是「连续几次」:harness 自身的 stopHookActive
 // 已经限死了连续空转只推一次——推完那一轮若还是空转，Stop 钩子不会再被调到，run 直接

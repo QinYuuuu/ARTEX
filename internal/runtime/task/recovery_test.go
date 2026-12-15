@@ -37,13 +37,12 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 			events = append(events, "reset "+strconv.Itoa(id+1))
 		}).Return(1, nil).Once()
 	}
-	r := &taskRegistry{execution: &Execution{
+	r := &taskRegistry{execution: &execution{
 		Context: app, Tasks: tasks,
 		Engine: &recoveryEngine{pause: func(id string, cause PauseCause) {
 			require.Equal(t, PauseOnReload, cause)
 			events = append(events, "pause "+id)
-		}},
-		Runner: lifecycleRunner{
+		}, controlEngine: controlEngine{lifecycleRunner: lifecycleRunner{
 			deadline: func(ctx context.Context, h Handle) {
 				require.Same(t, app, ctx)
 				events = append(events, "clock "+h.TaskID())
@@ -52,7 +51,7 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 				require.Same(t, app, ctx)
 				events = append(events, "run "+h.TaskID())
 			},
-		},
+		}}},
 	}}
 	existing := NewHandle(fixtureHandle("5").Info(), LifecycleSnapshot{Status: "running"}, LLMState{}, nil)
 	r.Write(func(w Writer) { w.Put(existing); w.SetActive("5") })
@@ -73,16 +72,15 @@ func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
 	tasks.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
 	var paused []string
 	var deadlines []Handle
-	r := &taskRegistry{execution: &Execution{
+	r := &taskRegistry{execution: &execution{
 		Context: t.Context(), Tasks: tasks,
 		Engine: &recoveryEngine{pause: func(id string, cause PauseCause) {
 			require.Equal(t, PauseOnReload, cause)
 			paused = append(paused, id)
-		}},
-		Runner: lifecycleRunner{deadline: func(ctx context.Context, h Handle) {
+		}, controlEngine: controlEngine{lifecycleRunner: lifecycleRunner{deadline: func(ctx context.Context, h Handle) {
 			require.Same(t, t.Context(), ctx)
 			deadlines = append(deadlines, h)
-		}},
+		}}}},
 	}}
 	archive := archiveWorker{registry: r}
 	archive.LoadRestoredTask(7)

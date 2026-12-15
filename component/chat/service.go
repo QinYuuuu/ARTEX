@@ -36,7 +36,7 @@ var _ component.Chat = (*service)(nil)
 
 // New constructs chat stores and borrows the shared chat/task runtimes.
 func New(cfg *config.Config, workDir string) (component.Chat, error) {
-	tasks, err := taskruntime.LookupQueries(cfg)
+	registry, tasks, err := taskruntime.LookupQueries(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create chat component: %w", err)
 	}
@@ -57,7 +57,7 @@ func New(cfg *config.Config, workDir string) (component.Chat, error) {
 		nodes:     db.NewExplorationNodeStore(),
 		assets:    db.NewAssetStore(),
 		tasks:     tasks,
-		registry:  tasks.Registry(),
+		registry:  registry,
 		state:     state,
 		execution: execution,
 		mentions:  mentions,

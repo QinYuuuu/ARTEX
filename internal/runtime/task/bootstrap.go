@@ -2,14 +2,14 @@ package task
 
 import "github.com/Autumn-27/artex/common/dto"
 
-func (s *Scheduler) startAdmittedTask(t Handle, mode string) {
+func (s *scheduler) startAdmittedTask(t Handle, mode string) {
 	id := t.TaskID()
 	if mode == "bootstrap" {
 		_, finish, ok := s.Runs.Users.Begin(s.Context)
 		if !ok {
 			return
 		}
-		release, ok := s.Runner.BeginOperation(id)
+		release, ok := s.engine.BeginOperation(id)
 		if !ok {
 			finish()
 			return
@@ -28,17 +28,17 @@ func (s *Scheduler) startAdmittedTask(t Handle, mode string) {
 		}()
 		return
 	}
-	s.Runner.Run(s.Context, t)
+	s.engine.Run(s.Context, t)
 	s.Runs.Resume(t)
 	// Run returns early for an already-started task. Explicitly ensure a timeout
 	// coordinator exists after resume; Reset cleared the completed
 	// coordinator's marker and the next real call will stamp a fresh deadline.
-	s.Runner.StartDeadline(s.Context, t)
+	s.engine.StartDeadline(s.Context, t)
 }
 
 // bootstrapTask runs within the bootstrap operation reserved by admission.
 // A pause or delete during round zero must not start the planner and workers.
-func (s *Scheduler) bootstrapTask(t Handle) {
+func (s *scheduler) bootstrapTask(t Handle) {
 	if t == nil {
 		return
 	}
@@ -59,5 +59,5 @@ func (s *Scheduler) bootstrapTask(t Handle) {
 	if ctx.Err() != nil || s.Runs.IsDeleting(info.ID) {
 		return
 	}
-	s.Runner.Run(s.Context, t)
+	s.engine.Run(s.Context, t)
 }

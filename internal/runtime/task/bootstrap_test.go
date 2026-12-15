@@ -14,7 +14,7 @@ import (
 
 func TestResumeAdmissionMode(t *testing.T) {
 	goals := mockcomponent.NewMockTaskGoals(t)
-	s := &Scheduler{Goals: goals}
+	s := &scheduler{Goals: goals}
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	require.Equal(t, "resume", s.resumeAdmissionMode(nil))
 	require.Equal(t, "bootstrap", s.resumeAdmissionMode(admissionTask(info, LifecycleSnapshot{QueueMode: "bootstrap"})))

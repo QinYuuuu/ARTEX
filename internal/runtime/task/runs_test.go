@@ -5,14 +5,16 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/internal/lifecycle"
 	"github.com/stretchr/testify/require"
 )
 
 func TestRunsAbortDeleteReopensAndWakesOnlyRunningTasks(t *testing.T) {
-	runs := NewRuns()
+	runs := newRuns()
 	task := NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, LLMState{}, nil)
 	id := task.TaskID()
 	runs.Registry = &taskRegistry{}
@@ -32,7 +34,7 @@ func TestRunsAbortDeleteReopensAndWakesOnlyRunningTasks(t *testing.T) {
 }
 
 func TestRunsStartOnceAndDrainBeforeCleanup(t *testing.T) {
-	runs := NewRuns()
+	runs := newRuns()
 	task := NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, LLMState{}, nil)
 	id := task.TaskID()
 	var starts, exits atomic.Int32
@@ -63,7 +65,7 @@ func TestRunsStartOnceAndDrainBeforeCleanup(t *testing.T) {
 }
 
 func TestRunsActiveLLMCallsConcurrent(t *testing.T) {
-	e := NewRuns()
+	e := newRuns()
 	const taskID = "42"
 	const calls = 64
 
@@ -100,7 +102,7 @@ func TestRunsActiveLLMCallsConcurrent(t *testing.T) {
 }
 
 func TestRunsDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
-	e := NewRuns()
+	e := newRuns()
 	const taskID = "42"
 
 	if !e.BeginTaskOperation(taskID) {
@@ -137,7 +139,7 @@ func TestRunsDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
 }
 
 func TestAbortDeletePreservesExistingPause(t *testing.T) {
-	e := NewRuns()
+	e := newRuns()
 	e.Pause("42", &apperrors.AbortCause{Code: "paused_by_user"})
 	if !e.BeginDelete("42") {
 		t.Fatal("delete barrier should be installed")
@@ -149,7 +151,7 @@ func TestAbortDeletePreservesExistingPause(t *testing.T) {
 }
 
 func TestExecContextWhilePausedCarriesRaceGuardCause(t *testing.T) {
-	e := NewRuns()
+	e := newRuns()
 	e.Pause("t1", &apperrors.AbortCause{Code: "paused_by_user"})
 	ctx := e.ExecContext(context.Background(), "t1")
 	if ctx.Err() == nil {
@@ -159,7 +161,7 @@ func TestExecContextWhilePausedCarriesRaceGuardCause(t *testing.T) {
 }
 
 func TestResumeYieldsFreshContext(t *testing.T) {
-	e := NewRuns()
+	e := newRuns()
 	old := e.ExecContext(context.Background(), "t1")
 	e.Pause("t1", &apperrors.AbortCause{Code: "paused_by_user"})
 	if old.Err() == nil {
@@ -172,11 +174,58 @@ func TestResumeYieldsFreshContext(t *testing.T) {
 }
 
 func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
-	e := NewRuns()
+	e := newRuns()
 	task := NewHandle(dto.TaskInfo{ID: "t1"}, LifecycleSnapshot{}, LLMState{}, nil)
 	e.BeginDelete(task.TaskID())
 	e.Resume(task)
 	if !e.IsPaused(task.TaskID()) {
 		t.Fatal("resume cleared the pause barrier owned by task deletion")
+	}
+}
+
+func TestTaskCancellationWaitsForRegisteredLoops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runs := newRuns()
+		runs.Users = &lifecycle.Group{}
+		task := newTestHandle(dto.TaskInfo{ID: "7"})
+		release := make(chan struct{})
+		require.True(t, runs.StartLoops(t.Context(), task, nil, func(ctx context.Context) {
+			<-ctx.Done()
+			if context.Cause(ctx) != context.Canceled {
+				t.Errorf("unexpected cancellation: %v", context.Cause(ctx))
+			}
+			<-release
+		}))
+		runs.Users.Cancel(context.Canceled)
+		done := make(chan struct{})
+		go func() { runs.Users.Wait(); close(done) }()
+		synctest.Wait()
+		require.False(t, runs.StartLoops(t.Context(), newTestHandle(dto.TaskInfo{ID: "8"}), nil))
+		select {
+		case <-done:
+			t.Fatal("shutdown did not wait for loop cleanup")
+		default:
+		}
+		close(release)
+		<-done
+	})
+}
+
+// Cancellation may already be visible when the first loop is reserved.
+func TestCancelledParentStillJoinsAcceptedLoop(t *testing.T) {
+	runs := newRuns()
+	parent, cancel := context.WithCancel(t.Context())
+	cancel()
+	h := newTestHandle(dto.TaskInfo{ID: "7"})
+	exited := make(chan struct{})
+	require.True(t, runs.StartLoops(parent, h, nil, func(ctx context.Context) {
+		<-ctx.Done()
+		close(exited)
+	}))
+	runs.StopTask("7", nil)
+	select {
+	case <-exited:
+	default:
+		t.Fatal("stop returned before the registered loop exited")
 	}
 }

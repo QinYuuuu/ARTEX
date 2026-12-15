@@ -9,6 +9,7 @@ import (
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -49,7 +50,7 @@ func TestCompletePublishesCommittedStateBeforeAuditAndResolvesNextProfile(t *tes
 			Return(db.TaskLLMTransition{PreviousProfileID: 1, NextProfileID: next.ActiveLLMProfileID, Advanced: true}, nil).Once(),
 		tasks.EXPECT().GetTask(int64(7)).Return(next, nil).Once(),
 		env.tasks.EXPECT().CommitTaskLLMState("7", updated).Return(true).Once(),
-		env.control.EXPECT().EmitActivity(mock.Anything, mock.Anything).Run(func(h taskruntime.Handle, a taskruntime.Activity) {
+		env.engine.EXPECT().EmitActivity(mock.Anything, mock.Anything).Run(func(h taskruntime.Handle, a taskruntime.Activity) {
 			require.Same(t, original, h)
 			activity = a
 		}).Return(dto.Activity{}).Once(),
@@ -112,19 +113,19 @@ func TestTaskRouterBindingChainAndFallback(t *testing.T) {
 	require.Equal(t, 10, router.MaxTokens())
 	row.ActiveLLMProfileID = nil
 	_, err = router.current()
-	require.True(t, IsChainExhausted(err))
+	require.True(t, apperrors.IsTaskChainExhausted(err))
 	require.Equal(t, 30, router.MaxTokens(), "read-only settings still use the best-effort fallback")
 	row.LLMProfileIDs = nil
 	_, _, _, err = router.Complete(t.Context(), llm.CompletionRequest{})
 	require.ErrorIs(t, err, quota)
-	require.False(t, IsTaskError(err))
+	require.False(t, apperrors.IsTaskLLMError(err))
 }
 
 func TestTaskRouterExhaustedActivityAndMissingProfile(t *testing.T) {
 	e, env, _ := agentFixture(t)
 	handle := &routeHandle{}
 	var activity taskruntime.Activity
-	env.control.EXPECT().EmitActivity(handle, mock.Anything).Run(func(_ taskruntime.Handle, a taskruntime.Activity) {
+	env.engine.EXPECT().EmitActivity(handle, mock.Anything).Run(func(_ taskruntime.Handle, a taskruntime.Activity) {
 		activity = a
 	}).Return(dto.Activity{}).Once()
 	router := e.router("7", "worker")

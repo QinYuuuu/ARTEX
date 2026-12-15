@@ -63,29 +63,6 @@ type Lifecycle struct {
 	DeadlineAt  time.Time
 }
 
-// AgentControl is the subset of live work control exposed to task agents.
-type AgentControl interface {
-	EmitActivity(Handle, Activity) dto.Activity
-	KillWork(intentID int64) error
-	SteerWork(intentID int64, message string) error
-}
-
-// EngineControl is the live-engine surface used by task execution control.
-// Implementations expose engine primitives; ordering and compensation live in
-// this package.
-type EngineControl interface {
-	IsDeleting(string) bool
-	IsPaused(string) bool
-	Settling(string) bool
-	Pause(string, PauseCause)
-	Resume(Handle)
-	ControlWork(context.Context, int64, string) error
-	RunDetachedIntent(context.Context, Handle, int64, string, string, string) error
-	CancelWorkerSide(string, int64, int64)
-	EmitActivity(Handle, Activity) dto.Activity
-	Touch(Handle)
-}
-
 // PauseTask pauses one live task. It re-resolves the handle under the scheduler
 // lock so a delete barrier installed while waiting cannot be bypassed.
 func (r *taskRegistry) PauseTask(id string) (dto.TaskControlResult, error) {
@@ -96,7 +73,7 @@ func (r *taskRegistry) PauseTask(id string) (dto.TaskControlResult, error) {
 func (r *taskRegistry) PauseTaskWithCause(id string, cause PauseCause) (dto.TaskControlResult, error) {
 	exec := r.execution
 	if exec == nil || exec.Engine == nil || exec.RequestReconcile == nil ||
-		exec.Tasks == nil || exec.Drain.Chat == nil || exec.Runner == nil {
+		exec.Tasks == nil || exec.Drain.Chat == nil {
 		return dto.TaskControlResult{}, errExecutionUnavailable
 	}
 	if r.exact(id) == nil {
@@ -107,7 +84,7 @@ func (r *taskRegistry) PauseTaskWithCause(id string, cause PauseCause) (dto.Task
 	if current == nil || exec.Engine.IsDeleting(id) {
 		return dto.TaskControlResult{}, errors.New("任务正在删除，无法控制")
 	}
-	release, ok := exec.Runner.BeginOperation(id)
+	release, ok := exec.Engine.BeginOperation(id)
 	if !ok {
 		return dto.TaskControlResult{}, errors.New("任务正在删除，无法控制")
 	}
@@ -122,7 +99,7 @@ func (r *taskRegistry) PauseTaskWithCause(id string, cause PauseCause) (dto.Task
 	wasQueued := state.Queued
 	wasEnginePaused := exec.Engine.IsPaused(id)
 	exec.Engine.Pause(id, cause)
-	if err := ApplyPause(r, exec.Tasks, id); err != nil {
+	if err := applyPause(r, exec.Tasks, id); err != nil {
 		if !wasEnginePaused && !wasQueued {
 			exec.Engine.Resume(current)
 		}

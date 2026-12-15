@@ -24,7 +24,7 @@ type service struct {
 }
 
 func New(cfg *config.Config, version string) (component.Status, error) {
-	runtime, err := taskruntime.LookupQueries(cfg)
+	_, runtime, err := taskruntime.LookupQueries(cfg)
 	if err != nil {
 		return nil, err
 	}

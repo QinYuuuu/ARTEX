@@ -9,8 +9,8 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// AdmissionState captures one request under the registry's admission lock.
-type AdmissionState struct {
+// admissionState captures one request under the registry's admission lock.
+type admissionState struct {
 	Lifecycle    LifecycleSnapshot
 	EnginePaused bool
 	Started      bool
@@ -21,25 +21,25 @@ type AdmissionState struct {
 	ReadyBacklog bool
 }
 
-type QueueReason uint8
+type queueReason uint8
 
 const (
-	AdmitNow QueueReason = iota
-	ModelUnavailable
-	ReadyBacklog
-	AtCapacity
+	admitNow queueReason = iota
+	modelUnavailable
+	readyBacklog
+	atCapacity
 )
 
-type AdmissionDecision struct {
+type admissionDecision struct {
 	Status          string
-	Reason          QueueReason
+	Reason          queueReason
 	Pause           bool
 	ResumeOnFailure bool
 }
 
 // CanWake avoids scanning the queue for work added to an admitted task.
 // Lowering the limit must not park its already-running loops.
-func (a AdmissionState) CanWake() bool {
+func (a admissionState) CanWake() bool {
 	l := a.Lifecycle
 	return a.Started && !l.Paused && !a.EnginePaused && !l.Queued &&
 		!dto.IsTaskTerminal(l.Status) && (!a.Limited || a.Ready)
@@ -47,20 +47,20 @@ func (a AdmissionState) CanWake() bool {
 
 // Decide computes the transition without touching the engine or persistence.
 // A wake-up still requires a compare-and-commit against the observed status.
-func (a AdmissionState) Decide() AdmissionDecision {
+func (a admissionState) Decide() admissionDecision {
 	l := a.Lifecycle
-	d := AdmissionDecision{Status: l.Status}
+	d := admissionDecision{Status: l.Status}
 	if a.CanWake() {
 		return d
 	}
 	if a.Limited {
 		switch {
 		case !a.Ready:
-			d.Reason = ModelUnavailable
+			d.Reason = modelUnavailable
 		case a.ReadyBacklog:
-			d.Reason = ReadyBacklog
+			d.Reason = readyBacklog
 		case a.Running >= a.Limit:
-			d.Reason = AtCapacity
+			d.Reason = atCapacity
 		}
 	}
 	terminal := dto.IsTaskTerminal(l.Status)
@@ -68,7 +68,7 @@ func (a AdmissionState) Decide() AdmissionDecision {
 		d.Status = "running"
 	}
 	held := l.Paused || a.EnginePaused || l.Queued
-	d.Pause = held || terminal || d.Reason != AdmitNow
+	d.Pause = held || terminal || d.Reason != admitNow
 	d.ResumeOnFailure = !held
 	return d
 }

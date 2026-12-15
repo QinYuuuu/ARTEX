@@ -51,7 +51,7 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 		require.False(t, r.Exists("7"))
 		return &db.Task{ID: 7, Description: in.Description, Goal: in.Goal}, insertErr
 	}).Twice()
-	r.execution = &Execution{Tasks: store}
+	r.execution = &execution{Tasks: store}
 	_, err := r.CreateTask(in, "1")
 	require.ErrorIs(t, err, failure)
 	require.False(t, r.Exists("7"))
@@ -77,15 +77,15 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	r := &taskRegistry{}
 	deleting := true
 	releases := 0
-	r.execution = &Execution{
+	r.execution = &execution{
 		Tasks: store,
-		Runner: lifecycleRunner{begin: func(id string) (func(), bool) {
+		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{begin: func(id string) (func(), bool) {
 			require.Equal(t, "7", id)
 			if deleting {
 				return nil, false
 			}
 			return func() { releases++ }, true
-		}},
+		}}},
 		Admission: lifecycleAdmission{admit: func(task Handle, mode string) (bool, error) {
 			require.Same(t, original, task)
 			require.Equal(t, "bootstrap", mode)
@@ -148,13 +148,13 @@ func TestDeleteLifecycle(t *testing.T) {
 					require.True(t, r.Exists(id))
 				}).Return(dto.TaskDeleteResult{Deleted: "7", FilesDeleted: true, AssetsDetached: 2}, tc.storeErr).Once()
 			}
-			r.execution = &Execution{
+			r.execution = &execution{
 				Admission: lifecycleAdmission{
 					begin: func(id string) bool { record("begin", id); return tc.name != "duplicate" },
 					abort: func(id string) { record("abort", id) },
 				},
-				Drain: Drain{
-					Runs: NewRuns(),
+				Drain: drain{
+					Runs: newRuns(),
 					Chat: drainChat{
 						cancel: func(id string, cause error) {
 							require.ErrorIs(t, cause, apperrors.AbortTaskDeleted)
@@ -181,11 +181,11 @@ func TestDeleteLifecycle(t *testing.T) {
 					},
 				},
 				Deletion: deletion,
-				Runner: lifecycleRunner{stop: func(id string) {
+				Engine: &controlEngine{lifecycleRunner: lifecycleRunner{stop: func(id string) {
 					record("stop", id)
 					require.False(t, r.Exists(id))
 					require.Equal(t, "8", r.ActiveID())
-				}},
+				}}},
 				EvictAgents: func(id string) { record("evict", id) },
 			}
 			out, err := r.DeleteTask(ctx, "7", opts)

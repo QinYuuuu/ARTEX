@@ -1,4 +1,4 @@
-package taskloop
+package task
 
 import (
 	"context"
@@ -12,23 +12,22 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-// Planner owns round numbering for both normal and final planning.
-type Planner struct {
-	*Resources
+// planner owns round numbering for both normal and final planning.
+type planner struct {
+	*loopResources
 	Store  db.TaskStore
 	rounds sync.Map // task ID -> *atomic.Int64
 }
 
-func (e *Planner) nextPlannerRound(id string) int64 {
+func (e *planner) nextPlannerRound(id string) int64 {
 	counter, _ := e.rounds.LoadOrStore(id, new(atomic.Int64))
 	return counter.(*atomic.Int64).Add(1)
 }
 
 // Forget is called after all producers for this task have exited.
-func (e *Planner) Forget(id string) { e.rounds.Delete(id) }
+func (e *planner) Forget(id string) { e.rounds.Delete(id) }
 
 const plannerDebounce = 800 * time.Millisecond
 
@@ -53,7 +52,7 @@ func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 	timer.Reset(d)
 }
 
-func (e *Planner) Loop(ctx context.Context, t taskruntime.Handle) {
+func (e *planner) Loop(ctx context.Context, t Handle) {
 	info := t.Info()
 	interval := plannerHeartbeatInterval(info)
 	// 心跳定时器在 loop 入口臂 = 从任务 start 计时:即使是跳过首轮 planner 的 seed 任务
@@ -81,10 +80,10 @@ func (e *Planner) Loop(ctx context.Context, t taskruntime.Handle) {
 		if planner == nil {
 			return // idle until LLM configured
 		}
-		if e.Runs.IsPaused(info.ID) {
+		if e.runState.IsPaused(info.ID) {
 			return // user-paused: don't plan
 		}
-		if e.Runs.IsDeleting(info.ID) {
+		if e.runState.IsDeleting(info.ID) {
 			return
 		}
 		// terminal task (goals all met → done, or failed): the run is over. A
@@ -98,10 +97,10 @@ func (e *Planner) Loop(ctx context.Context, t taskruntime.Handle) {
 		if e.Deadlines.IsSettling(info.ID) {
 			return
 		}
-		if !e.Runs.BeginTaskOperation(info.ID) {
+		if !e.runState.BeginTaskOperation(info.ID) {
 			return
 		}
-		defer e.Runs.EndTaskOperation(info.ID)
+		defer e.runState.EndTaskOperation(info.ID)
 		// goalless（人工直投）分支：任务已无 open 目标时 planner 不跑——跑了会重判
 		// met→CancelExec 杀掉用户经主 agent 直投的意图。是否结束改由 frontier 决定：
 		// 还有 open/running 意图 → 保持 running、静默等待；意图已全部跑干 → 落 done。
@@ -111,7 +110,7 @@ func (e *Planner) Loop(ctx context.Context, t taskruntime.Handle) {
 			if active, err := e.Intents.HasActiveIntent(info.ExplorationID); err == nil && !active {
 				// frontier 抽干且无在跑意图 → 收尾。用 Guarded 版做 CAS，避免踩到并发的
 				// pause/delete/超时收尾的状态转换。
-				if won, err := taskruntime.SetStatusGuarded(e.Runs.Registry, e.Store, info.ID, "done"); err != nil {
+				if won, err := setStatusGuarded(e.runState.Registry, e.Store, info.ID, "done"); err != nil {
 					log.Printf("[goalless] task %s 收尾落 done 失败: %v", info.ID, err)
 				} else if won {
 					e.Events.Emit(info, dto.ActivityEvent{Worker: "system", Kind: "text",
@@ -123,8 +122,8 @@ func (e *Planner) Loop(ctx context.Context, t taskruntime.Handle) {
 		e.Deadlines.Stamp(info) // 首次真正规划 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 		e.Events.Touch(info.ID)
 		emit := e.Events.AgentEmitter(info)
-		ectx := e.clockCtx(e.Runs.ExecContext(ctx, info.ID), t, false) // cancellable by Pause; 带任务 deadline
-		if ectx.Err() != nil || e.Runs.IsDeleting(info.ID) {
+		ectx := e.clockCtx(e.runState.ExecContext(ctx, info.ID), t, false) // cancellable by Pause; 带任务 deadline
+		if ectx.Err() != nil || e.runState.IsDeleting(info.ID) {
 			return
 		}
 		log.Printf("[planner] task %s 规划中…(%s 触发)", info.ID, src)
@@ -136,22 +135,22 @@ func (e *Planner) Loop(ctx context.Context, t taskruntime.Handle) {
 		// coalesces a burst; empty for time/heartbeat wakes).
 		triggers := t.DrainTriggers()
 		taskIDInt, _ := strconv.ParseInt(info.ID, 10, 64)
-		e.Runs.BeginLLMCall(info.ID)
+		e.runState.BeginLLMCall(info.ID)
 		met, reason, err := planner.Plan(ectx, taskIDInt, agent.NewBlackboard(info.ExplorationID), info.Goal, triggers, emit)
-		e.Runs.EndLLMCall(info.ID)
+		e.runState.EndLLMCall(info.ID)
 		switch {
 		case err != nil && ectx.Err() == nil:
 			log.Printf("[planner] task %s 规划出错: %v", info.ID, err)
 		case met:
 			log.Printf("[planner] task %s 判定目标达成: %s", info.ID, reason)
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
-			if err := taskruntime.SetStatus(e.Runs.Registry, e.Store, info.ID, "done"); err != nil {
+			if err := setStatus(e.runState.Registry, e.Store, info.ID, "done"); err != nil {
 				log.Printf("[planner] task %s 标记完成落库失败: %v", info.ID, err)
 			}
 			// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
 			// 下一轮 worker 循环撞终态门就不再领新意图;被取消的这批走下方"任务已完成"分支
 			// 归为 stopped(而非 blocked)。
-			e.Runs.CancelExec(info.ID, agent.AbortGoalMet)
+			e.runState.CancelExec(info.ID, agent.AbortGoalMet)
 		default:
 			log.Printf("[planner] task %s 规划完成", info.ID)
 		}
@@ -173,9 +172,9 @@ func (e *Planner) Loop(ctx context.Context, t taskruntime.Handle) {
 	}
 }
 
-// FinalRound lets the coordinator retry readiness checks until a
+// finalRound lets the coordinator retry readiness checks until a
 // planner is available. Once a round runs, its verdict is final even on error.
-func (e *Planner) FinalRound(ctx context.Context, t taskruntime.Handle) (met, ready bool) {
+func (e *planner) finalRound(ctx context.Context, t Handle) (met, ready bool) {
 	info := t.Info()
 	planner, _ := e.Resolve(t)
 	if planner == nil {
@@ -187,9 +186,9 @@ func (e *Planner) FinalRound(ctx context.Context, t taskruntime.Handle) (met, re
 	e.Events.Emit(info, dto.ActivityEvent{Worker: "planner", Kind: "round",
 		Summary: fmt.Sprintf("任务超时收尾·终局判定(第 %d 轮)", e.nextPlannerRound(info.ID))})
 	tTaskID, _ := strconv.ParseInt(info.ID, 10, 64)
-	e.Runs.BeginLLMCall(info.ID)
+	e.runState.BeginLLMCall(info.ID)
 	met, reason, err := planner.Plan(fctx, tTaskID, agent.NewBlackboard(info.ExplorationID), info.Goal, t.DrainTriggers(), emit)
-	e.Runs.EndLLMCall(info.ID)
+	e.runState.EndLLMCall(info.ID)
 	if err != nil {
 		log.Printf("[deadline] task %s 终局规划出错: %v", info.ID, err)
 	} else if met {

@@ -46,10 +46,10 @@ func publishLifecycle(r Registry, id string, update func(*Lifecycle)) {
 	})
 }
 
-// ApplyAdmission commits the scheduler-controlled lifecycle fields and then
+// applyAdmission commits the scheduler-controlled lifecycle fields and then
 // publishes them to the live handle. Keeping status, paused and queue metadata
 // in one commit prevents a failed resume from leaving a half-revived task.
-func ApplyAdmission(r Registry, store db.TaskStore, id, expectedStatus, status string, queued bool, mode string, preservePosition bool) error {
+func applyAdmission(r Registry, store db.TaskStore, id, expectedStatus, status string, queued bool, mode string, preservePosition bool) error {
 	if r == nil || store == nil {
 		return errExecutionUnavailable
 	}
@@ -88,10 +88,10 @@ func ApplyAdmission(r Registry, store db.TaskStore, id, expectedStatus, status s
 	})
 }
 
-// ApplyPause persists a user pause and publishes it to the live handle. The
+// applyPause persists a user pause and publishes it to the live handle. The
 // queue mode is retained so resuming a never-run bootstrap task still performs
 // goal decomposition, while a later enqueue receives a fresh FIFO position.
-func ApplyPause(r Registry, store db.TaskStore, id string) error {
+func applyPause(r Registry, store db.TaskStore, id string) error {
 	if r == nil || store == nil {
 		return errExecutionUnavailable
 	}
@@ -117,9 +117,9 @@ func ApplyPause(r Registry, store db.TaskStore, id string) error {
 	})
 }
 
-// Enqueue persists the concurrency hold and publishes the committed FIFO
+// enqueue persists the concurrency hold and publishes the committed FIFO
 // position to the live handle.
-func Enqueue(r Registry, store db.TaskStore, id, mode string) error {
+func enqueue(r Registry, store db.TaskStore, id, mode string) error {
 	if r == nil || store == nil {
 		return errExecutionUnavailable
 	}
@@ -147,10 +147,10 @@ func Enqueue(r Registry, store db.TaskStore, id, mode string) error {
 	})
 }
 
-// StampFirstRun stamps the first real run and its absolute deadline, then
+// stampFirstRun stamps the first real run and its absolute deadline, then
 // mirrors the deadline on the live handle. The store is idempotent, so a
 // restart keeps the original clock.
-func StampFirstRun(r Registry, store db.TaskStore, id string, timeoutSeconds int) (int64, error) {
+func stampFirstRun(r Registry, store db.TaskStore, id string, timeoutSeconds int) (int64, error) {
 	if r == nil || store == nil {
 		return 0, errExecutionUnavailable
 	}
@@ -174,9 +174,9 @@ func StampFirstRun(r Registry, store db.TaskStore, id string, timeoutSeconds int
 	return deadline, err
 }
 
-// SetStatusGuarded commits a terminal status only when no other terminal
+// setStatusGuarded commits a terminal status only when no other terminal
 // writer won, then publishes the won status to the live handle.
-func SetStatusGuarded(r Registry, store db.TaskStore, id, status string) (won bool, err error) {
+func setStatusGuarded(r Registry, store db.TaskStore, id, status string) (won bool, err error) {
 	if r == nil || store == nil {
 		return false, errExecutionUnavailable
 	}
@@ -199,8 +199,8 @@ func SetStatusGuarded(r Registry, store db.TaskStore, id, status string) (won bo
 	return won, err
 }
 
-// SetStatus publishes the completion time returned by the status write.
-func SetStatus(r Registry, store db.TaskStore, id, status string) error {
+// setStatus publishes the completion time returned by the status write.
+func setStatus(r Registry, store db.TaskStore, id, status string) error {
 	if r == nil || store == nil {
 		return errExecutionUnavailable
 	}

@@ -1,4 +1,4 @@
-package taskloop
+package task
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
@@ -20,7 +19,7 @@ func TestPlannerCancellationDuringDebounce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		task := newTestHandle(dto.TaskInfo{ID: "7"})
-		planner := &Planner{Resources: &Resources{Resolve: func(taskruntime.Handle) (*agent.Planner, *agent.Worker) {
+		planner := &planner{loopResources: &loopResources{Resolve: func(Handle) (*agent.Planner, *agent.Worker) {
 			t.Error("resolved agents after cancellation")
 			return nil, nil
 		}}}
@@ -40,7 +39,7 @@ func TestPlannerCancellationDuringDebounce(t *testing.T) {
 }
 
 func TestPlannerRoundsArePerTaskAndResetOnRemoval(t *testing.T) {
-	var planner Planner
+	var planner planner
 	var wg sync.WaitGroup
 	for range 32 {
 		wg.Go(func() { planner.nextPlannerRound("7") })
@@ -54,10 +53,10 @@ func TestPlannerRoundsArePerTaskAndResetOnRemoval(t *testing.T) {
 }
 
 func TestFinalRoundUnavailablePreservesTriggersAndRound(t *testing.T) {
-	planner := &Planner{Resources: &Resources{Resolve: func(taskruntime.Handle) (*agent.Planner, *agent.Worker) { return nil, nil }}}
+	planner := &planner{loopResources: &loopResources{Resolve: func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }}}
 	task := newTestHandle(dto.TaskInfo{ID: "7"})
 	task.NotifyDone(42)
-	met, ready := planner.FinalRound(t.Context(), task)
+	met, ready := planner.finalRound(t.Context(), task)
 	require.False(t, met)
 	require.False(t, ready)
 	require.Len(t, task.DrainTriggers(), 1)
@@ -68,15 +67,15 @@ func TestPlannerCompletesOnlyAfterLastIntentAndGuardedCommit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 		task := newTestHandle(info)
-		runs := taskruntime.NewRuns()
-		runs.Registry = taskruntime.NewRegistry()
-		runs.Registry.Write(func(w taskruntime.Writer) { w.Put(task) })
+		runs := newRuns()
+		runs.Registry = NewRegistry()
+		runs.Registry.Write(func(w Writer) { w.Put(task) })
 		intents := mockcomponent.NewMockTaskIntents(t)
 		writer := mockcomponent.NewMockActivityWriter(t)
-		planner := &Planner{Resources: &Resources{
-			Runs: runs, Deadlines: &taskruntime.Deadlines{Runs: runs}, Intents: intents,
+		planner := &planner{loopResources: &loopResources{
+			runState: runs, Deadlines: &deadlines{Runs: runs}, Intents: intents,
 			Events:  &explorationruntime.Publisher{Writer: writer},
-			Resolve: func(taskruntime.Handle) (*agent.Planner, *agent.Worker) { return &agent.Planner{}, nil },
+			Resolve: func(Handle) (*agent.Planner, *agent.Worker) { return &agent.Planner{}, nil },
 		}}
 		commits := 0
 		store := mockdb.NewMockTaskStore(t)

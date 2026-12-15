@@ -8,24 +8,11 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// EngineReader observes the existing engine without granting execution control.
-type EngineReader interface {
-	Ready() bool
-	ReadyForTask(Handle) bool
-	Started(string) bool
-	IsPaused(string) bool
-	IsDeleting(string) bool
-	ActiveLLMCalls(string) int64
-	LastActivity(string) int64
-}
-
-// Queries pairs a registry with its application's engine. It owns no task state.
-type Queries struct {
+// queries pairs a registry with its application's engine. It owns no task state.
+type queries struct {
 	registry *taskRegistry
-	engine   EngineReader
+	engine   Engine
 }
-
-func (q *Queries) Registry() Registry { return q.registry }
 
 // Ordered returns the same display order to the runtime and the API. Capture
 // each sort key once so concurrent pin changes cannot change the comparator.
@@ -50,7 +37,7 @@ func (r *taskRegistry) Ordered() []Handle {
 	return tasks
 }
 
-func resolvedStatus(task Handle, engine EngineReader) string {
+func resolvedStatus(task Handle, engine Engine) string {
 	state := task.LifecycleState()
 	chainExhausted := task.TaskLLMState().FailoverState == "chain_exhausted"
 	id := task.TaskID()
@@ -73,38 +60,38 @@ func resolvedStatus(task Handle, engine EngineReader) string {
 	}
 }
 
-// Snapshot also serves task creation, which already has the new handle.
-func Snapshot(task Handle, engine EngineReader) TaskSnapshot {
+// snapshot also serves task creation, which already has the new handle.
+func snapshot(task Handle, engine Engine) TaskSnapshot {
 	status := resolvedStatus(task, engine)
 	out := task.Snapshot()
 	out.Status = status
 	return out
 }
 
-func (q *Queries) List() []TaskSnapshot {
+func (q *queries) List() []TaskSnapshot {
 	tasks := q.registry.Ordered()
 	out := make([]TaskSnapshot, 0, len(tasks))
 	for _, task := range tasks {
-		out = append(out, Snapshot(task, q.engine))
+		out = append(out, snapshot(task, q.engine))
 	}
 	return out
 }
 
-func (q *Queries) Get(id string) *TaskSnapshot {
+func (q *queries) Get(id string) *TaskSnapshot {
 	task := q.registry.exact(id)
 	if task == nil {
 		return nil
 	}
-	out := Snapshot(task, q.engine)
+	out := snapshot(task, q.engine)
 	return &out
 }
 
 // IsDeleting checks the engine barrier directly for an already selected ID.
-func (q *Queries) IsDeleting(id string) bool {
+func (q *queries) IsDeleting(id string) bool {
 	return q.engine != nil && q.engine.IsDeleting(id)
 }
 
-func (q *Queries) TaskStatus(id string) (string, bool) {
+func (q *queries) TaskStatus(id string) (string, bool) {
 	task := q.registry.exact(id)
 	if task == nil || q.engine == nil {
 		return "", false
@@ -112,7 +99,7 @@ func (q *Queries) TaskStatus(id string) (string, bool) {
 	return resolvedStatus(task, q.engine), true
 }
 
-func (q *Queries) LastActivity(id string) int64 {
+func (q *queries) LastActivity(id string) int64 {
 	if q.engine == nil {
 		return 0
 	}
@@ -127,22 +114,14 @@ type EngineState struct {
 	Started      bool
 }
 
-// Observation stays bound to the same task while statistics are being read.
-type Observation interface {
-	TaskID() string
-	Info() dto.TaskInfo
-	Ready() bool
-	State() EngineState
-}
-
 type observation struct {
 	task   Handle
-	engine EngineReader
+	engine Engine
 }
 
-func (q *Queries) Ready() bool { return q.engine != nil && q.engine.Ready() }
+func (q *queries) Ready() bool { return q.engine != nil && q.engine.Ready() }
 
-func (q *Queries) ResolveTask(id string) (Observation, bool) {
+func (q *queries) ResolveTask(id string) (Observation, bool) {
 	task := q.registry.Resolve(id)
 	if task == nil {
 		return nil, false

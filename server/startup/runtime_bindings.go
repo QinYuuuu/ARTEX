@@ -87,8 +87,7 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err != nil {
 		return err
 	}
-	reader, err := b.bindTasks(s, side, policy, releases)
-	if err != nil {
+	if err := b.bindTasks(s, side, policy, releases); err != nil {
 		return err
 	}
 	triggerState, err := triggerruntime.New(ctx, &life.users)
@@ -118,14 +117,18 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	}
 	tools := hosttool.Resources{Context: ctx, Evidence: b.evidence, Sync: b.skills, Runner: runner}
 	if s.pg != nil {
-		tools.Engine = reader
+		tools.Engine = s.scheduler.Engine()
 	}
 	if err := releases.add(modelassembly.Bind(cfg, s.models, b.agents, policy, tools)); err != nil {
 		return err
 	}
 	// NewGoals resolves the model operation from the task binding above.
-	s.scheduler.Goals, err = tasks.NewGoals(cfg)
-	return err
+	goals, err := tasks.NewGoals(cfg)
+	if err != nil {
+		return err
+	}
+	s.scheduler.SetGoals(goals)
+	return nil
 }
 
 func (b *runtimeBindings) bindChats(s *Setup, turns *chatruntime.State, releases *runtimeReleases) error {

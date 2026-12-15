@@ -9,20 +9,20 @@ import (
 // notificationChannel initializes one buffered wakeup channel for the lifetime
 // of this state, including notifications received before the consumer starts.
 // It is never replaced or closed; consumers stop through their own context.
-func (s *State) notificationChannel() chan struct{} {
+func (s *taskState) notificationChannel() chan struct{} {
 	s.notifyOnce.Do(func() { s.notify = make(chan struct{}, 1) })
 	return s.notify
 }
 
 // Wakeups exposes only the receive side. Receiving a coalesced wakeup does not
 // consume trigger details: the caller drains them after its lifecycle gates.
-func (s *State) Wakeups() <-chan struct{} {
+func (s *taskState) Wakeups() <-chan struct{} {
 	return s.notificationChannel()
 }
 
 // Notify signals that the asset/exploration graph changed (debounced consumer
 // wakes the planner). Non-blocking.
-func (s *State) Notify() {
+func (s *taskState) Notify() {
 	select {
 	case s.notificationChannel() <- struct{}{}:
 	default:
@@ -33,7 +33,7 @@ func (s *State) Notify() {
 // what triggered this wake-up. The planner reads the accumulated triggers next
 // round so it can spell out which intent finished (+ its output). Events pile up
 // (debounce) until the round drains them via DrainTriggers.
-func (s *State) NotifyDone(intentID int64) {
+func (s *taskState) NotifyDone(intentID int64) {
 	if intentID > 0 {
 		s.trigMu.Lock()
 		s.pendingTriggers = append(s.pendingTriggers, dto.TaskTriggerEvent{Kind: "done", IntentID: intentID})
@@ -44,7 +44,7 @@ func (s *State) NotifyDone(intentID int64) {
 
 // NotifyFinding records that a worker reported a finding on intentID (summary),
 // then wakes the planner — so the round spells out which intent found what.
-func (s *State) NotifyFinding(intentID int64, summary string) {
+func (s *taskState) NotifyFinding(intentID int64, summary string) {
 	s.trigMu.Lock()
 	s.pendingTriggers = append(s.pendingTriggers, dto.TaskTriggerEvent{Kind: "finding", IntentID: intentID, Detail: summary})
 	s.trigMu.Unlock()
@@ -57,7 +57,7 @@ func (s *State) NotifyFinding(intentID int64, summary string) {
 // the overview. One call → one trigger event (set_goals 的一次批量算一条，不逐条刷屏).
 // The event survives an early-returning terminal round (drain happens after the gate),
 // so a set_goals that revives a done task still surfaces it once the task is running.
-func (s *State) NotifyGoal(texts []string) {
+func (s *taskState) NotifyGoal(texts []string) {
 	if len(texts) == 0 {
 		return
 	}
@@ -72,7 +72,7 @@ func (s *State) NotifyGoal(texts []string) {
 // planner, so the next round is told "人新增了 N 条战略提示：…" and looks at them
 // directly instead of having to spot the new hint folded into the graph overview.
 // One call → one trigger event (a batched add_hint counts as one, not one per hint).
-func (s *State) NotifyHint(texts []string) {
+func (s *taskState) NotifyHint(texts []string) {
 	if len(texts) == 0 {
 		return
 	}
@@ -85,7 +85,7 @@ func (s *State) NotifyHint(texts []string) {
 // NotifyGoalDeleted records that the human deleted a goal (via 总览的目标管理), then
 // wakes the planner so the next round spells out which goal was removed. The event
 // survives an early-returning terminal round (drain happens after the gate).
-func (s *State) NotifyGoalDeleted(text string) {
+func (s *taskState) NotifyGoalDeleted(text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
@@ -99,7 +99,7 @@ func (s *State) NotifyGoalDeleted(text string) {
 // NotifyGoalEdited records that the human edited a goal (via 总览的目标管理), then wakes
 // the planner so the next round spells out the old→new change. The event survives an
 // early-returning terminal round (drain happens after the gate).
-func (s *State) NotifyGoalEdited(oldText, newText string) {
+func (s *taskState) NotifyGoalEdited(oldText, newText string) {
 	oldText, newText = strings.TrimSpace(oldText), strings.TrimSpace(newText)
 	if newText == "" {
 		return
@@ -115,7 +115,7 @@ func (s *State) NotifyGoalEdited(oldText, newText string) {
 // summary is the intent's text captured before deletion — needed for hard delete,
 // where the node is gone by the time the planner reads the trigger. Applies to both
 // soft (state='deleted') and hard (physical cascade) delete.
-func (s *State) NotifyCancelled(intentID int64, summary, reason string) {
+func (s *taskState) NotifyCancelled(intentID int64, summary, reason string) {
 	if intentID > 0 {
 		s.trigMu.Lock()
 		s.pendingTriggers = append(s.pendingTriggers, dto.TaskTriggerEvent{Kind: "cancelled", IntentID: intentID, Summary: summary, Detail: reason})
@@ -125,7 +125,7 @@ func (s *State) NotifyCancelled(intentID int64, summary, reason string) {
 }
 
 // DrainTriggers returns and clears the trigger events accumulated since the last round.
-func (s *State) DrainTriggers() []dto.TaskTriggerEvent {
+func (s *taskState) DrainTriggers() []dto.TaskTriggerEvent {
 	s.trigMu.Lock()
 	defer s.trigMu.Unlock()
 	ev := s.pendingTriggers

@@ -33,19 +33,19 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	r.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.SetActive("7") })
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ListTasks().Return([]*db.Task{{ID: 7, Status: "running"}}, nil).Once()
-	exec := Execution{
+	exec := execution{
 		Tasks:   store,
 		Context: app,
-		Runner: lifecycleRunner{stop: step("stop"), deadline: func(ctx context.Context, h Handle) {
+		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{stop: step("stop"), deadline: func(ctx context.Context, h Handle) {
 			require.Same(t, app, ctx)
 			require.Equal(t, "7", h.TaskID())
 			events = append(events, "restore")
-		}},
+		}}},
 		Admission: lifecycleAdmission{
 			begin: func(id string) bool { step("barrier")(id); return true },
 			abort: step("abort"),
 		},
-		Drain: Drain{Runs: NewRuns(), Chat: drainChat{
+		Drain: drain{Runs: newRuns(), Chat: drainChat{
 			cancel: func(id string, _ error) { step("cancel")(id) },
 			busy:   func(id string) bool { step("idle")(id); return false },
 		}, SideQuestions: func(_ context.Context, id string) error { step("side")(id); return nil }},

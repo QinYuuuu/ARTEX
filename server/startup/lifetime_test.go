@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,21 +30,24 @@ func TestRuntimeReleasesUnwindSuccessfulBindings(t *testing.T) {
 
 func TestResourcesJoinUsersBeforeRelease(t *testing.T) {
 	var app Resources
-	s := testTaskAssembly(t, &Setup{life: &app})
-	e := s.scheduler.Runs
-	task := newTestHandle(dto.TaskInfo{ID: "1"})
+	s := testAssembly(&Setup{life: &app})
+	s.bindForTest(t)
+	engine := s.scheduler.Engine()
 	cleaning, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(unblock)
-	require.True(t, e.StartLoops(context.Background(), task, nil, func(ctx context.Context) {
+	ctx, endTurn, ok := engine.BeginTurn(context.Background())
+	require.True(t, ok)
+	go func() {
+		defer endTurn()
 		<-ctx.Done()
 		if code, _, _, ok := agent.AbortReason(ctx); !ok || code != "shutdown" {
 			t.Errorf("task cancellation cause = %v", context.Cause(ctx))
 		}
 		close(cleaning)
 		<-release
-	}))
+	}()
 	userCtx, finish, ok := app.users.Begin(context.Background())
 	require.True(t, ok)
 	t.Cleanup(finish)
@@ -63,7 +65,8 @@ func TestResourcesJoinUsersBeforeRelease(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("business user was not canceled")
 	}
-	require.False(t, e.StartLoops(context.Background(), newTestHandle(dto.TaskInfo{ID: "2"}), nil, func(context.Context) {}), "shutdown must reject late task registration")
+	_, _, ok = engine.BeginTurn(context.Background())
+	require.False(t, ok, "shutdown must reject late task turns")
 	finish()
 	select {
 	case <-resourcesReleased:

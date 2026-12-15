@@ -84,7 +84,7 @@ func TestTaskInsertPreservesParentWithoutChangingStoredRow(t *testing.T) {
 	row := &db.Task{ID: 7, ExplorationID: 70}
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().CreateTaskWithOptions("child", "goal", db.TaskCreateOptions{}).Return(row, nil).Once()
-	registry := &taskRegistry{execution: &Execution{Tasks: store}}
+	registry := &taskRegistry{execution: &execution{Tasks: store}}
 
 	child, err := registry.CreateTask(dto.TaskCreate{Description: "child", Goal: "goal"}, "3")
 	require.NoError(t, err)

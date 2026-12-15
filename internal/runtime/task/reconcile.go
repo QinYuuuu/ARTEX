@@ -8,11 +8,11 @@ import (
 
 // Reconcile parks unavailable tasks and fills free slots in FIFO order.
 // Call it outside the admission lock, including when reacting to a pause.
-func (s *Scheduler) Reconcile() {
+func (s *scheduler) Reconcile() {
 	s.Runs.Registry.WithAdmission(s.reconcileLocked)
 }
 
-func (s *Scheduler) reconcileLocked() {
+func (s *scheduler) reconcileLocked() {
 	enabled, limit := s.Settings.ConcurrencyLimit()
 
 	// A task whose provider chain becomes unavailable cannot do useful work and
@@ -23,7 +23,7 @@ func (s *Scheduler) reconcileLocked() {
 			id := task.TaskID()
 			lifecycle := task.LifecycleState()
 			if lifecycle.Queued || lifecycle.Paused || s.Runs.IsPaused(id) || s.Runs.IsDeleting(id) ||
-				lifecycle.Terminal || s.ReadyForTask(task) || s.Runs.ActiveLLMCalls(id) > 0 {
+				lifecycle.Terminal || s.engine.ReadyForTask(task) || s.Runs.ActiveLLMCalls(id) > 0 {
 				continue
 			}
 			mode := s.resumeAdmissionMode(task)
@@ -31,12 +31,12 @@ func (s *Scheduler) reconcileLocked() {
 				Code: "llm_unavailable_queued", Short: "LLM 不可用，任务进入等待队列",
 				Text: "任务当前无法解析可运行的 Planner/Worker LLM，已释放并发槽；配置恢复后按队列顺序继续",
 			})
-			if err := Enqueue(s.Runs.Registry, s.Store, id, mode); err != nil {
+			if err := enqueue(s.Runs.Registry, s.Store, id, mode); err != nil {
 				s.Runs.Resume(task)
 				log.Printf("[concurrency] task %s 因 LLM 不可用入队失败: %v", id, err)
 				continue
 			}
-			s.emitQueued(task, ModelUnavailable, limit)
+			s.emitQueued(task, modelUnavailable, limit)
 		}
 	}
 
@@ -56,11 +56,11 @@ func (s *Scheduler) reconcileLocked() {
 }
 
 // promoteQueuedTask runs under the admission lock. Only a committed promotion takes a slot.
-func (s *Scheduler) promoteQueuedTask(task Handle, limited bool) bool {
+func (s *scheduler) promoteQueuedTask(task Handle, limited bool) bool {
 	// Terminal writers do not take the admission lock. Never use a terminal status as
-	// the expected status for promotion. ApplyAdmission checks later races.
+	// the expected status for promotion. applyAdmission checks later races.
 	lifecycle := task.SnapshotLifecycle()
-	if !lifecycle.EligibleForPromotion() || (limited && !s.ReadyForTask(task)) {
+	if !lifecycle.EligibleForPromotion() || (limited && !s.engine.ReadyForTask(task)) {
 		return false
 	}
 	mode := lifecycle.QueueMode
@@ -68,12 +68,12 @@ func (s *Scheduler) promoteQueuedTask(task Handle, limited bool) bool {
 		mode = s.resumeAdmissionMode(task)
 	}
 	id := task.TaskID()
-	release, ok := s.Runner.BeginOperation(id)
+	release, ok := s.engine.BeginOperation(id)
 	if !ok {
 		return false
 	}
 	defer release()
-	if err := ApplyAdmission(s.Runs.Registry, s.Store, id, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
+	if err := applyAdmission(s.Runs.Registry, s.Store, id, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
 		return false
 	}
 	s.startAdmittedTask(task, mode)

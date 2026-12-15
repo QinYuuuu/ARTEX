@@ -55,7 +55,7 @@ func (r *taskRouter) emitTaskLLMTransition(t taskruntime.Handle, transition db.T
 		mode = "exhausted"
 		summary += "，配置链已耗尽"
 	}
-	r.control.EmitActivity(t, transitionActivity(mode, cause.Error(), previous, next, summary, transition.ChainExhausted))
+	r.engine.EmitActivity(t, transitionActivity(mode, cause.Error(), previous, next, summary, transition.ChainExhausted))
 	log.Printf("[llm-failover] task %s: %s", t.TaskID(), summary)
 }
 

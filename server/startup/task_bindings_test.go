@@ -3,7 +3,6 @@ package startup
 import (
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/common/dto"
 	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
@@ -29,19 +28,6 @@ func newTestHandle(info dto.TaskInfo) taskruntime.Handle {
 
 func taskWithLifecycleForTest(info dto.TaskInfo, state taskruntime.LifecycleSnapshot) taskruntime.Handle {
 	return taskruntime.NewHandle(info, state, taskruntime.LLMState{}, nil)
-}
-
-// Use a private registry, model runtime and mocked settings without publishing bindings.
-func testTaskAssembly(t *testing.T, rt *Setup) *Setup {
-	t.Helper()
-	if rt.life == nil {
-		rt.life = &Resources{}
-	}
-	s := testAssembly(rt)
-	settings := mockcomponent.NewMockSettings(t)
-	settings.EXPECT().Workers().Return(1).Maybe()
-	s.initTaskExecution(t.Context(), settings, nil, &llmruntime.TaskExecution{})
-	return s
 }
 
 func TestAssembliesShareRegistryWithoutResettingSelection(t *testing.T) {
@@ -103,7 +89,7 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) { return &dto.TaskCategory{ID: id, Name: "after"}, nil }))
 	require.Equal(t, "after", task.SnapshotLifecycle().CategoryName)
-	require.False(t, s.scheduler.Runs.Started("7"))
+	require.False(t, s.scheduler.Engine().Started("7"))
 	s.shutdownForTest()
 	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
@@ -122,7 +108,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	agents := chat.(llmruntime.TaskChatExecution).Models
 	require.Same(t, &agents.Execution, exploration.Chat)
 	require.Same(t, s.models, agents.Runtime)
-	queries, err := taskruntime.LookupQueries(cfg)
+	_, queries, err := taskruntime.LookupQueries(cfg)
 	require.NoError(t, err)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
@@ -138,7 +124,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.Equal(t, "2", task.ID)
 	require.EqualValues(t, 20, task.ExplorationID)
 	require.False(t, queries.IsDeleting("2"))
-	s.scheduler.Runs.BeginDelete("2")
+	s.scheduler.BeginDelete("2")
 	require.True(t, queries.IsDeleting("2"))
 	require.NotEmpty(t, s.life.bindings)
 	s.shutdownForTest()
@@ -169,9 +155,9 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	require.Equal(t, []int64{2}, runtime.Get("7").LLM.ProfileIDs)
 	require.Nil(t, runtime.Get("007"))
 	require.Zero(t, runtime.LastActivity("7"))
-	require.False(t, s.scheduler.Runs.Started("7"), "binding the runtime must not start work")
+	require.False(t, s.scheduler.Engine().Started("7"), "binding the runtime must not start work")
 	s.shutdownForTest()
-	_, err = taskruntime.LookupQueries(cfg)
+	_, _, err = taskruntime.LookupQueries(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	_, _, err = taskruntime.LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")

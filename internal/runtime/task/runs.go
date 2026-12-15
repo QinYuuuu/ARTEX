@@ -9,9 +9,9 @@ import (
 	"github.com/Autumn-27/artex/internal/lifecycle"
 )
 
-// Runs owns execution state shared by task loops, deadlines and request handlers.
+// runState owns execution state shared by task loops, deadlines and request handlers.
 // The scheduler serializes admission separately from these per-operation barriers.
-type Runs struct {
+type runState struct {
 	Registry Registry
 	Users    *lifecycle.Group
 
@@ -42,8 +42,8 @@ type executionContext struct {
 	cancel context.CancelCauseFunc
 }
 
-func NewRuns() *Runs {
-	return &Runs{
+func newRuns() *runState {
+	return &runState{
 		executions: make(map[string]executionContext),
 		runtimes:   map[string]*taskRuntime{},
 	}
@@ -58,7 +58,7 @@ type taskRuntime struct {
 
 // Pause stops a task: marks it paused AND cancels any in-flight planner/worker run
 // for it (a long worker.Execute would otherwise keep going until it finishes).
-func (e *Runs) Pause(taskID string, cause error) {
+func (e *runState) Pause(taskID string, cause error) {
 	e.paused.Store(taskID, true)
 	e.CancelExec(taskID, cause)
 }
@@ -67,7 +67,7 @@ func (e *Runs) Pause(taskID string, cause error) {
 // The temporary pause is not a user pause. The scheduler serializes this transition
 // with lifecycle admission and tells AbortDelete whether the persisted task is
 // paused/queued if cleanup fails.
-func (e *Runs) BeginDelete(taskID string) bool {
+func (e *runState) BeginDelete(taskID string) bool {
 	e.deleteMu.Lock()
 	if _, loaded := e.deleting.LoadOrStore(taskID, true); loaded {
 		e.deleteMu.Unlock()
@@ -79,7 +79,7 @@ func (e *Runs) BeginDelete(taskID string) bool {
 	return true
 }
 
-func (e *Runs) AbortDelete(taskID string, keepPaused bool) {
+func (e *runState) AbortDelete(taskID string, keepPaused bool) {
 	e.deleteMu.Lock()
 	if !e.IsDeleting(taskID) {
 		e.deleteMu.Unlock()
@@ -97,14 +97,14 @@ func (e *Runs) AbortDelete(taskID string, keepPaused bool) {
 	}
 }
 
-func (e *Runs) IsDeleting(taskID string) bool {
+func (e *runState) IsDeleting(taskID string) bool {
 	_, ok := e.deleting.Load(taskID)
 	return ok
 }
 
 // registerTaskRoutines reserves count goroutines in the task runtime. Callers
 // hold deleteMu for reading so StopTask cannot race WaitGroup.Add with Wait.
-func (e *Runs) registerTaskRoutines(parent context.Context, taskID string, count int) *taskRuntime {
+func (e *runState) registerTaskRoutines(parent context.Context, taskID string, count int) *taskRuntime {
 	e.runtimeMu.Lock()
 	defer e.runtimeMu.Unlock()
 	rt := e.runtimes[taskID]
@@ -122,8 +122,9 @@ func (e *Runs) registerTaskRoutines(parent context.Context, taskID string, count
 		e.runtimes[taskID] = rt
 		go func() {
 			<-ctx.Done()
-			// Synchronize with registration before waiting. Once ctx is canceled,
-			// the check below prevents any further WaitGroup additions.
+			// A parent can cancel during the initial registration or between a
+			// later ctx.Err check and Add. Cross the registration lock before
+			// Wait, then leave it free for other tasks while the loops drain.
 			e.runtimeMu.Lock()
 			e.runtimeMu.Unlock()
 			rt.wg.Wait()
@@ -138,7 +139,7 @@ func (e *Runs) registerTaskRoutines(parent context.Context, taskID string, count
 }
 
 // reserve registers every loop before releasing the delete barrier.
-func (e *Runs) reserve(ctx context.Context, id string, started *sync.Map, count int) (rt *taskRuntime, duplicate bool) {
+func (e *runState) reserve(ctx context.Context, id string, started *sync.Map, count int) (rt *taskRuntime, duplicate bool) {
 	e.deleteMu.RLock()
 	defer e.deleteMu.RUnlock()
 	if e.IsDeleting(id) {
@@ -164,7 +165,7 @@ func (rt *taskRuntime) launch(loops ...func(context.Context)) {
 }
 
 // StartLoops starts the planner and workers together, or signals an existing planner.
-func (e *Runs) StartLoops(ctx context.Context, t Handle, onStart func(), loops ...func(context.Context)) bool {
+func (e *runState) StartLoops(ctx context.Context, t Handle, onStart func(), loops ...func(context.Context)) bool {
 	rt, duplicate := e.reserve(ctx, t.TaskID(), &e.started, len(loops))
 	if duplicate {
 		t.Notify()
@@ -182,7 +183,7 @@ func (e *Runs) StartLoops(ctx context.Context, t Handle, onStart func(), loops .
 // StopTask permanently stops every long-lived goroutine and removes all execution
 // state for a successfully deleted task. The delete barrier remains installed
 // until cleanup finishes, so no new task operation can race the teardown.
-func (e *Runs) StopTask(taskID string, cleanup func()) {
+func (e *runState) StopTask(taskID string, cleanup func()) {
 	e.deleteMu.Lock()
 	e.deleting.Store(taskID, true)
 	e.deleteMu.Unlock()
@@ -223,7 +224,7 @@ func (e *Runs) StopTask(taskID string, cleanup func()) {
 // CancelExec cancels a task's current per-task exec context (any in-flight
 // planner.Plan / worker.Execute), if present. Shared by Pause and the settle
 // sequence's hard-drain backstop.
-func (e *Runs) CancelExec(taskID string, cause error) {
+func (e *runState) CancelExec(taskID string, cause error) {
 	e.execMu.Lock()
 	if cancel := e.executions[taskID].cancel; cancel != nil {
 		cancel(cause)
@@ -233,7 +234,7 @@ func (e *Runs) CancelExec(taskID string, cause error) {
 
 // Resume un-pauses a task and nudges a fresh planning round. The next exec under
 // it gets a fresh (uncancelled) context.
-func (e *Runs) Resume(t Handle) {
+func (e *runState) Resume(t Handle) {
 	// BeginDelete owns the pause barrier once deletion starts. A concurrent
 	// resume must never clear it and let a planner/worker re-enter while cleanup
 	// is waiting for task operations to drain.
@@ -251,7 +252,7 @@ func (e *Runs) Resume(t Handle) {
 
 // ExecContext returns a live per-task context derived from parent, recreating
 // it if a prior pause cancelled it.
-func (e *Runs) ExecContext(parent context.Context, taskID string) context.Context {
+func (e *runState) ExecContext(parent context.Context, taskID string) context.Context {
 	e.execMu.Lock()
 	defer e.execMu.Unlock()
 	if e.IsPaused(taskID) || e.IsDeleting(taskID) {
@@ -269,13 +270,13 @@ func (e *Runs) ExecContext(parent context.Context, taskID string) context.Contex
 }
 
 // IsPaused reports whether a task is user-paused.
-func (e *Runs) IsPaused(taskID string) bool {
+func (e *runState) IsPaused(taskID string) bool {
 	v, ok := e.paused.Load(taskID)
 	return ok && v.(bool)
 }
 
 // Started reports whether the engine loops are running for a task.
-func (e *Runs) Started(taskID string) bool {
+func (e *runState) Started(taskID string) bool {
 	_, ok := e.started.Load(taskID)
 	return ok
 }
@@ -283,12 +284,12 @@ func (e *Runs) Started(taskID string) bool {
 // BeginLLMCall/EndLLMCall track actual provider calls separately from the
 // scheduler's task-operation counter. A task can have live loops while all of
 // them are waiting for a trigger; that state must remain idle in the UI.
-func (e *Runs) BeginLLMCall(taskID string) {
+func (e *runState) BeginLLMCall(taskID string) {
 	v, _ := e.llmCalls.LoadOrStore(taskID, new(atomic.Int64))
 	v.(*atomic.Int64).Add(1)
 }
 
-func (e *Runs) EndLLMCall(taskID string) {
+func (e *runState) EndLLMCall(taskID string) {
 	if v, ok := e.llmCalls.Load(taskID); ok {
 		p := v.(*atomic.Int64)
 		for n := p.Load(); n > 0; n = p.Load() {
@@ -299,7 +300,7 @@ func (e *Runs) EndLLMCall(taskID string) {
 	}
 }
 
-func (e *Runs) ActiveLLMCalls(taskID string) int64 {
+func (e *runState) ActiveLLMCalls(taskID string) int64 {
 	if v, ok := e.llmCalls.Load(taskID); ok {
 		return v.(*atomic.Int64).Load()
 	}
@@ -309,7 +310,7 @@ func (e *Runs) ActiveLLMCalls(taskID string) int64 {
 // ---------- 在跑计数(worker.Execute + planner.Plan),用于 drain ----------
 
 // BeginOperation pairs a successful registration with its release.
-func (e *Runs) BeginOperation(id string) (func(), bool) {
+func (e *runState) BeginOperation(id string) (func(), bool) {
 	if !e.BeginTaskOperation(id) {
 		return nil, false
 	}
@@ -319,7 +320,7 @@ func (e *Runs) BeginOperation(id string) (func(), bool) {
 // BeginTaskOperation atomically registers a task-owned operation unless deletion
 // has already installed its barrier. The delete handler can therefore wait for
 // inflight==0 without a check-then-start race recreating files after cleanup.
-func (e *Runs) BeginTaskOperation(taskID string) bool {
+func (e *runState) BeginTaskOperation(taskID string) bool {
 	e.deleteMu.RLock()
 	defer e.deleteMu.RUnlock()
 	if e.IsDeleting(taskID) {
@@ -330,15 +331,23 @@ func (e *Runs) BeginTaskOperation(taskID string) bool {
 	return true
 }
 
-func (e *Runs) EndTaskOperation(taskID string) {
+func (e *runState) EndTaskOperation(taskID string) {
 	if v, ok := e.inflight.Load(taskID); ok {
 		v.(*atomic.Int64).Add(-1)
 	}
 }
 
-func (e *Runs) InflightCount(taskID string) int64 {
+func (e *runState) InflightCount(taskID string) int64 {
 	if v, ok := e.inflight.Load(taskID); ok {
 		return v.(*atomic.Int64).Load()
 	}
 	return 0
+}
+
+func (e *runState) BeginTurn(ctx context.Context) (context.Context, func(), bool) {
+	return e.Users.Begin(ctx)
+}
+
+func (e *runState) LookupExact(id string) (Handle, bool) {
+	return e.Registry.LookupExact(id)
 }

@@ -1,4 +1,4 @@
-package taskloop
+package task
 
 import (
 	"context"
@@ -11,26 +11,25 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
-func runnerFixture(t *testing.T, task taskruntime.Handle) *Runner {
+func runnerFixture(t *testing.T, task Handle) *engine {
 	t.Helper()
 	workers := testWorkers()
-	workers.Runs.Registry.Write(func(w taskruntime.Writer) { w.Put(task) })
+	workers.runState.Registry.Write(func(w Writer) { w.Put(task) })
 	workers.Events = &explorationruntime.Publisher{}
-	return &Runner{Planner: &Planner{Resources: workers.Resources}, Workers: workers, Settings: mockcomponent.NewMockSettings(t)}
+	return &engine{planner: &planner{loopResources: workers.loopResources}, workers: workers, settings: mockcomponent.NewMockSettings(t)}
 }
 
 func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70, TimeoutSeconds: 60})
 		runner := runnerFixture(t, task)
-		runner.Settings.(*mockcomponent.MockSettings).EXPECT().Workers().Return(2)
+		runner.settings.(*mockcomponent.MockSettings).EXPECT().Workers().Return(2)
 		intents := mockcomponent.NewMockTaskIntents(t)
-		runner.Planner.Intents = intents
-		runner.Planner.Resolve = func(taskruntime.Handle) (*agent.Planner, *agent.Worker) {
+		runner.planner.Intents = intents
+		runner.planner.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
 			return &agent.Planner{}, &agent.Worker{}
 		}
 		intents.EXPECT().HasActiveIntent(int64(70)).Return(false, nil).Once()
@@ -46,15 +45,15 @@ func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
 		}
 		wg.Wait()
 		synctest.Wait()
-		require.True(t, runner.Planner.Runs.Started("7"))
-		require.True(t, runner.Planner.Deadlines.Started("7"))
-		require.NotZero(t, runner.Planner.Events.LastActivity("7"))
+		require.True(t, runner.planner.runState.Started("7"))
+		require.True(t, runner.planner.Deadlines.Started("7"))
+		require.NotZero(t, runner.planner.Events.LastActivity("7"))
 		time.Sleep(time.Second)
 		synctest.Wait()
 		runner.StopTask("7")
-		require.False(t, runner.Planner.Runs.Started("7"))
-		require.False(t, runner.Planner.Deadlines.Started("7"))
-		require.Zero(t, runner.Planner.Events.LastActivity("7"))
+		require.False(t, runner.planner.runState.Started("7"))
+		require.False(t, runner.planner.Deadlines.Started("7"))
+		require.Zero(t, runner.planner.Events.LastActivity("7"))
 		time.Sleep(2 * time.Second)
 	})
 }
@@ -63,9 +62,9 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 	const taskID = "42"
 	task := newTestHandle(dto.TaskInfo{ID: taskID, TimeoutSeconds: 60})
 	runner := runnerFixture(t, task)
-	e := runner.Planner.Runs
-	runner.Planner.Events.Touch(taskID)
-	runner.Planner.nextPlannerRound(taskID)
+	e := runner.planner.runState
+	runner.planner.Events.Touch(taskID)
+	runner.planner.nextPlannerRound(taskID)
 	e.Pause(taskID, agent.AbortPausedByUser)
 
 	done := make(chan struct{})
@@ -76,11 +75,11 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 		t.Fatal("failed to start task")
 	}
 	runner.StartDeadline(t.Context(), task)
-	if !runner.Planner.Deadlines.Started(taskID) {
+	if !runner.planner.Deadlines.Started(taskID) {
 		t.Fatal("failed to start coordinator")
 	}
 	runner.StopTask(taskID)
-	require.EqualValues(t, 1, runner.Planner.nextPlannerRound(taskID))
+	require.EqualValues(t, 1, runner.planner.nextPlannerRound(taskID))
 
 	select {
 	case <-done:
@@ -91,10 +90,10 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 		t.Fatalf("task lifecycle maps were not cleared: started=%v paused=%v deleting=%v",
 			e.Started(taskID), e.IsPaused(taskID), e.IsDeleting(taskID))
 	}
-	if runner.Planner.Events.LastActivity(taskID) != 0 {
+	if runner.planner.Events.LastActivity(taskID) != 0 {
 		t.Fatal("last activity state was retained")
 	}
-	if runner.Planner.Deadlines.Started(taskID) {
+	if runner.planner.Deadlines.Started(taskID) {
 		t.Fatal("deadline coordinator state was retained")
 	}
 }

@@ -14,24 +14,23 @@ import (
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 )
 
-// Scheduler coordinates admission, FIFO promotion and deletion for the live
+// scheduler coordinates admission, FIFO promotion and deletion for the live
 // registry. Runs supplies the registry and application lifetime shared by the
 // task loops. Every entry point uses the registry's admission lock.
-type Scheduler struct {
-	Context      context.Context
-	Runs         *Runs
-	Runner       Runner
-	Store        db.TaskStore
-	Settings     component.Settings
-	Goals        component.TaskGoals
-	ReadyForTask func(Handle) bool
-	Events       *explorationruntime.Publisher
-	Deadlines    *Deadlines
+type scheduler struct {
+	Context   context.Context
+	Runs      *runState
+	engine    Engine
+	Store     db.TaskStore
+	Settings  component.Settings
+	Goals     component.TaskGoals
+	Events    *explorationruntime.Publisher
+	Deadlines *deadlines
 }
 
 // resumeAdmissionMode preserves the original first-run mode across repeated
 // admissions. Legacy queued rows have no queue_mode, so their graph decides.
-func (s *Scheduler) resumeAdmissionMode(t Handle) string {
+func (s *scheduler) resumeAdmissionMode(t Handle) string {
 	if t == nil {
 		return "resume"
 	}
@@ -45,7 +44,7 @@ func (s *Scheduler) resumeAdmissionMode(t Handle) string {
 	return "resume"
 }
 
-func (s *Scheduler) occupiesConcurrencySlot(t Handle) bool {
+func (s *scheduler) occupiesConcurrencySlot(t Handle) bool {
 	if t == nil {
 		return false
 	}
@@ -61,10 +60,10 @@ func (s *Scheduler) occupiesConcurrencySlot(t Handle) bool {
 	if s.Runs.IsDeleting(id) {
 		return true
 	}
-	return !s.Runs.IsPaused(id) && (s.ReadyForTask(t) || s.Runs.ActiveLLMCalls(id) > 0)
+	return !s.Runs.IsPaused(id) && (s.engine.ReadyForTask(t) || s.Runs.ActiveLLMCalls(id) > 0)
 }
 
-func (s *Scheduler) runningTaskCount(excludeID string) int {
+func (s *scheduler) runningTaskCount(excludeID string) int {
 	count := 0
 	for _, task := range s.Runs.Registry.Ordered() {
 		if task.TaskID() != excludeID && s.occupiesConcurrencySlot(task) {
@@ -77,18 +76,18 @@ func (s *Scheduler) runningTaskCount(excludeID string) int {
 // Admit is the single admission path for new, resumed, rerun and follow-up
 // work. It atomically either starts the task or appends it to the persistent FIFO
 // queue. mode is bootstrap for a freshly-created task and resume otherwise.
-func (s *Scheduler) Admit(t Handle, mode string) (queued bool, err error) {
+func (s *scheduler) Admit(t Handle, mode string) (queued bool, err error) {
 	return s.admit(t, mode, false)
 }
 
 // ResumePaused is the task-control resume path. The paused precondition is
 // checked under the same scheduler lock as admission so a concurrent pause,
 // dequeue or FIFO promotion cannot leave database and runtime state divergent.
-func (s *Scheduler) ResumePaused(t Handle) (queued bool, err error) {
+func (s *scheduler) ResumePaused(t Handle) (queued bool, err error) {
 	return s.admit(t, "resume", true)
 }
 
-func (s *Scheduler) admit(t Handle, mode string, requirePaused bool) (queued bool, err error) {
+func (s *scheduler) admit(t Handle, mode string, requirePaused bool) (queued bool, err error) {
 	if t == nil {
 		return false, errors.New("task not found")
 	}
@@ -102,13 +101,13 @@ func (s *Scheduler) admit(t Handle, mode string, requirePaused bool) (queued boo
 	return queued, err
 }
 
-func (s *Scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (bool, error) {
+func (s *scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (bool, error) {
 	// A deletion may have completed while waiting for admission. Even if the ID
 	// is back in the registry after restore, the captured handle is stale.
 	if current, _ := s.Runs.Registry.LookupExact(id); current != t || s.Runs.IsDeleting(id) {
 		return false, errors.New("task is being deleted")
 	}
-	release, ok := s.Runner.BeginOperation(id)
+	release, ok := s.engine.BeginOperation(id)
 	if !ok {
 		return false, errors.New("task is being deleted")
 	}
@@ -124,11 +123,11 @@ func (s *Scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (
 		mode = s.resumeAdmissionMode(t)
 	}
 	enabled, limit := s.Settings.ConcurrencyLimit()
-	state := AdmissionState{
+	state := admissionState{
 		Lifecycle:    lifecycle,
 		EnginePaused: s.Runs.IsPaused(id),
 		Started:      s.Runs.Started(id),
-		Ready:        s.ReadyForTask(t),
+		Ready:        s.engine.ReadyForTask(t),
 		Limited:      enabled,
 		Limit:        limit,
 	}
@@ -149,7 +148,7 @@ func (s *Scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (
 		state.Running = s.runningTaskCount(id)
 	}
 	decision := state.Decide()
-	shouldQueue := decision.Reason != AdmitNow
+	shouldQueue := decision.Reason != admitNow
 
 	// Install the execution barrier before reviving a terminal/paused task. Without
 	// this ordering, its already-running worker loops can claim the newly-opened
@@ -161,7 +160,7 @@ func (s *Scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (
 		})
 	}
 
-	if err := ApplyAdmission(s.Runs.Registry, s.Store, id, lifecycle.Status, decision.Status, shouldQueue, mode, lifecycle.Queued); err != nil {
+	if err := applyAdmission(s.Runs.Registry, s.Store, id, lifecycle.Status, decision.Status, shouldQueue, mode, lifecycle.Queued); err != nil {
 		if decision.ResumeOnFailure {
 			s.Runs.Resume(t)
 		}
@@ -183,21 +182,21 @@ func (s *Scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (
 	return false, nil
 }
 
-func (s *Scheduler) emitQueued(t Handle, reason QueueReason, limit int) {
+func (s *scheduler) emitQueued(t Handle, reason queueReason, limit int) {
 	summary := fmt.Sprintf("已排队：达到并发上限 %d，等待空位后自动开始", limit)
 	switch reason {
-	case ModelUnavailable:
+	case modelUnavailable:
 		summary = "已排队：当前没有可运行的 LLM 配置，配置恢复后自动开始"
-	case ReadyBacklog:
+	case readyBacklog:
 		summary = "已排队：已有更早的任务等待运行，将按 FIFO 顺序自动开始"
 	}
 	s.Events.Emit(t.Info(), dto.ActivityEvent{Worker: "system", Kind: "text", Summary: summary})
 }
 
-func (s *Scheduler) hasReadyQueuedTask(excludeID string) bool {
+func (s *scheduler) hasReadyQueuedTask(excludeID string) bool {
 	for _, task := range s.Runs.Registry.Ordered() {
 		lifecycle := task.LifecycleState()
-		if task.TaskID() != excludeID && lifecycle.Queued && !lifecycle.Paused && !lifecycle.Terminal && s.ReadyForTask(task) {
+		if task.TaskID() != excludeID && lifecycle.Queued && !lifecycle.Paused && !lifecycle.Terminal && s.engine.ReadyForTask(task) {
 			return true
 		}
 	}
@@ -207,7 +206,7 @@ func (s *Scheduler) hasReadyQueuedTask(excludeID string) bool {
 // BeginDelete serializes the delete barrier with pause, resume, admission,
 // and FIFO reconciliation. Every lifecycle path rechecks deleting after taking
 // the admission lock, so none can commit a contradictory state once this returns.
-func (s *Scheduler) BeginDelete(taskID string) bool {
+func (s *scheduler) BeginDelete(taskID string) bool {
 	var started bool
 	s.Runs.Registry.WithAdmission(func() { started = s.Runs.BeginDelete(taskID) })
 	return started
@@ -217,11 +216,11 @@ func (s *Scheduler) BeginDelete(taskID string) bool {
 // not from the in-memory state observed before deletion began. Keeping the task
 // paused on an unreadable row is conservative: a later explicit resume can
 // safely recover it without allowing work to escape an uncertain delete.
-func (s *Scheduler) AbortDelete(taskID string) {
+func (s *scheduler) AbortDelete(taskID string) {
 	s.Runs.Registry.WithAdmission(func() { s.abortDeleteLocked(taskID) })
 }
 
-func (s *Scheduler) abortDeleteLocked(taskID string) {
+func (s *scheduler) abortDeleteLocked(taskID string) {
 	keepPaused := true
 	if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && s.Store != nil {
 		if persisted, getErr := s.Store.GetTask(id); getErr == nil && persisted != nil {

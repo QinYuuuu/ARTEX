@@ -548,12 +548,12 @@ packages:
           filename: model_tasks.go
   github.com/Autumn-27/artex/internal/runtime/task:
     interfaces:
-      AgentControl:
+      Engine:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
           pkgname: mock_runtime
-          structname: MockAgentControl
-          filename: agent_control.go
+          structname: MockEngine
+          filename: engine.go
       TaskReader:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"

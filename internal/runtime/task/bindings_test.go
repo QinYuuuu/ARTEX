@@ -86,17 +86,17 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 	releaseOther, err := Bind(second, r, queryEngine{last: 8})
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
-	one, err := LookupQueries(first)
+	firstRegistry, one, err := LookupQueries(first)
 	require.NoError(t, err)
-	two, err := LookupQueries(second)
+	secondRegistry, two, err := LookupQueries(second)
 	require.NoError(t, err)
-	require.Same(t, one.Registry(), two.Registry())
+	require.Same(t, firstRegistry, secondRegistry)
 	require.EqualValues(t, 7, one.LastActivity("1"))
 	require.EqualValues(t, 8, two.LastActivity("1"))
 	release()
-	_, err = LookupQueries(first)
+	_, _, err = LookupQueries(first)
 	require.ErrorContains(t, err, "not initialized")
-	other, err := LookupQueries(second)
+	_, other, err := LookupQueries(second)
 	require.NoError(t, err)
 	require.Same(t, two, other)
 }
@@ -108,9 +108,9 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	app, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	runs := 0
-	exec := Execution{
+	exec := execution{
 		Context: app,
-		Runner: lifecycleRunner{
+		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{
 			begin: func(string) (func(), bool) { return nil, false },
 			run: func(ctx context.Context, h Handle) {
 				require.Same(t, app, ctx)
@@ -119,18 +119,17 @@ func TestExecutionBindingAndRun(t *testing.T) {
 				registry.state().mu.Unlock()
 				runs++
 			},
-		},
+		}},
 		Tasks: mockdb.NewMockTaskStore(t), Deletion: mockcomponent.NewMockTaskDeletion(t),
 		Admission:        lifecycleAdmission{},
-		Engine:           &controlEngine{},
 		RequestReconcile: func() {},
 		EvictAgents:      func(string) {},
-		Drain: Drain{
-			Chat: drainChat{}, Runs: NewRuns(),
+		Drain: drain{
+			Chat: drainChat{}, Runs: newRuns(),
 			SideQuestions: func(context.Context, string) error { return nil },
 		},
 	}
-	_, err := BindExecution(cfg, registry, nil, Execution{})
+	_, err := bindExecution(cfg, registry, execution{})
 	require.Error(t, err)
 	release, err := Bind(cfg, registry, nil)
 	require.NoError(t, err)
@@ -139,7 +138,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	_, err = LookupGoalDecomposer(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
 	release()
-	release, err = BindExecution(cfg, registry, nil, exec)
+	release, err = bindExecution(cfg, registry, exec)
 	require.NoError(t, err)
 	t.Cleanup(release)
 	_, err = LookupGoalDecomposer(cfg)
@@ -149,11 +148,11 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	bound, err := Lookup(cfg)
 	require.NoError(t, err)
 	require.Same(t, bound, ops)
-	q, err := LookupQueries(cfg)
+	reg, q, err := LookupQueries(cfg)
 	require.NoError(t, err)
-	require.Same(t, registry.state(), q.registry.state())
+	require.Same(t, registry.state(), reg.(*taskRegistry).state())
 	require.Same(t, reader, q)
-	require.Same(t, bound, q.Registry())
+	require.Same(t, bound, reg)
 	again, _, err := LookupExecution(cfg)
 	require.NoError(t, err)
 	require.Same(t, ops, again)
@@ -176,7 +175,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	}
 	var started []string
 	inflight := 0
-	other.Runner = lifecycleRunner{
+	runner := lifecycleRunner{
 		begin: func(id string) (func(), bool) {
 			started = append(started, id)
 			inflight++
@@ -193,7 +192,8 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	store.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 8}, nil).Once()
 	other.Tasks = store
 	engine := queryEngine{started: true, readyFor: func(h Handle) bool { return h.TaskID() == "8" }}
-	releaseOther, err := BindExecution(otherCfg, registry, engine, other)
+	other.Engine = &controlEngine{lifecycleRunner: runner, queryEngine: engine}
+	releaseOther, err := bindExecution(otherCfg, registry, other)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
 	decompose, err := LookupGoalDecomposer(otherCfg)
@@ -240,7 +240,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 
 func TestBindDoesNotInheritExecution(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	source := &taskRegistry{execution: &Execution{}}
+	source := &taskRegistry{execution: &execution{}}
 	source.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
 	release, err := Bind(cfg, source, nil)
 	require.NoError(t, err)
@@ -264,7 +264,7 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 
 func TestArchiveNotificationsFollowApplicationBinding(t *testing.T) {
 	registry := NewRegistry()
-	bind := func(id string) (*config.Config, *ArchiveSignal, func()) {
+	bind := func(id string) (*config.Config, ArchiveSignal, func()) {
 		cfg := &config.Config{RuntimeID: id}
 		release, err := Bind(cfg, registry, nil)
 		require.NoError(t, err)

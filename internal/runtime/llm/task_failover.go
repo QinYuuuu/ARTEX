@@ -1,39 +1,11 @@
 package llm
 
 import (
-	"errors"
 	"fmt"
 
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 )
-
-type taskLLMError struct {
-	taskID         string
-	chainExhausted bool
-	cause          error
-}
-
-func (e *taskLLMError) Error() string {
-	if e.chainExhausted {
-		return fmt.Sprintf("task %s LLM profile chain exhausted: %v", e.taskID, e.cause)
-	}
-	return e.cause.Error()
-}
-
-func (e *taskLLMError) Unwrap() error { return e.cause }
-
-// IsTaskError reports a failure handled by the router. Replaying the whole
-// worker operation could duplicate already delivered output.
-func IsTaskError(err error) bool {
-	var target *taskLLMError
-	return errors.As(err, &target)
-}
-
-// IsChainExhausted identifies work blocked until its model chain changes.
-func IsChainExhausted(err error) bool {
-	var target *taskLLMError
-	return errors.As(err, &target) && target.chainExhausted
-}
 
 // isQuotaExhaustedError is intentionally strict. A generic 429, auth error,
 // network failure, or 5xx does not rotate providers; the response must explicitly
@@ -79,7 +51,7 @@ func (h taskLLMStreamHooks) advance(id string, selection taskLLMSelection, cause
 	if err != nil {
 		err = fmt.Errorf("mark profile quota exhausted after %v: %w", cause, err)
 		if committed {
-			return &taskLLMError{taskID: id, cause: err}
+			return &apperrors.TaskLLMError{TaskID: id, Cause: err}
 		}
 		return err
 	}
@@ -87,7 +59,7 @@ func (h taskLLMStreamHooks) advance(id string, selection taskLLMSelection, cause
 		h.transition(selection, change, cause)
 	}
 	if committed || (!change.Stale && change.NextProfileID == nil) {
-		return &taskLLMError{taskID: id, chainExhausted: change.ChainExhausted, cause: cause}
+		return &apperrors.TaskLLMError{TaskID: id, ChainExhausted: change.ChainExhausted, Cause: cause}
 	}
 	return nil
 }

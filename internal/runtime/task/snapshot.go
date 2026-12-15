@@ -14,6 +14,6 @@ type TaskSnapshot struct {
 
 // Snapshot copies each state domain under its own lock, preserving the existing
 // lock order. It does not claim atomicity across lifecycle and model publications.
-func (s *State) Snapshot(info dto.TaskInfo) TaskSnapshot {
+func (s *taskState) Snapshot(info dto.TaskInfo) TaskSnapshot {
 	return TaskSnapshot{Info: info, Lifecycle: s.SnapshotLifecycle(), LLM: s.TaskLLMState()}
 }

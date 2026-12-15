@@ -102,7 +102,7 @@ func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
 	require.False(t, ok)
 	_, _, ok = registry.GoalEditTarget("7")
 	require.False(t, ok)
-	registry.execution = &Execution{Admission: lifecycleAdmission{admit: func(h Handle, mode string) (bool, error) {
+	registry.execution = &execution{Admission: lifecycleAdmission{admit: func(h Handle, mode string) (bool, error) {
 		require.Same(t, original, h)
 		events = append(events, mode)
 		return false, errors.New("admission failed after commit")

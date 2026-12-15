@@ -1,4 +1,4 @@
-package taskloop
+package task
 
 import (
 	"context"

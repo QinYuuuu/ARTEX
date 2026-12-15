@@ -12,8 +12,8 @@ import (
 // records unchanged. Only model execution counts as an active LLM call.
 func (r *TaskExecution) DecomposeGoals(ctx context.Context, info dto.TaskInfo) []dto.GoalInput {
 	taskID, _ := strconv.ParseInt(info.ID, 10, 64)
-	r.Runs.BeginLLMCall(info.ID)
-	defer r.Runs.EndLLMCall(info.ID)
+	r.Engine.BeginLLMCall(info.ID)
+	defer r.Engine.EndLLMCall(info.ID)
 	goals := r.AgentsForTask(info.ID).Goals
 	specs := goals.Decompose(ctx, r.Dir, info.Goal, info.Description, agent.NewBlackboard(info.ExplorationID), taskID, r.Events.AgentEmitter(info))
 	out := make([]dto.GoalInput, len(specs))

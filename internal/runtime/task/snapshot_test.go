@@ -19,7 +19,7 @@ func TestTaskQuerySnapshotsOwnValuesWithoutServer(t *testing.T) {
 	handle := NewHandle(info, lifecycle, llm, nil)
 	registry := &taskRegistry{}
 	registry.Write(func(w Writer) { w.Put(handle) })
-	queries := Queries{registry: registry}
+	queries := queries{registry: registry}
 	before := *queries.Get("7")
 	require.Equal(t, info, before.Info)
 	require.Equal(t, at.UnixNano(), before.Lifecycle.QueuedAt)

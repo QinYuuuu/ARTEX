@@ -1,6 +1,6 @@
 # ARTEX 后端分层重构
 
-截至 2026 年 12 月 15 日，HTTP 入口已迁至 [api/](api/)，任务执行已切换到内部运行句柄和 [taskloop](internal/runtime/taskloop/)。`server.Server`、`server.Runtime`、`server.Manager`、`server.Orchestrator`、`server.Engine` 和 `internal/compat/` 已移除。剩余工作集中在存储边界和 CI。
+截至 2026 年 12 月 15 日，HTTP 入口已迁至 [api/](api/)，任务执行已切换到[任务运行模块](internal/runtime/task/)内的运行句柄和执行循环。`server.Server`、`server.Runtime`、`server.Manager`、`server.Orchestrator`、`server.Engine` 和 `internal/compat/` 已移除。剩余工作集中在存储边界和 CI。
 
 ## 当前架构
 
@@ -30,17 +30,17 @@
 
 ## 任务执行循环
 
-[taskloop.Runner](internal/runtime/taskloop/runner.go) 实现 [Runner](internal/runtime/task/lifecycle.go)，同一任务只启动一组规划和工作循环。重复启动只唤醒已有规划循环。首次启动时，已有待领取或执行中的意图会跳过首轮规划。
+[任务引擎](internal/runtime/task/engine.go) 统一管理[循环的启动与停止](internal/runtime/task/runner.go)、实时状态查询和执行控制。同一任务只启动一组规划和工作循环。重复启动只唤醒已有规划循环。首次启动时，已有待领取或执行中的意图会跳过首轮规划。
 
-- **规划**　[Planner](internal/runtime/taskloop/planner.go) 处理事件唤醒和心跳，普通规划与超时终局判定共用轮次计数。终局判定使用超时协调器的上下文，暂停不会中断它。
-- **工作**　[Workers](internal/runtime/taskloop/workers.go) 统一处理池内领取和用户消息续跑，两条路径共用重试、取消和结果写回逻辑。
-- **模型与控制**　[模型运行时](internal/runtime/llm/task_agents.go) 每次按任务当前模型链解析 Agent。查询和宿主工具使用 `EngineReader`，任务操作使用 `EngineControl`，Agent 使用 `AgentControl`。[适配器](internal/runtime/taskloop/control.go) 共享以下运行状态。
+- **规划**　[规划循环](internal/runtime/task/planner.go) 处理事件唤醒和心跳，普通规划与超时终局判定共用轮次计数。终局判定使用超时协调器的上下文，暂停不会中断它。
+- **工作**　[工作循环](internal/runtime/task/workers.go) 统一处理池内领取和用户消息续跑，两条路径共用重试、取消和结果写回逻辑。
+- **模型与控制**　[模型运行时](internal/runtime/llm/task_agents.go) 每次按任务当前模型链解析 Agent。[启动绑定](internal/runtime/task/startup.go) 创建调度器和引擎，调度器、宿主工具和 Agent 通过同一份 `Engine` 接口读取状态、管理模型调用和控制任务执行。组件通过 [Registry 和 TaskReader](internal/runtime/task/interface.go) 使用同一份任务状态。
 
 - **对话和宿主工具**　[主对话](internal/runtime/llm/task_chat.go) 固定当前任务句柄和对话段，新增目标通过同一调度器请求准入。[任务工具](internal/runtime/hosttool/task_actions.go) 通过任务组件创建任务，通过已绑定的注册表暂停任务。
 - **活动发布**　[Publisher](internal/runtime/exploration/publisher.go) 为聊天、任务准入和执行循环提供同一条写入与广播路径。写入失败只更新心跳和丢弃计数。任务停止后清理这两项状态。
-- **任务生命周期**　[Runs](internal/runtime/task/runs.go) 管理执行上下文、暂停与删除屏障、在途操作、模型调用计数和任务协程。删除失败时保留原有暂停状态或唤醒运行中的任务。删除成功后先取消并等待循环退出，再清理状态并释放屏障。
-- **工作控制**　[WorkControl](internal/runtime/task/work.go) 按单次执行管理取消、收尾等待和消息队列。工作结束时移除队列，完成状态写入后再通知等待方。
-- **超时协调**　[Deadlines](internal/runtime/task/deadlines.go) 与工作循环共用任务生命周期。暂停期间仍按绝对截止时间收尾。超时任务重新准入并提交后才清理旧时钟，下一次实际执行时重新计时。
+- **任务生命周期**　[运行状态](internal/runtime/task/runs.go) 管理执行上下文、暂停与删除屏障、在途操作、模型调用计数和任务协程。删除失败时保留原有暂停状态或唤醒运行中的任务。删除成功后先取消并等待循环退出，再清理状态并释放屏障。
+- **工作控制**　[工作控制器](internal/runtime/task/work.go) 按单次执行管理取消、收尾等待和消息队列。工作结束时移除队列，完成状态写入后再通知等待方。
+- **超时协调**　[超时协调器](internal/runtime/task/deadlines.go) 与工作循环共用任务生命周期。暂停期间仍按绝对截止时间收尾。超时任务重新准入并提交后才清理旧时钟，下一次实际执行时重新计时。
 
 ## 剩余工作与验收
 
@@ -59,10 +59,10 @@ go test -short ./...
 go test -race -short ./...
 go test -race ./db
 
-# 两种构建下，server 与 api 互不依赖，startup 与 cron 互不依赖，taskloop 不依赖 server 或 api
+# 两种构建下，server 与 api 互不依赖，startup 与 cron 互不依赖，task 不依赖 server 或 api
 set -o pipefail
 for tags in '' embedui; do
-  go list -tags "$tags" -deps ./internal/runtime/taskloop | awk '/\/artex\/(server|api)(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
+  go list -tags "$tags" -deps ./internal/runtime/task | awk '/\/artex\/(server|api)(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
   go list -tags "$tags" -deps ./server/... | awk '/\/artex\/api(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
   go list -tags "$tags" -deps ./api/... | awk '/\/artex\/server(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
   go list -tags "$tags" -deps ./server/startup | awk '/\/artex\/server\/cron(\/|$)/ {print; bad=1} END {exit bad}' || exit 1

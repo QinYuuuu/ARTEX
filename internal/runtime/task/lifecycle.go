@@ -15,28 +15,20 @@ import (
 // GoalDecomposer runs the task-bound model and streams its execution activity.
 type GoalDecomposer func(context.Context, dto.TaskInfo) []dto.GoalInput
 
-// Execution provides access to the existing execution and storage owners.
+// execution provides access to the existing execution and storage owners.
 // The registry and engine are shared with queries for the same application.
-type Execution struct {
+type execution struct {
 	Context     context.Context
-	Runner      Runner
 	Tasks       db.TaskStore
 	Interceptor component.Intercept
 	Deletion    component.TaskDeletion
 	Admission   Admission
-	Engine      EngineControl
+	Engine      Engine
 	// RequestReconcile schedules a pass asynchronously, including under the admission lock.
 	RequestReconcile func()
-	Drain            Drain
+	Drain            drain
 	EvictAgents      func(string)
 	Goals            GoalDecomposer
-}
-
-type Runner interface {
-	BeginOperation(string) (release func(), ok bool)
-	Run(context.Context, Handle)
-	StopTask(string)
-	StartDeadline(context.Context, Handle)
 }
 
 var errExecutionUnavailable = apperrors.New(apperrors.Unavailable, "task execution is not initialized")
@@ -47,7 +39,7 @@ func (r *taskRegistry) BeginOperation(id string) (release func(), ok bool) {
 	if r.execution == nil {
 		return nil, false
 	}
-	return r.execution.Runner.BeginOperation(id)
+	return r.execution.Engine.BeginOperation(id)
 }
 
 // Admit schedules work for the exact live task. Callers hold an operation slot
@@ -69,17 +61,8 @@ func (r *taskRegistry) RunTask(id string) {
 		return
 	}
 	if task := r.exact(id); task != nil {
-		r.execution.Runner.Run(r.execution.Context, task)
+		r.execution.Engine.Run(r.execution.Context, task)
 	}
-}
-
-// CreatedTask keeps admission and the response snapshot bound to the original
-// instance even if the task is archived and restored under the same ID.
-type CreatedTask interface {
-	Info() dto.TaskInfo
-	BeginOperation() (release func(), ok bool)
-	Admit(mode string) (queued bool, err error)
-	Snapshot() TaskSnapshot
 }
 
 type createdTask struct {
@@ -107,7 +90,7 @@ func (c createdTask) Admit(mode string) (bool, error) {
 }
 
 func (c createdTask) Snapshot() TaskSnapshot {
-	return Snapshot(c.task, c.registry.engine)
+	return snapshot(c.task, c.registry.execution.Engine)
 }
 
 // CreateTask commits and publishes the handle and active selection together.
@@ -129,14 +112,6 @@ func (r *taskRegistry) CreateTask(in dto.TaskCreate, parent string) (CreatedTask
 		w.SetActive(task.TaskID())
 	})
 	return createdTask{registry: r, task: task}, nil
-}
-
-// Admission serializes all ways to start a task with deletion and archiving.
-type Admission interface {
-	Admit(Handle, string) (queued bool, err error)
-	ResumePaused(Handle) (queued bool, err error)
-	BeginDelete(string) bool
-	AbortDelete(string)
 }
 
 // Revive is best effort because the goal write has already committed.
@@ -180,7 +155,7 @@ func (r *taskRegistry) DeleteTask(ctx context.Context, id string, opts dto.TaskD
 	committed = true
 	numericID, _ := strconv.ParseInt(id, 10, 64)
 	r.Forget(id, numericID)
-	exec.Runner.StopTask(id)
+	exec.Engine.StopTask(id)
 	exec.EvictAgents(id)
 	return result, nil
 }

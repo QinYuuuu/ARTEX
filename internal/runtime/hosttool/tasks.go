@@ -24,7 +24,7 @@ type TaskActions interface {
 type Tasks struct {
 	Options    component.AgentOptions
 	Registry   taskruntime.Registry
-	Engine     taskruntime.EngineReader
+	Engine     taskruntime.Engine
 	Actions    TaskActions
 	Activities db.ActivityStore
 	Profiles   db.LLMStore

@@ -95,4 +95,4 @@ func (s *Setup) RestoreTasks() error {
 
 func (s *Setup) ConnectReviews() { s.reviews.Connect(s.models) }
 
-func (s *Setup) WorkerCount() int { return s.scheduler.Settings.Workers() }
+func (s *Setup) WorkerCount() int { return s.scheduler.WorkerCount() }
