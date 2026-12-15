@@ -77,35 +77,37 @@ func seedServerEvidenceFlow(t *testing.T, s *Server, id string, body []byte) {
 func TestFindingTrafficToolUpgradePreservesCustomization(t *testing.T) {
 	s, _, _ := trafficEvidenceServer(t)
 	pg := s.pg
-	worker, err := pg.GetAgentByKey("worker")
+	agents := db.NewAgentStoreWithDB(pg)
+	worker, err := agents.GetAgentByKey("worker")
 	if err != nil || worker == nil {
 		t.Fatal("missing worker", err)
 	}
-	oldPrompt, _ := pg.CurrentPrompt(worker.ID)
-	t.Cleanup(func() { pg.SavePrompt(worker.ID, oldPrompt, "restore test fixture", "test") })
-	if _, err := pg.SavePrompt(worker.ID, "USER CUSTOM PROMPT", "test", "test"); err != nil {
+	oldPrompt, _ := agents.CurrentPrompt(worker.ID)
+	t.Cleanup(func() { agents.SavePrompt(worker.ID, oldPrompt, "restore test fixture", "test") })
+	if _, err := agents.SavePrompt(worker.ID, "USER CUSTOM PROMPT", "test", "test"); err != nil {
 		t.Fatal(err)
 	}
 	custom := json.RawMessage(`{"type":"object","properties":{"evidence":{"type":"string","description":"user evidence instructions"}},"required":["evidence"]}`)
+	tools := db.NewToolStoreWithDB(pg)
 	for _, key := range []string{"report_finding", "update_finding_report", "get_finding_traffic"} {
-		old, err := pg.GetTool(key)
+		old, err := tools.GetTool(context.Background(), key)
 		if err != nil || old == nil {
 			t.Fatal("missing tool", key, err)
 		}
 		t.Cleanup(func() {
 			bindings, _ := json.Marshal(old.Agents)
-			pg.UpdateTool(old.Key, old.Description, old.Schema, bindings, old.Enabled)
+			tools.UpdateTool(context.Background(), old.Key, old.Description, old.Schema, bindings, old.Enabled)
 		})
-		if err := pg.UpdateTool(key, "user description", custom, json.RawMessage(`["worker"]`), false); err != nil {
+		if err := tools.UpdateTool(context.Background(), key, "user description", custom, json.RawMessage(`["worker"]`), false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := pg.SetSetting("finding_traffic_tools_v1", "false"); err != nil {
+	if err := db.NewSettingsStoreWithDB(pg).SetSetting("finding_traffic_tools_v1", "false"); err != nil {
 		t.Fatal(err)
 	}
 	startup.SeedHostTools()
 	for key, property := range map[string]string{"report_finding": "traffic_refs", "update_finding_report": "evidence_version"} {
-		tool, err := pg.GetTool(key)
+		tool, err := tools.GetTool(context.Background(), key)
 		if err != nil || tool == nil {
 			t.Fatal(err)
 		}
@@ -120,19 +122,19 @@ func TestFindingTrafficToolUpgradePreservesCustomization(t *testing.T) {
 			t.Fatalf("custom configuration overwritten: %+v", tool)
 		}
 	}
-	reader, _ := pg.GetTool("get_finding_traffic")
+	reader, _ := tools.GetTool(context.Background(), "get_finding_traffic")
 	if reader.Enabled || !slices.Contains(reader.Agents, "reporter") {
 		t.Fatal("reader should be bound without enabling it")
 	}
-	if err := pg.RemoveAgentFromTool("reporter", "get_finding_traffic"); err != nil {
+	if err := db.NewToolSeedStoreWithDB(pg).RemoveAgentFromTool("reporter", "get_finding_traffic"); err != nil {
 		t.Fatal(err)
 	}
 	startup.SeedHostTools()
-	reader, _ = pg.GetTool("get_finding_traffic")
+	reader, _ = tools.GetTool(context.Background(), "get_finding_traffic")
 	if slices.Contains(reader.Agents, "reporter") {
 		t.Fatal("restart overwrote user's unbinding")
 	}
-	if got, _ := pg.CurrentPrompt(worker.ID); got != "USER CUSTOM PROMPT" {
+	if got, _ := agents.CurrentPrompt(worker.ID); got != "USER CUSTOM PROMPT" {
 		t.Fatal("custom prompt replaced")
 	}
 }
@@ -178,7 +180,7 @@ func TestFindingTrafficAPIAndExport(t *testing.T) {
 		t.Fatal("download after original removal failed")
 	}
 	// IDs belong to the requested finding; cross-finding detail cannot be read.
-	finding, err := s.pg.GetFinding(f.FindingID)
+	finding, err := db.NewFindingStoreWithDB(s.pg).GetFinding(f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +256,8 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	finding, err := s.pg.GetFinding(f.FindingID)
+	findings := db.NewFindingStoreWithDB(s.pg)
+	finding, err := findings.GetFinding(f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,12 +299,13 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	job, err := archives.Queue(ctx, strconv.FormatInt(tid, 10))
 	require.NoError(t, err)
 	consumeWake()
-	if err = s.pg.EditFindingTraffic(ctx, f.FindingID, list.Bindings[0].ID, 1, nil, nil, true, nil); err == nil {
+	bindings := db.NewFindingTrafficBindingStoreWithDB(s.pg)
+	if err = bindings.EditFindingTraffic(ctx, f.FindingID, list.Bindings[0].ID, 1, nil, nil, true, nil); err == nil {
 		t.Fatal("write allowed after archive queued")
 	}
 	require.NoError(t, worker.RunOne(ctx))
 	consumeWake() // Check the queue again after a successful job.
-	if got, _ := s.pg.GetFinding(f.FindingID); got != nil {
+	if got, _ := findings.GetFinding(f.FindingID); got != nil {
 		t.Fatal("archive retained hot finding")
 	}
 	if err = s.evidence.Collect(ctx, time.Now().Add(48*time.Hour)); err != nil {
@@ -331,7 +335,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 		t.Fatal("expected restore failure")
 	}
 	require.Empty(t, signal.Wake(), "failed restore woke the worker")
-	if got, _ := s.pg.GetFinding(f.FindingID); got != nil {
+	if got, _ := findings.GetFinding(f.FindingID); got != nil {
 		t.Fatal("partial restore")
 	}
 	if _, err = s.pg.Exec(`DROP FUNCTION fail_evidence_restore_test() CASCADE`); err != nil {
@@ -342,7 +346,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	consumeWake()
 	require.NoError(t, worker.RunOne(ctx))
 	consumeWake()
-	restored, err := s.pg.GetFindingTraffic(ctx, f.FindingID)
+	restored, err := bindings.GetFindingTraffic(ctx, f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +411,8 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 	if joined.String() != text {
 		t.Fatal("UTF-8 character split damaged preview")
 	}
-	finding, err := s.pg.GetFinding(f.FindingID)
+	findingStore := db.NewFindingStoreWithDB(s.pg)
+	finding, err := findingStore.GetFinding(f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +447,7 @@ func TestFindingTrafficUTF8SegmentsAndInheritedWrites(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatal(result, err)
 	}
-	updated, err := s.pg.GetFinding(f.FindingID)
+	updated, err := findingStore.GetFinding(f.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}

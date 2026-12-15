@@ -135,7 +135,7 @@ func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"protocolVersion": "2025-06-18"}})
 	}))
 	defer endpoint.Close()
-	_, err := pg.SaveMCP(&db.MCPServer{Name: "blocking", Transport: "http", URL: endpoint.URL, Enabled: true})
+	_, err := db.NewMCPStoreWithDB(pg).Save(context.Background(), &db.MCPServer{Name: "blocking", Transport: "http", URL: endpoint.URL, Enabled: true})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

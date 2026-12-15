@@ -43,37 +43,32 @@ func TestAutoScopeUsesOnlyExplicitAsset(t *testing.T) {
 }
 
 func TestAddTaskCompanyByNameOrID(t *testing.T) {
-	assets := dbmock.NewMockAssetStore(t)
 	companies := dbmock.NewMockCompanyStore(t)
 	scopes := dbmock.NewMockTaskScopeStore(t)
 	company := &db.Company{ID: 42, Name: "Acme"}
-	assets.EXPECT().Companies().Return(companies).Times(3)
 	companies.EXPECT().GetCompanyByName("Acme").Return(company, nil).Once()
 	companies.EXPECT().GetCompany(int64(42)).Return(company, nil).Once()
 	companies.EXPECT().GetCompanyByName("missing").Return(nil, nil).Once()
 	want := dto.TaskScope{TaskID: 7, Kind: "company", CompanyID: &company.ID, Source: "agent", Reason: "test"}
-	assets.EXPECT().TaskScopes().Return(scopes).Twice()
 	scopes.EXPECT().Upsert(t.Context(), want).Return(true, nil).Once()
 	scopes.EXPECT().Upsert(t.Context(), want).Return(false, nil).Once()
 	for _, value := range []string{" Acme ", "42"} {
-		got, err := AddTask(t.Context(), assets, 7, dto.TaskScopeAddInput{Kind: "company", Value: value, Reason: "test"}, "")
+		got, err := AddTask(t.Context(), companies, scopes, 7, dto.TaskScopeAddInput{Kind: "company", Value: value, Reason: "test"}, "")
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 	}
-	_, err := AddTask(t.Context(), assets, 7, dto.TaskScopeAddInput{Kind: "company", Value: "missing"}, "manual")
+	_, err := AddTask(t.Context(), companies, scopes, 7, dto.TaskScopeAddInput{Kind: "company", Value: "missing"}, "manual")
 	require.ErrorContains(t, err, "company 不存在: missing")
 }
 
 func TestAddTaskValidatesBeforeWriteAndReturnsStoreError(t *testing.T) {
-	assets := dbmock.NewMockAssetStore(t)
 	scopes := dbmock.NewMockTaskScopeStore(t)
-	_, err := AddTask(t.Context(), assets, 7, dto.TaskScopeAddInput{Kind: "ip", Value: "bad"}, "manual")
+	_, err := AddTask(t.Context(), nil, scopes, 7, dto.TaskScopeAddInput{Kind: "ip", Value: "bad"}, "manual")
 	require.EqualError(t, err, "无效 ip/cidr: bad")
 
 	failure := errors.New("write failed")
 	want := dto.TaskScope{TaskID: 7, Kind: "ip", Net: "192.0.2.1/32", Source: "manual"}
-	assets.EXPECT().TaskScopes().Return(scopes).Once()
 	scopes.EXPECT().Upsert(t.Context(), want).Return(false, failure).Once()
-	_, err = AddTask(t.Context(), assets, 7, dto.TaskScopeAddInput{Kind: "cidr", Value: "192.0.2.1:443"}, "manual")
+	_, err = AddTask(t.Context(), nil, scopes, 7, dto.TaskScopeAddInput{Kind: "cidr", Value: "192.0.2.1:443"}, "manual")
 	require.ErrorIs(t, err, failure)
 }

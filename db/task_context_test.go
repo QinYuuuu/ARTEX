@@ -110,13 +110,14 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		agent, err := d.CreateAgent(fmt.Sprintf("lock_agent_%d", suffix), "lock agent", "")
+		agents := NewAgentStoreWithDB(d)
+		agent, err := agents.CreateAgent(fmt.Sprintf("lock_agent_%d", suffix), "lock agent", "")
 		if err != nil {
 			_ = profiles.DeleteProfileContext(t.Context(), profileID)
 			t.Fatal(err)
 		}
-		if err := d.SetAgentLLMProfile(agent.Key, &profileID); err != nil {
-			_ = d.DeleteAgent(agent.Key)
+		if err := agents.SetAgentLLMProfile(agent.Key, &profileID); err != nil {
+			_ = agents.DeleteAgent(agent.Key)
 			_ = profiles.DeleteProfileContext(t.Context(), profileID)
 			t.Fatal(err)
 		}
@@ -143,7 +144,7 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 		if err := waitForOperationResult(deleteDone); err != nil {
 			t.Fatalf("delete agent profile: %v", err)
 		}
-		got, err := d.GetAgentByKey(agent.Key)
+		got, err := agents.GetAgentByKey(agent.Key)
 		if err != nil || got == nil || got.LLMProfileID != nil {
 			t.Fatalf("agent binding was not cleared: agent=%+v err=%v", got, err)
 		}
@@ -246,7 +247,8 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		agent, err := d.CreateAgent(fmt.Sprintf("write_lock_agent_%d", suffix), "write lock agent", "")
+		agents := NewAgentStoreWithDB(d)
+		agent, err := agents.CreateAgent(fmt.Sprintf("write_lock_agent_%d", suffix), "write lock agent", "")
 		if err != nil {
 			_ = profiles.DeleteProfileContext(t.Context(), profileID)
 			t.Fatal(err)
@@ -262,7 +264,7 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 		}
 		mutationDB, mutationPID := openSingleConnectionTestDB(t, dsn)
 		mutationDone := make(chan error, 1)
-		go func() { mutationDone <- mutationDB.SetAgentLLMProfile(agent.Key, &profileID) }()
+		go func() { mutationDone <- NewAgentStoreWithDB(mutationDB).SetAgentLLMProfile(agent.Key, &profileID) }()
 		if err := waitForBackendBlock(d, mutationPID, mutationDone); err != nil {
 			blocker.Rollback()
 			t.Fatal(err)

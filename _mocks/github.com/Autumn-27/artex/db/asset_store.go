@@ -374,52 +374,6 @@ func (_c *MockAssetStore_CheckAssetsIntercept_Call) RunAndReturn(run func(taskID
 	return _c
 }
 
-// Companies provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) Companies() db.CompanyStore {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for Companies")
-	}
-
-	var r0 db.CompanyStore
-	if returnFunc, ok := ret.Get(0).(func() db.CompanyStore); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(db.CompanyStore)
-		}
-	}
-	return r0
-}
-
-// MockAssetStore_Companies_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Companies'
-type MockAssetStore_Companies_Call struct {
-	*mock.Call
-}
-
-// Companies is a helper method to define mock.On call
-func (_e *MockAssetStore_Expecter) Companies() *MockAssetStore_Companies_Call {
-	return &MockAssetStore_Companies_Call{Call: _e.mock.On("Companies")}
-}
-
-func (_c *MockAssetStore_Companies_Call) Run(run func()) *MockAssetStore_Companies_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_Companies_Call) Return(companyStore db.CompanyStore) *MockAssetStore_Companies_Call {
-	_c.Call.Return(companyStore)
-	return _c
-}
-
-func (_c *MockAssetStore_Companies_Call) RunAndReturn(run func() db.CompanyStore) *MockAssetStore_Companies_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // CountByCompany provides a mock function for the type MockAssetStore
 func (_mock *MockAssetStore) CountByCompany(companyID int64, typ string) (int, error) {
 	ret := _mock.Called(companyID, typ)
@@ -1316,68 +1270,6 @@ func (_c *MockAssetStore_DetachAssetFromTask_Call) RunAndReturn(run func(taskID 
 	return _c
 }
 
-// FindingMetaByNodeID provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) FindingMetaByNodeID(taskID int64) (map[int64]db.FindingMeta, error) {
-	ret := _mock.Called(taskID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for FindingMetaByNodeID")
-	}
-
-	var r0 map[int64]db.FindingMeta
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64) (map[int64]db.FindingMeta, error)); ok {
-		return returnFunc(taskID)
-	}
-	if returnFunc, ok := ret.Get(0).(func(int64) map[int64]db.FindingMeta); ok {
-		r0 = returnFunc(taskID)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(map[int64]db.FindingMeta)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
-		r1 = returnFunc(taskID)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockAssetStore_FindingMetaByNodeID_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindingMetaByNodeID'
-type MockAssetStore_FindingMetaByNodeID_Call struct {
-	*mock.Call
-}
-
-// FindingMetaByNodeID is a helper method to define mock.On call
-//   - taskID int64
-func (_e *MockAssetStore_Expecter) FindingMetaByNodeID(taskID any) *MockAssetStore_FindingMetaByNodeID_Call {
-	return &MockAssetStore_FindingMetaByNodeID_Call{Call: _e.mock.On("FindingMetaByNodeID", taskID)}
-}
-
-func (_c *MockAssetStore_FindingMetaByNodeID_Call) Run(run func(taskID int64)) *MockAssetStore_FindingMetaByNodeID_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_FindingMetaByNodeID_Call) Return(int64ToFindingMeta map[int64]db.FindingMeta, err error) *MockAssetStore_FindingMetaByNodeID_Call {
-	_c.Call.Return(int64ToFindingMeta, err)
-	return _c
-}
-
-func (_c *MockAssetStore_FindingMetaByNodeID_Call) RunAndReturn(run func(taskID int64) (map[int64]db.FindingMeta, error)) *MockAssetStore_FindingMetaByNodeID_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // GetByIDs provides a mock function for the type MockAssetStore
 func (_mock *MockAssetStore) GetByIDs(ids []int64) ([]*db.Asset, error) {
 	ret := _mock.Called(ids)
@@ -1758,61 +1650,6 @@ func (_c *MockAssetStore_IntentAssets_Call) Return(intentAssets []db.IntentAsset
 }
 
 func (_c *MockAssetStore_IntentAssets_Call) RunAndReturn(run func(taskID int64) ([]db.IntentAsset, error)) *MockAssetStore_IntentAssets_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListAssetInterceptRules provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) ListAssetInterceptRules() ([]db.AssetInterceptRule, error) {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListAssetInterceptRules")
-	}
-
-	var r0 []db.AssetInterceptRule
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func() ([]db.AssetInterceptRule, error)); ok {
-		return returnFunc()
-	}
-	if returnFunc, ok := ret.Get(0).(func() []db.AssetInterceptRule); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]db.AssetInterceptRule)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func() error); ok {
-		r1 = returnFunc()
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockAssetStore_ListAssetInterceptRules_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListAssetInterceptRules'
-type MockAssetStore_ListAssetInterceptRules_Call struct {
-	*mock.Call
-}
-
-// ListAssetInterceptRules is a helper method to define mock.On call
-func (_e *MockAssetStore_Expecter) ListAssetInterceptRules() *MockAssetStore_ListAssetInterceptRules_Call {
-	return &MockAssetStore_ListAssetInterceptRules_Call{Call: _e.mock.On("ListAssetInterceptRules")}
-}
-
-func (_c *MockAssetStore_ListAssetInterceptRules_Call) Run(run func()) *MockAssetStore_ListAssetInterceptRules_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_ListAssetInterceptRules_Call) Return(assetInterceptRules []db.AssetInterceptRule, err error) *MockAssetStore_ListAssetInterceptRules_Call {
-	_c.Call.Return(assetInterceptRules, err)
-	return _c
-}
-
-func (_c *MockAssetStore_ListAssetInterceptRules_Call) RunAndReturn(run func() ([]db.AssetInterceptRule, error)) *MockAssetStore_ListAssetInterceptRules_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -2794,52 +2631,6 @@ func (_c *MockAssetStore_TaskInterceptRulesSplit_Call) Return(block []db.AssetIn
 }
 
 func (_c *MockAssetStore_TaskInterceptRulesSplit_Call) RunAndReturn(run func(taskID int64) ([]db.AssetInterceptRule, []db.AssetInterceptRule, error)) *MockAssetStore_TaskInterceptRulesSplit_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// TaskScopes provides a mock function for the type MockAssetStore
-func (_mock *MockAssetStore) TaskScopes() db.TaskScopeStore {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for TaskScopes")
-	}
-
-	var r0 db.TaskScopeStore
-	if returnFunc, ok := ret.Get(0).(func() db.TaskScopeStore); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(db.TaskScopeStore)
-		}
-	}
-	return r0
-}
-
-// MockAssetStore_TaskScopes_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'TaskScopes'
-type MockAssetStore_TaskScopes_Call struct {
-	*mock.Call
-}
-
-// TaskScopes is a helper method to define mock.On call
-func (_e *MockAssetStore_Expecter) TaskScopes() *MockAssetStore_TaskScopes_Call {
-	return &MockAssetStore_TaskScopes_Call{Call: _e.mock.On("TaskScopes")}
-}
-
-func (_c *MockAssetStore_TaskScopes_Call) Run(run func()) *MockAssetStore_TaskScopes_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockAssetStore_TaskScopes_Call) Return(taskScopeStore db.TaskScopeStore) *MockAssetStore_TaskScopes_Call {
-	_c.Call.Return(taskScopeStore)
-	return _c
-}
-
-func (_c *MockAssetStore_TaskScopes_Call) RunAndReturn(run func() db.TaskScopeStore) *MockAssetStore_TaskScopes_Call {
 	_c.Call.Return(run)
 	return _c
 }

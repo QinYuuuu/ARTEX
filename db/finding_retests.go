@@ -104,18 +104,28 @@ func readRetest(ctx context.Context, q *bun.SelectQuery) (*FindingRetest, error)
 // and persists the first message. A finding row lock deduplicates simultaneous
 // clicks across clients; an existing active run is returned without dispatching.
 func (d *findingRetestStore) CreateFindingRetest(ctx context.Context, findingID int64, notes string) (*FindingRetest, *Conversation, bool, error) {
-	tx, err := d.db.Core.BeginTx(ctx, nil)
+	var retest *FindingRetest
+	var conversation *Conversation
+	var created bool
+	err := d.db.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
+		var err error
+		retest, conversation, created, err = createFindingRetestTx(ctx, tx.Core, findingID, notes)
+		return err
+	})
 	if err != nil {
 		return nil, nil, false, err
 	}
-	defer tx.Rollback()
+	return retest, conversation, created, nil
+}
+
+func createFindingRetestTx(ctx context.Context, tx bun.IDB, findingID int64, notes string) (*FindingRetest, *Conversation, bool, error) {
 	var title string
 	var snapshot []byte
 	assets := tx.NewSelect().TableExpr("assets AS a").ColumnExpr("jsonb_agg(to_jsonb(a))").
 		Where("f.asset_ids @> to_jsonb(ARRAY[a.id])")
 	constraints := tx.NewSelect().TableExpr("task_constraints AS c").ColumnExpr("jsonb_agg(to_jsonb(c))").
 		Join("JOIN tasks AS t ON t.exploration_id = c.exploration_id").Where("t.id = f.task_id")
-	err = tx.NewSelect().TableExpr("findings AS f").
+	err := tx.NewSelect().TableExpr("findings AS f").
 		ColumnExpr("COALESCE(NULLIF(f.name,''), NULLIF(f.vulnclass,''), '未分类')").
 		ColumnExpr(`jsonb_build_object('finding', to_jsonb(f),
 			'assets', COALESCE((?), '[]'::jsonb),
@@ -155,9 +165,6 @@ func (d *findingRetestStore) CreateFindingRetest(ctx context.Context, findingID 
 	if _, err := tx.NewInsert().Table("conversation_activities").Model(&message).Exec(ctx); err != nil {
 		return nil, nil, false, err
 	}
-	if err = tx.Commit(); err != nil {
-		return nil, nil, false, err
-	}
 	return r, &c, true, nil
 }
 
@@ -187,7 +194,7 @@ func (d *findingRetestStore) FindingRetestForConversation(ctx context.Context, c
 // the conversation ID is the only handle. Without it a transient read error
 // leaves the row 'pending' forever: the findings list keeps showing 复测中 and
 // every later 发起复测 is deduped against a run that is not happening, with only
-// a process restart (RecoverFindingRetests) able to clear it.
+// a process restart (RecoverInterruptedRetests) able to clear it.
 func (d *findingRetestStore) FailPendingRetestForConversation(conversationID int64, reason string) error {
 	if err := postgresTextError(reason); err != nil {
 		return err
@@ -245,48 +252,40 @@ func (d *findingRetestStore) FinishFindingRetest(id int64, status, reason string
 	if status != "completed" && status != "failed" && status != "stopped" {
 		return errors.New("invalid terminal retest status")
 	}
-	ctx := context.Background()
-	tx, err := d.db.Core.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// Lock the finding before the retest, matching creation and cascading deletion.
-	var findingID int64
-	owner := tx.NewSelect().Table("finding_retests").Column("finding_id").Where("id = ?", id)
-	err = tx.NewSelect().Table("findings").Column("id").Where("id = (?)", owner).For("UPDATE").Scan(ctx, &findingID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil // Finding/retest already deleted.
-	}
-	if err != nil {
-		return err
-	}
-	var finalStatus, verdict string
-	if err := postgresTextError(reason); err != nil {
-		return err
-	}
-	err = tx.NewUpdate().Table("finding_retests").
-		Set("status = CASE WHEN ?0 = 'completed' AND verdict = '' THEN 'failed' ELSE ?0 END", status).
-		Set("error = CASE WHEN ? = 'completed' AND verdict = '' THEN 'Agent 未保存复测结论，请查看会话后重新复测' ELSE ? END", status, reason).
-		Set("finished_at = now()").Where("id = ?", id).Where("status IN ('pending','running')").
-		Returning("status, verdict").Scan(ctx, &finalStatus, &verdict)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil // A replay must not overwrite a later manual triage decision.
-	}
-	if err != nil {
-		return err
-	}
-	if finalStatus == "completed" && verdict == "fixed" {
-		// Reuse the locked triage and event write used by manual status changes.
-		if _, _, _, _, err := setFindingStatusTx(ctx, tx, findingID, FindingFixed); err != nil {
+	return d.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		// Lock the finding before the retest, matching creation and cascading deletion.
+		var findingID int64
+		owner := tx.Core.NewSelect().Table("finding_retests").Column("finding_id").Where("id = ?", id)
+		err := tx.Core.NewSelect().Table("findings").Column("id").Where("id = (?)", owner).For("UPDATE").Scan(ctx, &findingID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // Finding/retest already deleted.
+		}
+		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
-}
-
-func (d *DB) RecoverFindingRetests() error {
-	return NewFindingRetestStoreWithDB(d).RecoverInterruptedRetests(context.Background())
+		var finalStatus, verdict string
+		if err := postgresTextError(reason); err != nil {
+			return err
+		}
+		err = tx.Core.NewUpdate().Table("finding_retests").
+			Set("status = CASE WHEN ?0 = 'completed' AND verdict = '' THEN 'failed' ELSE ?0 END", status).
+			Set("error = CASE WHEN ? = 'completed' AND verdict = '' THEN 'Agent 未保存复测结论，请查看会话后重新复测' ELSE ? END", status, reason).
+			Set("finished_at = now()").Where("id = ?", id).Where("status IN ('pending','running')").
+			Returning("status, verdict").Scan(ctx, &finalStatus, &verdict)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // A replay must not overwrite a later manual triage decision.
+		}
+		if err != nil {
+			return err
+		}
+		if finalStatus == "completed" && verdict == "fixed" {
+			// Reuse the locked triage and event write used by manual status changes.
+			if _, _, _, _, err := setFindingStatusTx(ctx, tx.Core, findingID, FindingFixed); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (s *findingRetestStore) RecoverInterruptedRetests(ctx context.Context) error {
@@ -296,37 +295,4 @@ func (s *findingRetestStore) RecoverInterruptedRetests(ctx context.Context) erro
 		Set("finished_at = now()").
 		Where("status IN (?, ?)", "pending", "running").Exec(ctx)
 	return err
-}
-
-// Legacy DB entry points forward to the table store; queries have one implementation.
-func (d *DB) ListActiveFindingRetests(ctx context.Context) ([]ActiveFindingRetest, error) {
-	return NewFindingRetestStoreWithDB(d).ListActiveFindingRetests(ctx)
-}
-
-func (d *DB) CreateFindingRetest(ctx context.Context, findingID int64, notes string) (*FindingRetest, *Conversation, bool, error) {
-	return NewFindingRetestStoreWithDB(d).CreateFindingRetest(ctx, findingID, notes)
-}
-
-func (d *DB) ListFindingRetests(findingID int64) ([]*FindingRetest, error) {
-	return NewFindingRetestStoreWithDB(d).ListFindingRetests(findingID)
-}
-
-func (d *DB) FindingRetestForConversation(ctx context.Context, conversationID int64) (*FindingRetest, error) {
-	return NewFindingRetestStoreWithDB(d).FindingRetestForConversation(ctx, conversationID)
-}
-
-func (d *DB) FailPendingRetestForConversation(conversationID int64, reason string) error {
-	return NewFindingRetestStoreWithDB(d).FailPendingRetestForConversation(conversationID, reason)
-}
-
-func (d *DB) StartFindingRetest(ctx context.Context, id int64) (bool, error) {
-	return NewFindingRetestStoreWithDB(d).StartFindingRetest(ctx, id)
-}
-
-func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64, verdict, summary, evidence string) error {
-	return NewFindingRetestStoreWithDB(d).RecordFindingRetestResult(ctx, conversationID, verdict, summary, evidence)
-}
-
-func (d *DB) FinishFindingRetest(id int64, status, reason string) error {
-	return NewFindingRetestStoreWithDB(d).FinishFindingRetest(id, status, reason)
 }

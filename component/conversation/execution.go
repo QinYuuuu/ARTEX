@@ -187,7 +187,7 @@ func (s *service) executionParams(agentKey string) (maxTurns, runSeconds int, we
 	if s.store == nil {
 		return 0, runSeconds, false
 	}
-	a, err := s.store.GetAgentByKey(agentKey)
+	a, err := s.agents.GetAgentByKey(agentKey)
 	if err != nil || a == nil {
 		return 0, runSeconds, false
 	}

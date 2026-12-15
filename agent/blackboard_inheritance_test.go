@@ -74,7 +74,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 
 	tools := NewToolSet(newBlackboard(d, task.ExplorationID), "planner")
 	tools.SetTaskID(task.ID)
-	tools.SetAssetStore(assets, companies)
+	tools.AssetStores = NewAssetStores(d)
 	linkedAssets, err := assets.QueryByTask(task.ID, "root_domain", 10, 0)
 	if err != nil || len(linkedAssets) != 1 || linkedAssets[0].ID != assetID {
 		t.Fatalf("company asset was not linked to task: assets=%+v err=%v", linkedAssets, err)
@@ -90,7 +90,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	if _, exists := coverage["scope"]; exists {
 		t.Fatalf("compact overview unexpectedly included scope: %#v", coverage["scope"])
 	}
-	scopeRows, err := assets.TaskScopes().List(t.Context(), task.ID)
+	scopeRows, err := db.NewTaskScopeStoreWithDB(d).List(t.Context(), task.ID)
 	if err != nil || len(scopeRows) != 1 || scopeRows[0].Kind != "company" || scopeRows[0].CompanyID == nil || *scopeRows[0].CompanyID != companyID {
 		t.Fatalf("associated task scope: rows=%+v err=%v", scopeRows, err)
 	}
@@ -155,7 +155,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 	disabledTools := NewToolSet(newBlackboard(d, disabledTask.ExplorationID), "planner")
 	disabledTools.SetTaskID(disabledTask.ID)
 	disabledTools.SetCoverageEnabled(false)
-	disabledTools.SetAssetStore(assets, companies)
+	disabledTools.AssetStores = NewAssetStores(d)
 	disabledOverview := disabledTools.graphOverviewData()
 	disabledCoverage, ok := disabledOverview["coverage"].(map[string]any)
 	if !ok {
@@ -265,7 +265,7 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 
 	tools := NewToolSet(currentStore, "worker")
 	tools.SetTaskID(current.ID)
-	tools.SetAssetStore(assets, assets.Companies())
+	tools.AssetStores = NewAssetStores(d)
 	parentID, _ := json.Marshal(sourceFact)
 	derivedID, err := tools.addOneIntent(intentItem{
 		Summary: "derive locally from shared fact", ParentIDs: []json.RawMessage{parentID},
@@ -403,7 +403,7 @@ func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 	}
 
 	tools := NewToolSet(store, "worker")
-	tools.SetAssetStore(db.NewAssetStoreWithDB(d), db.NewCompanyStoreWithDB(d))
+	tools.AssetStores = NewAssetStores(d)
 
 	// Request 7 ids: a duplicate of the first, an invalid 0, then all 6 real ids.
 	// After dedup/cleanup that is 6 valid ids — one over the cap.

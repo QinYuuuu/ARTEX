@@ -28,6 +28,7 @@ const settingAgentTrafficBinding = hosttool.TrafficBindingSetting
 func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string), rootProvider ...func() string) {
 	usage := db.NewUsageStoreWithDB(pg)
 	agents := db.NewAgentStoreWithDB(pg)
+	visibility := db.NewVisibilityStoreWithDB(pg)
 	mcps := db.NewMCPStoreWithDB(pg)
 	agent.ToolAugment = func(ctx context.Context, agentKey string) ([]actool.CoreTool, agent.DeferredInfo, func()) {
 		// Resolve once: the registry and ${SKILL_DIR} keep this snapshot throughout
@@ -45,7 +46,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		// --- skills: load visible skills into reg (used for the Skill meta-tool
 		// and to know which MCP servers are skill-gated). ---
 		var reg *skill.Registry
-		if names, _ := agents.AgentSkillNames(a.ID); len(names) > 0 {
+		if names, _ := visibility.AgentSkillNames(ctx, a.ID); len(names) > 0 {
 			nameSet := make(map[string]bool, len(names))
 			for _, n := range names {
 				nameSet[n] = true
@@ -81,7 +82,7 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 		serverTools := map[string][]string{}
 		var allNames, globalNames []string
 		globalSet := map[string]bool{}
-		mcpIDs, _ := agents.AgentVisible(a.ID, "mcp")
+		mcpIDs, _ := visibility.AgentVisible(ctx, a.ID, "mcp")
 		want := idSet(mcpIDs)
 		all, _ := mcps.List(context.Background())
 		var selected []dto.MCPServer
@@ -284,21 +285,14 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 }
 
 // buildDomainReg builds a name→CoreTool registry from a server-level ToolSet
-// (real AssetStore, nil Blackboard, taskID=0). Used by ToolResolve to inject
+// (asset stores, nil Blackboard, taskID=0). Used by ToolResolve to inject
 // domain tools into agents (Auto, custom) that don't own a per-task ToolSet.
-// nil as → returns nil (no injection, graceful degradation).
 //
-// The nil Blackboard is deliberate — these instances are task-less by
-// construction — so every tool here must tolerate it. Asset/company tools do
-// (they only need the AssetStore); the exploration-graph tools refuse with a
-// clear message via ToolSet.needExploration. Binding one of them to a task-less
-// agent in the tools table is therefore a useless tool, not a crash.
-func buildDomainReg(as db.AssetStore) map[string]actool.CoreTool {
-	if as == nil {
-		return nil
-	}
+// Asset and company tools work without a Blackboard. Exploration tools report
+// the missing task context through ToolSet.needExploration.
+func buildDomainReg(stores agent.AssetStores) map[string]actool.CoreTool {
 	serverTS := agent.NewToolSet(nil, "")
-	serverTS.SetAssetStore(as, as.Companies())
+	serverTS.AssetStores = stores
 	reg := make(map[string]actool.CoreTool)
 	for _, t := range serverTS.AllDomainTools() {
 		reg[t.Name()] = t

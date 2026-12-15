@@ -26,51 +26,6 @@ type Tool struct {
 
 const toolCols = `key, system, description, schema, agents, enabled, kind, exec, deferred`
 
-// SeedTool inserts a built-in tool's code-defined defaults ONCE. ON CONFLICT DO
-// NOTHING: an existing row (possibly edited in the UI) is never overwritten on
-// startup — that's what keeps page edits from being wiped every restart. Use
-// UpsertToolForce for an explicit "reset to code default".
-func (d *DB) SeedTool(key, desc string, schema, agents json.RawMessage) error {
-	return NewToolSeedStoreWithDB(d).SeedTool(key, desc, schema, agents)
-}
-
-// AddAgentToToolBinding adds an agent key to the given tools' `agents` arrays if
-// not already present (idempotent). Used to give the built-in Auto agent its
-// default toolset on existing DBs.
-func (d *DB) AddAgentToToolBinding(agentKey string, keys []string) error {
-	return NewToolSeedStoreWithDB(d).AddAgentToToolBinding(agentKey, keys)
-}
-
-// RemoveAgentFromToolBindings strips an agent key from every tool's `agents`
-// JSONB array — called when a custom agent is deleted so no tool keeps a dangling
-// binding.
-func (d *DB) RemoveAgentFromToolBindings(agentKey string) error {
-	return removeToolBindings(d.Core, agentKey, nil)
-}
-
-// RemoveAgentFromTool strips one agent key from a SINGLE tool's `agents` array —
-// used by one-time migrations that change a tool's default binding on existing DBs
-// (SeedTool is first-insert-only, so a changed default never reaches a seeded row).
-func (d *DB) RemoveAgentFromTool(agentKey, toolKey string) error {
-	return NewToolSeedStoreWithDB(d).RemoveAgentFromTool(agentKey, toolKey)
-}
-
-// UpsertToolForce overwrites a tool row with the given code-default values (used by
-// the per-tool "reset" action). It resets description/schema/agents and re-enables
-// the tool, but keeps system=true.
-func (d *DB) UpsertToolForce(key, desc string, schema, agents json.RawMessage) error {
-	return NewToolStoreWithDB(d).UpsertToolForce(context.Background(), key, desc, schema, agents)
-}
-
-// RefreshToolDefaults updates a system tool's model-facing description + schema to the
-// code defaults, PRESERVING the user's agent binding + enabled flag. Used by one-time
-// migrations to propagate a code schema change (SeedTool is first-insert-only, so a new
-// parameter added in code otherwise never reaches an already-seeded row). No-op for
-// custom tools or unknown keys.
-func (d *DB) RefreshToolDefaults(key, desc string, schema json.RawMessage) error {
-	return NewToolSeedStoreWithDB(d).RefreshToolDefaults(key, desc, schema)
-}
-
 func scanTool(rows interface{ Scan(...any) error }) (*Tool, error) {
 	var t Tool
 	var agents []byte
@@ -84,45 +39,6 @@ func scanTool(rows interface{ Scan(...any) error }) (*Tool, error) {
 		t.Agents = []string{}
 	}
 	return &t, nil
-}
-
-// ListTools returns the whole tool catalog, ordered by key.
-func (d *DB) ListTools() ([]*Tool, error) {
-	return NewToolStoreWithDB(d).ListTools(context.Background())
-}
-
-// GetTool fetches one tool row (nil if absent).
-func (d *DB) GetTool(key string) (*Tool, error) {
-	return NewToolStoreWithDB(d).GetTool(context.Background(), key)
-}
-
-// CreateCustomTool inserts a user-defined tool (system=false) with an execution
-// spec. Fails if the key already exists.
-func (d *DB) CreateCustomTool(t *Tool) error {
-	return NewToolStoreWithDB(d).CreateCustomTool(context.Background(), t)
-}
-
-// UpdateCustomTool updates a custom tool's editable fields (kind/exec/deferred +
-// desc/schema/agents/enabled). Only touches system=false rows.
-func (d *DB) UpdateCustomTool(t *Tool) error {
-	return NewToolStoreWithDB(d).UpdateCustomTool(context.Background(), t)
-}
-
-// DeleteCustomTool removes a custom tool (system=false only; built-ins protected).
-func (d *DB) DeleteCustomTool(key string) error {
-	return NewToolStoreWithDB(d).DeleteCustomTool(context.Background(), key)
-}
-
-// ListCustomTools returns only the user-defined (system=false) tools.
-func (d *DB) ListCustomTools() ([]*Tool, error) {
-	return NewToolStoreWithDB(d).ListCustomTools()
-}
-
-// UpdateTool saves the page-editable fields. key is never changed (it is welded to
-// the Go handler). system tools: the caller must keep the schema structure — only
-// per-param description/default and the agent binding are meant to move.
-func (d *DB) UpdateTool(key, desc string, schema, agents json.RawMessage, enabled bool) error {
-	return NewToolStoreWithDB(d).UpdateTool(context.Background(), key, desc, schema, agents, enabled)
 }
 
 type toolSchemaStore interface {
@@ -143,7 +59,6 @@ type ToolStore interface {
 	DeleteCustomTool(context.Context, string) error
 	UpsertToolForce(context.Context, string, string, json.RawMessage, json.RawMessage) error
 	toolSchemaStore
-	SetSetting(string, string) error
 }
 type toolStore struct{ db *DB }
 
@@ -240,8 +155,6 @@ func (s *toolStore) UpsertToolForce(ctx context.Context, key, desc string, schem
 		Set("description = EXCLUDED.description").Set("schema = EXCLUDED.schema").Set("agents = EXCLUDED.agents").Set("enabled = true").Exec(ctx)
 	return err
 }
-
-func (s *toolStore) SetSetting(key, value string) error { return s.db.SetSetting(key, value) }
 
 // UpdateSystemToolDescriptionIfMatch preserves descriptions edited since the
 // original default was installed. Missing and custom tools are left untouched.

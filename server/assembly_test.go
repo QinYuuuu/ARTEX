@@ -8,6 +8,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/tests"
+	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -43,17 +44,18 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	wireAgentAugment(pg, skillDir, nil)
 	t.Cleanup(func() { agent.ToolAugment = nil })
 
-	ag, _ := pg.GetAgentByKey("planner")
+	ag, _ := db.NewAgentStoreWithDB(pg).GetAgentByKey("planner")
 	if ag == nil {
 		t.Fatal("planner agent missing")
 	}
 
 	// Start with empty planner skill visibility and restore the fixture on cleanup.
-	orig, _ := pg.AgentSkillNames(ag.ID)
-	if err := pg.SetAgentSkillVisibility(ag.ID, nil); err != nil {
+	visibility := db.NewVisibilityStoreWithDB(pg)
+	orig, _ := visibility.AgentSkillNames(t.Context(), ag.ID)
+	if err := visibility.SetAgentSkillVisibility(context.Background(), ag.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = pg.SetAgentSkillVisibility(ag.ID, orig) })
+	t.Cleanup(func() { _ = visibility.SetAgentSkillVisibility(context.Background(), ag.ID, orig) })
 
 	// before: skill not visible → no Skill meta-tool
 	extra, _, cleanup := agent.ToolAugment(context.Background(), "planner")
@@ -63,10 +65,12 @@ func TestAssembleVisibleSkill(t *testing.T) {
 	}
 
 	// make the skill visible to planner
-	if err := pg.ToggleSkillVisibility(ag.ID, skillName, true); err != nil {
+	if err := visibility.ToggleSkillVisibility(context.Background(), ag.ID, skillName, true); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = pg.ToggleSkillVisibility(ag.ID, skillName, false) })
+	t.Cleanup(func() {
+		_ = visibility.ToggleSkillVisibility(context.Background(), ag.ID, skillName, false)
+	})
 
 	// after: the Skill meta-tool is packed in
 	extra, _, cleanup = agent.ToolAugment(context.Background(), "planner")

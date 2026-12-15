@@ -153,36 +153,3 @@ func (s *visibilityStore) ToggleSkillVisibility(ctx context.Context, agentID int
 	_, err := s.db.Core.NewDelete().Table("agent_skill_visibility").Where("agent_id = ? AND skill_name = ?", agentID, name).Exec(ctx)
 	return err
 }
-
-// Legacy runtime callers share this implementation until their slices migrate.
-func (d *DB) AgentVisible(id int64, kind string) ([]int64, error) {
-	return NewVisibilityStoreWithDB(d).AgentVisible(context.Background(), id, kind)
-}
-
-func (d *DB) ResourceAgents(kind string, id int64) ([]int64, error) {
-	return NewVisibilityStoreWithDB(d).ResourceAgents(context.Background(), kind, id)
-}
-
-func (d *DB) SetAgentVisibilityKind(id int64, kind string, ids []int64) error {
-	return NewVisibilityStoreWithDB(d).SetAgentVisibilityKind(context.Background(), id, kind, ids)
-}
-
-func (d *DB) ToggleVisibility(agentID int64, kind string, id int64, on bool) error {
-	return NewVisibilityStoreWithDB(d).ToggleVisibility(context.Background(), agentID, kind, id, on)
-}
-
-func (d *DB) AgentSkillNames(id int64) ([]string, error) {
-	return NewVisibilityStoreWithDB(d).AgentSkillNames(context.Background(), id)
-}
-
-func (d *DB) SkillAgents(name string) ([]int64, error) {
-	return NewVisibilityStoreWithDB(d).SkillAgents(context.Background(), name)
-}
-
-func (d *DB) SetAgentSkillVisibility(id int64, names []string) error {
-	return NewVisibilityStoreWithDB(d).SetAgentSkillVisibility(context.Background(), id, names)
-}
-
-func (d *DB) ToggleSkillVisibility(id int64, name string, on bool) error {
-	return NewVisibilityStoreWithDB(d).ToggleSkillVisibility(context.Background(), id, name, on)
-}

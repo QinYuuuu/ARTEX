@@ -5,7 +5,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
@@ -47,8 +46,8 @@ func (e Execution) ChatAvailable(key string) bool {
 // ChatUnavailableReason explains why no ChatAgent could be resolved, so the user
 // knows whether to add a config, activate one, or pick one for this conversation.
 func (e Execution) ChatUnavailableReason() string {
-	if e.Runtime != nil && e.Runtime.pg != nil {
-		store := db.NewLLMStoreWithDB(e.Runtime.pg)
+	if e.Runtime != nil && e.profiles != nil {
+		store := e.profiles
 		if profiles, err := store.ListProfiles(); err == nil && len(profiles) == 0 {
 			return "尚未配置 LLM：请到 系统 → LLM 配置 添加一个配置"
 		}

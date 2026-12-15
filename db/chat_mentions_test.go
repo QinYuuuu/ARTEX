@@ -19,15 +19,16 @@ func TestChatMentionStoreWithoutDatabase(t *testing.T) {
 func TestChatMentionPagination(t *testing.T) {
 	pg := tests.InitTestDB(t)
 	store := db.NewChatMentionStoreWithDB(pg)
-	fid, err := pg.AddFinding(0, 0, "reference", "引用测试", "low", "summary", "proof", "test", nil)
+	findings := db.NewFindingStoreWithDB(pg)
+	fid, err := findings.AddFinding(0, 0, "reference", "引用测试", "low", "summary", "proof", "test", nil)
 	require.NoError(t, err)
 	query := fmt.Sprintf("mention-pages-%d", fid)
 	for i := 0; i < 43; i++ {
-		id, err := pg.AddFinding(0, 0, "xss", query, "low", query, "proof", "test", nil)
+		id, err := findings.AddFinding(0, 0, "xss", query, "low", query, "proof", "test", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _, _ = pg.DeleteFinding(id) })
+		t.Cleanup(func() { _, _ = findings.DeleteFinding(id) })
 	}
 	var companyID, assetID int64
 	if err := pg.QueryRow(`INSERT INTO companies(name,nkey) VALUES($1,$1) RETURNING id`, query).Scan(&companyID); err != nil {
@@ -99,10 +100,11 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 	require.NoError(t, pg.QueryRow(`INSERT INTO companies(name,nkey) VALUES('引用测试公司','mention-test-company') RETURNING id`).Scan(&cid))
 	_, err := pg.Exec(`INSERT INTO company_scope(company_id,kind,domain,raw) VALUES($1,'domain','mention.example','mention.example')`, cid)
 	require.NoError(t, err)
-	company, err := store.Company(cid)
+	companies := db.NewCompanyStoreWithDB(pg)
+	company, err := companies.GetCompany(cid)
 	require.NoError(t, err)
 	require.Equal(t, "引用测试公司", company.Name)
-	scope, err := store.Scope(cid)
+	scope, err := companies.GetScope(cid)
 	require.NoError(t, err)
 	require.Len(t, scope, 1)
 	require.Equal(t, "mention.example", scope[0].Domain)
@@ -121,24 +123,25 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 		if kind == "endpoint" {
 			require.Equal(t, "GET https://endpoint.mention.example/path", page.Items[0].Label)
 		}
-		assets, err := store.Assets([]int64{id})
+		assets, err := db.NewAssetStoreWithDB(pg).GetByIDs([]int64{id})
 		require.NoError(t, err)
 		require.Len(t, assets, 1)
 		require.Equal(t, kind, assets[0].Type)
 		require.Equal(t, &cid, assets[0].CompanyID)
 		require.Equal(t, "参数和扩展信息", assets[0].Extra["note"])
 	}
-	fid, err := pg.AddFinding(0, 0, "reference", "引用测试", "low", "summary", "original proof", "test", assetIDs)
+	findingStore := db.NewFindingStoreWithDB(pg)
+	fid, err := findingStore.AddFinding(0, 0, "reference", "引用测试", "low", "summary", "original proof", "test", assetIDs)
 	require.NoError(t, err)
 	_, err = pg.Exec(`UPDATE findings SET report='完整报告内容',summary='最新摘要' WHERE id=$1`, fid)
 	require.NoError(t, err)
-	finding, err := store.Finding(fid)
+	finding, err := findingStore.GetFinding(fid)
 	require.NoError(t, err)
 	require.Equal(t, "完整报告内容", finding.Report)
 	require.Equal(t, "最新摘要", finding.Summary)
 	require.Equal(t, "original proof", finding.Evidence)
 	require.ElementsMatch(t, assetIDs, finding.AssetIDs)
-	finding, err = store.Finding(9223372036854775807)
+	finding, err = findingStore.GetFinding(9223372036854775807)
 	require.NoError(t, err)
 	require.Nil(t, finding)
 	page, err := store.Search(t.Context(), "company", "%", "")

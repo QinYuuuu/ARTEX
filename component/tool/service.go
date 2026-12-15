@@ -29,6 +29,7 @@ type defaultCatalog interface {
 
 type service struct {
 	store        db.ToolStore
+	settings     db.SettingsStore
 	statistics   db.StatisticsStore
 	archives     db.TaskArchiveStore
 	catalog      defaultCatalog
@@ -42,7 +43,7 @@ func New(cfg *config.Config) (component.Tool, error) {
 		return nil, fmt.Errorf("create tool component: %w", err)
 	}
 	return &service{
-		store: db.NewToolStore(), statistics: db.NewStatisticsStore(), archives: db.NewTaskArchiveStore(),
+		store: db.NewToolStore(), settings: db.NewSettingsStore(), statistics: db.NewStatisticsStore(), archives: db.NewTaskArchiveStore(),
 		catalog: catalog, tester: tester, detectPython: python.Detect,
 	}, nil
 }
@@ -203,7 +204,7 @@ func (s *service) DetectPython(ctx context.Context) (string, error) {
 	if err := s.Ready(ctx); err != nil {
 		return "", err
 	}
-	if err := s.store.SetSetting(pythonSetting, path); err != nil {
+	if err := s.settings.SetSetting(pythonSetting, path); err != nil {
 		return "", err
 	}
 	return path, nil

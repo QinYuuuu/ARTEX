@@ -415,13 +415,6 @@ func (d *findingStore) GetFinding(id int64) (*DBFinding, error) {
 	return rows[0], nil
 }
 
-// AddStandaloneFinding writes a finding to the standalone findings table, which
-// persists across task deletion (task_id / node_id become NULL when the task or
-// exploration node is deleted). taskID and nodeID may be 0 (stored as NULL).
-func (s *explorationStore) AddStandaloneFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error) {
-	return s.db.AddFinding(taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)
-}
-
 // AddFinding inserts a finding into the standalone findings table. taskID and
 // nodeID may be 0 (stored as NULL). name may be "" (frontend falls back to
 // vulnclass). Returns the new finding id.
@@ -460,15 +453,21 @@ var ErrFindingOriginUnavailable = errors.New("finding origin is no longer availa
 // The returned activity is the committed row and can be broadcast as-is without
 // calling AppendActivity again.
 func (s *explorationStore) AddFindingFollowUpIntent(expID, findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error) {
-	ctx := context.Background()
-	tx, err := s.db.Core.BeginTx(ctx, nil)
+	var intentID int64
+	err := s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		var err error
+		intentID, audit, err = addFindingFollowUpIntentTx(ctx, tx.Core, expID, findingID, findingNodeID, description, audit)
+		return err
+	})
 	if err != nil {
 		return 0, Activity{}, err
 	}
-	defer tx.Rollback()
+	return intentID, audit, nil
+}
 
+func addFindingFollowUpIntentTx(ctx context.Context, tx bun.IDB, expID, findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error) {
 	var liveNodeID int64
-	err = tx.NewSelect().TableExpr("findings AS f").Column("n.id").
+	err := tx.NewSelect().TableExpr("findings AS f").Column("n.id").
 		Join("JOIN tasks AS t ON t.id = f.task_id").
 		Join("JOIN exploration_nodes AS n ON n.id = f.node_id AND n.exploration_id = t.exploration_id").
 		Where("f.id = ?", findingID).Where("f.node_id = ?", findingNodeID).
@@ -524,9 +523,6 @@ func (s *explorationStore) AddFindingFollowUpIntent(expID, findingID, findingNod
 	if err := activityInsert(tx, expID, step).Returning("id, created_at").Scan(ctx, &audit.ID, &audit.CreatedAt); err != nil {
 		return 0, Activity{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, Activity{}, err
-	}
 	return intentID, audit, nil
 }
 
@@ -537,7 +533,7 @@ func (s *explorationStore) AddFindingFollowUpIntent(expID, findingID, findingNod
 // rows affected (0 = no finding with that id).
 func (d *findingStore) DeleteFinding(id int64) (n int64, err error) {
 	ctx := context.Background()
-	err = withEvidenceTx(ctx, d.db.Core, func(tx bun.Tx) error {
+	err = withEvidenceTx(ctx, d.db, func(tx bun.IDB) error {
 		if err := lockFindingEvidence(ctx, tx, id, nil); err != nil {
 			if errors.Is(err, ErrFindingNotFound) {
 				return nil
@@ -647,13 +643,6 @@ type FindingMeta struct {
 }
 
 // FindingMetaByNodeID maps a task's finding node ids to their standalone-row
-// metadata (status + anchored asset ids) via the asset store, so callers holding
-// only an AssetStore (e.g. the agent ToolSet) can reach it without a raw *DB.
-func (a *assetStoreImpl) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
-	return findingMetaByNodeID(a.core.NewSelect(), taskID)
-}
-
-// FindingMetaByNodeID maps a task's finding node ids to their standalone-row
 // metadata, so the per-task view (which reads exploration nodes) can show and
 // edit the same status — and the same anchored assets — as the global 发现 page.
 func (d *findingStore) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
@@ -688,7 +677,7 @@ func findingMetaByNodeID(q *bun.SelectQuery, taskID int64) (map[int64]FindingMet
 }
 
 func (d *findingStore) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, report string, version *int64) (n int64, err error) {
-	err = withEvidenceTx(ctx, d.db.Core, func(tx bun.Tx) error {
+	err = withEvidenceTx(ctx, d.db, func(tx bun.IDB) error {
 		var id int64
 		if err := tx.NewSelect().Table("findings").Column("id").Where("node_id = ?", nodeID).Scan(ctx, &id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -716,7 +705,7 @@ func (d *findingStore) SetFindingReportVersionByNodeID(ctx context.Context, node
 
 // RecordFinding is the atomic legacy/no-recorder path used by tools and tests.
 func (s *explorationStore) RecordFinding(ctx context.Context, in RecordFindingInput) (out *RecordedFinding, err error) {
-	err = withEvidenceTx(ctx, s.db.Core, func(tx bun.Tx) error {
+	err = withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
 		var txErr error
 		out, txErr = recordFinding(ctx, tx, in, nil)
 		return txErr
@@ -838,7 +827,7 @@ func createFindingTx(ctx context.Context, tx evidenceTx, in RecordFindingInput) 
 
 // Manual changes and completed retests lock the same finding before updating
 // status. Only a real transition creates an event, isolated by a savepoint.
-func setFindingStatusTx(ctx context.Context, tx bun.Tx, id int64, status string) (from string, found bool, changed bool, notified bool, err error) {
+func setFindingStatusTx(ctx context.Context, tx bun.IDB, id int64, status string) (from string, found bool, changed bool, notified bool, err error) {
 	var (
 		vulnclass, name, severity, summary string
 		taskID                             sql.NullInt64
@@ -893,79 +882,10 @@ func setFindingStatusTx(ctx context.Context, tx bun.Tx, id int64, status string)
 //   - 事件登记失败不影响状态更新（见 recordNotificationEventTx 的保存点说明），
 //     所以 notified=false 时状态已经改成功了，调用方不应因此报错。
 func (d *findingStore) SetFindingStatusWithNotify(ctx context.Context, id int64, status string) (from string, found bool, notified bool, err error) {
-	err = withEvidenceTx(ctx, d.db.Core, func(tx bun.Tx) error {
+	err = withEvidenceTx(ctx, d.db, func(tx bun.IDB) error {
 		var txErr error
 		from, found, _, notified, txErr = setFindingStatusTx(ctx, tx, id, status)
 		return txErr
 	})
 	return from, found, notified, err
-}
-
-// Legacy DB entry points forward to the table store; queries have one implementation.
-func (d *DB) AddFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error) {
-	return NewFindingStoreWithDB(d).AddFinding(taskID, nodeID, vulnclass, name, severity, summary, evidence, worker, assetIDs)
-}
-
-func (d *DB) ListFindings(limit int) ([]*DBFinding, error) {
-	return NewFindingStoreWithDB(d).ListFindings(limit)
-}
-
-func (d *DB) ListFindingsPage(f FindingFilter, page, pageSize int) ([]*DBFinding, int, error) {
-	return NewFindingStoreWithDB(d).ListFindingsPage(f, page, pageSize)
-}
-
-func (d *DB) ListFindingGroups(f FindingFilter, page, pageSize int) ([]FindingGroup, int, int, error) {
-	return NewFindingStoreWithDB(d).ListFindingGroups(f, page, pageSize)
-}
-
-func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, error) {
-	return NewFindingStoreWithDB(d).ListFindingsForExport(f, ids)
-}
-
-func (d *DB) GetFinding(id int64) (*DBFinding, error) {
-	return NewFindingStoreWithDB(d).GetFinding(id)
-}
-
-func (d *DB) DeleteFinding(id int64) (n int64, err error) {
-	return NewFindingStoreWithDB(d).DeleteFinding(id)
-}
-
-func (d *DB) DeleteFindingsByTask(taskID int64) (int64, error) {
-	return NewFindingStoreWithDB(d).DeleteFindingsByTask(taskID)
-}
-
-func (d *DB) SetFindingStatus(id int64, status string) (int64, error) {
-	return NewFindingStoreWithDB(d).SetFindingStatus(id, status)
-}
-
-func (d *DB) SetFindingReportByNodeID(nodeID int64, report string) (int64, error) {
-	return NewFindingStoreWithDB(d).SetFindingReportByNodeID(nodeID, report)
-}
-
-func (d *DB) SetFindingSeverity(id int64, severity string) (int64, error) {
-	return NewFindingStoreWithDB(d).SetFindingSeverity(id, severity)
-}
-
-func (d *DB) SetFindingName(id int64, name string) (int64, error) {
-	return NewFindingStoreWithDB(d).SetFindingName(id, name)
-}
-
-func (d *DB) SetFindingVulnClass(id int64, vulnclass string) (int64, error) {
-	return NewFindingStoreWithDB(d).SetFindingVulnClass(id, vulnclass)
-}
-
-func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
-	return NewFindingStoreWithDB(d).FindingMetaByNodeID(taskID)
-}
-
-func (d *DB) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, report string, version *int64) (int64, error) {
-	return NewFindingStoreWithDB(d).SetFindingReportVersionByNodeID(ctx, nodeID, report, version)
-}
-
-func (d *DB) FindingIDByNodeID(nodeID int64) (id int64, err error) {
-	return NewFindingStoreWithDB(d).FindingIDByNodeID(nodeID)
-}
-
-func (d *DB) BuildFindingAssetTree(f FindingFilter) (*FindingAssetTree, error) {
-	return NewFindingStoreWithDB(d).BuildFindingAssetTree(f)
 }

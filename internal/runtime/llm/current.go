@@ -74,8 +74,8 @@ func (e Execution) Apply(cfg dto.ModelConfig, name string) error {
 func (e Execution) apply(cfg dto.ModelConfig, name string) error {
 	var direct llm.Provider
 	var activeID int64
-	if e.store != nil {
-		if p, err := e.store.ActiveProfile(); err == nil && p != nil {
+	if e.profiles != nil {
+		if p, err := e.profiles.ActiveProfile(); err == nil && p != nil {
 			activeID = p.ID
 			if active, ok := e.LoadProfileConfig(p.ID); ok && active == cfg {
 				direct, _, _ = e.ProviderForProfile(p.ID)

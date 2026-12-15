@@ -70,11 +70,24 @@ func assetInputLabel(item assetInputItem) string {
 // Unified asset insertion tools
 // =====================================================================
 
-// SetAssetStore wires the asset store and company store onto this ToolSet
-// so the insert_assets, add_company_scope, and list_assets tools are active.
-func (t *ToolSet) SetAssetStore(as db.AssetStore, cs db.CompanyStore) {
-	t.as = as
-	t.cs = cs
+// AssetStores binds the tools for one run to the same database.
+type AssetStores struct {
+	assets    db.AssetStore
+	companies db.CompanyStore
+	scopes    db.TaskScopeStore
+	rules     db.AssetInterceptStore
+}
+
+func NewAssetStores(pg *db.DB) AssetStores {
+	if pg == nil {
+		return AssetStores{}
+	}
+	return AssetStores{
+		assets:    db.NewAssetStoreWithDB(pg),
+		companies: db.NewCompanyStoreWithDB(pg),
+		scopes:    db.NewTaskScopeStoreWithDB(pg),
+		rules:     db.NewAssetInterceptStoreWithDB(pg),
+	}
 }
 
 // assetInputItem is one element of the insert_assets "assets" array.
@@ -203,7 +216,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 			},
 		}, "assets"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if t.as == nil {
+			if t.assets == nil {
 				return actool.Errorf("insert_assets 未启用: AssetStore 未初始化"), nil
 			}
 			var a struct {
@@ -231,10 +244,10 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 
 			// 资产闸门规则一次性载入；读取失败则跳过判定（不阻断插入）。
 			// 拦截规则 = 全局 ∪ 任务级 block；允许规则 = 任务级 allow。
-			blockRules, _ := t.as.ListAssetInterceptRules()
+			blockRules, _ := t.rules.List(context.Background())
 			var allowRules []db.AssetInterceptRule
 			if t.taskID > 0 {
-				if tb, ta, err := t.as.TaskInterceptRulesSplit(t.taskID); err == nil {
+				if tb, ta, err := t.assets.TaskInterceptRulesSplit(t.taskID); err == nil {
 					blockRules = append(blockRules, tb...)
 					allowRules = ta
 				}
@@ -257,14 +270,14 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 
 				switch typ {
 				case "root_domain":
-					id, err = t.as.UpsertRootDomain(db.UpsertRootDomainReq{
+					id, err = t.assets.UpsertRootDomain(db.UpsertRootDomainReq{
 						Domain: item.Domain,
 						ICP:    item.ICP,
 						TaskID: taskID,
 					})
 
 				case "ip":
-					id, err = t.as.UpsertIP(db.UpsertIPReq{
+					id, err = t.assets.UpsertIP(db.UpsertIPReq{
 						IP:           item.IP,
 						BoundDomains: item.BoundDomains,
 						OpenPorts:    item.OpenPorts,
@@ -272,7 +285,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					})
 
 				case "subdomain":
-					id, err = t.as.UpsertSubdomain(db.UpsertSubdomainReq{
+					id, err = t.assets.UpsertSubdomain(db.UpsertSubdomainReq{
 						Domain:      item.Domain,
 						RecordType:  item.RecordType,
 						RecordValue: item.RecordValue,
@@ -281,7 +294,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					})
 
 				case "app":
-					id, err = t.as.UpsertApp(db.UpsertAppReq{
+					id, err = t.assets.UpsertApp(db.UpsertAppReq{
 						Name:        item.AppName,
 						BundleID:    item.BundleID,
 						Category:    item.Category,
@@ -299,7 +312,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 						if svcIP == "" {
 							svcIP = item.IP
 						}
-						id, err = t.as.UpsertHTTPService(db.UpsertHTTPServiceReq{
+						id, err = t.assets.UpsertHTTPService(db.UpsertHTTPServiceReq{
 							URL:           item.URL,
 							Technologies:  item.Technologies,
 							StatusCode:    item.StatusCode,
@@ -311,7 +324,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 							TaskID:        taskID,
 						})
 					} else {
-						id, err = t.as.UpsertOtherService(db.UpsertOtherServiceReq{
+						id, err = t.assets.UpsertOtherService(db.UpsertOtherServiceReq{
 							Domain:      item.Domain,
 							IP:          item.IP,
 							Port:        item.Port,
@@ -322,7 +335,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					}
 
 				case "endpoint":
-					id, err = t.as.UpsertEndpoint(db.UpsertEndpointReq{
+					id, err = t.assets.UpsertEndpoint(db.UpsertEndpointReq{
 						URL:    item.URL,
 						Method: item.Method,
 						Params: item.Params,
@@ -352,7 +365,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 					if t.ownerNode > 0 {
 						summary = fmt.Sprintf("Worker 意图 #%d 通过 insert_assets 登记", t.ownerNode)
 					}
-					_ = t.as.SetTaskAssetSource(taskID, id, "agent", summary, sourceNodeID)
+					_ = t.assets.SetTaskAssetSource(taskID, id, "agent", summary, sourceNodeID)
 				}
 				// 自动入测试范围(source='auto')：只对 worker 顶层显式插入的这一项，按其
 				// 类型加保守范围；side-effect 派生的资产不经此处，故范围不盲目扩大。taskID=0 时无操作。
@@ -364,7 +377,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 						svcIP = item.IP
 					}
 					if scope := assetscope.Auto(taskID, typ, item.Domain, item.URL, svcIP); scope.Kind != "" {
-						_, _ = t.as.TaskScopes().Upsert(context.Background(), scope)
+						_, _ = t.scopes.Upsert(context.Background(), scope)
 					}
 				}
 			}
@@ -393,7 +406,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			"logo":    str("公司图标 URL(可选；仅新建公司时生效)"),
 		}, "company", "scope"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if t.cs == nil {
+			if t.companies == nil {
 				return actool.Errorf("add_company_scope 未启用: CompanyStore 未初始化"), nil
 			}
 			var a struct {
@@ -408,7 +421,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			if strings.TrimSpace(a.Company) == "" {
 				return actool.Errorf("company 不能为空"), nil
 			}
-			companyID, _, err := t.cs.UpsertCompany(a.Company, a.Logo)
+			companyID, _, err := t.companies.UpsertCompany(a.Company, a.Logo)
 			if err != nil {
 				return actool.Errorf("创建/获取公司失败: " + err.Error()), nil
 			}
@@ -417,7 +430,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			invalid := len(errMsgs)
 			var added, skipped int
 			if err == nil {
-				added, skipped, err = t.cs.AddScope(companyID, rules, a.Reason)
+				added, skipped, err = t.companies.AddScope(companyID, rules, a.Reason)
 			}
 			if err != nil {
 				errMsgs = append(errMsgs, err.Error())
@@ -455,7 +468,7 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 			"reason":  str("加入依据(用于审计)，务必填写"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if t.as == nil {
+			if t.scopes == nil || t.companies == nil {
 				return actool.Errorf("add_task_scope 未启用: AssetStore 未初始化"), nil
 			}
 			if t.taskID <= 0 {
@@ -478,7 +491,7 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 			var added []map[string]any
 			errs := map[string]string{}
 			for i, e := range items {
-				ts, err := assetscope.AddTask(context.Background(), t.as, t.taskID, dto.TaskScopeAddInput{Kind: strings.TrimSpace(e.Kind), Value: e.Value, Reason: a.Reason}, "agent")
+				ts, err := assetscope.AddTask(context.Background(), t.companies, t.scopes, t.taskID, dto.TaskScopeAddInput{Kind: strings.TrimSpace(e.Kind), Value: e.Value, Reason: a.Reason}, "agent")
 				if err != nil {
 					errs[strconv.Itoa(i)] = err.Error()
 					continue
@@ -508,7 +521,7 @@ func (t *ToolSet) listUntestedAssets() actool.CoreTool {
 			"page_size": intp("每页数量（默认 10）"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if t.as == nil {
+			if t.assets == nil {
 				return actool.Errorf("list_untested_assets 未启用: AssetStore 未初始化"), nil
 			}
 			if t.taskID <= 0 || t.ts == nil {
@@ -527,7 +540,7 @@ func (t *ToolSet) listUntestedAssets() actool.CoreTool {
 				a.PageSize = 10
 			}
 			offset := (a.Page - 1) * a.PageSize
-			assets, total, err := t.as.ListUntestedAssetsWithSources(t.taskID, strings.TrimSpace(a.Type), a.PageSize, offset)
+			assets, total, err := t.assets.ListUntestedAssetsWithSources(t.taskID, strings.TrimSpace(a.Type), a.PageSize, offset)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -556,7 +569,7 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			"offset": intp("分页偏移，默认 0（可选）"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if t.as == nil {
+			if t.assets == nil {
 				return actool.Errorf("list_assets 未启用: AssetStore 未初始化"), nil
 			}
 			var a struct {
@@ -576,11 +589,11 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			var err error
 			switch {
 			case a.ID > 0:
-				assets, err = t.as.GetByIDsInScope(t.taskID, []int64{a.ID})
+				assets, err = t.assets.GetByIDsInScope(t.taskID, []int64{a.ID})
 			case len(a.IDs) > 0:
-				assets, err = t.as.GetByIDsInScope(t.taskID, a.IDs)
+				assets, err = t.assets.GetByIDsInScope(t.taskID, a.IDs)
 			case a.DSL != "":
-				assets, err = t.as.QueryDSLInScope(a.DSL, a.Type, t.taskID, a.Limit, a.Offset)
+				assets, err = t.assets.QueryDSLInScope(a.DSL, a.Type, t.taskID, a.Limit, a.Offset)
 			default:
 				return actool.Errorf("未传 id/ids 时 dsl 不能为空：不允许无条件查询全部资产，请提供查询条件"), nil
 			}
@@ -606,14 +619,14 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 			"search": str("按公司名模糊过滤(可选，不区分大小写)；留空返回全部"),
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			if t.cs == nil {
+			if t.companies == nil {
 				return actool.Errorf("list_companies 未启用: CompanyStore 未初始化"), nil
 			}
 			var a struct {
 				Search string `json:"search"`
 			}
 			_ = json.Unmarshal(in, &a)
-			cos, err := t.cs.ListCompanies()
+			cos, err := t.companies.ListCompanies()
 			if err != nil {
 				return actool.Errorf("查询公司失败: " + err.Error()), nil
 			}

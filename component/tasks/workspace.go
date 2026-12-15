@@ -176,7 +176,7 @@ func (s *service) ListScope(ctx context.Context, id string) ([]dto.TaskScope, er
 	if err != nil {
 		return nil, err
 	}
-	return s.assets.TaskScopes().ListWithSources(ctx, work.ID)
+	return s.scopes.ListWithSources(ctx, work.ID)
 }
 
 func (s *service) AddScope(ctx context.Context, id string, in dto.TaskScopeAddInput) (dto.TaskScope, error) {
@@ -184,7 +184,7 @@ func (s *service) AddScope(ctx context.Context, id string, in dto.TaskScopeAddIn
 	if err != nil {
 		return dto.TaskScope{}, err
 	}
-	row, err := assetscope.AddTask(ctx, s.assets, work.ID, in, "manual")
+	row, err := assetscope.AddTask(ctx, s.companies, s.scopes, work.ID, in, "manual")
 	if err != nil {
 		return dto.TaskScope{}, apperrors.New(apperrors.Invalid, err.Error())
 	}
@@ -196,7 +196,7 @@ func (s *service) DeleteScope(ctx context.Context, id string, scopeID int64) err
 	if err != nil {
 		return err
 	}
-	deleted, err := s.assets.TaskScopes().Delete(ctx, work.ID, scopeID)
+	deleted, err := s.scopes.Delete(ctx, work.ID, scopeID)
 	if err != nil {
 		return err
 	}

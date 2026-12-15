@@ -151,7 +151,12 @@ func (db *DB) GetPGXPool() (*pgxpool.Pool, bool) {
 
 // RunInTx commits on success and rolls back on an error or panic. The callback
 // must use its Operator so queries run on the transaction's connection.
+// An existing transaction stays under the control of its outer owner.
 func (db *DB) RunInTx(ctx context.Context, fn func(context.Context, Operator) error) error {
+	switch db.Core.(type) {
+	case bun.Tx, *bun.Tx:
+		return fn(ctx, db.Operator)
+	}
 	return db.Core.RunInTx(ctx, &sql.TxOptions{}, func(ctx context.Context, tx bun.Tx) error {
 		return fn(ctx, Operator{Core: tx})
 	})

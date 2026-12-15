@@ -43,7 +43,7 @@ func (s *assetStoreImpl) CoverageEnabled(taskID int64) bool {
 		return true
 	}
 	var enabled bool
-	if err := s.core.NewSelect().Table("tasks").ColumnExpr("COALESCE(coverage_enabled,true)").Where("id = ?", taskID).Scan(context.Background(), &enabled); err != nil {
+	if err := s.db.Core.NewSelect().Table("tasks").ColumnExpr("COALESCE(coverage_enabled,true)").Where("id = ?", taskID).Scan(context.Background(), &enabled); err != nil {
 		return true
 	}
 	return enabled
@@ -53,9 +53,9 @@ func (s *assetStoreImpl) CoverageEnabled(taskID int64) bool {
 // inherited view extends the denominator with exploration anchors.
 func (s *assetStoreImpl) coverageQuery(taskID, expID int64, withSources bool) *bun.SelectQuery {
 	const label = "COALESCE(a.url,a.domain,a.ip,a.app_name,a.root_domain,'') AS label"
-	q := s.core.NewSelect()
+	q := s.db.Core.NewSelect()
 	target := s.scopedAssets(false).Column("a.type").ColumnExpr(label)
-	tested := s.core.NewSelect().TableExpr("exploration_anchors AS ea").Distinct().Column("ea.asset_id").
+	tested := s.db.Core.NewSelect().TableExpr("exploration_anchors AS ea").Distinct().Column("ea.asset_id").
 		Join("JOIN exploration_nodes AS en ON en.id=ea.node_id").Where("en.kind='fact'")
 	if withSources {
 		q.With("context_tasks", s.directTaskContext(taskID))
@@ -81,7 +81,7 @@ func (s *assetStoreImpl) TaskCoverageWithSources(taskID int64) (*Coverage, error
 func (s *assetStoreImpl) taskCoverage(taskID, expID int64, withSources bool) (*Coverage, error) {
 	ctx := context.Background()
 	cov := &Coverage{ByType: []CoverageByType{}}
-	scope := s.core.NewSelect().TableExpr("task_scope AS ts")
+	scope := s.db.Core.NewSelect().TableExpr("task_scope AS ts")
 	if withSources {
 		scope.With("context_tasks", s.directTaskContext(taskID)).Join("JOIN context_tasks AS ctx ON ctx.task_id=ts.task_id")
 	} else {
@@ -280,7 +280,7 @@ func (s *assetStoreImpl) BuildCoverageGraph(taskID, _ int64) (*CoverageGraphData
 			Domain        string
 		}
 		// Connector metadata is best effort. A missing root still gets a synthetic node.
-		_ = s.core.NewSelect().Table("assets").Column("id", "company_id", "domain").
+		_ = s.db.Core.NewSelect().Table("assets").Column("id", "company_id", "domain").
 			Where("type = 'root_domain'").Where("domain IN (?)", bun.In(slices.Collect(maps.Keys(missingRoots)))).
 			Order("id").Scan(ctx, &roots)
 		for _, root := range roots {
@@ -305,7 +305,7 @@ func (s *assetStoreImpl) BuildCoverageGraph(taskID, _ int64) (*CoverageGraphData
 			ID   int64
 			Name string
 		}
-		_ = s.core.NewSelect().Table("companies").Column("id", "name").
+		_ = s.db.Core.NewSelect().Table("companies").Column("id", "name").
 			Where("id IN (?)", bun.In(slices.Collect(maps.Keys(companyIDs)))).Order("id").Scan(ctx, &companies)
 		for _, company := range companies {
 			add(CoverageGraphNode{Key: companyKey(company.ID), Kind: "company", CompanyID: company.ID, Label: company.Name})

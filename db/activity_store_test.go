@@ -293,7 +293,7 @@ func TestExplorationBunActivityProjectionsAndRollback(t *testing.T) {
 	totals, err := d.TokenTotalsAll()
 	require.NoError(t, err)
 	require.Equal(t, TokenUsage{InputTokens: tokenCount}, totals[expID])
-	last, err := d.LastActivityAll()
+	last, err := NewActivityStoreWithDB(d).LastActivityAll()
 	require.NoError(t, err)
 	require.Positive(t, last[expID])
 	cleanup, err := nodeStore.CancelIntent(expID, intent)

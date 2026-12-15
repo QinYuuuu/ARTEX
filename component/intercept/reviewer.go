@@ -13,8 +13,8 @@ import (
 // converts its raw response into a business decision. Failure policy stays in Judge.
 func (i *engine) review(ctx context.Context, profileID int64, prompt string, input dto.InterceptReviewInput) (dto.InterceptDecision, error) {
 	if profileID == 0 {
-		if id, err := i.store.ActiveInterceptProfileID(); err == nil {
-			profileID = id
+		if profile, err := i.profiles.ActiveProfile(); err == nil && profile != nil {
+			profileID = profile.ID
 		}
 	}
 	if profileID == 0 {

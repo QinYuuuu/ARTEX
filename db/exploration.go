@@ -15,7 +15,6 @@ type ExplorationStore interface {
 	DirectSources(expID int64) ([]TaskSource, error)
 	TaskID(expID int64) (int64, error)
 	// Finding records and follow-ups.
-	AddStandaloneFinding(taskID, nodeID int64, vulnclass, name, severity, summary, evidence, worker string, assetIDs []int64) (int64, error)
 	RecordFinding(ctx context.Context, in RecordFindingInput) (out *RecordedFinding, err error)
 	PopulateFindingTrafficIDs(nodes []*Node) error
 	AddFindingFollowUpIntent(expID, findingID, findingNodeID int64, description string, audit Activity) (int64, Activity, error)

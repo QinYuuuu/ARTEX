@@ -89,7 +89,6 @@ type PortService struct {
 // AssetStore owns asset persistence and task asset views. Callers borrow the
 // store through this interface; connection and transaction state stay private.
 type AssetStore interface {
-	Companies() CompanyStore
 	UpsertRootDomain(req UpsertRootDomainReq) (int64, error)
 	UpsertIP(req UpsertIPReq) (int64, error)
 	AppendIPPort(ipStr string, port int, serviceName string) error
@@ -123,7 +122,6 @@ type AssetStore interface {
 	AttachAssetsToTask(taskID int64, assetIDs []int64, sourceSummary string) (TaskAssetMutation, error)
 	DetachAssetFromTask(taskID, assetID int64) (bool, error)
 	IntentAssets(taskID int64) ([]IntentAsset, error)
-	TaskScopes() TaskScopeStore
 	CoverageEnabled(taskID int64) bool
 	TaskCoverage(taskID, expID int64) (*Coverage, error)
 	ListUntestedAssets(taskID, expID int64, typ string, limit, offset int) ([]CoverageAsset, int, error)
@@ -137,14 +135,10 @@ type AssetStore interface {
 	UpdateTaskInterceptRule(taskID, ruleID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error)
 	DeleteTaskInterceptRule(taskID, ruleID int64) (bool, error)
 	ToggleTaskInterceptRule(taskID, ruleID int64, enabled bool) error
-	ListAssetInterceptRules() ([]AssetInterceptRule, error)
 	CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInterceptHit, error)
-	FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error)
 }
 
-type assetStoreImpl struct {
-	core bun.IDB
-}
+type assetStoreImpl struct{ db *DB }
 
 var _ AssetStore = (*assetStoreImpl)(nil)
 
@@ -154,20 +148,17 @@ func NewAssetStoreWithDB(db *DB) AssetStore {
 	if db == nil {
 		return nil
 	}
-	return &assetStoreImpl{core: db.Core}
+	return &assetStoreImpl{db: db}
 }
 
 // NewAssetStore borrows the initialized shared connection.
 func NewAssetStore() AssetStore { return NewAssetStoreWithDB(GetDB()) }
 
-// Companies returns the company store associated with this asset store.
-func (s *assetStoreImpl) Companies() CompanyStore { return &companyStoreImpl{core: s.core} }
-
 // Only the outer upsert takes the attribution lock. Related asset writes
 // call the transaction helpers directly on the same executor.
-func withAssetUpsert[T any](core bun.IDB, req T, upsert func(context.Context, bun.IDB, T) (int64, error)) (int64, error) {
+func withAssetUpsert[T any](db *DB, req T, upsert func(context.Context, bun.IDB, T) (int64, error)) (int64, error) {
 	var id int64
-	err := withCompanyScopeLock(core, func(ctx context.Context, tx bun.IDB) error {
+	err := withCompanyScopeLock(db, func(ctx context.Context, tx bun.IDB) error {
 		var err error
 		id, err = upsert(ctx, tx, req)
 		return err
@@ -265,7 +256,7 @@ func (s *assetStoreImpl) UpsertRootDomain(req UpsertRootDomainReq) (int64, error
 	if domain == "" {
 		return 0, fmt.Errorf("domain is required")
 	}
-	return withAssetUpsert(s.core, req, upsertRootDomainTx)
+	return withAssetUpsert(s.db, req, upsertRootDomainTx)
 }
 
 func upsertRootDomainTx(ctx context.Context, tx bun.IDB, req UpsertRootDomainReq) (int64, error) {
@@ -327,7 +318,7 @@ func (s *assetStoreImpl) UpsertIP(req UpsertIPReq) (int64, error) {
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	return withAssetUpsert(s.core, req, upsertIPTx)
+	return withAssetUpsert(s.db, req, upsertIPTx)
 }
 
 func upsertIPTx(ctx context.Context, tx bun.IDB, req UpsertIPReq) (int64, error) {
@@ -363,7 +354,7 @@ func (s *assetStoreImpl) AppendIPPort(ipStr string, port int, serviceName string
 	if err != nil {
 		return err
 	}
-	_, err = s.core.NewUpdate().Table("assets").
+	_, err = s.db.Core.NewUpdate().Table("assets").
 		Set(mergeAssetPorts, bun.SafeQuery("ARRAY[?::jsonb]", string(entry))).
 		Set("last_seen = now()").Where("type = 'ip' AND ip = ?", ipStr).Exec(context.Background())
 	return err
@@ -377,7 +368,7 @@ func (s *assetStoreImpl) AppendIPBoundDomain(ipStr, domain string) error {
 	if err := postgresTextError(ipStr, domain); err != nil {
 		return err
 	}
-	_, err := s.core.NewUpdate().Table("assets").
+	_, err := s.db.Core.NewUpdate().Table("assets").
 		Set("bound_domains = ARRAY(SELECT DISTINCT unnest(bound_domains || ARRAY[?::text]))", domain).
 		Set("last_seen = now()").Where("type = 'ip' AND ip = ?", ipStr).Exec(context.Background())
 	return err
@@ -403,7 +394,7 @@ func (s *assetStoreImpl) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err 
 	if domain == "" {
 		return 0, fmt.Errorf("domain is required")
 	}
-	return withAssetUpsert(s.core, req, upsertSubdomainTx)
+	return withAssetUpsert(s.db, req, upsertSubdomainTx)
 }
 
 func upsertSubdomainTx(ctx context.Context, tx bun.IDB, req UpsertSubdomainReq) (id int64, err error) {
@@ -486,7 +477,7 @@ func (s *assetStoreImpl) UpsertApp(req UpsertAppReq) (int64, error) {
 	if req.Name == "" {
 		return 0, fmt.Errorf("app name is required")
 	}
-	return withAssetUpsert(s.core, req, upsertAppTx)
+	return withAssetUpsert(s.db, req, upsertAppTx)
 }
 
 func upsertAppTx(ctx context.Context, tx bun.IDB, req UpsertAppReq) (int64, error) {
@@ -543,7 +534,7 @@ func (s *assetStoreImpl) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, err
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	return withAssetUpsert(s.core, req, upsertHTTPServiceTx)
+	return withAssetUpsert(s.db, req, upsertHTTPServiceTx)
 }
 
 func upsertHTTPServiceTx(ctx context.Context, tx bun.IDB, req UpsertHTTPServiceReq) (int64, error) {
@@ -627,7 +618,7 @@ func (s *assetStoreImpl) UpsertOtherService(req UpsertOtherServiceReq) (int64, e
 	if req.ServiceName == "" {
 		return 0, fmt.Errorf("service_name is required")
 	}
-	return withAssetUpsert(s.core, req, upsertOtherServiceTx)
+	return withAssetUpsert(s.db, req, upsertOtherServiceTx)
 }
 
 func upsertOtherServiceTx(ctx context.Context, tx bun.IDB, req UpsertOtherServiceReq) (int64, error) {
@@ -718,7 +709,7 @@ func (s *assetStoreImpl) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 	if err := ValidateAssetIP(req.IP); err != nil {
 		return 0, err
 	}
-	return withAssetUpsert(s.core, req, upsertEndpointTx)
+	return withAssetUpsert(s.db, req, upsertEndpointTx)
 }
 
 func upsertEndpointTx(ctx context.Context, tx bun.IDB, req UpsertEndpointReq) (int64, error) {
@@ -768,7 +759,7 @@ func upsertEndpointTx(ctx context.Context, tx bun.IDB, req UpsertEndpointReq) (i
 // that explicitly manage only asset associations.
 func (s *assetStoreImpl) DeleteByTaskID(taskID int64) (int64, error) {
 	ctx := context.Background()
-	res, err := s.core.NewDelete().Table("assets").Where("task_ids = ARRAY[?]::bigint[]", taskID).Exec(ctx)
+	res, err := s.db.Core.NewDelete().Table("assets").Where("task_ids = ARRAY[?]::bigint[]", taskID).Exec(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -776,14 +767,14 @@ func (s *assetStoreImpl) DeleteByTaskID(taskID int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	_, err = s.core.NewUpdate().Table("assets").Set("task_ids = array_remove(task_ids, ?::bigint)", taskID).
+	_, err = s.db.Core.NewUpdate().Table("assets").Set("task_ids = array_remove(task_ids, ?::bigint)", taskID).
 		Where("? = ANY(task_ids)", taskID).Exec(ctx)
 	return deleted, err
 }
 
 // DeleteByCompanyID hard-deletes all assets belonging to a company. Returns rows deleted.
 func (s *assetStoreImpl) DeleteByCompanyID(companyID int64) (int64, error) {
-	res, err := s.core.NewDelete().Table("assets").Where("company_id = ?", companyID).Exec(context.Background())
+	res, err := s.db.Core.NewDelete().Table("assets").Where("company_id = ?", companyID).Exec(context.Background())
 	if err != nil {
 		return 0, err
 	}
@@ -807,7 +798,7 @@ func (s *assetStoreImpl) DeleteByHost(host string) (map[string]int64, error) {
 		return nil, err
 	}
 	var types []string
-	err := s.core.NewDelete().Table("assets").Where("domain = ?0 OR root_domain = ?0 OR ip = ?0", h).
+	err := s.db.Core.NewDelete().Table("assets").Where("domain = ?0 OR root_domain = ?0 OR ip = ?0", h).
 		Returning("type").Scan(context.Background(), &types)
 	if err != nil {
 		return nil, err
@@ -824,7 +815,7 @@ func (s *assetStoreImpl) DeleteByIDs(ids []int64) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	res, err := s.core.NewDelete().Table("assets").Where("id = ANY(?::bigint[])", pgdialect.Array(ids)).Exec(context.Background())
+	res, err := s.db.Core.NewDelete().Table("assets").Where("id = ANY(?::bigint[])", pgdialect.Array(ids)).Exec(context.Background())
 	if err != nil {
 		return 0, err
 	}
@@ -883,7 +874,7 @@ func filterAssetType(q *bun.SelectQuery, typ string) *bun.SelectQuery {
 }
 
 func (s *assetStoreImpl) selectAssets(typ string) *bun.SelectQuery {
-	q := s.core.NewSelect().Table("assets")
+	q := s.db.Core.NewSelect().Table("assets")
 	if typ != "" {
 		filterAssetType(q, typ)
 	}
@@ -907,12 +898,12 @@ func (s *assetStoreImpl) QueryByType(typ string, limit, offset int) ([]*Asset, e
 	if limit <= 0 {
 		limit = 50
 	}
-	q := filterAssetType(s.core.NewSelect().Table("assets"), typ)
+	q := filterAssetType(s.db.Core.NewSelect().Table("assets"), typ)
 	return s.readAssets(assetPage(q, limit, offset), 0)
 }
 
 func (s *assetStoreImpl) CountByType(typ string) (int, error) {
-	return filterAssetType(s.core.NewSelect().Table("assets"), typ).Count(context.Background())
+	return filterAssetType(s.db.Core.NewSelect().Table("assets"), typ).Count(context.Background())
 }
 
 func (s *assetStoreImpl) QueryByCompany(companyID int64, typ string, limit, offset int) ([]*Asset, error) {
@@ -1029,19 +1020,6 @@ func (s *assetStoreImpl) QueryDSLInScope(dsl, typ string, taskID int64, limit, o
 		limit = 50
 	}
 	return s.readAssets(assetPage(q, limit, offset), taskID)
-}
-
-// Borrow a caller's transaction without creating a nested transaction or
-// savepoint. The outer owner remains responsible for commit and rollback.
-func withAssetTx(core bun.IDB, fn func(context.Context, bun.IDB) error) error {
-	ctx := context.Background()
-	switch core.(type) {
-	case bun.Tx, *bun.Tx:
-		return fn(ctx, core)
-	}
-	return core.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		return fn(ctx, tx)
-	})
 }
 
 func assetText(value string) any {

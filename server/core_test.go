@@ -116,7 +116,8 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 		t.Fatal(err)
 	}
 	nid, _ := strconv.ParseInt(id, 10, 64)
-	findingID, err := s.pg.AddFinding(nid, 0, "__core_task_delete__", "", db.SeverityHigh, "summary", "evidence", "tester", nil)
+	findings := db.NewFindingStoreWithDB(s.pg)
+	findingID, err := findings.AddFinding(nid, 0, "__core_task_delete__", "", db.SeverityHigh, "summary", "evidence", "tester", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +157,7 @@ func TestCoreTaskLifecyclePG(t *testing.T) {
 	if got, _ := s.taskStore.GetTask(nid); got != nil {
 		t.Fatalf("task should be deleted from PG")
 	}
-	if finding, err := s.pg.GetFinding(findingID); err != nil || finding != nil {
+	if finding, err := findings.GetFinding(findingID); err != nil || finding != nil {
 		t.Fatalf("finding should be deleted, got finding=%+v err=%v", finding, err)
 	}
 	var llmRecords int

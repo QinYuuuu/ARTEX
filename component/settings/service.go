@@ -51,7 +51,7 @@ type modelState interface {
 // Runtime bindings are resolved on first use so startup reads can use the same
 // component before the application has published all of its runtime resources.
 func New(cfg *config.Config) component.Settings {
-	return &service{cfg: cfg, Reader: Reader{store: db.NewSettingsStore()}, mcp: db.NewMCPStore(), search: websearch.New()}
+	return &service{cfg: cfg, Reader: Reader{store: db.NewSettingsStore(), profiles: db.NewLLMStore()}, mcp: db.NewMCPStore(), search: websearch.New()}
 }
 
 // withRuntime retains successfully borrowed resources across binding release.

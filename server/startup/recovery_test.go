@@ -26,7 +26,7 @@ func TestStartupRecoveryIsExplicit(t *testing.T) {
 	pg := db.GetDB()
 	ids := make(map[string]int64)
 	for _, status := range []string{"pending", "running", "completed", "failed", "stopped"} {
-		finding, err := pg.AddFinding(0, 0, "startup-fixture", status, "info", "summary", "evidence", "fixture", nil)
+		finding, err := db.NewFindingStoreWithDB(pg).AddFinding(0, 0, "startup-fixture", status, "info", "summary", "evidence", "fixture", nil)
 		require.NoError(t, err)
 		var id int64
 		require.NoError(t, pg.QueryRow(`INSERT INTO finding_retests (finding_id, status, snapshot, error)

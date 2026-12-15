@@ -25,6 +25,8 @@ type service struct {
 	profiles    db.LLMStore
 	archives    db.TaskArchiveStore
 	assets      db.AssetStore
+	companies   db.CompanyStore
+	scopes      db.TaskScopeStore
 	nodes       db.ExplorationNodeStore
 	edges       db.ExplorationEdgeStore
 	anchors     db.ExplorationAnchorStore
@@ -56,6 +58,8 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		profiles:    db.NewLLMStore(),
 		archives:    db.NewTaskArchiveStore(),
 		assets:      db.NewAssetStore(),
+		companies:   db.NewCompanyStore(),
+		scopes:      db.NewTaskScopeStore(),
 		nodes:       db.NewExplorationNodeStore(),
 		edges:       db.NewExplorationEdgeStore(),
 		anchors:     db.NewExplorationAnchorStore(),

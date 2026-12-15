@@ -15,12 +15,13 @@ import (
 )
 
 func TestComposeLoadsAuthoritativeSnapshotOnceAndPreservesIDs(t *testing.T) {
-	store := mockdb.NewMockChatMentionStore(t)
+	assetStore := mockdb.NewMockAssetStore(t)
+	findings := mockdb.NewMockFindingStore(t)
 	id := int64(9007199254740993)
-	store.EXPECT().Finding(id).Return(&db.DBFinding{ID: id, Summary: "数据库中的摘要", Report: "完整报告", AssetIDs: []int64{4}}, nil).Once()
-	store.EXPECT().Assets([]int64{4}).Return([]*db.Asset{{ID: 4, Type: "ip"}}, nil).Once()
+	findings.EXPECT().GetFinding(id).Return(&db.DBFinding{ID: id, Summary: "数据库中的摘要", Report: "完整报告", AssetIDs: []int64{4}}, nil).Once()
+	assetStore.EXPECT().GetByIDs([]int64{4}).Return([]*db.Asset{{ID: 4, Type: "ip"}}, nil).Once()
 	input := fmt.Sprintf("@[漏洞#%d 客户端标题] @[漏洞#%d 重复]", id, id)
-	out, err := (&service{store: store}).Compose(t.Context(), input)
+	out, err := (&service{assets: assetStore, findings: findings}).Compose(t.Context(), input)
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(out, input))
 	require.Contains(t, out, `"ID":9007199254740993`)
@@ -31,16 +32,16 @@ func TestComposeLoadsAuthoritativeSnapshotOnceAndPreservesIDs(t *testing.T) {
 
 func TestComposeClassifiesMissingMismatchedAndUnavailableRecords(t *testing.T) {
 	for _, assets := range [][]*db.Asset{nil, {{ID: 1, Type: "ip"}}} {
-		store := mockdb.NewMockChatMentionStore(t)
-		store.EXPECT().Assets([]int64{1}).Return(assets, nil).Once()
-		_, err := (&service{store: store}).Compose(t.Context(), "@[应用#1]")
+		assetStore := mockdb.NewMockAssetStore(t)
+		assetStore.EXPECT().GetByIDs([]int64{1}).Return(assets, nil).Once()
+		_, err := (&service{assets: assetStore}).Compose(t.Context(), "@[应用#1]")
 		var app *apperrors.Error
 		require.ErrorAs(t, err, &app)
 		require.Equal(t, apperrors.Invalid, app.Kind)
 	}
-	store := mockdb.NewMockChatMentionStore(t)
-	store.EXPECT().Finding(int64(1)).Return(nil, db.ErrChatMentionUnavailable).Once()
-	s := &service{store: store}
+	findings := mockdb.NewMockFindingStore(t)
+	findings.EXPECT().GetFinding(int64(1)).Return(nil, db.ErrChatMentionUnavailable).Once()
+	s := &service{findings: findings}
 	out, err := s.Compose(t.Context(), "普通消息")
 	require.NoError(t, err)
 	require.Equal(t, "普通消息", out)
@@ -56,14 +57,14 @@ func TestComposeAssetKindsPreserveRecordDetails(t *testing.T) {
 		{"应用", "app"}, {"服务", "service"}, {"接口", "endpoint"}, {"资产", "ip"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			store := mockdb.NewMockChatMentionStore(t)
-			store.EXPECT().Assets([]int64{7}).Return([]*db.Asset{{
+			assetStore := mockdb.NewMockAssetStore(t)
+			assetStore.EXPECT().GetByIDs([]int64{7}).Return([]*db.Asset{{
 				ID: 7, Type: tc.kind, Domain: "reference.example", IP: "192.0.2.81",
 				AppName: "引用测试应用", URL: "https://reference.example/path", Method: "GET",
 				Extra: map[string]any{"note": "参数和扩展信息"},
 			}}, nil).Once()
 			message := fmt.Sprintf("分析 @[%s#7 客户端标题]", tc.label)
-			out, err := (&service{store: store}).Compose(t.Context(), message)
+			out, err := (&service{assets: assetStore}).Compose(t.Context(), message)
 			require.NoError(t, err)
 			require.True(t, strings.HasPrefix(out, message))
 			for _, want := range []string{`"id":7`, `"type":"` + tc.kind + `"`, "reference.example", "192.0.2.81", "引用测试应用", "参数和扩展信息"} {
@@ -74,19 +75,20 @@ func TestComposeAssetKindsPreserveRecordDetails(t *testing.T) {
 }
 
 func TestComposeMissingFinding(t *testing.T) {
-	store := mockdb.NewMockChatMentionStore(t)
-	store.EXPECT().Finding(int64(42)).Return(nil, nil).Once()
-	_, err := (&service{store: store}).Compose(t.Context(), "@[漏洞#42]")
+	findings := mockdb.NewMockFindingStore(t)
+	findings.EXPECT().GetFinding(int64(42)).Return(nil, nil).Once()
+	_, err := (&service{findings: findings}).Compose(t.Context(), "@[漏洞#42]")
 	require.Equal(t, apperrors.New(apperrors.Invalid, "引用的漏洞 #42 不存在或类型不匹配，请移除后重新选择"), err)
 }
 
 func TestComposeGenericAssetIncludesCompanyAndCompanyScope(t *testing.T) {
-	store := mockdb.NewMockChatMentionStore(t)
+	assetStore := mockdb.NewMockAssetStore(t)
+	companies := mockdb.NewMockCompanyStore(t)
 	cid := int64(2)
-	store.EXPECT().Assets([]int64{1}).Return([]*db.Asset{{ID: 1, Type: "ip", CompanyID: &cid}}, nil).Once()
-	store.EXPECT().Company(cid).Return(&db.Company{ID: cid, Name: "示例企业"}, nil).Twice()
-	store.EXPECT().Scope(cid).Return([]db.ScopeRule{{Domain: "example.test"}}, nil).Once()
-	out, err := (&service{store: store}).Compose(t.Context(), "@[资产#1] @[企业#2]")
+	assetStore.EXPECT().GetByIDs([]int64{1}).Return([]*db.Asset{{ID: 1, Type: "ip", CompanyID: &cid}}, nil).Once()
+	companies.EXPECT().GetCompany(cid).Return(&db.Company{ID: cid, Name: "示例企业"}, nil).Twice()
+	companies.EXPECT().GetScope(cid).Return([]db.ScopeRule{{Domain: "example.test"}}, nil).Once()
+	out, err := (&service{assets: assetStore, companies: companies}).Compose(t.Context(), "@[资产#1] @[企业#2]")
 	require.NoError(t, err)
 	require.Contains(t, out, `"company":`)
 	require.Contains(t, out, `"scope":`)

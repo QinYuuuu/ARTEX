@@ -130,11 +130,6 @@ type SkillCall struct {
 	ArgsLen   int       `json:"args_len"`
 }
 
-// RecentSkillCalls returns the most recent invocations of one skill, newest first.
-func (d *DB) RecentSkillCalls(skill string, limit int) ([]SkillCall, error) {
-	return NewSkillStoreWithDB(d).RecentSkillCalls(context.Background(), skill, limit)
-}
-
 // SkillCallsByTask counts a task's skill loads, most-used first. Powers a per-task
 // view of which procedures its agents actually reached for.
 func (d *DB) SkillCallsByTask(taskID int64) ([]SkillStat, error) {
@@ -145,9 +140,4 @@ func (d *DB) SkillCallsByTask(taskID int64) ([]SkillStat, error) {
 		return nil, err
 	}
 	return out, nil
-}
-
-// DeleteSkillVisibility removes visibility rows when a Skill is deleted.
-func (d *DB) DeleteSkillVisibility(skillName string) error {
-	return NewSkillStoreWithDB(d).DeleteSkillVisibility(context.Background(), skillName)
 }

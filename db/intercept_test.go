@@ -335,9 +335,9 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM intercept_pending WHERE id=$1`, n) })
 		return n
 	}
+	conversations := &conversationStore{db: d}
 	conv := func() int64 {
 		t.Helper()
-		conversations := &conversationStore{db: d}
 		c, err := conversations.CreateConversation("test", "navigation", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -347,7 +347,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 	}
 	addConv := func(c int64, kind, id string) int64 {
 		t.Helper()
-		seq, err := store.AppendConvActivity(c, Activity{Worker: "test", Kind: kind, Tool: "Bash", ToolUseID: id, Summary: "pwd"})
+		seq, err := conversations.AppendConvActivity(c, Activity{Worker: "test", Kind: kind, Tool: "Bash", ToolUseID: id, Summary: "pwd"})
 		if err != nil {
 			t.Fatal(err)
 		}

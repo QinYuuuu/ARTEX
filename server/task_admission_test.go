@@ -502,6 +502,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 
 	stamp := time.Now().UnixNano()
 	llmStore := db.NewLLMStoreWithDB(s.pg)
+	agents := db.NewAgentStoreWithDB(s.pg)
 	boundID, err := llmStore.SaveProfile(&db.LLMProfile{
 		Name: fmt.Sprintf("bound-resolution-%d", stamp), Format: "openai",
 		Model: "bound-model", APIKey: "test-key",
@@ -527,7 +528,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 	}
 	defer func() {
 		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
-		_ = s.pg.SetAgentLLMProfile("worker", nil)
+		_ = agents.SetAgentLLMProfile("worker", nil)
 		_ = llmStore.DeleteProfileContext(context.Background(), boundID)
 		_ = llmStore.DeleteProfileContext(context.Background(), chainID)
 	}()
@@ -543,7 +544,7 @@ func TestTaskLLMResolutionPrefersAgentBindingOverTaskChain(t *testing.T) {
 		t.Fatalf("resolution=%+v, want the task chain while no binding exists", got)
 	}
 
-	if err := s.pg.SetAgentLLMProfile("worker", &boundID); err != nil {
+	if err := agents.SetAgentLLMProfile("worker", &boundID); err != nil {
 		t.Fatal(err)
 	}
 	roles, err = tasks.LLMResolution(t.Context(), task.TaskID())
@@ -638,8 +639,9 @@ func TestPauseTaskToolUsesOrchestratorCancellationCause(t *testing.T) {
 
 // setAdmissionConcurrency configures the fixture without invoking settings HTTP effects.
 func setAdmissionConcurrency(s *Server, enabled bool, limit int) error {
-	if err := s.pg.SetSetting("task_concurrency_limit", strconv.Itoa(limit)); err != nil {
+	settings := db.NewSettingsStoreWithDB(s.pg)
+	if err := settings.SetSetting("task_concurrency_limit", strconv.Itoa(limit)); err != nil {
 		return err
 	}
-	return s.pg.SetBool("task_concurrency_enabled", enabled)
+	return settings.SetBool("task_concurrency_enabled", enabled)
 }

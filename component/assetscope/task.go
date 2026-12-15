@@ -78,7 +78,7 @@ func Auto(taskID int64, assetType, domain, rawURL, ip string) dto.TaskScope {
 
 // AddTask is shared by the task workspace and the agent. Use the caller's
 // existing asset stores so company lookup and scope writes use the same database.
-func AddTask(ctx context.Context, assets db.AssetStore, taskID int64, in dto.TaskScopeAddInput, source string) (dto.TaskScope, error) {
+func AddTask(ctx context.Context, companies db.CompanyStore, scopes db.TaskScopeStore, taskID int64, in dto.TaskScopeAddInput, source string) (dto.TaskScope, error) {
 	kind, value, reason := in.Kind, in.Value, in.Reason
 	if source == "" {
 		source = "agent"
@@ -93,7 +93,6 @@ func AddTask(ctx context.Context, assets db.AssetStore, taskID int64, in dto.Tas
 	}
 	switch kind {
 	case "company":
-		companies := assets.Companies()
 		if companies == nil {
 			return ts, fmt.Errorf("company store 未启用")
 		}
@@ -151,7 +150,7 @@ func AddTask(ctx context.Context, assets db.AssetStore, taskID int64, in dto.Tas
 	default:
 		return ts, fmt.Errorf("不支持的 kind: %s（company/root_domain/subdomain/ip/cidr/icp/keyword）", kind)
 	}
-	if _, err := assets.TaskScopes().Upsert(ctx, ts); err != nil {
+	if _, err := scopes.Upsert(ctx, ts); err != nil {
 		return ts, err
 	}
 	return ts, nil

@@ -48,12 +48,13 @@ func TestHostToolAssemblyMatchesCatalog(t *testing.T) {
 		require.JSONEq(t, string(expected[i].Schema), string(schema))
 	}
 	row := &db.Tool{Key: "custom_fixture", Kind: "command", Agents: []string{"fixture"}, Enabled: true, Deferred: true}
-	require.NoError(t, db.NewToolStoreWithDB(pg).CreateCustomTool(t.Context(), row))
+	toolStore := db.NewToolStoreWithDB(pg)
+	require.NoError(t, toolStore.CreateCustomTool(t.Context(), row))
 	next, bindings := provider()
 	require.Len(t, next, len(tools)+1)
 	require.Equal(t, row.Key, next[len(tools)].Name())
 	require.Equal(t, row.Agents, bindings[row.Key])
-	require.NoError(t, db.NewToolStoreWithDB(pg).DeleteCustomTool(t.Context(), row.Key))
+	require.NoError(t, toolStore.DeleteCustomTool(t.Context(), row.Key))
 	again, bindings := provider()
 	require.Len(t, again, len(tools))
 	require.Empty(t, bindings)
@@ -82,7 +83,8 @@ func TestWireTools(t *testing.T) {
 	t.Setenv("AGENT_CORE_DISABLE_INTERACTIVE_SHELL", "1")
 
 	// Seeding populated the catalog.
-	rf, err := pg.GetTool("record_fact")
+	toolStore := db.NewToolStoreWithDB(pg)
+	rf, err := toolStore.GetTool(context.Background(), "record_fact")
 	if err != nil || rf == nil {
 		t.Fatalf("record_fact not seeded: %v", err)
 	}
@@ -113,7 +115,9 @@ func TestWireTools(t *testing.T) {
 
 	// Edit description + add a default to a scalar param, then confirm the resolved
 	// worker tool reflects both. Restore from code default on cleanup.
-	t.Cleanup(func() { _ = pg.UpsertToolForce(rf.Key, rf.Description, rf.Schema, mustJSON(rf.Agents)) })
+	t.Cleanup(func() {
+		_ = toolStore.UpsertToolForce(context.Background(), rf.Key, rf.Description, rf.Schema, mustJSON(rf.Agents))
+	})
 	var schema map[string]any
 	_ = json.Unmarshal(rf.Schema, &schema)
 	if props, ok := schema["properties"].(map[string]any); ok {
@@ -122,7 +126,7 @@ func TestWireTools(t *testing.T) {
 		}
 	}
 	edited := mustJSON(schema)
-	if err := pg.UpdateTool(rf.Key, "EDITED DESC", edited, mustJSON([]string{"worker"}), true); err != nil {
+	if err := toolStore.UpdateTool(context.Background(), rf.Key, "EDITED DESC", edited, mustJSON([]string{"worker"}), true); err != nil {
 		t.Fatal(err)
 	}
 

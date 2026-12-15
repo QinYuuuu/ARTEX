@@ -7,7 +7,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// Reader is the profile lookup shared by the LLM and Agent stores.
+// Reader looks up the saved profile used for a binding.
 type Reader interface {
 	ProfileByID(int64) (*db.LLMProfile, error)
 }

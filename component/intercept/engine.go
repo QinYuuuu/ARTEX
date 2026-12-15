@@ -35,10 +35,12 @@ var defaultEnabledTools = []string{
 }
 
 type engine struct {
-	models   llmclient.ReviewClient
-	store    db.InterceptStore
-	settings db.SettingsStore
-	state    *interceptruntime.State
+	models        llmclient.ReviewClient
+	store         db.InterceptStore
+	conversations db.ConversationStore
+	profiles      db.LLMStore
+	settings      db.SettingsStore
+	state         *interceptruntime.State
 }
 
 func (i *engine) Invalidate()                                     { i.state.Invalidate() }
@@ -428,7 +430,7 @@ func (i *engine) HandleAsk(ctx context.Context, convID int64, dec dto.InterceptD
 
 	if convID != 0 {
 		// Chat session: write inline card to the conversation stream.
-		_, _ = i.store.AppendConvActivity(convID, activity)
+		_, _ = i.conversations.AppendConvActivity(convID, activity)
 	} else if taskEmit != nil {
 		// Task worker: emit to the exploration activity stream so it appears
 		// inline in the session transcript (the emit fn stamps NodeID + Worker).

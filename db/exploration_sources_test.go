@@ -358,13 +358,14 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 		_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(grand.ID, false, false, false, nil)
 		_, _ = assets.DeleteByIDs([]int64{sourceTestedID, sourceUntestedID, sourceAnchoredOnlyID, grandID})
 	})
-	if _, err := assets.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: source.ID, Kind: "root_domain", Domain: sourceTestedDomain, Reason: "test", Source: "agent"}); err != nil {
+	taskScopeStore := NewTaskScopeStoreWithDB(d)
+	if _, err := taskScopeStore.Upsert(t.Context(), dto.TaskScope{TaskID: source.ID, Kind: "root_domain", Domain: sourceTestedDomain, Reason: "test", Source: "agent"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := assets.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: source.ID, Kind: "root_domain", Domain: sourceUntestedDomain, Reason: "test", Source: "agent"}); err != nil {
+	if _, err := taskScopeStore.Upsert(t.Context(), dto.TaskScope{TaskID: source.ID, Kind: "root_domain", Domain: sourceUntestedDomain, Reason: "test", Source: "agent"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := assets.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: grand.ID, Kind: "root_domain", Domain: grandDomain, Reason: "test", Source: "agent"}); err != nil {
+	if _, err := taskScopeStore.Upsert(t.Context(), dto.TaskScope{TaskID: grand.ID, Kind: "root_domain", Domain: grandDomain, Reason: "test", Source: "agent"}); err != nil {
 		t.Fatal(err)
 	}
 	nodeStore := NewExplorationNodeStoreWithDB(d)
@@ -378,7 +379,7 @@ func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	scopes, err := assets.TaskScopes().ListWithSources(t.Context(), current.ID)
+	scopes, err := taskScopeStore.ListWithSources(t.Context(), current.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

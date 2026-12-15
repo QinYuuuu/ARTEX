@@ -524,68 +524,6 @@ func (_c *MockConversationStore_DeleteConversations_Call) RunAndReturn(run func(
 	return _c
 }
 
-// GetAgentByKey provides a mock function for the type MockConversationStore
-func (_mock *MockConversationStore) GetAgentByKey(s string) (*db.Agent, error) {
-	ret := _mock.Called(s)
-
-	if len(ret) == 0 {
-		panic("no return value specified for GetAgentByKey")
-	}
-
-	var r0 *db.Agent
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string) (*db.Agent, error)); ok {
-		return returnFunc(s)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string) *db.Agent); ok {
-		r0 = returnFunc(s)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*db.Agent)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(string) error); ok {
-		r1 = returnFunc(s)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockConversationStore_GetAgentByKey_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetAgentByKey'
-type MockConversationStore_GetAgentByKey_Call struct {
-	*mock.Call
-}
-
-// GetAgentByKey is a helper method to define mock.On call
-//   - s string
-func (_e *MockConversationStore_Expecter) GetAgentByKey(s any) *MockConversationStore_GetAgentByKey_Call {
-	return &MockConversationStore_GetAgentByKey_Call{Call: _e.mock.On("GetAgentByKey", s)}
-}
-
-func (_c *MockConversationStore_GetAgentByKey_Call) Run(run func(s string)) *MockConversationStore_GetAgentByKey_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockConversationStore_GetAgentByKey_Call) Return(agent *db.Agent, err error) *MockConversationStore_GetAgentByKey_Call {
-	_c.Call.Return(agent, err)
-	return _c
-}
-
-func (_c *MockConversationStore_GetAgentByKey_Call) RunAndReturn(run func(s string) (*db.Agent, error)) *MockConversationStore_GetAgentByKey_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // GetConversation provides a mock function for the type MockConversationStore
 func (_mock *MockConversationStore) GetConversation(n int64) (*db.Conversation, error) {
 	ret := _mock.Called(n)

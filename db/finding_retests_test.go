@@ -17,13 +17,14 @@ func retestDB(t *testing.T) (*DB, int64) {
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}
-	fid, err := d.AddFinding(0, 0, "retest-test", "测试漏洞", "high", "original summary", "original evidence", "worker", nil)
+	findings := NewFindingStoreWithDB(d)
+	fid, err := findings.AddFinding(0, 0, "retest-test", "测试漏洞", "high", "original summary", "original evidence", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		_, _ = d.Exec(`DELETE FROM conversations WHERE id IN (SELECT conversation_id FROM finding_retests WHERE finding_id=$1)`, fid)
-		_, _ = d.DeleteFinding(fid)
+		_, _ = findings.DeleteFinding(fid)
 		d.Close()
 	})
 	return d, fid
@@ -35,9 +36,10 @@ func TestRetestAtomicDeduplicationAndHistory(t *testing.T) {
 	var mu sync.Mutex
 	createdCount := 0
 	ids := make([]int64, 0, 8)
+	findingRetestStore := NewFindingRetestStoreWithDB(d)
 	for range 8 {
 		wg.Go(func() {
-			r, c, created, err := d.CreateFindingRetest(t.Context(), fid, "  修复版本 v2  ")
+			r, c, created, err := findingRetestStore.CreateFindingRetest(t.Context(), fid, "  修复版本 v2  ")
 			if err != nil {
 				t.Error(err)
 				return
@@ -62,7 +64,7 @@ func TestRetestAtomicDeduplicationAndHistory(t *testing.T) {
 			t.Fatal("duplicate active retests", ids)
 		}
 	}
-	rows, err := d.ListFindingRetests(fid)
+	rows, err := findingRetestStore.ListFindingRetests(fid)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("history=%v err=%v", rows, err)
 	}
@@ -71,7 +73,7 @@ func TestRetestAtomicDeduplicationAndHistory(t *testing.T) {
 		t.Fatal("history leaks large snapshot")
 	}
 	ctx := t.Context()
-	full, err := d.FindingRetestForConversation(ctx, *r.ConversationID)
+	full, err := findingRetestStore.FindingRetestForConversation(ctx, *r.ConversationID)
 	if err != nil || !strings.Contains(string(full.Snapshot), "original evidence") {
 		t.Fatalf("snapshot=%+v err=%v", full, err)
 	}
@@ -80,45 +82,45 @@ func TestRetestAtomicDeduplicationAndHistory(t *testing.T) {
 		t.Fatalf("messages=%d err=%v", messages, err)
 	}
 	_, _ = d.Exec(`UPDATE findings SET evidence='changed evidence' WHERE id=$1`, fid)
-	full, err = d.FindingRetestForConversation(ctx, *r.ConversationID)
+	full, err = findingRetestStore.FindingRetestForConversation(ctx, *r.ConversationID)
 	if err != nil || strings.Contains(string(full.Snapshot), "changed evidence") {
 		t.Fatal("snapshot changed", err)
 	}
-	if err = d.RecordFindingRetestResult(ctx, *r.ConversationID, "fixed", "summary", "proof"); !errors.Is(err, ErrRetestNotRunning) {
+	if err = findingRetestStore.RecordFindingRetestResult(ctx, *r.ConversationID, "fixed", "summary", "proof"); !errors.Is(err, ErrRetestNotRunning) {
 		t.Fatal("pending accepted result", err)
 	}
-	if ok, err := d.StartFindingRetest(ctx, r.ID); err != nil || !ok {
+	if ok, err := findingRetestStore.StartFindingRetest(ctx, r.ID); err != nil || !ok {
 		t.Fatalf("start=%t %v", ok, err)
 	}
-	if err := d.RecordFindingRetestResult(ctx, 0, "fixed", "summary", "proof"); !errors.Is(err, ErrRetestNotRunning) {
+	if err := findingRetestStore.RecordFindingRetestResult(ctx, 0, "fixed", "summary", "proof"); !errors.Is(err, ErrRetestNotRunning) {
 		t.Fatal("unscoped write accepted", err)
 	}
 	for range 2 {
-		if err := d.RecordFindingRetestResult(ctx, *r.ConversationID, "fixed", "修复验证通过", "正常对照可用，原触发条件失效"); err != nil {
+		if err := findingRetestStore.RecordFindingRetestResult(ctx, *r.ConversationID, "fixed", "修复验证通过", "正常对照可用，原触发条件失效"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := d.RecordFindingRetestResult(ctx, *r.ConversationID, "reproduced", "different", "proof"); !errors.Is(err, ErrRetestNotRunning) {
+	if err := findingRetestStore.RecordFindingRetestResult(ctx, *r.ConversationID, "reproduced", "different", "proof"); !errors.Is(err, ErrRetestNotRunning) {
 		t.Fatal("overwrote staged result", err)
 	}
-	if err := d.FinishFindingRetest(r.ID, "completed", ""); err != nil {
+	if err := findingRetestStore.FinishFindingRetest(r.ID, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.RecordFindingRetestResult(ctx, *r.ConversationID, "fixed", "summary", "proof"); !errors.Is(err, ErrRetestNotRunning) {
+	if err := findingRetestStore.RecordFindingRetestResult(ctx, *r.ConversationID, "fixed", "summary", "proof"); !errors.Is(err, ErrRetestNotRunning) {
 		t.Fatal("overwrote sealed result", err)
 	}
-	f, _ := d.GetFinding(fid)
+	f, _ := NewFindingStoreWithDB(d).GetFinding(fid)
 	if f.Status != FindingFixed || f.Evidence != "changed evidence" || f.Report != "" {
 		t.Fatal("fixed retest did not update only triage", f)
 	}
-	next, _, created, err := d.CreateFindingRetest(ctx, fid, "second")
+	next, _, created, err := findingRetestStore.CreateFindingRetest(ctx, fid, "second")
 	if err != nil || !created || next.ID == r.ID {
 		t.Fatalf("new history=%+v created=%t err=%v", next, created, err)
 	}
-	if err := d.FinishFindingRetest(next.ID, "completed", ""); err != nil {
+	if err := findingRetestStore.FinishFindingRetest(next.ID, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ = d.ListFindingRetests(fid)
+	rows, _ = findingRetestStore.ListFindingRetests(fid)
 	if len(rows) != 2 || rows[0].Status != "failed" || rows[0].Error == "" || rows[1].Verdict != "fixed" {
 		t.Fatal("missing verdict treated as successful", rows)
 	}
@@ -126,7 +128,8 @@ func TestRetestAtomicDeduplicationAndHistory(t *testing.T) {
 
 func TestRetestDeletionAndRestart(t *testing.T) {
 	d, fid := retestDB(t)
-	r, c, _, err := d.CreateFindingRetest(t.Context(), fid, "delete")
+	retests := NewFindingRetestStoreWithDB(d)
+	r, c, _, err := retests.CreateFindingRetest(t.Context(), fid, "delete")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,28 +137,28 @@ func TestRetestDeletionAndRestart(t *testing.T) {
 	if err := conversations.DeleteConversation(c.ID); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := d.ListFindingRetests(fid)
+	rows, _ := retests.ListFindingRetests(fid)
 	if len(rows) != 1 || rows[0].ConversationID != nil || rows[0].Status != "stopped" {
 		t.Fatal(rows)
 	}
-	next, c2, created, err := d.CreateFindingRetest(t.Context(), fid, "restart")
+	next, c2, created, err := retests.CreateFindingRetest(t.Context(), fid, "restart")
 	if err != nil || !created {
 		t.Fatal("deleted session blocks retry", err)
 	}
-	if ok, err := d.StartFindingRetest(t.Context(), next.ID); err != nil || !ok {
+	if ok, err := retests.StartFindingRetest(t.Context(), next.ID); err != nil || !ok {
 		t.Fatal(err)
 	}
-	if err := d.RecoverFindingRetests(); err != nil {
+	if err := retests.RecoverInterruptedRetests(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.FinishFindingRetest(next.ID, "completed", ""); err != nil {
+	if err := retests.FinishFindingRetest(next.ID, "completed", ""); err != nil {
 		t.Fatal(err)
 	}
-	full, _ := d.FindingRetestForConversation(t.Context(), c2.ID)
+	full, _ := retests.FindingRetestForConversation(t.Context(), c2.ID)
 	if full.Status != "stopped" || full.FinishedAt == nil {
 		t.Fatal("restart result overwritten", full)
 	}
-	if _, err := d.DeleteFinding(fid); err != nil {
+	if _, err := NewFindingStoreWithDB(d).DeleteFinding(fid); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -170,19 +173,20 @@ func TestRetestValidationAndRollback(t *testing.T) {
 	d, fid := retestDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, _, err := d.CreateFindingRetest(ctx, fid, ""); err == nil {
+	retests := NewFindingRetestStoreWithDB(d)
+	if _, _, _, err := retests.CreateFindingRetest(ctx, fid, ""); err == nil {
 		t.Fatal("cancelled creation succeeded")
 	}
 	for _, args := range [][3]string{{"unknown", "summary", "proof"}, {"fixed", " ", "proof"}, {"fixed", "summary", ""}, {"fixed", strings.Repeat("x", 16001), "proof"}} {
-		if err := d.RecordFindingRetestResult(t.Context(), 0, args[0], args[1], args[2]); err == nil {
+		if err := retests.RecordFindingRetestResult(t.Context(), 0, args[0], args[1], args[2]); err == nil {
 			t.Fatal("bad result accepted", args[0])
 		}
 	}
-	r, c, _, err := d.CreateFindingRetest(t.Context(), fid, "snapshot")
+	r, c, _, err := retests.CreateFindingRetest(t.Context(), fid, "snapshot")
 	if err != nil {
 		t.Fatal(err)
 	}
-	full, err := d.FindingRetestForConversation(t.Context(), c.ID)
+	full, err := retests.FindingRetestForConversation(t.Context(), c.ID)
 	var snap map[string]json.RawMessage
 	if err != nil || json.Unmarshal(full.Snapshot, &snap) != nil || len(snap["finding"]) == 0 {
 		t.Fatal("invalid snapshot", err)
@@ -203,40 +207,42 @@ func TestRetestFixedTriageOnlyAfterSuccessfulCompletion(t *testing.T) {
 	} {
 		t.Run(tc.verdict+"/"+tc.terminal, func(t *testing.T) {
 			d, fid := retestDB(t)
-			if _, err := d.SetFindingStatus(fid, FindingInProgress); err != nil {
+			findings := NewFindingStoreWithDB(d)
+			retests := NewFindingRetestStoreWithDB(d)
+			if _, err := findings.SetFindingStatus(fid, FindingInProgress); err != nil {
 				t.Fatal(err)
 			}
-			r, c, _, err := d.CreateFindingRetest(t.Context(), fid, "check triage")
+			r, c, _, err := retests.CreateFindingRetest(t.Context(), fid, "check triage")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := d.StartFindingRetest(t.Context(), r.ID); err != nil {
+			if _, err := retests.StartFindingRetest(t.Context(), r.ID); err != nil {
 				t.Fatal(err)
 			}
 			if tc.verdict != "" {
-				if err := d.RecordFindingRetestResult(t.Context(), c.ID, tc.verdict, "summary", "proof"); err != nil {
+				if err := retests.RecordFindingRetestResult(t.Context(), c.ID, tc.verdict, "summary", "proof"); err != nil {
 					t.Fatal(err)
 				}
 			}
-			f, err := d.GetFinding(fid)
+			f, err := findings.GetFinding(fid)
 			if err != nil || f.Status != FindingInProgress {
 				t.Fatal("staged verdict changed triage", err, f)
 			}
-			if err := d.FinishFindingRetest(r.ID, tc.terminal, ""); err != nil {
+			if err := retests.FinishFindingRetest(r.ID, tc.terminal, ""); err != nil {
 				t.Fatal(err)
 			}
-			f, err = d.GetFinding(fid)
+			f, err = findings.GetFinding(fid)
 			if err != nil || f.Status != tc.want || f.Evidence != "original evidence" {
 				t.Fatalf("finding=%+v err=%v want=%s", f, err, tc.want)
 			}
 			// Re-delivering completion must not undo a later user decision.
-			if _, err := d.SetFindingStatus(fid, FindingIgnored); err != nil {
+			if _, err := findings.SetFindingStatus(fid, FindingIgnored); err != nil {
 				t.Fatal(err)
 			}
-			if err := d.FinishFindingRetest(r.ID, "completed", ""); err != nil {
+			if err := retests.FinishFindingRetest(r.ID, "completed", ""); err != nil {
 				t.Fatal(err)
 			}
-			f, err = d.GetFinding(fid)
+			f, err = findings.GetFinding(fid)
 			if err != nil || f.Status != FindingIgnored {
 				t.Fatal("replayed completion overwrote triage", err, f)
 			}
@@ -261,16 +267,17 @@ func TestFindingBunRetestSnapshotScope(t *testing.T) {
 	require.NoError(t, err)
 	_, err = NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{Domain: "foreign.invalid"})
 	require.NoError(t, err)
-	fid, err := d.AddFinding(task.ID, 0, "fixture", "", "medium", "summary", "", "", []int64{asset})
+	fid, err := NewFindingStoreWithDB(d).AddFinding(task.ID, 0, "fixture", "", "medium", "summary", "", "", []int64{asset})
 	require.NoError(t, err)
-	r, c, created, err := d.CreateFindingRetest(t.Context(), fid, " owner’s ?0 ")
+	retests := NewFindingRetestStoreWithDB(d)
+	r, c, created, err := retests.CreateFindingRetest(t.Context(), fid, " owner’s ?0 ")
 	require.NoError(t, err)
 	require.True(t, created)
 	require.NotNil(t, c)
 	require.Nil(t, r.Snapshot)
 	require.Equal(t, "owner’s ?0", r.Notes)
 	require.False(t, c.CreatedAt.IsZero())
-	full, err := d.FindingRetestForConversation(t.Context(), c.ID)
+	full, err := retests.FindingRetestForConversation(t.Context(), c.ID)
 	require.NoError(t, err)
 	require.NotNil(t, full)
 	var snap struct {
@@ -282,8 +289,8 @@ func TestFindingBunRetestSnapshotScope(t *testing.T) {
 	require.Equal(t, asset, snap.Assets[0].ID)
 	require.Len(t, snap.Constraints, 1)
 	require.Equal(t, "local", snap.Constraints[0].Text)
-	require.NoError(t, d.FailPendingRetestForConversation(c.ID, "cancelled"))
-	history, err := d.ListFindingRetests(fid)
+	require.NoError(t, retests.FailPendingRetestForConversation(c.ID, "cancelled"))
+	history, err := retests.ListFindingRetests(fid)
 	require.NoError(t, err)
 	require.Len(t, history, 1)
 	require.Equal(t, "failed", history[0].Status)
