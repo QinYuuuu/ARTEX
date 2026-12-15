@@ -32,3 +32,14 @@ type TaskAssetInterceptRuleInput struct {
 	Pattern string `json:"pattern"`
 	Note    string `json:"note"`
 }
+
+// AssetInterceptTarget carries only fields used for asset policy checks.
+type AssetInterceptTarget struct {
+	Type         string
+	Domain       string
+	RootDomain   string
+	BoundDomains []string
+	IP           string
+	ServiceIP    string
+	URL          string
+}

@@ -11,7 +11,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/intercept"
+	assetintercept "github.com/Autumn-27/artex/component/intercept/asset"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 )
@@ -109,7 +109,7 @@ func normalizeRules(in []dto.TaskAssetInterceptRuleInput) ([]db.TaskInterceptRul
 	}
 	out := make([]db.TaskInterceptRuleInput, 0, len(in))
 	for _, rule := range in {
-		normalized, err := intercept.NormalizeTaskAssetRule(rule)
+		normalized, err := assetintercept.NormalizeTaskRule(rule)
 		if err != nil {
 			return nil, apperrors.New(apperrors.Invalid, "拦截/允许规则无效："+err.Error())
 		}

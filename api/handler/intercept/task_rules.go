@@ -1,7 +1,6 @@
 package intercept
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 
@@ -19,25 +18,19 @@ func pathInt(w http.ResponseWriter, r *http.Request, name, kind string) (int64, 
 }
 
 func (h *Handler) TaskListRules(w http.ResponseWriter, r *http.Request) {
-	if err := h.taskRules.Ready(r.Context()); err != nil {
-		writeError(w, err)
+	if !h.assetsReady(w, r) {
 		return
 	}
 	taskID, ok := pathInt(w, r, "id", "task")
 	if !ok {
 		return
 	}
-	rules, err := h.taskRules.ListRules(r.Context(), taskID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"rules": rules})
+	rules, err := h.assets.ListTaskRules(r.Context(), taskID)
+	respond(w, map[string]any{"rules": rules}, err)
 }
 
 func (h *Handler) TaskCreateRule(w http.ResponseWriter, r *http.Request) {
-	if err := h.taskRules.Ready(r.Context()); err != nil {
-		writeError(w, err)
+	if !h.assetsReady(w, r) {
 		return
 	}
 	taskID, ok := pathInt(w, r, "id", "task")
@@ -48,17 +41,12 @@ func (h *Handler) TaskCreateRule(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	rule, err := h.taskRules.CreateRule(r.Context(), taskID, in)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rule)
+	rule, err := h.assets.CreateTaskRule(r.Context(), taskID, in)
+	respond(w, rule, err)
 }
 
 func (h *Handler) TaskUpdateRule(w http.ResponseWriter, r *http.Request) {
-	if err := h.taskRules.Ready(r.Context()); err != nil {
-		writeError(w, err)
+	if !h.assetsReady(w, r) {
 		return
 	}
 	taskID, ok := pathInt(w, r, "id", "task")
@@ -73,17 +61,12 @@ func (h *Handler) TaskUpdateRule(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	rule, err := h.taskRules.UpdateRule(r.Context(), taskID, ruleID, in)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, rule)
+	rule, err := h.assets.UpdateTaskRule(r.Context(), taskID, ruleID, in)
+	respond(w, rule, err)
 }
 
 func (h *Handler) TaskDeleteRule(w http.ResponseWriter, r *http.Request) {
-	if err := h.taskRules.Ready(r.Context()); err != nil {
-		writeError(w, err)
+	if !h.assetsReady(w, r) {
 		return
 	}
 	taskID, ok := pathInt(w, r, "id", "task")
@@ -94,17 +77,12 @@ func (h *Handler) TaskDeleteRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	deleted, err := h.taskRules.DeleteRule(r.Context(), taskID, ruleID)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
+	deleted, err := h.assets.DeleteTaskRule(r.Context(), taskID, ruleID)
+	respond(w, map[string]any{"deleted": deleted}, err)
 }
 
 func (h *Handler) TaskToggleRule(w http.ResponseWriter, r *http.Request) {
-	if err := h.taskRules.Ready(r.Context()); err != nil {
-		writeError(w, err)
+	if !h.assetsReady(w, r) {
 		return
 	}
 	taskID, ok := pathInt(w, r, "id", "task")
@@ -118,13 +96,9 @@ func (h *Handler) TaskToggleRule(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Enabled bool `json:"enabled"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		writeError(w, apperrors.New(apperrors.Invalid, err.Error()))
+	if !decode(w, r, &in) {
 		return
 	}
-	if err := h.taskRules.ToggleRule(r.Context(), taskID, ruleID, in.Enabled); err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": in.Enabled})
+	err := h.assets.ToggleTaskRule(r.Context(), taskID, ruleID, in.Enabled)
+	respond(w, map[string]any{"ok": true, "enabled": in.Enabled}, err)
 }

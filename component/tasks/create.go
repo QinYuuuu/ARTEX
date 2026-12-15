@@ -10,7 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component/intercept"
+	assetintercept "github.com/Autumn-27/artex/component/intercept/asset"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
@@ -157,7 +157,7 @@ func normalizeTaskInterceptRules(in []dto.TaskAssetInterceptRuleInput) ([]dto.Ta
 	}
 	out := make([]dto.TaskAssetInterceptRuleInput, 0, len(in))
 	for i := range in {
-		rule, err := intercept.NormalizeTaskAssetRule(in[i])
+		rule, err := assetintercept.NormalizeTaskRule(in[i])
 		if err != nil {
 			return nil, err
 		}

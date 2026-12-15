@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
@@ -83,7 +84,9 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 			}
 
 			anchors := []int64{31}
-			s.assets.EXPECT().CheckAssetsIntercept(localTaskID, anchors).Return(nil, nil).Once()
+			gate := mockcomponent.NewMockAssetIntercept(t)
+			tools.assetIntercept = gate
+			gate.EXPECT().CheckAssetsIntercept(mock.Anything, localTaskID, anchors).Return(nil, nil).Once()
 			payload := map[string]any{"summary": "company asset", "asset_ids": anchors}
 			s.nodes.EXPECT().AddIntent(localExpID, payload, 5, anchors, "planner").Return(41, nil).Once()
 			s.nodes.EXPECT().OriginFactID(localExpID).Return(0, nil).Once()
@@ -265,4 +268,21 @@ func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 	require.NotContains(t, ok, "notice")
 	require.NotContains(t, ok, "omitted_step_ids")
 	require.Len(t, ok["steps"], 3)
+}
+
+func TestAddOneIntentRejectsBeforeCreatingNode(t *testing.T) {
+	gate := mockcomponent.NewMockAssetIntercept(t)
+	tools := &ToolSet{assetIntercept: gate, taskID: localTaskID, ts: &Blackboard{nodes: mockdb.NewMockExplorationNodeStore(t)}}
+	item := intentItem{Summary: "check", AssetIDs: []json.RawMessage{json.RawMessage("31")}}
+	gate.EXPECT().CheckAssetsIntercept(mock.Anything, localTaskID, []int64{31}).Return([]string{"blocked"}, nil).Once()
+	id, err := tools.addOneIntent(item)
+	require.Zero(t, id)
+	require.EqualError(t, err, "意图「check」绑定的资产未通过测试范围校验，请停止对相关资产进行测试：\n - blocked")
+
+	failure := fmt.Errorf("read failed")
+	gate.EXPECT().CheckAssetsIntercept(mock.Anything, localTaskID, []int64{31}).Return(nil, failure).Once()
+	id, err = tools.addOneIntent(item)
+	require.Zero(t, id)
+	require.ErrorIs(t, err, failure)
+	require.EqualError(t, err, "资产拦截校验失败：read failed")
 }
