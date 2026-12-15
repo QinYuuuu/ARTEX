@@ -130,3 +130,23 @@ func (e Execution) RefreshAgents() {
 	e.invalidateTasks()
 	_ = e.Rebuild()
 }
+
+// RestoreOnStartup prefers a saved configuration. If applying it fails,
+// leave the engine idle instead of silently switching providers.
+func (e Execution) RestoreOnStartup() {
+	if cfg, name, ok := e.ActiveConfig(); ok {
+		if err := e.Apply(cfg, name); err != nil {
+			log.Printf("[engine] saved LLM config init failed — engine idle: %v", err)
+		} else {
+			log.Printf("[engine] LLM configured from DB: %s / %s", cfg.Provider(), cfg.Model)
+		}
+	} else if cfg, ok := FromEnv(); ok {
+		if err := e.Apply(cfg, ""); err != nil {
+			log.Printf("[engine] env provider init failed — engine idle: %v", err)
+		} else {
+			log.Printf("[engine] LLM configured from env: %s / %s", cfg.Provider(), cfg.Model)
+		}
+	} else {
+		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
+	}
+}

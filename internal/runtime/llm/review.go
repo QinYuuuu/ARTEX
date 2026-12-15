@@ -71,3 +71,12 @@ func (c *reviewClient) Complete(ctx context.Context, id int64, prompt string, in
 	}
 	return llmclient.ReviewCompletion(llmrec.WithWorker(ctx, "judge"), provider, prompt, input)
 }
+
+// Connect enables review only after task recovery. Reviews reuse the model
+// owner's cached providers without loading a profile during registration.
+func (m *ReviewModels) Connect(owner *Runtime) {
+	m.SetResolver(func(id int64) (llm.Provider, bool) {
+		provider, _, ok := owner.ProviderForProfile(id)
+		return provider, ok
+	})
+}

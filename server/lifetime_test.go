@@ -38,7 +38,7 @@ func TestLifetimeJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
 	require.True(t, ok)
 	t.Cleanup(finish)
 	resourcesReleased := make(chan struct{})
-	app.releases = append(app.releases, func() { close(resourcesReleased) })
+	app.bindings = append(app.bindings, func() { close(resourcesReleased) })
 	done := make(chan struct{})
 	go func() { app.Shutdown(agent.AbortShutdown); close(done) }()
 	select {
@@ -88,8 +88,8 @@ func TestLifetimeShutdownOrderAndConcurrentCallers(t *testing.T) {
 		record("worker")
 	}))
 	app.closeModels = func() { record("models") }
-	app.releases = []func(){func() { record("bindings") }}
-	app.releaseResources = func() { record("resources") }
+	app.bindings = runtimeReleases{func() { record("bindings") }, func() { record("flush") }}
+	app.resources = runtimeReleases{func() { record("intercept") }, func() { record("traffic") }}
 
 	done := make(chan struct{}, 2)
 	for range 2 {
@@ -105,7 +105,7 @@ func TestLifetimeShutdownOrderAndConcurrentCallers(t *testing.T) {
 	}
 	require.ErrorIs(t, context.Cause(user), agent.AbortShutdown)
 	s := testServer(&Runtime{life: &app})
-	_, err := s.bindRuntime()
+	err := (&runtimeBindings{ctx: t.Context()}).bind(s)
 	require.ErrorContains(t, err, "closed")
 	finish()
 	for range 2 {
@@ -115,9 +115,9 @@ func TestLifetimeShutdownOrderAndConcurrentCallers(t *testing.T) {
 			t.Fatal("shutdown deadlocked with worker cleanup")
 		}
 	}
-	require.Equal(t, []string{"worker", "models", "bindings", "resources"}, order)
+	require.Equal(t, []string{"worker", "models", "flush", "bindings", "traffic", "intercept"}, order)
 	require.False(t, app.cron.Go(t.Context(), "late", func(context.Context) {}))
-	require.Empty(t, app.releases)
+	require.Empty(t, app.bindings)
 }
 
 func TestNewRequiresInitializedDatabase(t *testing.T) {
@@ -130,7 +130,7 @@ func TestNewRequiresInitializedDatabase(t *testing.T) {
 	require.Nil(t, s)
 	require.Nil(t, db.GetDB())
 	require.NoDirExists(t, dir)
-	require.Nil(t, app.releaseResources)
+	require.Nil(t, app.resources)
 }
 
 func TestLifetimeOnlyOneResourceOwner(t *testing.T) {
@@ -142,7 +142,7 @@ func TestLifetimeOnlyOneResourceOwner(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			results <- (testServer(&Runtime{life: &app})).initRuntimeResources(cfg)
+			results <- (testServer(&Runtime{life: &app})).initForTest(cfg)
 		}()
 	}
 	close(start)
@@ -159,7 +159,7 @@ func TestLifetimeShutdownDuringResourceInitialization(t *testing.T) {
 	s := testServer(&Runtime{life: &app})
 	cfg := &appconfig.Config{DataDir: t.TempDir()}
 	done := make(chan error, 1)
-	go func() { done <- s.initRuntimeResources(cfg) }()
+	go func() { done <- s.initForTest(cfg) }()
 	stopped := make(chan struct{})
 	go func() {
 		app.Shutdown(agent.AbortShutdown)
@@ -168,14 +168,14 @@ func TestLifetimeShutdownDuringResourceInitialization(t *testing.T) {
 	err := <-done
 	<-stopped
 	if err == nil {
-		_, lookupErr := trafficruntime.Lookup(s.resourceConfig)
+		_, lookupErr := trafficruntime.Lookup(s.runtimeConfig)
 		require.Error(t, lookupErr, "shutdown must release the startup binding")
 	} else {
 		require.ErrorContains(t, err, "closed")
 	}
-	require.Nil(t, app.releaseResources)
+	require.Nil(t, app.resources)
 	require.Nil(t, app.closeModels)
-	require.ErrorContains(t, (testServer(&Runtime{life: &app})).initRuntimeResources(cfg), "closed")
+	require.ErrorContains(t, (testServer(&Runtime{life: &app})).initForTest(cfg), "closed")
 }
 
 func TestLifetimeCanRetryFailedResourceInitialization(t *testing.T) {
@@ -184,25 +184,25 @@ func TestLifetimeCanRetryFailedResourceInitialization(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	first := testServer(&Runtime{life: &app})
-	require.Error(t, first.initRuntimeResources(&appconfig.Config{DataDir: path}))
-	require.Nil(t, app.releaseResources)
+	require.Error(t, first.initForTest(&appconfig.Config{DataDir: path}))
+	require.Nil(t, app.resources)
 	require.Nil(t, app.closeModels)
 
 	retry := testServer(&Runtime{life: &app})
-	require.NoError(t, retry.initRuntimeResources(&appconfig.Config{DataDir: t.TempDir()}))
-	_, err := trafficruntime.Lookup(retry.resourceConfig)
+	require.NoError(t, retry.initForTest(&appconfig.Config{DataDir: t.TempDir()}))
+	_, err := trafficruntime.Lookup(retry.runtimeConfig)
 	require.NoError(t, err)
 	app.Shutdown(agent.AbortShutdown)
-	_, err = trafficruntime.Lookup(retry.resourceConfig)
+	_, err = trafficruntime.Lookup(retry.runtimeConfig)
 	require.Error(t, err)
 }
 
 func TestRuntimeResourcesDoNotInitializeDatabase(t *testing.T) {
 	require.Nil(t, db.GetDB())
 	var app Lifetime
-	s := testServer(&Runtime{life: &app})
-	require.NoError(t, s.initRuntimeResources(&appconfig.Config{DataDir: t.TempDir()}))
+	s := testServer(&Runtime{life: &app, registry: taskruntime.Get()})
+	require.NoError(t, s.initForTest(&appconfig.Config{DataDir: t.TempDir()}))
 	t.Cleanup(func() { app.Shutdown(agent.AbortShutdown) })
 	require.Nil(t, db.GetDB(), "constructing runtime resources must not initialize the database")
-	require.Same(t, taskruntime.Get(), s.taskRegistry())
+	require.Same(t, taskruntime.Get(), s.registry)
 }

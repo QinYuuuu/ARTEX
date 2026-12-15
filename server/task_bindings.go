@@ -5,55 +5,73 @@ import (
 
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/activity"
+	"github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/component/tasks"
+	"github.com/Autumn-27/artex/internal/chatruntime"
+	"github.com/Autumn-27/artex/internal/explorationruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/runtime/taskloop"
 )
 
+func (b *runtimeBindings) bindTasks(s *Server, side *sideruntime.State, policy component.InterceptPolicy, releases *runtimeReleases) (taskruntime.EngineReader, error) {
+	cfg, ctx := s.runtimeConfig, b.ctx
+	turns := &chatruntime.State{}
+	b.agents = &llmruntime.TaskExecution{}
+	reader, control := s.initTaskExecution(ctx, settings.New(cfg), side, b.agents)
+	if err := releases.add(explorationruntime.Bind(cfg, ctx, b.agents.Events, &b.agents.Execution)); err != nil {
+		return nil, err
+	}
+	exec := b.taskExecution(s, control, policy, turns)
+	if err := releases.add(taskruntime.BindExecution(cfg, s.registry, reader, exec)); err != nil {
+		return nil, err
+	}
+	if err := b.bindChats(s, turns, releases); err != nil {
+		return nil, err
+	}
+	return reader, nil
+}
+
 // Bind loops and controls to one task lifetime before publishing execution.
 // The resolver reads the live agent slot installed later in registration.
-func (s *Server) initTaskExecution(ctx context.Context, settings component.Settings) (taskruntime.EngineReader, taskruntime.EngineControl) {
+func (s *Server) initTaskExecution(ctx context.Context, settings component.Settings, side *sideruntime.State, agents *llmruntime.TaskExecution) (taskruntime.EngineReader, taskruntime.EngineControl) {
+	events := &explorationruntime.Publisher{}
 	runs := taskruntime.NewRuns()
-	runs.Registry = s.taskRegistry()
+	runs.Registry = s.registry
 	runs.Users = &s.life.users
 	deadlines := &taskruntime.Deadlines{Runs: runs, Store: s.taskStore}
 	shared := &taskloop.Resources{
-		Runs: runs, Deadlines: deadlines, Events: &s.events, Resolve: s.agents.ResolveTaskAgents,
+		Runs: runs, Deadlines: deadlines, Events: events, Resolve: agents.ResolveTaskAgents,
 	}
 	if s.pg != nil {
 		shared.Intents = tasks.NewIntents()
-		s.events.Writer = activity.NewWriter()
+		events.Writer = activity.NewWriter()
 	}
-	models := s.modelRuntime()
+	models := s.models
 	planner := &taskloop.Planner{Resources: shared, Store: s.taskStore}
 	workers := &taskloop.Workers{Resources: shared, Control: &taskruntime.WorkControl{}, RetryRules: models.WorkerRetryRules}
-	reader := taskloop.Reader{Runs: runs, Events: &s.events, GlobalReady: models.Ready, Resolve: shared.Resolve}
-	control := workers.TaskControl(s.side)
-	s.agents.Runs, s.agents.Events, s.agents.Control = runs, &s.events, control
-	s.scheduler = taskruntime.Scheduler{
+	reader := taskloop.Reader{Runs: runs, Events: events, GlobalReady: models.Ready, Resolve: shared.Resolve}
+	control := workers.TaskControl(side)
+	agents.Runs, agents.Events, agents.Control = runs, events, control
+	s.scheduler = &taskruntime.Scheduler{
 		Context: ctx, Runs: runs, Store: s.taskStore,
 		Runner:   &taskloop.Runner{Planner: planner, Workers: workers, Settings: settings},
-		Settings: settings, ReadyForTask: reader.ReadyForTask, Events: &s.events, Deadlines: deadlines,
+		Settings: settings, ReadyForTask: reader.ReadyForTask, Events: events, Deadlines: deadlines,
 	}
 	return reader, control
 }
 
-func (s *Server) taskExecution(ctx context.Context, control taskruntime.EngineControl) taskruntime.Execution {
+func (b *runtimeBindings) taskExecution(s *Server, control taskruntime.EngineControl, policy component.InterceptPolicy, turns *chatruntime.State) taskruntime.Execution {
+	ctx := b.ctx
+	scheduler, workers := s.scheduler, &s.life.cron
 	return taskruntime.Execution{
-		Context: ctx, Runner: s.scheduler.Runner, Tasks: s.taskStore, Interceptor: s.interceptor,
-		Deletion:  tasks.NewDeletion(s.resourceConfig, s.dir),
-		Admission: &s.scheduler, Engine: control,
-		RequestReconcile: func() { s.life.cron.Reconcile(ctx, s.scheduler.Reconcile) },
-		Drain: taskruntime.Drain{
-			Chat: &s.chatTurns, Runs: s.scheduler.Runs,
-			SideQuestions: func(ctx context.Context, id string) error {
-				if s.sideMaintenance == nil {
-					return nil
-				}
-				return s.sideMaintenance.DrainTask(ctx, id)
-			},
-		},
-		EvictAgents: s.modelRuntime().EvictTask,
-		Goals:       s.agents.DecomposeGoals,
+		Context: ctx, Runner: scheduler.Runner, Tasks: s.taskStore, Interceptor: policy,
+		Deletion:  tasks.NewDeletion(s.runtimeConfig, s.dir),
+		Admission: scheduler, Engine: control,
+		RequestReconcile: func() { workers.Reconcile(ctx, scheduler.Reconcile) },
+		Drain:            taskruntime.Drain{Chat: turns, Runs: scheduler.Runs, SideQuestions: b.maintenance.DrainTask},
+		EvictAgents:      s.models.EvictTask,
+		Goals:            b.agents.DecomposeGoals,
 	}
 }
