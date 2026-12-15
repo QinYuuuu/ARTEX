@@ -19,7 +19,7 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) { return &dto.TaskCategory{ID: id, Name: "after"}, nil }))
 	require.Equal(t, "after", task.SnapshotLifecycle().CategoryName)
-	require.False(t, s.runs.Started("7"))
+	require.False(t, s.scheduler.Runs.Started("7"))
 	s.shutdownForTest()
 	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")

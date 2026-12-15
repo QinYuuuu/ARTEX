@@ -3,37 +3,13 @@ package server
 import (
 	"testing"
 
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
-func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().ListTasks().Return([]*db.Task{
-		{ID: 7, Paused: true, Status: "done", TimeoutSeconds: 60},
-		{ID: 8, Paused: true, Status: "running"},
-	}, nil).Twice()
-	s := testTaskServer(t, &Runtime{taskStore: store})
-	control := s.runner
-	control.RestoreTask(t.Context(), 7)
-	require.True(t, s.runs.IsPaused("7"))
-	require.False(t, s.runs.IsPaused("8"))
-	require.False(t, s.deadlines.Started("7"))
-	// The first refresh also loaded 8. Reuse the same handle on its restore.
-	before, ok := s.taskRegistry().LookupExact("8")
-	require.True(t, ok)
-	control.RestoreTask(t.Context(), 8)
-	require.True(t, s.runs.IsPaused("8"))
-	after, ok := s.taskRegistry().LookupExact("8")
-	require.True(t, ok)
-	require.Same(t, before, after)
-}
-
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
-	s := testTaskServer(t, &Runtime{life: &Lifetime{}, registry: registryForTest("2",
+	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("2",
 		newTestHandle(dto.TaskInfo{ID: "1"}),
 		taskWithLifecycleForTest(dto.TaskInfo{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}}),
 	)})

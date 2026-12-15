@@ -1,4 +1,4 @@
-package server
+package hosttool
 
 import (
 	"context"
@@ -11,8 +11,8 @@ import (
 
 // taskToolActions is the boundary between task tools and live execution handles.
 type taskToolActions struct {
-	tasks *TaskCoordinator
-	cfg   *config.Config
+	registry *taskruntime.Registry
+	cfg      *config.Config
 }
 
 func (a taskToolActions) Launch(ctx context.Context, in dto.TaskSpawn) (string, error) {
@@ -24,8 +24,6 @@ func (a taskToolActions) Launch(ctx context.Context, in dto.TaskSpawn) (string, 
 }
 
 func (a taskToolActions) Pause(id string) error {
-	s := a.tasks
-	exec := s.taskExecution(s.ctx)
-	_, err := taskruntime.PauseTask(s.taskRegistry(), &exec, id, taskruntime.PauseByOrchestrator)
+	_, err := a.registry.PauseTaskWithCause(id, taskruntime.PauseByOrchestrator)
 	return err
 }

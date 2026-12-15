@@ -6,7 +6,6 @@ import (
 	"log"
 	"log/slog"
 
-	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/component/skillsync"
@@ -23,7 +22,8 @@ import (
 // Server owns application startup and runtime bindings. Task admission and
 // lifecycle coordination use the shared runtime.
 type Server struct {
-	*TaskCoordinator
+	*Runtime
+	scheduler taskruntime.Scheduler
 }
 
 func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, error) {
@@ -42,7 +42,7 @@ func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, erro
 		models:    llmruntime.Get(),
 		registry:  taskruntime.Get(),
 	}
-	s := &Server{TaskCoordinator: &TaskCoordinator{Runtime: rt}}
+	s := &Server{Runtime: rt}
 	// Publish the application runtime resources once, before any component
 	// binding observes them. Failure leaves the shared database open.
 	if err := s.initRuntimeResources(cfg); err != nil {
@@ -114,7 +114,7 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 			log.Printf("[trigger] initialize: %v", err)
 		} else {
 			s.life.cron.StartScheduler(s.ctx, triggers.Init, func() {
-				s.reconcileConcurrency()
+				s.scheduler.Reconcile()
 				triggers.Tick()
 			}) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		}
@@ -140,45 +140,13 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 	} else {
 		log.Printf("[engine] no LLM provider configured — engine idle until set via /api/llm or env")
 	}
-	s.restoreTaskRuntimes()
-	s.life.cron.StartInitialReconcile(s.ctx, s.reconcileConcurrency)
+	if err := taskruntime.RestoreOnStartup(runtimeConfig); err != nil {
+		return fmt.Errorf("restore task runtimes: %w", err)
+	}
+	s.life.cron.StartInitialReconcile(s.ctx, s.scheduler.Reconcile)
 	if s.pg != nil {
 		s.startTaskArchiveWorker(runtimeConfig)
 	}
 	s.wireInterceptModels() // 向裁判客户端开放已有的共享 Provider
 	return nil
-}
-
-// Restored deadline and worker loops must inherit the same context as new tasks,
-// including the side-question checkpoint publisher installed during startup.
-func (s *TaskCoordinator) restoreTaskRuntimes() {
-	nodes := db.NewExplorationNodeStoreWithDB(s.pg)
-	// reload tasks persisted on disk so the task list survives a restart, and
-	// restore persisted paused state (so a task paused before restart stays paused).
-	for _, t := range s.taskRegistry().LoadExisting(s.taskStore, s.interceptor) {
-		lifecycle := t.LifecycleState()
-		// clear stale 'running' intents from a prior crash/restart (no live worker
-		// owns them) so they re-claim instead of spinning forever in the UI.
-		if n, _ := nodes.ResetRunningIntents(t.Info().ExplorationID); n > 0 {
-			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.TaskID(), n)
-		}
-		if lifecycle.Paused {
-			s.runs.Pause(t.TaskID(), agent.AbortPausedOnReload)
-		}
-		// 任务级超时:为每个未终态、带 timeout 的任务起 deadline 协调器,独立于 planner/worker
-		// loop——非活跃任务重启后也能在到点后被收尾(deadline 已过则立即走收尾时序)。
-		if !lifecycle.Terminal {
-			s.deadlines.Start(s.ctx, t, s.finalRound)
-		}
-	}
-	// Restore every task that had already been admitted before shutdown. Starting
-	// only the active UI task left other non-queued tasks counted as concurrency
-	// occupants without live loops, which could permanently block the persistent
-	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
-	for _, t := range s.taskRegistry().Ordered() {
-		lifecycle := t.LifecycleState()
-		if !lifecycle.Queued && !lifecycle.Terminal {
-			s.runner.Run(s.ctx, t)
-		}
-	}
 }

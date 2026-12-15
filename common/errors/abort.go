@@ -15,6 +15,11 @@ var AbortChatStoppedByUser = &AbortCause{
 	Text:  "用户点击了停止，主动中止本轮主 Agent 或会话 Agent 运行。已经产生的活动记录会保留，可以继续发送下一条消息",
 }
 
+var AbortChatPausedWithTask = &AbortCause{
+	Code: "chat_paused_with_task", Short: "任务暂停并中止了主 Agent 对话",
+	Text: "用户暂停任务时，正在运行的主 Agent 对话也被同步取消。已经产生的活动记录会保留；恢复任务后不会自动重放本轮消息",
+}
+
 var AbortChatTurnFinished = &AbortCause{
 	Code:  "chat_turn_finished",
 	Short: "本轮对话已正常结束并释放 context",

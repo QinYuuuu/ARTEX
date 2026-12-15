@@ -25,19 +25,16 @@ import (
 // business or assemble tools.
 //
 // The zero value is not usable; construct it through New, which wires the
-// task coordinator and task loops to the same instance.
+// task scheduler and task loops to the same instance.
 type Runtime struct {
 	runtimeOnce   sync.Once
 	runtimeConfig *config.Config
 	runtimeErr    error
 
-	life      *Lifetime
-	runs      *taskruntime.Runs
-	deadlines taskruntime.Deadlines
-	work      taskruntime.WorkControl
-	events    explorationruntime.Publisher
-	agents    llmruntime.TaskExecution
-	ctx       context.Context
+	life   *Lifetime
+	events explorationruntime.Publisher
+	agents llmruntime.TaskExecution
+	ctx    context.Context
 
 	// Data plane. The application entry point owns the database pool; the
 	// stores and registry borrow it and live for the application's lifetime.

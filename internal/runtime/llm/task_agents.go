@@ -7,6 +7,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/internal/explorationruntime"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -24,6 +25,8 @@ type TaskExecution struct {
 	Execution
 	Control  taskruntime.AgentControl
 	Recorder agent.FindingRecorder
+	Runs     *taskruntime.Runs
+	Events   *explorationruntime.Publisher
 }
 
 type TaskAgents struct {

@@ -37,7 +37,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.Equal(t, "2", task.ID)
 	require.EqualValues(t, 20, task.ExplorationID)
 	require.False(t, queries.IsDeleting("2"))
-	s.runs.BeginDelete("2")
+	s.scheduler.Runs.BeginDelete("2")
 	require.True(t, queries.IsDeleting("2"))
 	require.Len(t, s.life.releases, 1)
 	s.shutdownForTest()
