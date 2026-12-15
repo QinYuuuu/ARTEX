@@ -16,7 +16,7 @@ func TestLLMHealthRecoveryByProfile(t *testing.T) {
 	other, err := NewLLMStoreWithDB(pg).SaveProfile(&LLMProfile{Name: "two", Format: "openai", Model: "m", APIKey: "key"})
 	require.NoError(t, err)
 	var now time.Time
-	require.NoError(t, d.QueryRow("SELECT now()").Scan(&now))
+	require.NoError(t, d.BunDB.DB.QueryRow("SELECT now()").Scan(&now))
 	future, past := now.Add(time.Hour), now.Add(-time.Hour)
 	require.NoError(t, store.SaveLLMHealth(LLMHealth{ProfileID: id, OpenUntil: &future, LastError: "old"}))
 	require.NoError(t, store.SaveLLMHealth(LLMHealth{ProfileID: other, OpenUntil: &past}))
@@ -42,6 +42,6 @@ func TestLLMHealthRecoveryByProfile(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, rows)
 	var remaining int64
-	require.NoError(t, d.QueryRow("SELECT profile_id FROM llm_profile_health WHERE open_until IS NULL").Scan(&remaining))
+	require.NoError(t, d.BunDB.DB.QueryRow("SELECT profile_id FROM llm_profile_health WHERE open_until IS NULL").Scan(&remaining))
 	require.Equal(t, id, remaining)
 }

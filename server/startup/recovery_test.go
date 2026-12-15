@@ -29,7 +29,7 @@ func TestStartupRecoveryIsExplicit(t *testing.T) {
 		finding, err := db.NewFindingStoreWithDB(pg).AddFinding(0, 0, "startup-fixture", status, "info", "summary", "evidence", "fixture", nil)
 		require.NoError(t, err)
 		var id int64
-		require.NoError(t, pg.QueryRow(`INSERT INTO finding_retests (finding_id, status, snapshot, error)
+		require.NoError(t, pg.BunDB.DB.QueryRow(`INSERT INTO finding_retests (finding_id, status, snapshot, error)
 VALUES ($1, $2, '{}', 'existing error') RETURNING id`, finding, status).Scan(&id))
 		ids[status] = id
 	}
@@ -45,7 +45,7 @@ VALUES ($1, $2, '{}', 'existing error') RETURNING id`, finding, status).Scan(&id
 	require.ErrorIs(t, RecoverInterruptedRetests(ctx), context.Canceled)
 	for status, id := range ids {
 		var actual string
-		require.NoError(t, pg.QueryRow("SELECT status FROM finding_retests WHERE id=$1", id).Scan(&actual))
+		require.NoError(t, pg.BunDB.DB.QueryRow("SELECT status FROM finding_retests WHERE id=$1", id).Scan(&actual))
 		require.Equal(t, status, actual)
 	}
 
@@ -54,7 +54,7 @@ VALUES ($1, $2, '{}', 'existing error') RETURNING id`, finding, status).Scan(&id
 	for status, id := range ids {
 		var actual, message string
 		var finishedAt *time.Time
-		require.NoError(t, pg.QueryRow("SELECT status, error, finished_at FROM finding_retests WHERE id=$1", id).Scan(&actual, &message, &finishedAt))
+		require.NoError(t, pg.BunDB.DB.QueryRow("SELECT status, error, finished_at FROM finding_retests WHERE id=$1", id).Scan(&actual, &message, &finishedAt))
 		if status == "pending" || status == "running" {
 			require.Equal(t, "stopped", actual)
 			require.Equal(t, "服务重启，复测已中断，请重新发起", message)
@@ -69,7 +69,7 @@ VALUES ($1, $2, '{}', 'existing error') RETURNING id`, finding, status).Scan(&id
 	require.NoError(t, RecoverInterruptedRetests(t.Context()))
 	for id, expected := range finished {
 		var actual time.Time
-		require.NoError(t, pg.QueryRow("SELECT finished_at FROM finding_retests WHERE id=$1", id).Scan(&actual))
+		require.NoError(t, pg.BunDB.DB.QueryRow("SELECT finished_at FROM finding_retests WHERE id=$1", id).Scan(&actual))
 		require.True(t, expected.Equal(actual), "repeated recovery must preserve terminal history")
 	}
 }

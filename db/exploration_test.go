@@ -62,7 +62,7 @@ func TestExplorationFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) // cascades nodes/edges/activity
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID) // cascades nodes/edges/activity
 	es := NewExplorationNodeStoreWithDB(d)
 
 	// goal node + two intents
@@ -229,7 +229,7 @@ func TestExplorationStoreSharesPoolAndDirectSources(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, session.Seq, sessions[0].Seq)
 	// Relations are resolved on each call; removed sources are not cached.
-	_, err = pg.Exec(`DELETE FROM task_relations WHERE task_id=$1 AND source_task_id=$2`, task.ID, source.ID)
+	_, err = pg.BunDB.DB.Exec(`DELETE FROM task_relations WHERE task_id=$1 AND source_task_id=$2`, task.ID, source.ID)
 	require.NoError(t, err)
 	sources, err = reader.DirectSources(task.ExplorationID)
 	require.NoError(t, err)

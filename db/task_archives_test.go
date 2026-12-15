@@ -119,7 +119,7 @@ func TestRecoverInterruptedArchiveRequiresManualRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Exec(`UPDATE task_archives SET state=$2,phase='snapshot_database',progress=10 WHERE id=$1`, queued.ID, Archiving); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE task_archives SET state=$2,phase='snapshot_database',progress=10 WHERE id=$1`, queued.ID, Archiving); err != nil {
 		t.Fatal(err)
 	}
 	if err := NewTaskArchiveStoreWithDB(d).RecoverTaskArchiveJobs(); err != nil {
@@ -216,10 +216,10 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 	for i := 0; i < count; i++ {
 		id := int64(101 + i*2)
 		wantIDs = append(wantIDs, id)
-		_, err = d.Exec(`INSERT INTO llm_records(id,task_id,ts,raw_request,raw_response,input_tokens) VALUES($1,$2,NULL,NULL,'',0)`, id, fmt.Sprint(task.ID))
+		_, err = d.BunDB.DB.Exec(`INSERT INTO llm_records(id,task_id,ts,raw_request,raw_response,input_tokens) VALUES($1,$2,NULL,NULL,'',0)`, id, fmt.Sprint(task.ID))
 		require.NoError(t, err)
 	}
-	_, err = d.Exec(`INSERT INTO llm_records(id,task_id) VALUES(102,$1)`, fmt.Sprint(other.ID))
+	_, err = d.BunDB.DB.Exec(`INSERT INTO llm_records(id,task_id) VALUES(102,$1)`, fmt.Sprint(other.ID))
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -243,11 +243,11 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 			require.Nil(t, row.OutputTokens)
 			// Commit changes on another connection while the export is between pages.
 			require.NoError(t, llmStore.InsertLLMUsage(usage))
-			_, err = d.Exec(`DELETE FROM llm_records WHERE id=$1`, wantIDs[len(wantIDs)-1])
+			_, err = d.BunDB.DB.Exec(`DELETE FROM llm_records WHERE id=$1`, wantIDs[len(wantIDs)-1])
 			require.NoError(t, err)
-			_, err = d.Exec(`INSERT INTO llm_records(id,task_id) VALUES(9999,$1)`, fmt.Sprint(task.ID))
+			_, err = d.BunDB.DB.Exec(`INSERT INTO llm_records(id,task_id) VALUES(9999,$1)`, fmt.Sprint(task.ID))
 			require.NoError(t, err)
-			_, err = d.Exec(`UPDATE assets SET task_ids=array_append(task_ids,$2) WHERE id=$1`, assetID, other.ID)
+			_, err = d.BunDB.DB.Exec(`UPDATE assets SET task_ids=array_append(task_ids,$2) WHERE id=$1`, assetID, other.ID)
 			require.NoError(t, err)
 		}
 		gotIDs = append(gotIDs, row.ID)
@@ -262,7 +262,7 @@ func TestTaskArchiveReadAtomicSnapshot(t *testing.T) {
 	require.Equal(t, int64(1), data.TokenStatistics.Totals.Calls, "summaries and rows must share the snapshot")
 	require.Contains(t, data.ExclusiveAssetIDs, assetID)
 	require.Contains(t, data.ExclusiveHosts, "snapshot.example")
-	require.Zero(t, d.DB.Stats().InUse, "export must release its connection")
+	require.Zero(t, d.BunDB.DB.Stats().InUse, "export must release its connection")
 	live, err := NewTaskArchiveStoreWithDB(d).ReadTaskArchive(t.Context(), task.ID, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), live.TokenStatistics.Totals.Calls)
@@ -307,7 +307,7 @@ func TestTaskArchiveReadCancellationClosesChannelAndTransaction(t *testing.T) {
 	require.Nil(t, data)
 	_, ok := <-records
 	require.False(t, ok)
-	require.Eventually(t, func() bool { return d.DB.Stats().InUse == 0 }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return d.BunDB.DB.Stats().InUse == 0 }, time.Second, time.Millisecond)
 	// A subsequent operation must still be able to use the shared pool.
 	_, err = NewTaskArchiveStoreWithDB(d).ReadTaskArchive(t.Context(), task.ID, nil)
 	require.NoError(t, err)
@@ -360,7 +360,7 @@ func TestTaskArchiveStatisticsQueries(t *testing.T) {
 		require.NoError(t, llmStore.InsertLLMUsage(&usage))
 	}
 	// A timestamp crossing midnight outside UTC verifies daily bucketing.
-	_, err = d.Exec(`UPDATE llm_usage SET ts='2026-01-02T01:00:00+08:00'`)
+	_, err = d.BunDB.DB.Exec(`UPDATE llm_usage SET ts='2026-01-02T01:00:00+08:00'`)
 	require.NoError(t, err)
 	for _, usage := range []SkillUsage{
 		{TaskID: task.ID, ExplorationID: task.ExplorationID, Skill: "known", AgentKey: "worker", Found: true},
@@ -382,7 +382,7 @@ func TestTaskArchiveStatisticsQueries(t *testing.T) {
 	require.NoError(t, err)
 	second, err := findingStore.AddFinding(task.ID, 0, "class", "second", SeverityLow, "", "", "worker", nil)
 	require.NoError(t, err)
-	_, err = d.Exec(`UPDATE findings SET status='confirmed' WHERE id=$1`, second)
+	_, err = d.BunDB.DB.Exec(`UPDATE findings SET status='confirmed' WHERE id=$1`, second)
 	require.NoError(t, err)
 	_, err = findingStore.AddFinding(0, 0, "unrelated", "outside task", SeverityCritical, "", "", "worker", nil)
 	require.NoError(t, err)

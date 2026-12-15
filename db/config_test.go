@@ -22,7 +22,7 @@ func TestPoolProfilesOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
+		t.Cleanup(func() { d.BunDB.DB.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 		return id
 	}
 	lo := mk("t-pool-lo", 1, false, "k1")
@@ -69,7 +69,7 @@ func TestConfigStores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, pid)
+	defer d.BunDB.DB.Exec(`DELETE FROM llm_profiles WHERE id=$1`, pid)
 	if err := llmStore.SetActiveProfile(pid); err != nil {
 		t.Fatal(err)
 	}
@@ -121,12 +121,12 @@ func TestConfigStores(t *testing.T) {
 	if len(pv) < 2 {
 		t.Fatalf("planner catalog want >=2 vars, got %d", len(pv))
 	}
-	d.Exec(`DELETE FROM agent_prompts WHERE agent_id=$1`, ag.ID)
-	d.Exec(`UPDATE agents SET current_prompt_id=NULL WHERE id=$1`, ag.ID)
+	d.BunDB.DB.Exec(`DELETE FROM agent_prompts WHERE agent_id=$1`, ag.ID)
+	d.BunDB.DB.Exec(`UPDATE agents SET current_prompt_id=NULL WHERE id=$1`, ag.ID)
 
 	// mcp + skill + visibility (bidirectional via one join)
 	// Clean up any leftover MCP from prior runs to keep this test idempotent.
-	d.Exec(`DELETE FROM mcp_servers WHERE name = 't-gh'`)
+	d.BunDB.DB.Exec(`DELETE FROM mcp_servers WHERE name = 't-gh'`)
 	mcps := NewMCPStoreWithDB(d)
 	mid, err := mcps.Save(context.Background(), &MCPServer{Name: "t-gh", Transport: "stdio", Command: "npx", Args: json.RawMessage(`["server-github"]`), Env: json.RawMessage(`{"GITHUB_TOKEN":"x"}`), Enabled: true})
 	if err != nil {
@@ -136,7 +136,7 @@ func TestConfigStores(t *testing.T) {
 	// filesystem-based, so their visibility is keyed by skill (directory) name in a
 	// dedicated table. Clear any pre-existing MCP visibility rows so the assertions
 	// below isolate on exactly what this test sets.
-	d.Exec(`DELETE FROM agent_visibility WHERE agent_id = $1 AND resource_kind = 'mcp'`, ag.ID)
+	d.BunDB.DB.Exec(`DELETE FROM agent_visibility WHERE agent_id = $1 AND resource_kind = 'mcp'`, ag.ID)
 	visibilityStore := NewVisibilityStoreWithDB(d)
 	if err := visibilityStore.ToggleVisibility(context.Background(), ag.ID, "mcp", mid, true); err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestProfileMaxTokensRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
+	t.Cleanup(func() { d.BunDB.DB.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 
 	// Keyed single-row load.
 	p, err := llmStore.ProfileByID(id)
@@ -265,7 +265,7 @@ func TestProfileMaxTokensDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
+	t.Cleanup(func() { d.BunDB.DB.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 
 	p, err := llmStore.ProfileByID(id)
 	if err != nil || p == nil {
@@ -295,7 +295,7 @@ func TestProfileRetryRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
+	t.Cleanup(func() { d.BunDB.DB.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 
 	got, err := llmStore.ProfileByID(id)
 	if err != nil || got == nil {
@@ -345,7 +345,7 @@ func TestProfileRetryClampedOnSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
+	t.Cleanup(func() { d.BunDB.DB.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
 	got, err := llmStore.ProfileByID(id)
 	if err != nil || got == nil {
 		t.Fatalf("ProfileByID: %v", err)
@@ -370,7 +370,7 @@ func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 		if hadBefore {
 			settingsStore.SetSetting(settingLLMRetryPolicy, before)
 		} else {
-			d.Exec(`DELETE FROM settings WHERE key=$1`, settingLLMRetryPolicy)
+			d.BunDB.DB.Exec(`DELETE FROM settings WHERE key=$1`, settingLLMRetryPolicy)
 		}
 	})
 
@@ -399,7 +399,7 @@ func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 	}
 
 	// 键不存在 = 全默认。
-	if _, err := d.Exec(`DELETE FROM settings WHERE key=$1`, settingLLMRetryPolicy); err != nil {
+	if _, err := d.BunDB.DB.Exec(`DELETE FROM settings WHERE key=$1`, settingLLMRetryPolicy); err != nil {
 		t.Fatal(err)
 	}
 	if got := llmStore.LLMRetryPolicy(); got != (LLMRetryPolicy{}) {

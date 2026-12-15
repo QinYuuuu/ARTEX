@@ -19,15 +19,15 @@ func TestTokenStoreQueries(t *testing.T) {
 	require.Equal(t, []ConvTokenSummary{}, conversations)
 
 	// Keep the session timezone different from the UTC grouping boundary.
-	pg.SetMaxOpenConns(1)
-	_, err = pg.Exec(`SET TIME ZONE 'Asia/Shanghai'`)
+	pg.BunDB.DB.SetMaxOpenConns(1)
+	_, err = pg.BunDB.DB.Exec(`SET TIME ZONE 'Asia/Shanghai'`)
 	require.NoError(t, err)
 	var now time.Time
-	require.NoError(t, pg.QueryRow(`SELECT now()`).Scan(&now))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT now()`).Scan(&now))
 	midnight := now.UTC().Truncate(24 * time.Hour)
 	var first, second int64
-	require.NoError(t, pg.QueryRow(`INSERT INTO explorations(goal) VALUES('first') RETURNING id`).Scan(&first))
-	require.NoError(t, pg.QueryRow(`INSERT INTO explorations(goal) VALUES('second') RETURNING id`).Scan(&second))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`INSERT INTO explorations(goal) VALUES('first') RETURNING id`).Scan(&first))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`INSERT INTO explorations(goal) VALUES('second') RETURNING id`).Scan(&second))
 	for _, row := range []struct {
 		id     int64
 		kind   string
@@ -40,7 +40,7 @@ func TestTokenStoreQueries(t *testing.T) {
 		{first, "tool_use", midnight, 1000},
 		{first, "result", now.Add(-8 * 24 * time.Hour), 2000},
 	} {
-		_, err := pg.Exec(`INSERT INTO activity(exploration_id, kind, created_at, input_tokens, output_tokens, cache_read_tokens)
+		_, err := pg.BunDB.DB.Exec(`INSERT INTO activity(exploration_id, kind, created_at, input_tokens, output_tokens, cache_read_tokens)
    VALUES($1,$2,$3,$4,$4*2,$4*3)`, row.id, row.kind, row.at, row.tokens)
 		require.NoError(t, err)
 	}
@@ -52,7 +52,7 @@ func TestTokenStoreQueries(t *testing.T) {
 	}, daily)
 
 	var profile int64
-	require.NoError(t, pg.QueryRow(`INSERT INTO llm_profiles(name, format, model) VALUES('token-fixture','openai','fixture') RETURNING id`).Scan(&profile))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`INSERT INTO llm_profiles(name, format, model) VALUES('token-fixture','openai','fixture') RETURNING id`).Scan(&profile))
 	chats := &conversationStore{db: pg}
 	empty, err := chats.CreateConversation("planner", "empty", nil)
 	require.NoError(t, err)
@@ -67,8 +67,8 @@ func TestTokenStoreQueries(t *testing.T) {
 		require.NoError(t, err)
 	}
 	var emptyTime, usedTime string
-	require.NoError(t, pg.QueryRow(`SELECT created_at::text FROM conversations WHERE id=$1`, empty.ID).Scan(&emptyTime))
-	require.NoError(t, pg.QueryRow(`SELECT created_at::text FROM conversations WHERE id=$1`, used.ID).Scan(&usedTime))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT created_at::text FROM conversations WHERE id=$1`, empty.ID).Scan(&emptyTime))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT created_at::text FROM conversations WHERE id=$1`, used.ID).Scan(&usedTime))
 	conversations, err = store.Conversations(t.Context())
 	require.NoError(t, err)
 	require.ElementsMatch(t, []ConvTokenSummary{
@@ -82,7 +82,7 @@ func TestTokenStoreQueries(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = store.Conversations(ctx)
 	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, pg.Ping()) // Store borrows, never closes, the pool.
+	require.NoError(t, pg.BunDB.Ping()) // Store borrows, never closes, the pool.
 }
 
 func TestTokenStoreRequiresInitializedDatabase(t *testing.T) {

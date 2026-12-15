@@ -12,6 +12,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/tests/testcontainer"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 )
@@ -74,24 +75,13 @@ func initTestDB(t testing.TB) (*DB, string) {
 	return d, dsn
 }
 
-// testDSN returns an isolated container DSN. Short mode skips container tests.
-func testDSN(t *testing.T) string {
-	t.Helper()
-	return testcontainer.StartPostgres(t)
-}
-
 // TestOpenSeed applies schema and verifies seeds in isolated PostgreSQL.
 func TestOpenSeed(t *testing.T) {
-	dsn := testDSN(t)
-	d, err := Open(dsn)
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, dsn := initTestDB(t)
 
 	wantAgents := len(builtinAgents)
 	var agents int
-	if err := d.QueryRow(`SELECT count(*) FROM agents WHERE builtin`).Scan(&agents); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM agents WHERE builtin`).Scan(&agents); err != nil {
 		t.Fatal(err)
 	}
 	if agents != wantAgents {
@@ -107,7 +97,7 @@ func TestOpenSeed(t *testing.T) {
 		}
 	}
 	var plannerVars int
-	if err := d.QueryRow(`
+	if err := d.BunDB.DB.QueryRow(`
 SELECT count(*) FROM agent_prompt_vars v
 JOIN agents a ON a.id = v.agent_id
 WHERE a.key = 'planner'`).Scan(&plannerVars); err != nil {
@@ -123,7 +113,7 @@ WHERE a.key = 'planner'`).Scan(&plannerVars); err != nil {
 		t.Fatal(err)
 	}
 	defer d2.Close()
-	if err := d2.QueryRow(`SELECT count(*) FROM agents WHERE builtin`).Scan(&agents); err != nil {
+	if err := d2.BunDB.DB.QueryRow(`SELECT count(*) FROM agents WHERE builtin`).Scan(&agents); err != nil {
 		t.Fatal(err)
 	}
 	if agents != wantAgents {
@@ -148,7 +138,7 @@ func openSingleConnectionTestDB(t *testing.T, dsn string) (*DB, int) {
 		t.Fatal(err)
 	}
 	core := bun.NewDB(sqlDB, pgdialect.New(), bun.WithDiscardUnknownColumns())
-	return &DB{DB: sqlDB, Operator: Operator{Core: core}, BunDB: core}, pid
+	return &DB{Operator: Operator{Core: core}, BunDB: core}, pid
 }
 
 func waitForBackendBlock(observer *DB, pid int, done <-chan error) error {
@@ -160,7 +150,7 @@ func waitForBackendBlock(observer *DB, pid int, done <-chan error) error {
 		default:
 		}
 		var blockers int
-		if err := observer.QueryRow(`SELECT cardinality(pg_blocking_pids($1))`, pid).Scan(&blockers); err != nil {
+		if err := observer.BunDB.DB.QueryRow(`SELECT cardinality(pg_blocking_pids($1))`, pid).Scan(&blockers); err != nil {
 			return err
 		}
 		if blockers > 0 {
@@ -215,4 +205,47 @@ func TestJsonbClean(t *testing.T) {
 	if got := jsonbClean(plain); string(got) != string(plain) {
 		t.Fatalf("plain JSON must be untouched, got %s", got)
 	}
+}
+
+func TestSeedBuiltinsPreservesEdits(t *testing.T) {
+	d, _ := initTestDB(t)
+	ctx := t.Context()
+	agents := NewAgentStoreWithDB(d)
+	worker, err := agents.GetAgentByKey("worker")
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	require.True(t, worker.InteractiveShell)
+	require.Equal(t, 1200, worker.RunSecs)
+	pentest, err := agents.GetAgentByKey("pentest")
+	require.NoError(t, err)
+	require.NotNil(t, pentest)
+	require.Zero(t, pentest.RunSecs)
+	skills, err := NewVisibilityStoreWithDB(d).AgentSkillNames(ctx, worker.ID)
+	require.NoError(t, err)
+	require.Contains(t, skills, "api-recon")
+
+	require.NoError(t, agents.SetAgentInteractiveShell("worker", false))
+	require.NoError(t, agents.SetAgentRunSeconds("worker", 45))
+	_, err = d.Core.NewUpdate().Table("mcp_servers").Set("enabled = true").Where("name = 'browser'").Exec(ctx)
+	require.NoError(t, err)
+	deleted, err := d.Core.NewDelete().Table("intercept_rules").Where("pattern = ?", deleteEndpointPathPattern).Exec(ctx)
+	require.NoError(t, err)
+	rows, err := deleted.RowsAffected()
+	require.NoError(t, err)
+	require.EqualValues(t, 1, rows)
+
+	// Reseeding only needs the supplied Bun executor.
+	borrowed := &DB{Operator: d.Operator}
+	require.NoError(t, borrowed.seedBuiltins(ctx))
+	worker, err = agents.GetAgentByKey("worker")
+	require.NoError(t, err)
+	require.NotNil(t, worker)
+	require.False(t, worker.InteractiveShell)
+	require.Equal(t, 45, worker.RunSecs)
+	var enabled bool
+	require.NoError(t, d.Core.NewSelect().Table("mcp_servers").Column("enabled").Where("name = 'browser'").Scan(ctx, &enabled))
+	require.True(t, enabled)
+	exists, err := d.Core.NewSelect().Table("intercept_rules").Where("pattern = ?", deleteEndpointPathPattern).Exists(ctx)
+	require.NoError(t, err)
+	require.False(t, exists)
 }

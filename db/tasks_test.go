@@ -127,12 +127,12 @@ func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
 		t.Fatalf("task should be gone")
 	}
 	var nodes int
-	d.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1`, tk.ExplorationID).Scan(&nodes)
+	d.BunDB.DB.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE exploration_id=$1`, tk.ExplorationID).Scan(&nodes)
 	if nodes != 0 {
 		t.Fatalf("exploration nodes should be cascade-deleted, got %d", nodes)
 	}
 	var exps int
-	d.QueryRow(`SELECT count(*) FROM explorations WHERE id=$1`, tk.ExplorationID).Scan(&exps)
+	d.BunDB.DB.QueryRow(`SELECT count(*) FROM explorations WHERE id=$1`, tk.ExplorationID).Scan(&exps)
 	if exps != 0 {
 		t.Fatalf("exploration should be deleted, got %d", exps)
 	}
@@ -593,13 +593,13 @@ func TestCreateTaskWithCompanyScopes(t *testing.T) {
 	var companyAssetA, companyAssetB int64
 	domainA := fmt.Sprintf("task-company-a-%d.example.test", suffix)
 	domainB := fmt.Sprintf("task-company-b-%d.example.test", suffix)
-	if err := d.QueryRow(`
+	if err := d.BunDB.DB.QueryRow(`
 INSERT INTO assets(type, domain, root_domain, company_id, company_source, task_ids)
 VALUES ('root_domain',$1,$1,$2,'explicit',ARRAY[$3]::bigint[])
 RETURNING id`, domainA, companyA, existingTask.ID).Scan(&companyAssetA); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.QueryRow(`
+	if err := d.BunDB.DB.QueryRow(`
 INSERT INTO assets(type, domain, root_domain, company_id, company_source)
 VALUES ('root_domain',$1,$1,$2,'explicit')
 RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
@@ -623,7 +623,7 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 		t.Fatalf("hydrated company IDs=%v", got.CompanyIDs)
 	}
 	var scopeCount int
-	if err := d.QueryRow(`SELECT count(*) FROM task_scope WHERE task_id=$1 AND kind='company'`, task.ID).Scan(&scopeCount); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM task_scope WHERE task_id=$1 AND kind='company'`, task.ID).Scan(&scopeCount); err != nil {
 		t.Fatal(err)
 	}
 	if scopeCount != 2 {
@@ -654,14 +654,14 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 		}
 	}
 	var existingAssociation bool
-	if err := d.QueryRow(`SELECT $1=ANY(task_ids) FROM assets WHERE id=$2`, existingTask.ID, companyAssetA).Scan(&existingAssociation); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT $1=ANY(task_ids) FROM assets WHERE id=$2`, existingTask.ID, companyAssetA).Scan(&existingAssociation); err != nil {
 		t.Fatal(err)
 	}
 	if !existingAssociation {
 		t.Fatal("company snapshot removed the asset's existing task association")
 	}
 	var existingSource string
-	if err := d.QueryRow(`SELECT source FROM task_asset_links WHERE task_id=$1 AND asset_id=$2`, existingTask.ID, companyAssetA).Scan(&existingSource); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT source FROM task_asset_links WHERE task_id=$1 AND asset_id=$2`, existingTask.ID, companyAssetA).Scan(&existingSource); err != nil {
 		t.Fatal(err)
 	}
 	if existingSource == taskCompanyAssetSource {
@@ -699,7 +699,7 @@ RETURNING id`, domainB, companyB).Scan(&companyAssetB); err != nil {
 		t.Fatalf("missing company error=%v, want %v", err, ErrTaskCompanyNotFound)
 	}
 	var leaked int
-	if err := d.QueryRow(`SELECT count(*) FROM explorations WHERE description=$1`, badDescription).Scan(&leaked); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM explorations WHERE description=$1`, badDescription).Scan(&leaked); err != nil {
 		t.Fatal(err)
 	}
 	if leaked != 0 {
@@ -755,11 +755,11 @@ func TestDeleteTaskTrafficHostsUseOneLockedTransaction(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(first.ID, false, false, false, nil)
 			_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(second.ID, false, false, false, nil)
-			_, _ = d.Exec(`DELETE FROM assets WHERE id=$1 OR url=$2`, rootAssetID, serviceURL)
+			_, _ = d.BunDB.DB.Exec(`DELETE FROM assets WHERE id=$1 OR url=$2`, rootAssetID, serviceURL)
 		})
 
 		writer, _ := openSingleConnectionTestDB(t, dsn)
-		writerTx, err := writer.Begin()
+		writerTx, err := writer.BunDB.DB.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -794,7 +794,7 @@ VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, seco
 			t.Fatalf("newly shared host %q was selected for traffic deletion: %v", host, preparedHosts)
 		}
 		var remaining int
-		if err := d.QueryRow(`SELECT count(*) FROM assets WHERE url=$1 AND $2=ANY(task_ids)`, serviceURL, second.ID).Scan(&remaining); err != nil {
+		if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM assets WHERE url=$1 AND $2=ANY(task_ids)`, serviceURL, second.ID).Scan(&remaining); err != nil {
 			t.Fatal(err)
 		}
 		if remaining != 1 {
@@ -808,7 +808,7 @@ VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, seco
 		t.Cleanup(func() {
 			_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(first.ID, false, false, false, nil)
 			_, _ = NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(second.ID, false, false, false, nil)
-			_, _ = d.Exec(`DELETE FROM assets WHERE id=$1 OR url=$2`, rootAssetID, serviceURL)
+			_, _ = d.BunDB.DB.Exec(`DELETE FROM assets WHERE id=$1 OR url=$2`, rootAssetID, serviceURL)
 		})
 
 		deleter, _ := openSingleConnectionTestDB(t, dsn)
@@ -842,7 +842,7 @@ VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, seco
 		writer, writerPID := openSingleConnectionTestDB(t, dsn)
 		writerDone := make(chan error, 1)
 		go func() {
-			_, writeErr := writer.Exec(`
+			_, writeErr := writer.BunDB.DB.Exec(`
 INSERT INTO assets(type, url, service_type, domain, task_ids)
 VALUES ('service', $1, 'http', $2, ARRAY[$3]::bigint[])`, serviceURL, host, second.ID)
 			writerDone <- writeErr
@@ -1048,14 +1048,14 @@ func TestTaskBunQueries(t *testing.T) {
 	// Multiple pins sort by pin time before the descending task IDs.
 	_, err = writes.UpdateTask(first.ID, TaskPatch{Pinned: &pinned})
 	require.NoError(t, err)
-	_, err = d.Exec("UPDATE tasks SET pinned_at=$1 WHERE id=$2", got.PinnedAt.Add(time.Second), first.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE tasks SET pinned_at=$1 WHERE id=$2", got.PinnedAt.Add(time.Second), first.ID)
 	require.NoError(t, err)
 	listed, err = reads.ListTasks()
 	require.NoError(t, err)
 	require.Equal(t, first.ID, listed[0].ID)
 	require.Equal(t, task.ID, listed[1].ID)
 
-	_, err = d.Exec("UPDATE tasks SET deleted_at=now() WHERE id=$1", first.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE tasks SET deleted_at=now() WHERE id=$1", first.ID)
 	require.NoError(t, err)
 	missing, err = reads.GetTask(first.ID)
 	require.NoError(t, err)
@@ -1272,7 +1272,7 @@ func TestTaskListMetricsAll(t *testing.T) {
 	require.Equal(t, map[int64]TaskListMetrics{}, all)
 
 	// Keep task IDs distinct from exploration IDs to catch incorrect join keys.
-	_, err = d.Exec(`INSERT INTO explorations(goal) VALUES ('standalone')`)
+	_, err = d.BunDB.DB.Exec(`INSERT INTO explorations(goal) VALUES ('standalone')`)
 	require.NoError(t, err)
 	task, err := store.CreateTaskWithOptions("task-list-metrics", "goal", TaskCreateOptions{})
 	require.NoError(t, err)
@@ -1280,21 +1280,21 @@ func TestTaskListMetricsAll(t *testing.T) {
 	require.NoError(t, err)
 	deleted, err := store.CreateTaskWithOptions("deleted", "goal", TaskCreateOptions{})
 	require.NoError(t, err)
-	_, err = d.Exec(`UPDATE tasks SET deleted_at = now() WHERE id = $1`, deleted.ID)
+	_, err = d.BunDB.DB.Exec(`UPDATE tasks SET deleted_at = now() WHERE id = $1`, deleted.ID)
 	require.NoError(t, err)
 
 	latestAt := time.Now().Truncate(time.Second)
-	_, err = d.Exec(`INSERT INTO activity(
+	_, err = d.BunDB.DB.Exec(`INSERT INTO activity(
 		exploration_id, kind, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at
 	) VALUES ($1,'tool_result',999,999,999,999,$2),
 	         ($1,'result',11,7,3,2,$3), ($1,'result',1,2,NULL,3,$3)`,
 		task.ExplorationID, latestAt, latestAt.Add(-time.Second))
 	require.NoError(t, err)
-	_, err = d.Exec(`INSERT INTO exploration_nodes(exploration_id, kind, state) VALUES
+	_, err = d.BunDB.DB.Exec(`INSERT INTO exploration_nodes(exploration_id, kind, state) VALUES
 		($1,'goal','met'), ($1,'goal','open'), ($1,'goal','abandoned'),
 		($1,'intent','running'), ($1,'intent','paused'), ($1,'intent','done')`, task.ExplorationID)
 	require.NoError(t, err)
-	_, err = d.Exec(`INSERT INTO findings(task_id, severity) VALUES
+	_, err = d.BunDB.DB.Exec(`INSERT INTO findings(task_id, severity) VALUES
 		($1,'critical'), ($1,'high'), ($1,'high'), ($1,'medium'), ($1,'low'), ($1,'unknown')`, task.ID)
 	require.NoError(t, err)
 

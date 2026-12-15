@@ -15,7 +15,7 @@ func TestTokenStatsBySessionUsesCompleteIntentHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	store := NewExplorationActivityStoreWithDB(d)
 
 	nodeStore := NewExplorationNodeStoreWithDB(d)
@@ -32,7 +32,7 @@ func TestTokenStatsBySessionUsesCompleteIntentHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, otherExpID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, otherExpID)
 	foreignIntentID, err := nodeStore.AddIntent(otherExpID, map[string]any{"summary": "foreign worker"}, 1, nil, "planner")
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestActivityHistoryPaginationBySession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	es := NewExplorationActivityStoreWithDB(d)
 
 	nodeStore := NewExplorationNodeStoreWithDB(d)

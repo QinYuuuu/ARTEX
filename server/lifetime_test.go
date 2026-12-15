@@ -232,10 +232,10 @@ func TestRuntimeBorrowsSharedDatabase(t *testing.T) {
 	require.NoError(t, err)
 	app.Shutdown(agent.AbortShutdown)
 	require.Same(t, pg, db.GetDB())
-	require.NoError(t, pg.PingContext(t.Context()), "application shutdown must leave the shared pool open")
+	require.NoError(t, pg.BunDB.PingContext(t.Context()), "application shutdown must leave the shared pool open")
 	require.NoError(t, db.CloseDB())
 	require.Nil(t, db.GetDB())
-	require.Error(t, pg.PingContext(t.Context()))
+	require.Error(t, pg.BunDB.PingContext(t.Context()))
 }
 
 func TestInitializationFailureLeavesBorrowedDatabaseOpen(t *testing.T) {
@@ -245,5 +245,5 @@ func TestInitializationFailureLeavesBorrowedDatabaseOpen(t *testing.T) {
 	var app Lifetime
 	s := testServer(&Runtime{life: &app, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest("")})
 	require.Error(t, s.initRuntimeResources(&appconfig.Config{DataDir: path}))
-	require.NoError(t, pg.PingContext(t.Context()))
+	require.NoError(t, pg.BunDB.PingContext(t.Context()))
 }

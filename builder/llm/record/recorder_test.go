@@ -104,9 +104,9 @@ func TestSideUsageRecordedOnceOnConsumerCancellation(t *testing.T) {
 		cancel()
 		var count, input, output int
 		var worker, status string
-		err := pg.QueryRow(`SELECT count(*),max(input_tokens),max(output_tokens),max(worker),max(status)
+		err := pg.BunDB.DB.QueryRow(`SELECT count(*),max(input_tokens),max(output_tokens),max(worker),max(status)
 FROM llm_usage WHERE profile_name=$1`, profile).Scan(&count, &input, &output, &worker, &status)
-		_, _ = pg.Exec(`DELETE FROM llm_usage WHERE profile_name=$1`, profile)
+		_, _ = pg.BunDB.DB.Exec(`DELETE FROM llm_usage WHERE profile_name=$1`, profile)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -103,7 +103,7 @@ func TestSharedDBLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, observer.Close()) })
 	var exists bool
-	require.NoError(t, observer.QueryRow("SELECT to_regclass('public.agents') IS NOT NULL").Scan(&exists))
+	require.NoError(t, observer.BunDB.DB.QueryRow("SELECT to_regclass('public.agents') IS NOT NULL").Scan(&exists))
 	require.False(t, exists, "InitDB must not apply schema or seeds")
 
 	const callers = 8
@@ -140,11 +140,11 @@ func TestSharedDBLifecycle(t *testing.T) {
 	require.Same(t, shared, database.GetDB())
 	require.NoError(t, shared.BunDB.PingContext(t.Context()))
 	var builtins int
-	require.NoError(t, shared.QueryRow("SELECT count(*) FROM agents WHERE builtin").Scan(&builtins))
+	require.NoError(t, shared.BunDB.DB.QueryRow("SELECT count(*) FROM agents WHERE builtin").Scan(&builtins))
 	require.Positive(t, builtins, "the shared pool must include schema and seeds before publication")
 	for _, table := range []string{"llm_records", "llm_usage"} {
 		var exists bool
-		require.NoError(t, shared.QueryRow("SELECT to_regclass($1) IS NOT NULL", "public."+table).Scan(&exists))
+		require.NoError(t, shared.BunDB.DB.QueryRow("SELECT to_regclass($1) IS NOT NULL", "public."+table).Scan(&exists))
 		require.True(t, exists, "startup must initialize %s", table)
 	}
 	require.NoError(t, database.CloseDB())
@@ -162,7 +162,7 @@ func TestSharedDBSchemaFailureAllowsRetry(t *testing.T) {
 	observer, err := database.NewDB(t.Context(), config)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, observer.Close()) })
-	_, err = observer.Exec("CREATE TABLE companies (id bigint PRIMARY KEY)")
+	_, err = observer.BunDB.DB.Exec("CREATE TABLE companies (id bigint PRIMARY KEY)")
 	require.NoError(t, err)
 	config.DSN += "&application_name=artex_shared_schema_failure"
 	t.Setenv("ARTEX_PG_DSN", config.DSN)
@@ -171,16 +171,16 @@ func TestSharedDBSchemaFailureAllowsRetry(t *testing.T) {
 	require.Nil(t, database.GetDB(), "failed schema initialization must not publish a pool")
 	require.Eventually(t, func() bool {
 		var count int
-		err := observer.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", "artex_shared_schema_failure").Scan(&count)
+		err := observer.BunDB.DB.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", "artex_shared_schema_failure").Scan(&count)
 		return err == nil && count == 0
 	}, 5*time.Second, 10*time.Millisecond, "failed initialization must close its sessions")
-	_, err = observer.Exec("DROP TABLE companies CASCADE")
+	_, err = observer.BunDB.DB.Exec("DROP TABLE companies CASCADE")
 	require.NoError(t, err)
 	require.NoError(t, database.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
 	require.NoError(t, database.MigrateDB(t.Context()))
 	require.NotNil(t, database.GetDB())
 	var builtins int
-	require.NoError(t, database.GetDB().QueryRow("SELECT count(*) FROM agents WHERE builtin").Scan(&builtins))
+	require.NoError(t, database.GetDB().BunDB.DB.QueryRow("SELECT count(*) FROM agents WHERE builtin").Scan(&builtins))
 	require.Positive(t, builtins)
 }
 
@@ -197,7 +197,7 @@ func TestSharedDBCloseBeforeMigration(t *testing.T) {
 	require.NoError(t, database.CloseDB())
 	require.Eventually(t, func() bool {
 		var count int
-		err := observer.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", "artex_pending_migration").Scan(&count)
+		err := observer.BunDB.DB.QueryRow("SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", "artex_pending_migration").Scan(&count)
 		return err == nil && count == 0
 	}, 5*time.Second, 10*time.Millisecond, "CloseDB must release even an unpublished connection")
 	require.ErrorIs(t, database.MigrateDB(t.Context()), database.ErrDBUninitialized)
@@ -214,9 +214,9 @@ func TestSharedDBCloseBeforeMigration(t *testing.T) {
 func TestDBSQLAndBunCompatibility(t *testing.T) {
 	db := tests.InitRawTestDB(t)
 	ctx := t.Context()
-	_, err := db.ExecContext(ctx, "CREATE TABLE compatibility_values (id bigint PRIMARY KEY, value text NOT NULL)")
+	_, err := db.BunDB.DB.ExecContext(ctx, "CREATE TABLE compatibility_values (id bigint PRIMARY KEY, value text NOT NULL)")
 	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, "INSERT INTO compatibility_values VALUES ($1, $2)", 1, "literal ? and $1")
+	_, err = db.BunDB.DB.ExecContext(ctx, "INSERT INTO compatibility_values VALUES ($1, $2)", 1, "literal ? and $1")
 	require.NoError(t, err)
 	var row struct{ Value string }
 	require.NoError(t, db.Core.NewRaw("SELECT * FROM compatibility_values WHERE id = ?", 1).Scan(ctx, &row))
@@ -232,11 +232,11 @@ func TestDBSQLAndBunCompatibility(t *testing.T) {
 	})
 	require.ErrorIs(t, err, rollback)
 	var value string
-	require.NoError(t, db.QueryRowContext(ctx, "SELECT value FROM compatibility_values WHERE id = $1", 1).Scan(&value))
+	require.NoError(t, db.BunDB.DB.QueryRowContext(ctx, "SELECT value FROM compatibility_values WHERE id = $1", 1).Scan(&value))
 	require.Equal(t, row.Value, value, "SQL callers must observe Bun transaction rollback")
 
 	// A SQL session reserves a connection from the same pool exposed to pgx callers.
-	conn, err := db.Conn(ctx)
+	conn, err := db.BunDB.DB.Conn(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	pool, ok := db.GetPGXPool()
@@ -245,7 +245,7 @@ func TestDBSQLAndBunCompatibility(t *testing.T) {
 	require.NoError(t, conn.Close())
 	require.Zero(t, pool.Stat().AcquiredConns())
 	require.NoError(t, db.Close())
-	require.Error(t, db.PingContext(ctx))
+	require.Error(t, db.BunDB.PingContext(ctx))
 	require.Error(t, pool.Ping(ctx))
 }
 
@@ -275,7 +275,7 @@ func TestOpenClosesPoolOnSchemaFailure(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, observer.Close()) })
 	// An incompatible existing table makes initialization fail after opening the pool.
-	_, err = observer.ExecContext(t.Context(), "CREATE TABLE companies (id bigint PRIMARY KEY)")
+	_, err = observer.BunDB.DB.ExecContext(t.Context(), "CREATE TABLE companies (id bigint PRIMARY KEY)")
 	require.NoError(t, err)
 	connection, err := database.Open(config.DSN + "&application_name=artex_schema_failure")
 	if connection != nil {
@@ -285,7 +285,7 @@ func TestOpenClosesPoolOnSchemaFailure(t *testing.T) {
 	require.Nil(t, connection)
 	require.Eventually(t, func() bool {
 		var count int
-		err := observer.QueryRowContext(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", "artex_schema_failure").Scan(&count)
+		err := observer.BunDB.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", "artex_schema_failure").Scan(&count)
 		return err == nil && count == 0
 	}, 5*time.Second, 10*time.Millisecond, "failed Open must close all of its PostgreSQL sessions")
 }

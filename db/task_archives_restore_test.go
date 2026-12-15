@@ -83,7 +83,7 @@ func TestTaskArchiveWriteDependencyRechecks(t *testing.T) {
 		require.NoError(t, store.DeleteTaskArchiveStub(job.ID))
 	}
 	var count int
-	require.NoError(t, d.QueryRow("SELECT count(*) FROM explorations WHERE id IN ($1, $2)", child.ExplorationID, source.ExplorationID).Scan(&count))
+	require.NoError(t, d.BunDB.DB.QueryRow("SELECT count(*) FROM explorations WHERE id IN ($1, $2)", child.ExplorationID, source.ExplorationID).Scan(&count))
 	require.Zero(t, count)
 }
 
@@ -106,9 +106,9 @@ func TestTaskArchiveRestoreAssetOwnershipAndRollback(t *testing.T) {
 	shared := add("shared.example", task.ID)
 	occupied := add("original.example", task.ID)
 	var nodeID int64
-	require.NoError(t, d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,payload)
+	require.NoError(t, d.BunDB.DB.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,payload)
         VALUES($1,'intent','done',jsonb_build_object('asset_ids',jsonb_build_array($2::bigint))) RETURNING id`, task.ExplorationID, occupied).Scan(&nodeID))
-	_, err = d.Exec("INSERT INTO exploration_anchors(node_id,asset_id) VALUES($1,$2)", nodeID, occupied)
+	_, err = d.BunDB.DB.Exec("INSERT INTO exploration_anchors(node_id,asset_id) VALUES($1,$2)", nodeID, occupied)
 	require.NoError(t, err)
 	_, err = store.QueueTaskArchive(task.ID)
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestTaskArchiveRestoreAssetOwnershipAndRollback(t *testing.T) {
 	require.Equal(t, shared, add("shared.example", other.ID))
 	require.Error(t, store.CompleteTaskArchive(job.ID, snapshot, "invalid\x00path", "sha", 10, 5))
 	require.NoError(t, store.CompleteTaskArchive(job.ID, snapshot, "it's archived", "sha", 10, 5))
-	_, err = d.Exec("INSERT INTO assets(id,type,domain) VALUES($1,'root_domain','owner.example')", occupied)
+	_, err = d.BunDB.DB.Exec("INSERT INTO assets(id,type,domain) VALUES($1,'root_domain','owner.example')", occupied)
 	require.NoError(t, err)
 	_, err = store.QueueTaskArchiveRestore(job.ID)
 	require.NoError(t, err)

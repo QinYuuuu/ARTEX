@@ -1,113 +1,91 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/common/tests"
-	"github.com/Autumn-27/artex/component/exploration"
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
+	mockagent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
-type failingFindingRecorder struct{}
+func callReportFinding(t *testing.T, tools *ToolSet, body string) string {
+	t.Helper()
+	res, err := tools.addFinding().Call(t.Context(), json.RawMessage(body), nil)
+	require.NoError(t, err)
+	return res.Flatten()
+}
 
-func (failingFindingRecorder) Record(context.Context, db.RecordFindingInput, []db.TrafficRef) (*db.RecordedFinding, error) {
-	return nil, errors.New("fixture persistence failed")
+func requireRecordedFinding(t *testing.T, result string, want *dto.RecordedFinding) {
+	t.Helper()
+	first, raw, ok := strings.Cut(result, "\n")
+	require.True(t, ok, result)
+	require.Equal(t, fmt.Sprintf("finding recorded: %d", want.NodeID), first)
+	var got struct {
+		dto.RecordedFinding
+		Status string `json:"evidence_status"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(raw), &got))
+	require.Equal(t, *want, got.RecordedFinding)
+	require.Equal(t, "not_bound", got.Status)
 }
 
 func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
-	d := tests.InitSharedTestDB(t)
-	task, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("TCP evidence", "fixture", db.TaskCreateOptions{})
-	if err != nil {
-		t.Fatal(err)
+	tools := NewToolSet(&Blackboard{id: 23, explorations: mockdb.NewMockExplorationStore(t)}, "fixture")
+	tools.SetTaskID(17)
+	recorder := mockagent.NewMockFindingRecorder(t)
+	tools.SetFindingRecorder(recorder)
+	input := dto.RecordFindingInput{
+		TaskID: 17, ExplorationID: 23, Worker: "fixture", VulnClass: "TCP", Severity: "low",
+		Summary: "verified TCP fixture", Evidence: "command output proves the finding",
 	}
-	defer db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
-	ts := NewToolSet(nil, "")
-	ts.ts, ts.taskID = NewBlackboard(task.ExplorationID), task.ID
-	cfg := &config.Config{}
-	recorder, err := exploration.NewFindingEvidence(cfg, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	var notices []string
+	tools.notifyFinding = func(_ int64, summary string) { notices = append(notices, summary) }
+	for i, refs := range []string{"", `,"traffic_refs":[]`, `,"traffic_refs":null`} {
+		want := &dto.RecordedFinding{FindingID: int64(41 + i), NodeID: int64(91 + i), Traffic: &dto.FindingTraffic{Bindings: []dto.FindingTrafficBinding{}}}
+		recorder.EXPECT().Record(mock.Anything, input, []dto.TrafficRef{}).Return(want, nil).Once()
+		result := callReportFinding(t, tools, `{"vulnclass":"TCP","severity":"low","summary":"verified TCP fixture","evidence":"command output proves the finding"`+refs+`}`)
+		requireRecordedFinding(t, result, want)
 	}
-	ts.SetFindingRecorder(recorder)
-	notices := 0
-	ts.notifyFinding = func(int64, string) { notices++ }
-	for _, refs := range []string{"", `,"traffic_refs":[]`, `,"traffic_refs":null`} {
-		res, err := ts.addFinding().Call(t.Context(), json.RawMessage(`{"vulnclass":"TCP","severity":"low","summary":"verified TCP fixture","evidence":"command output proves the finding"`+refs+`}`), nil)
-		if err != nil || !strings.HasPrefix(res.Flatten(), "finding recorded: ") {
-			t.Fatalf("optional traffic rejected: %v %s", err, res.Flatten())
-		}
-		var out db.RecordedFinding
-		if err := json.Unmarshal([]byte(strings.SplitN(res.Flatten(), "\n", 2)[1]), &out); err != nil {
-			t.Fatal(err)
-		}
-		f, err := db.NewFindingStoreWithDB(d).GetFinding(out.FindingID)
-		if err != nil || f == nil || len(out.Traffic.Bindings) != 0 || f.Evidence != "command output proves the finding" {
-			t.Fatalf("lost non-HTTP evidence: %+v %v", f, err)
-		}
-	}
-	if notices != 3 {
-		t.Fatalf("successful reports notified %d times", notices)
-	}
+	require.Equal(t, []string{input.Summary, input.Summary, input.Summary}, notices)
+	require.EqualValues(t, 3, tools.writes.Findings)
 }
 
 func TestReportFindingAtomicContract(t *testing.T) {
 	old := FindingTrafficBindingEnabled
 	FindingTrafficBindingEnabled = func() bool { return true }
 	t.Cleanup(func() { FindingTrafficBindingEnabled = old })
-	d := tests.InitTestDB(t)
-	task, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("report contract", "fixture", db.TaskCreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
-	ts := NewToolSet(nil, "")
-	ts.ts = newBlackboard(d, task.ExplorationID)
-	ts.taskID = task.ID
-	ts.worker = "fixture"
-	notices := 0
-	ts.notifyFinding = func(int64, string) { notices++ }
-	call := func(body string) string {
-		t.Helper()
-		res, err := ts.addFinding().Call(t.Context(), json.RawMessage(body), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.Flatten()
-	}
-	ts.SetFindingRecorder(failingFindingRecorder{})
-	if got := call(`{"vulnclass":"TEST","summary":"fail","severity":"low","traffic_refs":[{"traffic_id":"x"}]}`); !strings.Contains(got, "persistence failed") {
-		t.Fatal(got)
-	}
-	if notices != 0 || ts.writes.Findings != 0 {
-		t.Fatal("notified before commit")
-	}
-	ts.SetFindingRecorder(nil)
-	got := call(`{"vulnclass":"TEST","summary":"legacy report","severity":"low"}`)
-	lines := strings.SplitN(got, "\n", 2)
-	if len(lines) != 2 {
-		t.Fatal(got)
-	}
-	var out db.RecordedFinding
-	if err = json.Unmarshal([]byte(lines[1]), &out); err != nil {
-		t.Fatal(err)
-	}
-	if lines[0] != fmt.Sprintf("finding recorded: %d", out.NodeID) || out.FindingID <= 0 || notices != 1 {
-		t.Fatal(got)
-	}
-	f, err := db.NewFindingStoreWithDB(d).GetFinding(out.FindingID)
-	if err != nil || f == nil || f.NodeID == nil || *f.NodeID != out.NodeID {
-		t.Fatalf("wrong finding/node mapping: %+v %v", f, err)
-	}
-	if got = call(`{"vulnclass":"TEST","summary":"no storage","severity":"low","traffic_refs":[{"traffic_id":"x"}]}`); !strings.Contains(got, "未登记") {
-		t.Fatal(got)
-	}
-	if notices != 1 {
-		t.Fatal("failed tool triggered reporter")
-	}
+
+	store := mockdb.NewMockExplorationStore(t)
+	tools := NewToolSet(&Blackboard{id: 23, explorations: store}, "fixture")
+	tools.SetTaskID(17)
+	var notices []string
+	tools.notifyFinding = func(_ int64, summary string) { notices = append(notices, summary) }
+	recorder := mockagent.NewMockFindingRecorder(t)
+	tools.SetFindingRecorder(recorder)
+	input := dto.RecordFindingInput{TaskID: 17, ExplorationID: 23, Worker: "fixture", VulnClass: "TEST", Severity: "low", Summary: "fail"}
+	recorder.EXPECT().Record(mock.Anything, input, []dto.TrafficRef{{TrafficID: "x", Role: "supporting"}}).
+		Return(nil, errors.New("fixture persistence failed")).Once()
+	got := callReportFinding(t, tools, `{"vulnclass":"TEST","summary":"fail","severity":"low","traffic_refs":[{"traffic_id":"x"}]}`)
+	require.Contains(t, got, "persistence failed")
+	require.Empty(t, notices)
+	require.Zero(t, tools.writes.Findings)
+
+	tools.SetFindingRecorder(nil)
+	input.Summary = "legacy report"
+	want := &dto.RecordedFinding{FindingID: 42, NodeID: 93, Traffic: &dto.FindingTraffic{Bindings: []dto.FindingTrafficBinding{}}}
+	store.EXPECT().RecordFinding(mock.Anything, input).Return(want, nil).Once()
+	got = callReportFinding(t, tools, `{"vulnclass":"TEST","summary":"legacy report","severity":"low"}`)
+	requireRecordedFinding(t, got, want)
+	require.Equal(t, []string{input.Summary}, notices)
+
+	got = callReportFinding(t, tools, `{"vulnclass":"TEST","summary":"no storage","severity":"low","traffic_refs":[{"traffic_id":"x"}]}`)
+	require.Contains(t, got, "未登记")
+	require.Equal(t, []string{input.Summary}, notices)
+	require.EqualValues(t, 1, tools.writes.Findings)
 }

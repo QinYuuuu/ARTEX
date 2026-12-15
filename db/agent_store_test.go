@@ -14,7 +14,7 @@ func TestAgentStoreAtomicPromptAndProfileBinding(t *testing.T) {
 	a, err := store.CreateAgent("rollback", "Rollback", "")
 	require.NoError(t, err)
 	// Reject publishing the new prompt pointer after its version row was inserted.
-	_, err = pg.Exec(`ALTER TABLE agents ADD CONSTRAINT test_prompt_publish CHECK (key <> 'rollback' OR current_prompt_id IS NULL)`)
+	_, err = pg.BunDB.DB.Exec(`ALTER TABLE agents ADD CONSTRAINT test_prompt_publish CHECK (key <> 'rollback' OR current_prompt_id IS NULL)`)
 	require.NoError(t, err)
 	_, err = store.SavePrompt(a.ID, "template", "note", "ui")
 	require.Error(t, err)
@@ -24,7 +24,7 @@ func TestAgentStoreAtomicPromptAndProfileBinding(t *testing.T) {
 	prompt, err := store.CurrentPrompt(a.ID)
 	require.NoError(t, err)
 	require.Empty(t, prompt)
-	_, err = pg.Exec(`ALTER TABLE agents DROP CONSTRAINT test_prompt_publish`)
+	_, err = pg.BunDB.DB.Exec(`ALTER TABLE agents DROP CONSTRAINT test_prompt_publish`)
 	require.NoError(t, err)
 	version, err := store.SavePrompt(a.ID, "first", "note", "ui")
 	require.NoError(t, err)
@@ -41,5 +41,5 @@ func TestAgentStoreAtomicPromptAndProfileBinding(t *testing.T) {
 	got, err := store.GetAgentByKey(a.Key)
 	require.NoError(t, err)
 	require.Nil(t, got.LLMProfileID)
-	require.NoError(t, pg.Ping(), "the store borrows the owner's connection")
+	require.NoError(t, pg.BunDB.Ping(), "the store borrows the owner's connection")
 }

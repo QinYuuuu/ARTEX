@@ -17,19 +17,17 @@ import (
 )
 
 func TestInterceptApprovalFilters(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
+	d, _ := initTestDB(t)
 	store := NewInterceptStoreWithDB(d)
 	scope := "approval-filter-" + t.Name()
-	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM intercept_pending WHERE task_id IN ($1,$2)`, scope, scope+"-other") })
+	t.Cleanup(func() {
+		_, _ = d.BunDB.DB.Exec(`DELETE FROM intercept_pending WHERE task_id IN ($1,$2)`, scope, scope+"-other")
+	})
 	rule, err := store.CreateInterceptRule("filter fixture", "tool_name", "string", "Bash", "deny", "fixture", 1, true, false, 0, "deny")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM intercept_rules WHERE id=$1`, rule.ID) })
+	t.Cleanup(func() { _, _ = d.BunDB.DB.Exec(`DELETE FROM intercept_rules WHERE id=$1`, rule.ID) })
 	filter := InterceptApprovalFilter{Status: "denied", DecisionSource: "model"}
 	_, baseline, err := store.ListAllInterceptsPage(1, 20, filter)
 	if err != nil {
@@ -58,7 +56,7 @@ func TestInterceptApprovalFilters(t *testing.T) {
 					}
 					// Legacy source fields and tied timestamps must filter/page consistently.
 					if i == 0 {
-						if _, err = d.Exec(`UPDATE intercept_pending SET decision_source='' WHERE id=$1`, id); err != nil {
+						if _, err = d.BunDB.DB.Exec(`UPDATE intercept_pending SET decision_source='' WHERE id=$1`, id); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -69,7 +67,7 @@ func TestInterceptApprovalFilters(t *testing.T) {
 			}
 		}
 	}
-	if _, err := d.Exec(`UPDATE intercept_pending SET created_at='2099-01-01' WHERE task_id IN ($1,$2)`, scope, scope+"-other"); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE intercept_pending SET created_at='2099-01-01' WHERE task_id IN ($1,$2)`, scope, scope+"-other"); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -134,7 +132,7 @@ func TestInterceptApprovalFilters(t *testing.T) {
 		t.Fatalf("invalid value escaped filter: %d %v", total, err)
 	}
 	// A rule's persisted source survives deletion of its associated rule.
-	_, err = d.Exec(`UPDATE intercept_pending SET decision_source='rule' WHERE task_id=$1 AND rule_id=$2`, scope, rule.ID)
+	_, err = d.BunDB.DB.Exec(`UPDATE intercept_pending SET decision_source='rule' WHERE task_id=$1 AND rule_id=$2`, scope, rule.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,11 +151,7 @@ func TestInterceptApprovalFilters(t *testing.T) {
 }
 
 func TestInterceptDetails(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
+	d, _ := initTestDB(t)
 	store := NewInterceptStoreWithDB(d)
 	create := func(t *testing.T, audit *InterceptAudit) int64 {
 		t.Helper()
@@ -165,7 +159,7 @@ func TestInterceptDetails(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM intercept_pending WHERE id=$1`, id) })
+		t.Cleanup(func() { _, _ = d.BunDB.DB.Exec(`DELETE FROM intercept_pending WHERE id=$1`, id) })
 		return id
 	}
 	t.Run("legacy and lazy payload", func(t *testing.T) {
@@ -261,7 +255,7 @@ func TestInterceptDetails(t *testing.T) {
 		for _, legacy := range []bool{true, false} {
 			id := create(t, &InterceptAudit{InitialAction: "ask", ExecutionStatus: "not_started"})
 			var raw []byte
-			if err := d.QueryRow(`SELECT row_to_json(ip) FROM intercept_pending ip WHERE id=$1`, id).Scan(&raw); err != nil {
+			if err := d.BunDB.DB.QueryRow(`SELECT row_to_json(ip) FROM intercept_pending ip WHERE id=$1`, id).Scan(&raw); err != nil {
 				t.Fatal(err)
 			}
 			var row map[string]any
@@ -316,11 +310,7 @@ func TestInterceptDetails(t *testing.T) {
 }
 
 func TestInterceptExecutionNavigation(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = d.Close() })
+	d, _ := initTestDB(t)
 	store := NewInterceptStoreWithDB(d)
 	approval := func(conv int64, task, id string, exact bool) int64 {
 		t.Helper()
@@ -332,7 +322,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM intercept_pending WHERE id=$1`, n) })
+		t.Cleanup(func() { _, _ = d.BunDB.DB.Exec(`DELETE FROM intercept_pending WHERE id=$1`, n) })
 		return n
 	}
 	conversations := &conversationStore{db: d}
@@ -342,7 +332,7 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM conversations WHERE id=$1`, c.ID) })
+		t.Cleanup(func() { _, _ = d.BunDB.DB.Exec(`DELETE FROM conversations WHERE id=$1`, c.ID) })
 		return c.ID
 	}
 	addConv := func(c int64, kind, id string) int64 {
@@ -379,8 +369,8 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 		}
 		exp := task.ExplorationID
 		t.Cleanup(func() {
-			_, _ = d.Exec(`DELETE FROM tasks WHERE id=$1`, task.ID)
-			_, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, exp)
+			_, _ = d.BunDB.DB.Exec(`DELETE FROM tasks WHERE id=$1`, task.ID)
+			_, _ = d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, exp)
 		})
 		es := NewExplorationActivityStoreWithDB(d)
 		intent, err := NewExplorationNodeStoreWithDB(d).AddIntent(exp, map[string]any{"summary": "do not parse agent label"}, 1, nil, "planner")
@@ -414,19 +404,19 @@ func TestInterceptExecutionNavigation(t *testing.T) {
 			t.Fatal(err)
 		}
 		deletedApproval := approval(0, fmt.Sprint(task.ID), deletedCall, true)
-		if _, err = d.Exec(`DELETE FROM activity WHERE id=$1`, deletedSeq); err != nil {
+		if _, err = d.BunDB.DB.Exec(`DELETE FROM activity WHERE id=$1`, deletedSeq); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = store.GetInterceptExecution(deletedApproval); !errors.Is(err, ErrInterceptSessionDeleted) {
 			t.Fatalf("deleted session: %v", err)
 		}
-		if _, err = d.Exec(`UPDATE tasks SET archived_at=NOW() WHERE id=$1`, task.ID); err != nil {
+		if _, err = d.BunDB.DB.Exec(`UPDATE tasks SET archived_at=NOW() WHERE id=$1`, task.ID); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = store.GetInterceptExecution(deletedApproval); !errors.Is(err, ErrInterceptTaskDeleted) {
 			t.Fatalf("archived task: %v", err)
 		}
-		if _, err = d.Exec(`UPDATE tasks SET archived_at=NULL WHERE id=$1`, task.ID); err != nil {
+		if _, err = d.BunDB.DB.Exec(`UPDATE tasks SET archived_at=NULL WHERE id=$1`, task.ID); err != nil {
 			t.Fatal(err)
 		}
 		a := Activity{Worker: "work#7", NodeID: &intent, Kind: "tool_use", Tool: "Bash", ToolUseID: "unpaired", Summary: "pwd"}

@@ -22,7 +22,7 @@ func TestSearchMentionsPostgres(t *testing.T) {
 	h := &Handler{mentions: service}
 	for i := range 23 {
 		name := fmt.Sprintf("chat-mention-integration-%02d", i)
-		_, err := pg.Exec(`INSERT INTO companies(name,nkey) VALUES($1,$1)`, name)
+		_, err := pg.BunDB.DB.Exec(`INSERT INTO companies(name,nkey) VALUES($1,$1)`, name)
 		require.NoError(t, err)
 	}
 	search := func(query, cursor string, status int) dto.ChatMentionPage {

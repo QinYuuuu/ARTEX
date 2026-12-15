@@ -35,15 +35,15 @@ func TestSkillStoreQueries(t *testing.T) {
 	cancel()
 	_, err = store.RecentSkillCalls(ctx, "demo", 1)
 	require.Error(t, err)
-	_, err = d.Exec(`INSERT INTO agent_skill_visibility(agent_id,skill_name,enabled) SELECT id,'demo',true FROM agents LIMIT 1`)
+	_, err = d.BunDB.DB.Exec(`INSERT INTO agent_skill_visibility(agent_id,skill_name,enabled) SELECT id,'demo',true FROM agents LIMIT 1`)
 	require.NoError(t, err)
-	_, err = d.Exec(`INSERT INTO agent_skill_visibility(agent_id,skill_name,enabled) SELECT id,'other',true FROM agents LIMIT 1`)
+	_, err = d.BunDB.DB.Exec(`INSERT INTO agent_skill_visibility(agent_id,skill_name,enabled) SELECT id,'other',true FROM agents LIMIT 1`)
 	require.NoError(t, err)
 	require.NoError(t, store.DeleteSkillVisibility(t.Context(), "demo"))
 	var count int
-	require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM agent_skill_visibility WHERE skill_name='demo'`).Scan(&count))
+	require.NoError(t, d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM agent_skill_visibility WHERE skill_name='demo'`).Scan(&count))
 	require.Zero(t, count)
-	require.NoError(t, d.QueryRow(`SELECT COUNT(*) FROM agent_skill_visibility WHERE skill_name='other'`).Scan(&count))
+	require.NoError(t, d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM agent_skill_visibility WHERE skill_name='other'`).Scan(&count))
 	require.Equal(t, 1, count)
 }
 

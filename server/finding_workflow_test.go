@@ -43,7 +43,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	s, initial, request := trafficEvidenceServer(t)
 	pg := s.pg
 	ctx := context.Background()
-	if _, err := pg.Exec(`DELETE FROM settings WHERE key=$1`, settingAgentTrafficBinding); err != nil {
+	if _, err := pg.BunDB.DB.Exec(`DELETE FROM settings WHERE key=$1`, settingAgentTrafficBinding); err != nil {
 		t.Fatal(err)
 	}
 	settingsStore := db.NewSettingsStoreWithDB(pg)

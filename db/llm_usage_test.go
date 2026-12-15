@@ -22,7 +22,7 @@ func TestLLMUsageAggregates(t *testing.T) {
 	require.Equal(t, JudgeUsage{Daily: []JudgeDayUsage{}}, usage)
 	require.NoError(t, store.InsertLLMUsage(&LLMUsage{ExplorationID: -1}))
 	var empty bool
-	require.NoError(t, d.QueryRow(`SELECT task_id IS NULL AND exploration_id IS NULL AND worker IS NULL
+	require.NoError(t, d.BunDB.DB.QueryRow(`SELECT task_id IS NULL AND exploration_id IS NULL AND worker IS NULL
         AND model IS NULL AND profile_name IS NULL AND status='' FROM llm_usage`).Scan(&empty))
 	require.True(t, empty)
 	for _, u := range []LLMUsage{
@@ -36,9 +36,9 @@ func TestLLMUsageAggregates(t *testing.T) {
 	require.Error(t, store.InsertLLMUsage(&LLMUsage{Model: "m\x00"}))
 	// Choose dates relative to the database clock, independent of the client time zone.
 	var day string
-	require.NoError(t, d.QueryRow(`UPDATE llm_usage SET ts=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '1 hour'
+	require.NoError(t, d.BunDB.DB.QueryRow(`UPDATE llm_usage SET ts=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' - interval '1 hour'
         WHERE status='error' RETURNING to_char(ts AT TIME ZONE 'UTC','YYYY-MM-DD')`).Scan(&day))
-	_, err = d.Exec("UPDATE llm_usage SET ts=now()-interval '40 days' WHERE status <> 'error'")
+	_, err = d.BunDB.DB.Exec("UPDATE llm_usage SET ts=now()-interval '40 days' WHERE status <> 'error'")
 	require.NoError(t, err)
 	models, err := store.TokenByModel("7")
 	require.NoError(t, err)

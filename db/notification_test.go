@@ -49,11 +49,11 @@ func addTestEvent(t *testing.T, d *DB, kind string, findingID int64, snap dto.No
 	raw, err := json.Marshal(snap)
 	require.NoError(t, err)
 	var id int64
-	err = d.QueryRowContext(t.Context(), "INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,$2,$3) RETURNING id", kind, findingID, string(raw)).Scan(&id)
+	err = d.BunDB.DB.QueryRowContext(t.Context(), "INSERT INTO notification_events(kind,finding_id,snapshot) VALUES($1,$2,$3) RETURNING id", kind, findingID, string(raw)).Scan(&id)
 	if err != nil {
 		t.Fatalf("写事件失败: %v", err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM notification_events WHERE id=$1`, id) })
+	t.Cleanup(func() { d.BunDB.DB.Exec(`DELETE FROM notification_events WHERE id=$1`, id) })
 	return id
 }
 
@@ -65,7 +65,7 @@ func TestNotificationAssetsReadDisplayFields(t *testing.T) {
 	insertAsset := func(query, value string) int64 {
 		t.Helper()
 		var id int64
-		if err := d.QueryRow(query, value).Scan(&id); err != nil {
+		if err := d.BunDB.DB.QueryRow(query, value).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -74,7 +74,7 @@ func TestNotificationAssetsReadDisplayFields(t *testing.T) {
 	ipID := insertAsset(`INSERT INTO assets(type, ip) VALUES('ip',$1) RETURNING id`, "10.1.2.3")
 	svcID := insertAsset(`INSERT INTO assets(type, url) VALUES('service',$1) RETURNING id`, "https://a.example.com/admin")
 	t.Cleanup(func() {
-		d.Exec(`DELETE FROM assets WHERE id IN ($1,$2,$3)`, domID, ipID, svcID)
+		d.BunDB.DB.Exec(`DELETE FROM assets WHERE id IN ($1,$2,$3)`, domID, ipID, svcID)
 	})
 
 	got, err := store.Assets(ctx, []int64{svcID, 999999999, domID, ipID, svcID})
@@ -103,7 +103,7 @@ func TestRecordNotificationEventTxUnwindsOnFailure(t *testing.T) {
 	ctx := t.Context()
 
 	// 防御性清理：若历史运行留下过这个约束，先摘掉。
-	if _, err := d.Exec(`ALTER TABLE notification_events DROP CONSTRAINT IF EXISTS notify_test_never`); err != nil {
+	if _, err := d.BunDB.DB.Exec(`ALTER TABLE notification_events DROP CONSTRAINT IF EXISTS notify_test_never`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -131,7 +131,7 @@ func TestRecordNotificationEventTxUnwindsOnFailure(t *testing.T) {
 	}
 	// 确认 DDL 已随回滚撤销，不给后续用例留雷。
 	var exists bool
-	if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='notify_test_never')`).Scan(&exists); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conname='notify_test_never')`).Scan(&exists); err != nil {
 		t.Fatal(err)
 	}
 	if exists {
@@ -155,7 +155,7 @@ func TestFanOutMarksEventsWithNoMatchingChannel(t *testing.T) {
 		t.Fatalf("不该产生投递，得到 %d", deliveries)
 	}
 	var fanned bool
-	if err := d.QueryRowContext(ctx, `SELECT fanned_out FROM notification_events WHERE id=$1`, ev).Scan(&fanned); err != nil {
+	if err := d.BunDB.DB.QueryRowContext(ctx, `SELECT fanned_out FROM notification_events WHERE id=$1`, ev).Scan(&fanned); err != nil {
 		t.Fatal(err)
 	}
 	if !fanned {
@@ -229,7 +229,7 @@ func TestClaimExpiredLeaseRecovers(t *testing.T) {
 		t.Fatalf("首次领取失败: %v (%d 条)", err, len(first))
 	}
 	// 把租约手动推到过去，模拟「租约已过期」。
-	if _, err := d.Exec(`UPDATE notification_deliveries SET next_attempt_at = now() - interval '1 minute' WHERE id=$1`, first[0].ID); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE notification_deliveries SET next_attempt_at = now() - interval '1 minute' WHERE id=$1`, first[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	second, err := store.ClaimRealtimeDeliveries(ctx, ch.ID, 10, time.Minute)
@@ -257,7 +257,7 @@ func TestClaimSkipsDisabledChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	var state string
-	if err := d.QueryRow(`SELECT state FROM notification_deliveries WHERE channel_id=$1`, ch.ID).Scan(&state); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT state FROM notification_deliveries WHERE channel_id=$1`, ch.ID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
 	if state != NotifyStateSkipped {
@@ -293,7 +293,7 @@ func TestDigestBatchDueAndStableBatchID(t *testing.T) {
 	}
 
 	// 把三条投递的创建时间一起推老，模拟一个攒够周期的批次。
-	if _, err := d.Exec(`UPDATE notification_deliveries SET created_at = now() - interval '40 minutes' WHERE channel_id=$1`, ch.ID); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE notification_deliveries SET created_at = now() - interval '40 minutes' WHERE channel_id=$1`, ch.ID); err != nil {
 		t.Fatal(err)
 	}
 	due, err = store.DigestBatchDue(ctx, ch.ID, 30*time.Minute)
@@ -335,7 +335,7 @@ func TestDigestBatchDueAndStableBatchID(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 把租约推到过去，模拟退避时间已到。
-	if _, err := d.Exec(`UPDATE notification_deliveries SET next_attempt_at = now() - interval '1 minute' WHERE channel_id=$1`, ch.ID); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE notification_deliveries SET next_attempt_at = now() - interval '1 minute' WHERE channel_id=$1`, ch.ID); err != nil {
 		t.Fatal(err)
 	}
 	reclaimed, err := store.ClaimDigestBatch(ctx, ch.ID, MaxDigestBatchSize, time.Minute)
@@ -368,7 +368,7 @@ func TestDeliveryStateTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	var state, lastErr string
-	if err := d.QueryRow(`SELECT state, last_error FROM notification_deliveries WHERE id=$1`, id).Scan(&state, &lastErr); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT state, last_error FROM notification_deliveries WHERE id=$1`, id).Scan(&state, &lastErr); err != nil {
 		t.Fatal(err)
 	}
 	if state != NotifyStatePending || lastErr != "网络抖动" {
@@ -378,7 +378,7 @@ func TestDeliveryStateTransitions(t *testing.T) {
 	if err := store.FailDeliveries(ctx, []int64{id}, "重试耗尽"); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.QueryRow(`SELECT state FROM notification_deliveries WHERE id=$1`, id).Scan(&state); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT state FROM notification_deliveries WHERE id=$1`, id).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
 	if state != NotifyStateFailed {
@@ -391,7 +391,7 @@ func TestDeliveryStateTransitions(t *testing.T) {
 	}
 	var attempts int
 	var next time.Time
-	if err := d.QueryRow(`SELECT state, attempts, next_attempt_at FROM notification_deliveries WHERE id=$1`, id).Scan(&state, &attempts, &next); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT state, attempts, next_attempt_at FROM notification_deliveries WHERE id=$1`, id).Scan(&state, &attempts, &next); err != nil {
 		t.Fatal(err)
 	}
 	if state != NotifyStatePending || attempts != 0 {
@@ -474,11 +474,11 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM notification_events WHERE finding_id=$1`, f.FindingID) })
+	t.Cleanup(func() { d.BunDB.DB.Exec(`DELETE FROM notification_events WHERE finding_id=$1`, f.FindingID) })
 
 	// 落库时已登记一条 finding_created 事件，先把它数出来作为基线。
 	var base int
-	if err := d.QueryRow(`SELECT count(*) FROM notification_events WHERE finding_id=$1`, f.FindingID).Scan(&base); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM notification_events WHERE finding_id=$1`, f.FindingID).Scan(&base); err != nil {
 		t.Fatal(err)
 	}
 	if base < 1 {
@@ -510,7 +510,7 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 		t.Fatalf("from 应为 pending，得到 %q", from)
 	}
 	var snapshot []byte
-	if err := d.QueryRow(`SELECT snapshot FROM notification_events WHERE finding_id=$1 AND kind=$2`,
+	if err := d.BunDB.DB.QueryRow(`SELECT snapshot FROM notification_events WHERE finding_id=$1 AND kind=$2`,
 		f.FindingID, dto.NotifyEventFindingStatusChanged).Scan(&snapshot); err != nil {
 		t.Fatalf("未找到状态变更事件: %v", err)
 	}
@@ -526,7 +526,7 @@ func TestSetFindingStatusWithNotifyOnlyEmitsOnRealChange(t *testing.T) {
 		t.Fatalf("快照缺少渲染字段: %+v", snap)
 	}
 	var status string
-	if err := d.QueryRow(`SELECT status FROM findings WHERE id=$1`, f.FindingID).Scan(&status); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT status FROM findings WHERE id=$1`, f.FindingID).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
 	if status != "fixed" {
@@ -552,7 +552,7 @@ func TestNotificationStatsSnapshot(t *testing.T) {
 	event := addTestEvent(t, d, dto.NotifyEventFindingCreated, 9001, dto.NotifySnapshot{})
 	_, _, err = store.FanOutPendingEvents(ctx, 100, matchAllNotifications)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `INSERT INTO notification_deliveries(event_id, channel_id, state, created_at, sent_at) VALUES
+	_, err = d.BunDB.DB.ExecContext(ctx, `INSERT INTO notification_deliveries(event_id, channel_id, state, created_at, sent_at) VALUES
 		($1, $2, 'pending', now() - interval '2 minutes', NULL),
 		($1, $2, 'sending', now() - interval '1 hour', NULL),
 		($1, $2, 'failed', now(), NULL),
@@ -571,7 +571,7 @@ func TestNotificationStatsSnapshot(t *testing.T) {
 	require.GreaterOrEqual(t, stats.BacklogAgeMS, (2 * time.Minute).Milliseconds())
 	require.Less(t, stats.BacklogAgeMS, (3 * time.Minute).Milliseconds())
 
-	_, err = d.ExecContext(ctx, `DELETE FROM notification_deliveries WHERE state = 'pending'`)
+	_, err = d.BunDB.DB.ExecContext(ctx, `DELETE FROM notification_deliveries WHERE state = 'pending'`)
 	require.NoError(t, err)
 	stats, err = store.Stats(ctx)
 	require.NoError(t, err)
@@ -694,7 +694,7 @@ func TestDeleteChannelCascadesDeliveries(t *testing.T) {
 		t.Fatal(err)
 	}
 	var before int
-	if err := d.QueryRow(`SELECT count(*) FROM notification_deliveries WHERE channel_id=$1`, ch.ID).Scan(&before); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM notification_deliveries WHERE channel_id=$1`, ch.ID).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
 	if before == 0 {
@@ -704,14 +704,14 @@ func TestDeleteChannelCascadesDeliveries(t *testing.T) {
 		t.Fatal(err)
 	}
 	var after int
-	if err := d.QueryRow(`SELECT count(*) FROM notification_deliveries WHERE channel_id=$1`, ch.ID).Scan(&after); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM notification_deliveries WHERE channel_id=$1`, ch.ID).Scan(&after); err != nil {
 		t.Fatal(err)
 	}
 	if after != 0 {
 		t.Fatalf("渠道删除后其投递应级联删除，仍有 %d 条", after)
 	}
 	var evExists bool
-	if err := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM notification_events WHERE id=$1)`, ev).Scan(&evExists); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM notification_events WHERE id=$1)`, ev).Scan(&evExists); err != nil {
 		t.Fatal(err)
 	}
 	if !evExists {
@@ -769,7 +769,7 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM notification_events WHERE finding_id=$1`, f.FindingID) })
+	t.Cleanup(func() { d.BunDB.DB.Exec(`DELETE FROM notification_events WHERE finding_id=$1`, f.FindingID) })
 
 	// 建一条复测记录并直接推到完成态。
 	retests := NewFindingRetestStoreWithDB(d)
@@ -792,7 +792,7 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 	}
 
 	var status string
-	if err := d.QueryRow(`SELECT status FROM findings WHERE id=$1`, f.FindingID).Scan(&status); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT status FROM findings WHERE id=$1`, f.FindingID).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
 	if status != FindingFixed {
@@ -801,7 +801,7 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 
 	// 关键断言：必须有一条状态变更事件，且 from/to 正确。
 	var snapshot []byte
-	err = d.QueryRow(`SELECT snapshot FROM notification_events WHERE finding_id=$1 AND kind=$2 ORDER BY id DESC LIMIT 1`,
+	err = d.BunDB.DB.QueryRow(`SELECT snapshot FROM notification_events WHERE finding_id=$1 AND kind=$2 ORDER BY id DESC LIMIT 1`,
 		f.FindingID, dto.NotifyEventFindingStatusChanged).Scan(&snapshot)
 	if err != nil {
 		t.Fatalf("复测判已修复应登记状态变更推送事件（否则配了 on_status_change 的渠道收不到）: %v", err)
@@ -828,7 +828,7 @@ func TestNotificationFanOutAndClaimSkipLockedRows(t *testing.T) {
 	second := addTestEvent(t, d, dto.NotifyEventFindingCreated, 2, dto.NotifySnapshot{})
 
 	// 另一条连接持有首行锁时，分派仍应处理第二条事件。
-	tx, err := d.BeginTx(ctx, nil)
+	tx, err := d.BunDB.DB.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx, "SELECT id FROM notification_events WHERE id=$1 FOR UPDATE", first)
@@ -844,7 +844,7 @@ func TestNotificationFanOutAndClaimSkipLockedRows(t *testing.T) {
 	require.Equal(t, 1, deliveries)
 
 	// 投递领取同样只跳过被锁的行，解锁后可领，已有租约的行不重复领取。
-	claimTx, err := d.BeginTx(ctx, nil)
+	claimTx, err := d.BunDB.DB.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer claimTx.Rollback()
 	_, err = claimTx.ExecContext(ctx, "SELECT id FROM notification_deliveries WHERE event_id=$1 FOR UPDATE", second)
@@ -865,15 +865,15 @@ func TestNotificationFanOutRollsBackDeliveriesOnMarkFailure(t *testing.T) {
 	ctx := t.Context()
 	newTestChannel(t, store, "dingtalk", NotifyModeRealtime, "{}")
 	addTestEvent(t, d, dto.NotifyEventFindingCreated, 1, dto.NotifySnapshot{})
-	_, err := d.ExecContext(ctx, "ALTER TABLE notification_events ADD CONSTRAINT reject_mark CHECK (NOT fanned_out) NOT VALID")
+	_, err := d.BunDB.DB.ExecContext(ctx, "ALTER TABLE notification_events ADD CONSTRAINT reject_mark CHECK (NOT fanned_out) NOT VALID")
 	require.NoError(t, err)
 	_, _, err = store.FanOutPendingEvents(ctx, 1, matchAllNotifications)
 	require.ErrorContains(t, err, "reject_mark")
 	var total int
-	require.NoError(t, d.QueryRowContext(ctx, "SELECT count(*) FROM notification_deliveries").Scan(&total))
+	require.NoError(t, d.BunDB.DB.QueryRowContext(ctx, "SELECT count(*) FROM notification_deliveries").Scan(&total))
 	require.Zero(t, total)
 
-	_, err = d.ExecContext(ctx, "ALTER TABLE notification_events DROP CONSTRAINT reject_mark")
+	_, err = d.BunDB.DB.ExecContext(ctx, "ALTER TABLE notification_events DROP CONSTRAINT reject_mark")
 	require.NoError(t, err)
 	events, deliveries, err := store.FanOutPendingEvents(ctx, 1, matchAllNotifications)
 	require.NoError(t, err)

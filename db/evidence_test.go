@@ -2,7 +2,6 @@ package db_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -38,7 +37,7 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 	_, err = store.Record(ctx, input, func() ([]db.PreparedTrafficEvidence, error) { return nil, failure })
 	require.ErrorIs(t, err, failure)
 	var count int
-	require.NoError(t, pg.QueryRow(`SELECT count(*) FROM findings WHERE task_id=$1`, task.ID).Scan(&count))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT count(*) FROM findings WHERE task_id=$1`, task.ID).Scan(&count))
 	require.Zero(t, count)
 
 	recorded, err := store.Record(ctx, input, prepare)
@@ -49,7 +48,7 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, list.Version, "duplicate binding must not bump the version")
 	require.Len(t, list.Bindings, 1)
-	require.NoError(t, pg.QueryRow(`SELECT count(*) FROM notification_events WHERE finding_id=$1`, recorded.FindingID).Scan(&count))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT count(*) FROM notification_events WHERE finding_id=$1`, recorded.FindingID).Scan(&count))
 	require.Equal(t, 1, count)
 
 	require.NoError(t, store.WithBinding(ctx, recorded.FindingID, list.Bindings[0].ID, func(binding db.FindingTrafficBinding) error {
@@ -68,14 +67,15 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 		require.Equal(t, "report", exports[0].Report)
 		require.Equal(t, list.Version, exports[0].Traffic.ReportVersion)
 		require.Len(t, exports[0].Traffic.Bindings, 1)
-		// A separate legacy connection must observe the same advisory lock.
+		// A separate store on a different connection must observe the same advisory lock.
 		short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer cancel()
-		returnErr := db.WithEvidenceTx(short, pg.DB, func(*sql.Tx) error {
-			t.Fatal("legacy writer entered during export")
+		returnErr := db.NewEvidenceStoreWithDB(pg).WithLock(short, func() error {
+			t.Fatal("writer entered during export")
 			return nil
 		})
 		require.Error(t, returnErr)
+		require.ErrorIs(t, short.Err(), context.DeadlineExceeded)
 		return nil
 	}))
 
@@ -83,7 +83,13 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 	orphan.SourceTrafficID = "orphan"
 	orphan.ReqHash, orphan.RespHash = strings.Repeat("c", 64), strings.Repeat("d", 64)
 	orphan.ID = db.TrafficSnapshotID(orphan)
-	require.NoError(t, db.WithEvidenceTx(ctx, pg.DB, func(tx *sql.Tx) error { return db.InsertEvidenceSnapshotTx(tx, orphan) }))
+	bound, err := store.Bind(ctx, recorded.FindingID, func() ([]db.PreparedTrafficEvidence, error) {
+		return []db.PreparedTrafficEvidence{{Ref: db.TrafficRef{TrafficID: orphan.SourceTrafficID, Role: "proof"}, Snapshot: orphan}}, nil
+	})
+	require.NoError(t, err)
+	require.Len(t, bound.Bindings, 2)
+	bindings := db.NewFindingTrafficBindingStoreWithDB(connection)
+	require.NoError(t, bindings.EditFindingTraffic(ctx, recorded.FindingID, bound.Bindings[1].ID, bound.Version, nil, nil, true, nil))
 	now := time.Now()
 	require.NoError(t, store.Collect(ctx, now, func(refs map[string]bool) error {
 		require.True(t, refs[orphan.ReqHash], "new orphan must receive a grace period")
@@ -96,10 +102,10 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 		return failure
 	})
 	require.ErrorIs(t, err, failure)
-	require.NoError(t, pg.QueryRow(`SELECT count(*) FROM traffic_evidence_snapshots WHERE id=$1`, orphan.ID).Scan(&count))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT count(*) FROM traffic_evidence_snapshots WHERE id=$1`, orphan.ID).Scan(&count))
 	require.Equal(t, 1, count, "failed filesystem collection must roll back metadata deletion")
 	require.NoError(t, store.Collect(ctx, now.Add(25*time.Hour), func(map[string]bool) error { return nil }))
-	require.NoError(t, pg.QueryRow(`SELECT count(*) FROM traffic_evidence_snapshots WHERE id=$1`, orphan.ID).Scan(&count))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT count(*) FROM traffic_evidence_snapshots WHERE id=$1`, orphan.ID).Scan(&count))
 	require.Zero(t, count)
 }
 
@@ -119,7 +125,7 @@ func TestEvidenceStoreFindingAndNotificationAtomicity(t *testing.T) {
 	before := map[string]int{}
 	for _, table := range []string{"findings", "exploration_nodes", "notification_events"} {
 		var count int
-		require.NoError(t, pg.QueryRow(`SELECT count(*) FROM `+table).Scan(&count))
+		require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT count(*) FROM `+table).Scan(&count))
 		before[table] = count
 	}
 
@@ -130,14 +136,14 @@ func TestEvidenceStoreFindingAndNotificationAtomicity(t *testing.T) {
 	require.Error(t, err)
 	for table, expected := range before {
 		var count int
-		require.NoError(t, pg.QueryRow(`SELECT count(*) FROM `+table).Scan(&count))
+		require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT count(*) FROM `+table).Scan(&count))
 		require.Equal(t, expected, count, table)
 	}
 
 	// A notification-only failure must leave the transaction usable for finding writes.
-	_, err = pg.Exec(`CREATE FUNCTION reject_evidence_notification() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'notification fixture failure'; END $$`)
+	_, err = pg.BunDB.DB.Exec(`CREATE FUNCTION reject_evidence_notification() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'notification fixture failure'; END $$`)
 	require.NoError(t, err)
-	_, err = pg.Exec(`CREATE TRIGGER reject_evidence_notification BEFORE INSERT ON notification_events FOR EACH ROW EXECUTE FUNCTION reject_evidence_notification()`)
+	_, err = pg.BunDB.DB.Exec(`CREATE TRIGGER reject_evidence_notification BEFORE INSERT ON notification_events FOR EACH ROW EXECUTE FUNCTION reject_evidence_notification()`)
 	require.NoError(t, err)
 	recorded, err := store.Record(ctx, input, func() ([]db.PreparedTrafficEvidence, error) { return nil, nil })
 	require.NoError(t, err)
@@ -147,7 +153,7 @@ func TestEvidenceStoreFindingAndNotificationAtomicity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "fixture", finding.Summary)
 	var count int
-	require.NoError(t, pg.QueryRow(`SELECT count(*) FROM notification_events`).Scan(&count))
+	require.NoError(t, pg.BunDB.DB.QueryRow(`SELECT count(*) FROM notification_events`).Scan(&count))
 	require.Zero(t, count)
 }
 

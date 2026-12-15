@@ -161,11 +161,11 @@ func (d *DB) initializeSchema(ctx context.Context) error {
 	// pgx runs multi-statement Exec via the simple protocol when there are no args.
 	// Keep the dedicated lock connection checked out until both DDL and seeding
 	// finish so concurrent application instances cannot initialize out of order.
-	return withSchemaMigrationLock(ctx, d.DB, func(conn *sql.Conn) error {
+	return withSchemaMigrationLock(ctx, d.BunDB.DB, func(conn *sql.Conn) error {
 		if err := applySchemaWithRetry(ctx, conn, time.Sleep); err != nil {
 			return fmt.Errorf("apply schema: %w", err)
 		}
-		if err := d.seedBuiltins(); err != nil {
+		if err := d.seedBuiltins(ctx); err != nil {
 			return fmt.Errorf("seed builtins: %w", err)
 		}
 		return nil
@@ -214,24 +214,31 @@ var builtinAgents = []builtinAgent{
 }
 
 // seedBuiltins inserts the fixed built-in agents and their variable catalog (idempotent).
-func (d *DB) seedBuiltins() error {
+func (d *DB) seedBuiltins(ctx context.Context) error {
 	for _, a := range builtinAgents {
 		var agentID int64
-		err := d.QueryRow(`
-INSERT INTO agents(key, name, description, role, builtin, enabled, interactive_shell, run_seconds)
-VALUES ($1, $2, NULLIF($3,''), $4, true, true, $5, COALESCE($6, 1200))
-ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description
-RETURNING id`, a.key, a.name, a.desc, a.role, a.interactiveShell, a.runSeconds).Scan(&agentID)
+		runSeconds := 1200
+		if a.runSeconds != nil {
+			runSeconds = *a.runSeconds
+		}
+		values := map[string]any{
+			"key": a.key, "name": a.name, "role": a.role, "builtin": true, "enabled": true,
+			"interactive_shell": a.interactiveShell, "run_seconds": runSeconds, "description": nil,
+		}
+		if a.desc != "" {
+			values["description"] = a.desc
+		}
+		err := d.Core.NewInsert().Table("agents").Model(&values).
+			On("CONFLICT (key) DO UPDATE").Set("name = EXCLUDED.name").Set("description = EXCLUDED.description").
+			Returning("id").Scan(ctx, &agentID)
 		if err != nil {
 			return fmt.Errorf("agent %s: %w", a.key, err)
 		}
 		for _, v := range a.vars {
-			if _, err := d.Exec(`
-INSERT INTO agent_prompt_vars(agent_id, var_name, description, example, source)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (agent_id, var_name) DO UPDATE
-  SET description = EXCLUDED.description, example = EXCLUDED.example, source = EXCLUDED.source`,
-				agentID, v.name, v.desc, v.example, v.source); err != nil {
+			vars := map[string]any{"agent_id": agentID, "var_name": v.name, "description": v.desc, "example": v.example, "source": v.source}
+			if _, err := d.Core.NewInsert().Table("agent_prompt_vars").Model(&vars).
+				On("CONFLICT (agent_id, var_name) DO UPDATE").Set("description = EXCLUDED.description").
+				Set("example = EXCLUDED.example").Set("source = EXCLUDED.source").Exec(ctx); err != nil {
 				return fmt.Errorf("agent %s var %s: %w", a.key, v.name, err)
 			}
 		}
@@ -240,47 +247,49 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	// longer advertises a name templates can't resolve (EngagementTitle→Description).
 	// 'Now' 从各 agent 目录提升为全局 runtime 变量后,旧库里 goals 仍残留一条 'Now'
 	// 会与全局项撞名(前端变量列表 key 重复);一并清掉。
-	if _, err := d.Exec(`DELETE FROM agent_prompt_vars WHERE var_name IN ('EngagementTitle', 'CoverageGaps', 'Now')`); err != nil {
+	if _, err := d.Core.NewDelete().Table("agent_prompt_vars").
+		Where("var_name IN ('EngagementTitle', 'CoverageGaps', 'Now')").Exec(ctx); err != nil {
 		return fmt.Errorf("cleanup renamed vars: %w", err)
 	}
 	// Default-on interactive_shell for the runtime agents (planner/worker/mainagent/auto)
 	// ONCE — respects a later user toggle-off (guarded by a settings flag). goals(one-shot
 	// decomposer) stays off. Runs after the column exists (schema applied before seed).
-	settings := NewSettingsStoreWithDB(d)
-	if v, _, _ := settings.GetSetting("interactive_shell_default_v1"); v != "true" {
-		if _, err := d.Exec(`UPDATE agents SET interactive_shell=true WHERE key IN ('planner','worker','mainagent','auto')`); err != nil {
+	settings := &settingsStore{db: d}
+	if v, _, _ := settings.getSetting(ctx, "interactive_shell_default_v1"); v != "true" {
+		if _, err := d.Core.NewUpdate().Table("agents").Set("interactive_shell = true").
+			Where("key IN ('planner','worker','mainagent','auto')").Exec(ctx); err != nil {
 			return fmt.Errorf("seed interactive_shell defaults: %w", err)
 		}
-		_ = settings.SetSetting("interactive_shell_default_v1", "true")
+		_ = settings.setSetting(ctx, "interactive_shell_default_v1", "true")
 	}
 	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (用户
 	// 需要时自行启用), no proxy by default. The traffic-capture toggle injects/strips
 	// the recording proxy + CA at runtime (server startup settings sync).
 	// Insert only if absent so we never clobber user edits (args/env/enabled/
 	// visibility) on restart.
-	if _, err := d.Exec(`
-INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
-VALUES ('browser', 'stdio', 'npx', $1, '{}', false)
-ON CONFLICT (name) DO NOTHING`,
-		`["@playwright/mcp","--headless"]`); err != nil {
+	browser := map[string]any{
+		"name": "browser", "transport": "stdio", "command": "npx", "enabled": false,
+		"args": `["@playwright/mcp","--headless"]`, "env": "{}",
+	}
+	if _, err := d.Core.NewInsert().Table("mcp_servers").Model(&browser).On("CONFLICT (name) DO NOTHING").Exec(ctx); err != nil {
 		return fmt.Errorf("seed browser mcp: %w", err)
 	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
 	// also gets it. schema.sql is Exec'd on every startup, so it stays idempotent.
-	if err := d.seedBuiltinSkillVisibility(); err != nil {
+	if err := d.seedBuiltinSkillVisibility(ctx); err != nil {
 		return fmt.Errorf("seed skill visibility: %w", err)
 	}
-	if err := d.seedDefaultInterceptRules(); err != nil {
+	if err := d.seedDefaultInterceptRules(ctx); err != nil {
 		return fmt.Errorf("seed intercept rules: %w", err)
 	}
-	if err := d.seedDefaultInterceptRulesV2(); err != nil {
+	if err := d.seedDefaultInterceptRulesV2(ctx); err != nil {
 		return fmt.Errorf("seed intercept rules v2: %w", err)
 	}
-	if err := d.seedDefaultInterceptRulesV3(); err != nil {
+	if err := d.seedDefaultInterceptRulesV3(ctx); err != nil {
 		return fmt.Errorf("seed intercept rules v3: %w", err)
 	}
-	if err := d.seedDefaultAssetInterceptRules(); err != nil {
+	if err := d.seedDefaultAssetInterceptRules(ctx); err != nil {
 		return fmt.Errorf("seed asset intercept rules: %w", err)
 	}
 	return nil
@@ -290,9 +299,9 @@ ON CONFLICT (name) DO NOTHING`,
 // domain matches for government / education sites) once on first startup. Gated
 // by a settings flag so a user's later disable/delete is never resurrected on
 // restart — same policy as the intercept-rule seed.
-func (d *DB) seedDefaultAssetInterceptRules() error {
-	settings := NewSettingsStoreWithDB(d)
-	if v, _, _ := settings.GetSetting("asset_intercept_default_rules_v1"); v == "done" {
+func (d *DB) seedDefaultAssetInterceptRules(ctx context.Context) error {
+	settings := &settingsStore{db: d}
+	if v, _, _ := settings.getSetting(ctx, "asset_intercept_default_rules_v1"); v == "done" {
 		return nil
 	}
 	rules := []struct {
@@ -306,14 +315,12 @@ func (d *DB) seedDefaultAssetInterceptRules() error {
 		{"fuzzy_domain", ".edu.cn", "[内置] 教育网站 (.edu.cn)"},
 	}
 	for _, r := range rules {
-		if _, err := d.Exec(`
-INSERT INTO asset_intercept_rules(enabled, kind, pattern, note, builtin)
-VALUES (true, $1, $2, $3, true)
-ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
+		values := map[string]any{"enabled": true, "kind": r.kind, "pattern": r.pattern, "note": r.note, "builtin": true}
+		if _, err := d.Core.NewInsert().Table("asset_intercept_rules").Model(&values).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return fmt.Errorf("asset rule %q: %w", r.pattern, err)
 		}
 	}
-	return settings.SetSetting("asset_intercept_default_rules_v1", "done")
+	return settings.setSetting(ctx, "asset_intercept_default_rules_v1", "done")
 }
 
 // builtinSkillVisibility maps a shipped skill's directory name → the built-in
@@ -330,13 +337,12 @@ var builtinSkillVisibility = map[string][]string{
 // seedBuiltinSkillVisibility binds the shipped built-in skills to their default
 // agents. Insert-if-absent (ON CONFLICT DO NOTHING) so a user's later toggle-off is
 // never resurrected on restart — matches the browser-MCP / intercept-rule seed policy.
-func (d *DB) seedBuiltinSkillVisibility() error {
+func (d *DB) seedBuiltinSkillVisibility(ctx context.Context) error {
 	for skillName, agentKeys := range builtinSkillVisibility {
 		for _, key := range agentKeys {
-			if _, err := d.Exec(`
-INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
-SELECT id, $2, true FROM agents WHERE key=$1
-ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
+			agents := d.Core.NewSelect().Table("agents").ColumnExpr("id AS agent_id, ? AS skill_name, true AS enabled", skillName).Where("key = ?", key)
+			if _, err := d.Core.NewInsert().Table("agent_skill_visibility").Column("agent_id", "skill_name", "enabled").
+				TableExpr("(?) AS defaults", agents).On("CONFLICT (agent_id, skill_name) DO NOTHING").Exec(ctx); err != nil {
 				return fmt.Errorf("skill %s → agent %s: %w", skillName, key, err)
 			}
 		}
@@ -347,9 +353,9 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 // seedDefaultInterceptRules inserts built-in safety intercept rules once on
 // first startup. The seed is gated by a settings flag so user edits (disable,
 // delete, re-order) are never overwritten on subsequent restarts.
-func (d *DB) seedDefaultInterceptRules() error {
-	settings := NewSettingsStoreWithDB(d)
-	if v, _, _ := settings.GetSetting("intercept_default_rules_v1"); v == "done" {
+func (d *DB) seedDefaultInterceptRules(ctx context.Context) error {
+	settings := &settingsStore{db: d}
+	if v, _, _ := settings.getSetting(ctx, "intercept_default_rules_v1"); v == "done" {
 		return nil
 	}
 	type rule struct {
@@ -524,16 +530,15 @@ func (d *DB) seedDefaultInterceptRules() error {
 		},
 	}
 	for _, r := range rules {
-		if _, err := d.Exec(`
-INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-VALUES ($1, true, $2, $3, $4, $5, $6, $7, false, 60, 'deny')
-ON CONFLICT DO NOTHING`,
-			r.name, r.priority, r.target, r.typ, r.pattern, r.action, r.message,
-		); err != nil {
+		values, err := interceptRuleValues(r.name, r.target, r.typ, r.pattern, r.action, r.message, r.priority, true, false, 60, "deny")
+		if err != nil {
+			return err
+		}
+		if _, err := d.Core.NewInsert().Table("intercept_rules").Model(&values).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return fmt.Errorf("rule %q: %w", r.name, err)
 		}
 	}
-	return settings.SetSetting("intercept_default_rules_v1", "done")
+	return settings.setSetting(ctx, "intercept_default_rules_v1", "done")
 }
 
 // seedDefaultInterceptRulesV2 migrates the two safety patterns that used to be
@@ -543,9 +548,9 @@ ON CONFLICT DO NOTHING`,
 // disable or delete them. The exfil rule ships DISABLED by default (its
 // curl/wget/nc pipe pattern mis-fires on legitimate CTF/pentest reverse-shell and
 // data-transfer pipes); enable it manually when exfil gating is actually wanted.
-func (d *DB) seedDefaultInterceptRulesV2() error {
-	settings := NewSettingsStoreWithDB(d)
-	if v, _, _ := settings.GetSetting("intercept_default_rules_v2"); v == "done" {
+func (d *DB) seedDefaultInterceptRulesV2(ctx context.Context) error {
+	settings := &settingsStore{db: d}
+	if v, _, _ := settings.getSetting(ctx, "intercept_default_rules_v2"); v == "done" {
 		return nil
 	}
 	rules := []struct {
@@ -574,16 +579,15 @@ func (d *DB) seedDefaultInterceptRulesV2() error {
 		},
 	}
 	for _, r := range rules {
-		if _, err := d.Exec(`
-INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-VALUES ($1, $2, $3, 'tool_input', 'regex', $4, $5, $6, false, 60, 'deny')
-ON CONFLICT DO NOTHING`,
-			r.name, r.enabled, r.priority, r.pattern, r.action, r.message,
-		); err != nil {
+		values, err := interceptRuleValues(r.name, "tool_input", "regex", r.pattern, r.action, r.message, r.priority, r.enabled, false, 60, "deny")
+		if err != nil {
+			return err
+		}
+		if _, err := d.Core.NewInsert().Table("intercept_rules").Model(&values).On("CONFLICT DO NOTHING").Exec(ctx); err != nil {
 			return fmt.Errorf("rule %q: %w", r.name, err)
 		}
 	}
-	return settings.SetSetting("intercept_default_rules_v2", "done")
+	return settings.setSetting(ctx, "intercept_default_rules_v2", "done")
 }
 
 // seedDefaultInterceptRulesV3 adds the delete-endpoint path rule. The v1 HTTP rules
@@ -602,21 +606,21 @@ ON CONFLICT DO NOTHING`,
 // Exported as a package const only so the seeded regex is unit-testable without a DB.
 const deleteEndpointPathPattern = `(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)`
 
-func (d *DB) seedDefaultInterceptRulesV3() error {
-	settings := NewSettingsStoreWithDB(d)
-	if v, _, _ := settings.GetSetting("intercept_default_rules_v3"); v == "done" {
+func (d *DB) seedDefaultInterceptRulesV3(ctx context.Context) error {
+	settings := &settingsStore{db: d}
+	if v, _, _ := settings.getSetting(ctx, "intercept_default_rules_v3"); v == "done" {
 		return nil
 	}
 	const name = "[内置] 删除类接口路径"
-	if _, err := d.Exec(`
+	if _, err := d.Core.NewRaw(`
 INSERT INTO intercept_rules(name, enabled, priority, match_target, match_type, pattern, action, message, timeout_enabled, timeout_seconds, timeout_action)
-SELECT $1, true, 80, 'tool_input', 'regex', $2, 'deny', $3, false, 60, 'deny'
-WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
+SELECT ?, true, 80, 'tool_input', 'regex', ?, 'deny', ?, false, 60, 'deny'
+WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = ?)`,
 		name,
 		deleteEndpointPathPattern,
-		"禁止调用删除类接口（/delete /remove /unlink /erase 等），不论使用哪种 HTTP 方法——多数应用的删除接口用 GET/POST 就能触发，同样会真实删除目标数据",
-	); err != nil {
+		"禁止调用删除类接口（/delete /remove /unlink /erase 等），不论使用哪种 HTTP 方法——多数应用的删除接口用 GET/POST 就能触发，同样会真实删除目标数据", name,
+	).Exec(ctx); err != nil {
 		return fmt.Errorf("rule %q: %w", name, err)
 	}
-	return settings.SetSetting("intercept_default_rules_v3", "done")
+	return settings.setSetting(ctx, "intercept_default_rules_v3", "done")
 }

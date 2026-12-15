@@ -1,6 +1,13 @@
 template: testify
 dir: '{{.ConfigDir}}/_mocks/{{.SrcPackagePath}}'
 packages:
+  github.com/Autumn-27/artex/agent:
+    interfaces:
+      FindingRecorder:
+        config:
+          pkgname: mock_agent
+          structname: MockFindingRecorder
+          filename: finding_recorder.go
   github.com/Autumn-27/artex/builder/gitclient:
     interfaces:
       Client:

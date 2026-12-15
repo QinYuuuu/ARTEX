@@ -134,7 +134,7 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	for _, p := range existing {
 		if p.IsDefault {
 			// The active profile cannot be deleted directly; clear the flag first.
-			_, _ = s.pg.Exec(`UPDATE llm_profiles SET is_default=false WHERE id=$1`, p.ID)
+			_, _ = s.pg.BunDB.DB.Exec(`UPDATE llm_profiles SET is_default=false WHERE id=$1`, p.ID)
 		}
 		_ = llmStore.DeleteProfileContext(context.Background(), p.ID)
 	}
@@ -148,7 +148,7 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = s.pg.Exec(`UPDATE llm_profiles SET is_default=false WHERE id=$1`, id)
+		_, _ = s.pg.BunDB.DB.Exec(`UPDATE llm_profiles SET is_default=false WHERE id=$1`, id)
 		_ = llmStore.DeleteProfileContext(context.Background(), id)
 	})
 

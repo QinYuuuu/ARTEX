@@ -35,7 +35,7 @@ func TestTaskArchiveManagementQueueAndRetry(t *testing.T) {
 	require.ErrorIs(t, err, ErrTaskArchiveQueued)
 	_, err = tasks.ApplyTaskPause(task.ID)
 	require.NoError(t, err)
-	_, err = d.Exec("UPDATE tasks SET deadline_at=now()+interval '1 hour' WHERE id=$1", task.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE tasks SET deadline_at=now()+interval '1 hour' WHERE id=$1", task.ID)
 	require.NoError(t, err)
 	job, err := store.QueueTaskArchive(task.ID)
 	require.NoError(t, err)
@@ -80,9 +80,9 @@ func TestTaskArchiveManagementQueueAndRetry(t *testing.T) {
 	require.Equal(t, ArchiveFailed, failed.State)
 	require.Zero(t, failed.Progress)
 	require.Equal(t, "can't write", failed.Error)
-	_, err = d.Exec("UPDATE tasks SET name='changed' WHERE id=$1", task.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE tasks SET name='changed' WHERE id=$1", task.ID)
 	require.NoError(t, err)
-	_, err = d.Exec("UPDATE task_archives SET requested_at='2000-01-01', format_version=1 WHERE id=$1", job.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE task_archives SET requested_at='2000-01-01', format_version=1 WHERE id=$1", job.ID)
 	require.NoError(t, err)
 	retry, err := store.QueueTaskArchive(task.ID)
 	require.NoError(t, err)
@@ -115,10 +115,10 @@ func TestTaskArchiveManagementList(t *testing.T) {
 		require.NoError(t, err)
 		jobs = append(jobs, job)
 	}
-	_, err = d.Exec(`UPDATE task_archives SET requested_at='2025-02-01',sha256='abc',archive_path='file',
+	_, err = d.BunDB.DB.Exec(`UPDATE task_archives SET requested_at='2025-02-01',sha256='abc',archive_path='file',
         data_counts='{"tasks":1}',aggregate_stats='{"tools":{"one":2}}'`)
 	require.NoError(t, err)
-	_, err = d.Exec("UPDATE task_archives SET state='ready', archived_at='2025-01-01' WHERE id=$1", jobs[2].ID)
+	_, err = d.BunDB.DB.Exec("UPDATE task_archives SET state='ready', archived_at='2025-01-01' WHERE id=$1", jobs[2].ID)
 	require.NoError(t, err)
 	for i, want := range []*TaskArchive{jobs[1], jobs[0]} {
 		page, err = store.ListTaskArchives(" Alpha ", " archive_queued ", i+1, 1)
@@ -161,7 +161,7 @@ func TestTaskArchiveManagementDependenciesAndRecovery(t *testing.T) {
 	}
 	a, b := create(), create()
 	child := create(a.ID, b.ID)
-	_, err := d.Exec("UPDATE task_relations SET created_at='2000-01-01' WHERE source_task_id=$1", b.ID)
+	_, err := d.BunDB.DB.Exec("UPDATE task_relations SET created_at='2000-01-01' WHERE source_task_id=$1", b.ID)
 	require.NoError(t, err)
 	_, err = store.QueueTaskArchive(a.ID)
 	require.ErrorIs(t, err, ErrTaskArchiveDependent)
@@ -170,9 +170,9 @@ func TestTaskArchiveManagementDependenciesAndRecovery(t *testing.T) {
 	require.Equal(t, []int64{b.ID, a.ID}, first.SourceTaskIDs)
 	source, err := store.QueueTaskArchive(a.ID)
 	require.NoError(t, err)
-	_, err = d.Exec("UPDATE task_archives SET state='ready'")
+	_, err = d.BunDB.DB.Exec("UPDATE task_archives SET state='ready'")
 	require.NoError(t, err)
-	_, err = d.Exec("UPDATE tasks SET archived_at=now() WHERE id=$1", a.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE tasks SET archived_at=now() WHERE id=$1", a.ID)
 	require.NoError(t, err)
 	restored, err := store.IsTaskArchiveRestored(source.ID)
 	require.NoError(t, err)
@@ -192,7 +192,7 @@ func TestTaskArchiveManagementDependenciesAndRecovery(t *testing.T) {
 	_, err = store.QueueTaskArchiveDelete(source.ID)
 	require.ErrorIs(t, err, ErrTaskArchiveState)
 	// Exercise retry and recovery for both auto-resumable operations.
-	_, err = d.Exec("UPDATE task_archives SET state=CASE WHEN id=$1 THEN 'deleting' ELSE 'restoring' END", first.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE task_archives SET state=CASE WHEN id=$1 THEN 'deleting' ELSE 'restoring' END", first.ID)
 	require.NoError(t, err)
 	require.NoError(t, store.FailTaskArchiveJob(first.ID, Deleting, nil))
 	require.NoError(t, store.FailTaskArchiveJob(source.ID, Restoring, errors.New("restore")))
@@ -238,7 +238,7 @@ func TestTaskArchiveManagementConcurrentClaims(t *testing.T) {
 	}
 	// The newest ID has the oldest request. A locked head must be skipped,
 	// then win the next claim once released. Other timestamps are tied.
-	_, err := d.Exec("UPDATE task_archives SET requested_at=CASE WHEN id=$1 THEN '2000-01-01'::timestamptz ELSE now() END", ids[4])
+	_, err := d.BunDB.DB.Exec("UPDATE task_archives SET requested_at=CASE WHEN id=$1 THEN '2000-01-01'::timestamptz ELSE now() END", ids[4])
 	require.NoError(t, err)
 	tx, err := d.Core.BeginTx(ctx, nil)
 	require.NoError(t, err)
