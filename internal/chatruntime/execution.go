@@ -7,7 +7,7 @@ import (
 )
 
 // Activity is the runtime-owned subset of a main-agent activity record. The
-// server adapter converts it to the persistence and broadcast representation.
+// model adapter converts it to the persistence and broadcast representation.
 type Activity struct {
 	Worker  string
 	Kind    string

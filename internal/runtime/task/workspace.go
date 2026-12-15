@@ -30,7 +30,7 @@ func (r *Registry) GoalAdditionTarget(id string) (explorationID int64, publish f
 	admission := r.execution.Admission
 	return task.Info().ExplorationID, func(text string) {
 		task.NotifyGoal([]string{text})
-		admission.Revive(task)
+		Revive(admission, task)
 	}, true
 }
 
@@ -44,7 +44,7 @@ func (r *Registry) GoalEditTarget(id string) (explorationID int64, publish func(
 	admission := r.execution.Admission
 	return task.Info().ExplorationID, func(oldText, newText string) {
 		task.NotifyGoalEdited(oldText, newText)
-		admission.Revive(task)
+		Revive(admission, task)
 	}, true
 }
 

@@ -14,18 +14,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type lifecycleRunner struct {
-	begin   func(string) (func(), bool)
-	run     func(context.Context, Handle)
-	stop    func(string)
-	restore func(context.Context, int64)
+type lifecycleAdmission struct {
+	admit  func(Handle, string) (bool, error)
+	resume func(Handle) (bool, error)
+	begin  func(string) bool
+	abort  func(string)
 }
 
-func (r lifecycleRunner) BeginOperation(id string) (func(), bool) { return r.begin(id) }
-func (r lifecycleRunner) Run(ctx context.Context, h Handle)       { r.run(ctx, h) }
-func (r lifecycleRunner) StopTask(id string)                      { r.stop(id) }
+func (a lifecycleAdmission) Admit(t Handle, mode string) (bool, error) { return a.admit(t, mode) }
+func (a lifecycleAdmission) ResumePaused(t Handle) (bool, error)       { return a.resume(t) }
+func (a lifecycleAdmission) BeginDelete(id string) bool                { return a.begin(id) }
+func (a lifecycleAdmission) AbortDelete(id string)                     { a.abort(id) }
 
-func (r lifecycleRunner) RestoreTask(ctx context.Context, id int64) { r.restore(ctx, id) }
+type lifecycleRunner struct {
+	begin    func(string) (func(), bool)
+	run      func(context.Context, Handle)
+	stop     func(string)
+	deadline func(context.Context, Handle)
+}
+
+func (r lifecycleRunner) BeginOperation(id string) (func(), bool)     { return r.begin(id) }
+func (r lifecycleRunner) Run(ctx context.Context, h Handle)           { r.run(ctx, h) }
+func (r lifecycleRunner) StopTask(id string)                          { r.stop(id) }
+func (r lifecycleRunner) StartDeadline(ctx context.Context, h Handle) { r.deadline(ctx, h) }
 
 func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	r := &Registry{}
@@ -75,7 +86,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 			}
 			return func() { releases++ }, true
 		}},
-		Admission: Admission{Admit: func(task Handle, mode string) (bool, error) {
+		Admission: lifecycleAdmission{admit: func(task Handle, mode string) (bool, error) {
 			require.Same(t, original, task)
 			require.Equal(t, "bootstrap", mode)
 			return false, errors.New("stale task")
@@ -126,7 +137,7 @@ func TestDeleteLifecycle(t *testing.T) {
 				}
 				events += event
 			}
-			var drainCtx context.Context
+
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			opts := dto.TaskDeleteOptions{DeleteFiles: true}
@@ -138,24 +149,31 @@ func TestDeleteLifecycle(t *testing.T) {
 				}).Return(dto.TaskDeleteResult{Deleted: "7", FilesDeleted: true, AssetsDetached: 2}, tc.storeErr).Once()
 			}
 			r.execution = &Execution{
-				BeginDelete: func(id string) bool { record("begin", id); return tc.name != "duplicate" },
-				AbortDelete: func(id string) { record("abort", id) },
+				Admission: lifecycleAdmission{
+					begin: func(id string) bool { record("begin", id); return tc.name != "duplicate" },
+					abort: func(id string) { record("abort", id) },
+				},
 				Drain: Drain{
-					CancelChat: func(id string) { record("cancel", id) },
-					WaitIdle: func(c context.Context, id string) error {
-						record("wait", id)
-						drainCtx = c
-						deadline, _ := ctx.Deadline()
-						got, _ := c.Deadline()
-						require.Equal(t, deadline, got)
-						if tc.name == "busy" {
-							return context.DeadlineExceeded
-						}
-						return nil
+					Runs: NewRuns(),
+					Chat: drainChat{
+						cancel: func(id string, cause error) {
+							require.ErrorIs(t, cause, apperrors.AbortTaskDeleted)
+							record("cancel", id)
+						},
+						busy: func(id string) bool {
+							record("wait", id)
+							if tc.name == "busy" {
+								cancel()
+								return true
+							}
+							return false
+						},
 					},
 					SideQuestions: func(c context.Context, id string) error {
 						record("side", id)
-						require.Same(t, drainCtx, c)
+						deadline, _ := ctx.Deadline()
+						got, _ := c.Deadline()
+						require.Equal(t, deadline, got)
 						if tc.name == "side" {
 							return errors.New("side failed")
 						}

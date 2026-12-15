@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,10 +17,6 @@ func startChatForTest(t *testing.T, s *Server, id string, cancel context.CancelC
 		turns.Start(id, cancel)
 		return nil
 	}))
-}
-
-func (s *Server) finishTaskChat(taskID string, cancel context.CancelCauseFunc) {
-	s.chatTurns.Finish(taskID, cancel, agent.AbortChatTurnFinished)
 }
 
 func TestChatRuntimeBindingLifecycle(t *testing.T) {
@@ -37,7 +33,11 @@ func TestChatRuntimeBindingLifecycle(t *testing.T) {
 	require.True(t, state.Busy("7"))
 	execution, err := chatruntime.LookupExecution(cfg)
 	require.NoError(t, err)
-	require.Equal(t, s.chatExecution(), execution)
+	require.IsType(t, llmruntime.TaskChatExecution{}, execution)
+	chat := execution.(llmruntime.TaskChatExecution)
+	require.Same(t, &s.agents, chat.Models)
+	require.Same(t, &s.scheduler, chat.Admission)
+	require.Same(t, s.scheduler.Runs, chat.Models.Runs)
 	require.Nil(t, db.GetDB())
 	require.Len(t, s.life.releases, 1)
 	s.shutdownForTest()

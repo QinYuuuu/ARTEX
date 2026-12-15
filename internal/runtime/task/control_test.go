@@ -68,8 +68,7 @@ type controlScheduler struct {
 	reconciled int
 }
 
-func (s *controlScheduler) WithLock(run func() error) error { return run() }
-func (s *controlScheduler) Reconcile()                      { s.reconciled++ }
+func (s *controlScheduler) Reconcile() { s.reconciled++ }
 
 func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngine, *controlScheduler, *mockdb.MockTaskStore) {
 	t.Helper()
@@ -77,12 +76,12 @@ func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngi
 	scheduler := &controlScheduler{}
 	store := mockdb.NewMockTaskStore(t)
 	registry := &Registry{execution: &Execution{
-		Engine:    engine,
-		Scheduler: scheduler,
-		Tasks:     store,
-		Runner:    lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }},
-		Drain:     Drain{PauseChat: func(string) {}},
-		Admission: Admission{ResumePaused: func(Handle) (bool, error) { return false, nil }},
+		Engine:           engine,
+		RequestReconcile: scheduler.Reconcile,
+		Tasks:            store,
+		Runner:           lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }},
+		Drain:            Drain{Chat: drainChat{}},
+		Admission:        lifecycleAdmission{},
 	}}
 	registry.Write(func(w Writer) { w.Put(task); w.SetActive(task.TaskID()) })
 	return registry, engine, scheduler, store
@@ -145,7 +144,7 @@ func TestPauseTaskRejectsTerminalAndPausedStates(t *testing.T) {
 func TestResumeTaskUsesAdmissionResult(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
 	registry, _, _, _ := controlRegistry(t, task)
-	registry.execution.Admission.ResumePaused = func(Handle) (bool, error) { return true, nil }
+	registry.execution.Admission = lifecycleAdmission{resume: func(Handle) (bool, error) { return true, nil }}
 	out, err := registry.ResumeTask("7")
 	require.NoError(t, err)
 	require.Equal(t, dto.TaskControlResult{ID: "7", Queued: true, Status: "queued"}, out)
@@ -200,16 +199,12 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 			Context: context.Background(),
 			Runner:  lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }, run: func(context.Context, Handle) {}, stop: func(string) {}},
 			Tasks:   mockdb.NewMockTaskStore(t), Deletion: mockcomponent.NewMockTaskDeletion(t),
-			Admission:   Admission{Admit: func(Handle, string) (bool, error) { return false, nil }, ResumePaused: func(Handle) (bool, error) { return false, nil }},
-			Engine:      &controlEngine{},
-			Scheduler:   &controlScheduler{},
-			BeginDelete: func(string) bool { return true },
-			AbortDelete: func(string) {},
-			EvictAgents: func(string) {},
+			Admission:        lifecycleAdmission{},
+			Engine:           &controlEngine{},
+			RequestReconcile: func() {},
+			EvictAgents:      func(string) {},
 			Drain: Drain{
-				CancelChat:    func(string) {},
-				PauseChat:     func(string) {},
-				WaitIdle:      func(context.Context, string) error { return nil },
+				Chat: drainChat{}, Runs: NewRuns(),
 				SideQuestions: func(context.Context, string) error { return nil },
 			},
 		}
@@ -221,9 +216,10 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 		{"tasks", func(e *Execution) { e.Tasks = nil }},
 		{"deletion", func(e *Execution) { e.Deletion = nil }},
 		{"engine", func(e *Execution) { e.Engine = nil }},
-		{"scheduler", func(e *Execution) { e.Scheduler = nil }},
-		{"pause", func(e *Execution) { e.Drain.PauseChat = nil }},
-		{"resume", func(e *Execution) { e.Admission.ResumePaused = nil }},
+		{"scheduler", func(e *Execution) { e.RequestReconcile = nil }},
+		{"chat", func(e *Execution) { e.Drain.Chat = nil }},
+		{"runs", func(e *Execution) { e.Drain.Runs = nil }},
+		{"admission", func(e *Execution) { e.Admission = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exec := control()
@@ -250,4 +246,25 @@ func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
 	require.False(t, r.CommitTaskLLMState("7", LLMState{}))
 	_, _, ok = r.LLMRecoveryTarget("7")
 	require.False(t, ok)
+}
+
+func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {
+	h := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running"}}
+	r, engine, scheduler, store := controlRegistry(t, h)
+	var causes []error
+	r.execution.Drain.Chat = drainChat{cancel: func(id string, cause error) {
+		require.Equal(t, "7", id)
+		require.True(t, h.LifecycleState().Paused)
+		causes = append(causes, cause)
+	}}
+	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
+	_, err := r.PauseTaskWithCause("7", PauseByOrchestrator)
+	require.Error(t, err)
+	require.Empty(t, causes)
+	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
+	_, err = r.PauseTaskWithCause("7", PauseByOrchestrator)
+	require.NoError(t, err)
+	require.Equal(t, []PauseCause{PauseByOrchestrator, PauseByOrchestrator}, engine.pauses)
+	require.Equal(t, []error{apperrors.AbortChatPausedWithTask}, causes)
+	require.Equal(t, 1, scheduler.reconciled)
 }

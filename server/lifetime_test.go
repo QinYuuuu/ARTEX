@@ -20,7 +20,7 @@ import (
 func TestLifetimeJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
 	var app Lifetime
 	s := testTaskServer(t, &Runtime{life: &app})
-	e := s.runs
+	e := s.scheduler.Runs
 	task := newTestHandle(dto.TaskInfo{ID: "1"})
 	cleaning, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once

@@ -31,7 +31,7 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	require.Equal(t, []int64{2}, runtime.Get("7").LLM.ProfileIDs)
 	require.Nil(t, runtime.Get("007"))
 	require.Zero(t, runtime.LastActivity("7"))
-	require.False(t, s.runs.Started("7"), "binding the runtime must not start work")
+	require.False(t, s.scheduler.Runs.Started("7"), "binding the runtime must not start work")
 	s.shutdownForTest()
 	_, err = taskruntime.LookupQueries(cfg)
 	require.ErrorContains(t, err, "not initialized")

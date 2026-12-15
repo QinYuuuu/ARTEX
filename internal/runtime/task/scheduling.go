@@ -9,7 +9,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// AdmissionState captures one request under the coordinator's admission lock.
+// AdmissionState captures one request under the registry's admission lock.
 type AdmissionState struct {
 	Lifecycle    LifecycleSnapshot
 	EnginePaused bool

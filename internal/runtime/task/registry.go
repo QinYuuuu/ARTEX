@@ -67,10 +67,11 @@ type Registry struct {
 }
 
 type registryState struct {
-	mu        sync.RWMutex
-	stateMu   sync.Mutex
-	companyMu sync.Mutex
-	entries   entries
+	admissionMu sync.Mutex
+	mu          sync.RWMutex
+	stateMu     sync.Mutex
+	companyMu   sync.Mutex
+	entries     entries
 }
 
 // Keep the zero value usable, even when first accessed concurrently.
@@ -136,6 +137,14 @@ func (r *Registry) ExplorationID(id string) (int64, bool) {
 		return 0, false
 	}
 	return task.Info().ExplorationID, true
+}
+
+// lockAdmission serializes capacity decisions with pause and deletion across
+// all views of the registry. Take it before the state-change and membership locks.
+func (r *Registry) lockAdmission() func() {
+	state := r.state()
+	state.admissionMu.Lock()
+	return state.admissionMu.Unlock
 }
 
 // LockStateChange orders a database commit and the following in-memory update.

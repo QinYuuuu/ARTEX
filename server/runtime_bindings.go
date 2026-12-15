@@ -9,6 +9,7 @@ import (
 	"github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	"github.com/Autumn-27/artex/internal/explorationruntime"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
@@ -95,8 +96,7 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 		return nil, err
 	}
 
-	s.settings = settings.New(&cfg)
-	s.initTaskExecution()
+	reader, control := s.initTaskExecution(ctx, settings.New(&cfg))
 	// Bind the field by address so both chat bindings see the execution
 	// installed later by bindModelExecution.
 	if err := releases.add(explorationruntime.Bind(&cfg, ctx, &s.events, &s.agents.Execution)); err != nil {
@@ -106,11 +106,13 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 	if err := s.bindIntercept(&cfg, &releases); err != nil {
 		return nil, err
 	}
-	if err := releases.add(taskruntime.BindExecution(&cfg, s.taskRegistry(), s.reader, s.taskExecution(ctx))); err != nil {
+	if err := releases.add(taskruntime.BindExecution(&cfg, s.taskRegistry(), reader, s.taskExecution(ctx, control))); err != nil {
 		return nil, err
 	}
 
-	if err := releases.add(chatruntime.Bind(&cfg, &s.chatTurns, s.chatExecution())); err != nil {
+	if err := releases.add(chatruntime.Bind(&cfg, &s.chatTurns, llmruntime.TaskChatExecution{
+		Context: ctx, Models: &s.agents, Admission: &s.scheduler, Sessions: db.NewMainSessionStoreWithDB(s.pg),
+	})); err != nil {
 		return nil, err
 	}
 	if err := releases.add(convruntime.Bind(&cfg, ctx, &s.conversationTurns, llmruntime.ConversationExecution{Admission: &life.users, Models: &s.agents.Execution})); err != nil {
@@ -141,10 +143,11 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := releases.add(s.bindModelExecution(&cfg)); err != nil {
+	if err := releases.add(s.bindModelExecution(&cfg, reader)); err != nil {
 		return nil, err
 	}
-	s.goals, err = tasks.NewGoals(&cfg)
+	// NewGoals resolves the model operation from the task binding above.
+	s.scheduler.Goals, err = tasks.NewGoals(&cfg)
 	if err != nil {
 		return nil, err
 	}

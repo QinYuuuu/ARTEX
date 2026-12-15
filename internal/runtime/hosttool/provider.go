@@ -18,7 +18,6 @@ type Resources struct {
 	Context  context.Context
 	Registry *taskruntime.Registry
 	Engine   taskruntime.EngineReader
-	Actions  TaskActions
 	Options  component.AgentOptions
 	Evidence component.FindingEvidence
 	Sync     component.SkillSync
@@ -39,7 +38,7 @@ func New(cfg *config.Config, r Resources) *Provider {
 	records := db.NewFindingStore()
 	return &Provider{
 		tasks: Tasks{
-			Registry: r.Registry, Engine: r.Engine, Actions: r.Actions, Options: r.Options,
+			Registry: r.Registry, Engine: r.Engine, Actions: taskToolActions{registry: r.Registry, cfg: cfg}, Options: r.Options,
 			Activities: db.NewActivityStore(), Profiles: db.NewLLMStore(),
 		},
 		findings: Findings{

@@ -43,9 +43,8 @@ var (
 
 	// Main Agent and standalone conversation contexts.
 	AbortChatStoppedByUser  = apperrors.AbortChatStoppedByUser
-	AbortChatPausedWithTask = cause("chat_paused_with_task", "任务暂停并中止了主 Agent 对话",
-		"用户暂停任务时，正在运行的主 Agent 对话也被同步取消。已经产生的活动记录会保留；恢复任务后不会自动重放本轮消息")
-	AbortChatTurnFinished = apperrors.AbortChatTurnFinished
+	AbortChatPausedWithTask = apperrors.AbortChatPausedWithTask
+	AbortChatTurnFinished   = apperrors.AbortChatTurnFinished
 
 	// Process-level and per-run hard backstop.
 	AbortShutdown = cause("shutdown", "后端进程正在关闭",

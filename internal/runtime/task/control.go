@@ -10,16 +10,17 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
-// PauseCause names the reason a runtime pause is requested. The server adapter
+// PauseCause names the reason a runtime pause is requested. The task loop adapter
 // maps it to the engine's existing cancellation cause.
 type PauseCause int
 
 const (
 	PauseByUser PauseCause = iota
 	PauseByOrchestrator
+	PauseOnReload
 )
 
-// Activity is the runtime-owned subset of an activity record. The server
+// Activity is the runtime-owned subset of an activity record. The loop
 // adapter converts it to and from the persistence/broadcast representation.
 type Activity struct {
 	Worker   string
@@ -85,12 +86,6 @@ type EngineControl interface {
 	Touch(Handle)
 }
 
-// Scheduler serializes pause against admission and reacts to lifecycle changes.
-type Scheduler interface {
-	WithLock(func() error) error
-	Reconcile()
-}
-
 // PauseTask pauses one live task. It re-resolves the handle under the scheduler
 // lock so a delete barrier installed while waiting cannot be bypassed.
 func (r *Registry) PauseTask(id string) (dto.TaskControlResult, error) {
@@ -99,67 +94,54 @@ func (r *Registry) PauseTask(id string) (dto.TaskControlResult, error) {
 
 // PauseTaskWithCause is shared with orchestration-triggered pauses.
 func (r *Registry) PauseTaskWithCause(id string, cause PauseCause) (dto.TaskControlResult, error) {
-	return PauseTask(r, r.execution, id, cause)
-}
-
-// PauseTask applies the pause orchestration to an explicit registry and
-// resource set. It supports owners that have not published an HTTP binding yet
-// (for example the orchestration pause tool).
-func PauseTask(registry *Registry, exec *Execution, id string, cause PauseCause) (dto.TaskControlResult, error) {
-	if registry == nil || exec == nil || exec.Engine == nil || exec.Scheduler == nil ||
-		exec.Tasks == nil || exec.Drain.PauseChat == nil || exec.Runner == nil {
+	exec := r.execution
+	if exec == nil || exec.Engine == nil || exec.RequestReconcile == nil ||
+		exec.Tasks == nil || exec.Drain.Chat == nil || exec.Runner == nil {
 		return dto.TaskControlResult{}, errExecutionUnavailable
 	}
-	if registry.exact(id) == nil {
+	if r.exact(id) == nil {
 		return dto.TaskControlResult{}, errors.New("task not found")
 	}
-	out := dto.TaskControlResult{ID: id}
-	err := exec.Scheduler.WithLock(func() error {
-		current := registry.exact(id)
-		if current == nil || exec.Engine.IsDeleting(id) {
-			return errors.New("任务正在删除，无法控制")
+	defer r.lockAdmission()()
+	current := r.exact(id)
+	if current == nil || exec.Engine.IsDeleting(id) {
+		return dto.TaskControlResult{}, errors.New("任务正在删除，无法控制")
+	}
+	release, ok := exec.Runner.BeginOperation(id)
+	if !ok {
+		return dto.TaskControlResult{}, errors.New("任务正在删除，无法控制")
+	}
+	defer release()
+	state := current.LifecycleState()
+	if state.Terminal {
+		return dto.TaskControlResult{}, errors.New("终态任务不能执行暂停")
+	}
+	if state.Paused {
+		return dto.TaskControlResult{}, errors.New("任务已经暂停")
+	}
+	wasQueued := state.Queued
+	wasEnginePaused := exec.Engine.IsPaused(id)
+	exec.Engine.Pause(id, cause)
+	if err := ApplyPause(r, exec.Tasks, id); err != nil {
+		if !wasEnginePaused && !wasQueued {
+			exec.Engine.Resume(current)
 		}
-		release, ok := exec.Runner.BeginOperation(id)
-		if !ok {
-			return errors.New("任务正在删除，无法控制")
-		}
-		defer release()
-		state := current.LifecycleState()
-		if state.Terminal {
-			return errors.New("终态任务不能执行暂停")
-		}
-		if state.Paused {
-			return errors.New("任务已经暂停")
-		}
-		wasQueued := state.Queued
-		wasEnginePaused := exec.Engine.IsPaused(id)
-		exec.Engine.Pause(id, cause)
-		if err := ApplyPause(registry, exec.Tasks, id); err != nil {
-			if !wasEnginePaused && !wasQueued {
-				exec.Engine.Resume(current)
-			}
-			return err
-		}
-		// The main agent is independently cancellable. Only cancel its current
-		// turn after the persistent pause commits, so a failed control request is
-		// fully compensated and does not lose an otherwise valid turn.
-		exec.Drain.PauseChat(id)
-		out.Paused, out.Status = true, "paused"
-		exec.Scheduler.Reconcile()
-		return nil
-	})
-	if err != nil {
 		return dto.TaskControlResult{}, err
 	}
+	// The main agent is independently cancellable. Only cancel its current
+	// turn after the persistent pause commits, so a failed control request is
+	// fully compensated and does not lose an otherwise valid turn.
+	exec.Drain.Chat.Cancel(id, apperrors.AbortChatPausedWithTask)
+	exec.RequestReconcile()
 	log.Printf("[task] #%s 已暂停", id)
-	return out, nil
+	return dto.TaskControlResult{ID: id, Paused: true, Status: "paused"}, nil
 }
 
 // ResumeTask admits one paused task through the shared scheduler. The paused
 // precondition is rechecked under the scheduler lock by the admission owner.
 func (r *Registry) ResumeTask(id string) (dto.TaskControlResult, error) {
 	exec := r.execution
-	if exec == nil || exec.Admission.ResumePaused == nil {
+	if exec == nil || exec.Admission == nil {
 		return dto.TaskControlResult{}, errExecutionUnavailable
 	}
 	task := r.exact(id)
@@ -247,10 +229,10 @@ func (r *Registry) NotifyCancelled(id string, iid int64, summary, reason string)
 
 // Reconcile asks the scheduler to re-evaluate concurrency after a live change.
 func (r *Registry) Reconcile() {
-	if r.execution == nil || r.execution.Scheduler == nil {
+	if r.execution == nil || r.execution.RequestReconcile == nil {
 		return
 	}
-	r.execution.Scheduler.Reconcile()
+	r.execution.RequestReconcile()
 }
 
 // OrderedIDs snapshots task membership without resolving agents or exposing

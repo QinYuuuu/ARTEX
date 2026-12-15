@@ -25,11 +25,8 @@ func Bind(cfg *config.Config, registry *Registry, engine EngineReader) (func(), 
 // BindExecution publishes the lifecycle and its read side as one binding.
 func BindExecution(cfg *config.Config, registry *Registry, engine EngineReader, exec Execution) (func(), error) {
 	if exec.Context == nil || exec.Runner == nil || exec.Tasks == nil || exec.Deletion == nil ||
-		exec.Admission.Admit == nil || exec.Admission.ResumePaused == nil ||
-		exec.Engine == nil || exec.Scheduler == nil ||
-		exec.BeginDelete == nil || exec.AbortDelete == nil || exec.EvictAgents == nil ||
-		exec.Drain.CancelChat == nil || exec.Drain.PauseChat == nil ||
-		exec.Drain.WaitIdle == nil || exec.Drain.SideQuestions == nil {
+		exec.Admission == nil || exec.Engine == nil || exec.RequestReconcile == nil || exec.EvictAgents == nil ||
+		exec.Drain.Chat == nil || exec.Drain.Runs == nil || exec.Drain.SideQuestions == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}
 	return bind(cfg, registry, engine, &exec)

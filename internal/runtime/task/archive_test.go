@@ -4,7 +4,9 @@ import (
 	"context"
 	"testing"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,20 +31,23 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 		}
 	}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.SetActive("7") })
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().ListTasks().Return([]*db.Task{{ID: 7, Status: "running"}}, nil).Once()
 	exec := Execution{
+		Tasks:   store,
 		Context: app,
-		Runner: lifecycleRunner{stop: step("stop"), restore: func(ctx context.Context, n int64) {
+		Runner: lifecycleRunner{stop: step("stop"), deadline: func(ctx context.Context, h Handle) {
 			require.Same(t, app, ctx)
-			require.EqualValues(t, 7, n)
+			require.Equal(t, "7", h.TaskID())
 			events = append(events, "restore")
 		}},
-		BeginDelete: func(id string) bool { step("barrier")(id); return true },
-		AbortDelete: step("abort"),
-		Drain: Drain{CancelChat: step("cancel"), WaitIdle: func(ctx context.Context, id string) error {
-			_, ok := ctx.Deadline()
-			require.True(t, ok)
-			step("idle")(id)
-			return nil
+		Admission: lifecycleAdmission{
+			begin: func(id string) bool { step("barrier")(id); return true },
+			abort: step("abort"),
+		},
+		Drain: Drain{Runs: NewRuns(), Chat: drainChat{
+			cancel: func(id string, _ error) { step("cancel")(id) },
+			busy:   func(id string) bool { step("idle")(id); return false },
 		}, SideQuestions: func(_ context.Context, id string) error { step("side")(id); return nil }},
 		EvictAgents: step("evict"),
 	}

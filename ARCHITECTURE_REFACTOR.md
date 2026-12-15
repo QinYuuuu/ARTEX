@@ -9,7 +9,7 @@
 | 模块 | 职责 |
 | --- | --- |
 | [cmd/artex](cmd/artex/main.go) | 初始化共享资源，管理服务启动和退出。 |
-| [server](server/server.go) | Server 负责装配，Runtime 管理共享资源，TaskCoordinator 串行化准入和删除，[taskRunner](server/task_runner.go) 负责启动和停止任务循环。 |
+| [server](server/server.go) | Server 负责装配，Runtime 管理共享资源，[任务绑定](server/task_bindings.go) 将调度器和执行循环连接到同一份运行状态。 |
 | [internal](internal/) | 运行模块持有各自的状态、锁和取消句柄。模型客户端、限流和健康状态按配置 ID 隔离。 |
 | [db](db/) · [builder](builder/) | 同属基础设施层。`db` 保留在根目录，管理 PostgreSQL 和 Store。`builder` 封装外部协议、文件和 SQLite。 |
 
@@ -18,20 +18,22 @@
 - **生命周期**　`InitDB`、`MigrateDB` 完成建表和初始化数据后才发布共享连接。`GetDB` 只读。重复构造组件不得重置状态或启动后台任务。退出时先停止接收请求，由 [Lifetime](server/lifetime.go) 取消并等待资源使用者退出，最后由入口关闭数据库。
 - **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](component/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[hosttool](internal/runtime/hosttool/) 提供依赖运行中任务的宿主工具。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
 - **任务状态**　[任务运行模块](internal/runtime/task/records.go) 在创建和恢复时共用数据库记录到[运行句柄](internal/runtime/task/handle.go)的转换逻辑。[注册表](internal/runtime/task/registry.go) 持有索引、选中项和锁。恢复时先读取记录，再持锁补入缺失的句柄，保留已有句柄和当前选择。单次请求固定首次选择，执行时从句柄读取 `ExplorationID`。
-- **任务准入**　[任务运行模块](internal/runtime/task/scheduling.go) 根据状态快照判断是否排队，按 FIFO 排列候选任务。[TaskCoordinator](server/task_admission.go) 持有准入锁，补位前复核排队、暂停和终态，成功提交后才启动任务并扣减可用名额。
-- **任务启动**　[第 0 轮](server/goals.go) 沿用任务的模型和取消上下文。[目标组件](component/tasks/goals.go) 检查已有目标、整理拆解结果，仅在没有有效结果时补写非空的原始目标。
-- **执行存储**　[意图组件](component/tasks/intents.go) 封装领取和条件状态更新。[活动组件](component/activity/writer.go) 处理写入重试和失败诊断，提交成功后由活动发布器广播。[模型运行时](internal/runtime/llm/runtime.go) 提供当前重试配置。任务创建、恢复、准入、暂停、排队、规划和超时收尾直接使用 [db.TaskStore](db/tasks.go)。Store 接口统一定义在 db 包。归档恢复由 [taskRunner](server/task_archives.go) 协调。
+- **任务准入**　[Scheduler](internal/runtime/task/admission.go) 使用注册表的准入锁串行化准入、暂停、删除和归档屏障操作。启用并发限制时，[调度器](internal/runtime/task/reconcile.go) 将模型不可用且没有在途模型调用的运行中任务放回队列，按 [FIFO](internal/runtime/task/scheduling.go) 补位。补位前复核排队、暂停和终态，成功提交后才启动任务并扣减可用名额。
+- **任务恢复**　[启动恢复](internal/runtime/task/recovery.go) 仅重置新加载任务的残留运行中意图。恢复暂停状态和超时计时后，为所有已准入且未终态的任务启动循环，暂停的循环保持空闲。[归档恢复](internal/runtime/task/archive.go) 只为指定任务恢复暂停和超时状态。
+- **任务启动**　[第 0 轮](internal/runtime/task/bootstrap.go) 在任务操作和应用生命周期内执行，沿用任务的取消上下文和[模型链](internal/runtime/llm/goals.go)。[目标组件](component/tasks/goals.go) 检查已有目标、整理拆解结果，仅在没有有效结果时补写非空的原始目标。
+- **执行存储**　[意图组件](component/tasks/intents.go) 封装领取和条件状态更新。[活动组件](component/activity/writer.go) 处理写入重试和失败诊断，提交成功后由活动发布器广播。[模型运行时](internal/runtime/llm/runtime.go) 提供当前重试配置。任务创建、恢复、准入、暂停、排队、规划和超时收尾直接使用 [db.TaskStore](db/tasks.go)。Store 接口统一定义在 db 包。
 - **写入与恢复**　跨 Store 事务由 `db` 协调，复用当前事务执行器并保持锁顺序。[生命周期写入](internal/runtime/task/writes.go) 提交后才发布内存状态。文件单独暂存，失败时逆序恢复，提交后清理。
-- **删除与归档**　共用[准入屏障](internal/runtime/task/lifecycle.go)，等待可取消，上限 10 秒。提交前失败恢复屏障。[删除组件](component/tasks/deletion.go) 协调文件、流量和数据库操作。删除提交后先移除句柄和引用，再停止执行并清缓存。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。
+- **删除与归档**　共用[准入屏障](internal/runtime/task/admission.go)，[等待任务、聊天和旁路提问结束](internal/runtime/task/drain.go)的总时限为 10 秒，支持取消。提交前失败恢复屏障。[删除组件](component/tasks/deletion.go) 协调文件、流量和数据库操作。删除提交后先移除句柄和引用，再停止执行并清缓存。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。
 
 ## 任务执行循环
 
-[taskRunner](server/task_runner.go) 实现 [Runner](internal/runtime/task/lifecycle.go)，同一任务只启动一组规划和工作循环。重复启动只唤醒已有规划循环。首次启动时，已有待领取或执行中的意图会跳过首轮规划。
+[taskloop.Runner](internal/runtime/taskloop/runner.go) 实现 [Runner](internal/runtime/task/lifecycle.go)，同一任务只启动一组规划和工作循环。重复启动只唤醒已有规划循环。首次启动时，已有待领取或执行中的意图会跳过首轮规划。
 
 - **规划**　[Planner](internal/runtime/taskloop/planner.go) 处理事件唤醒和心跳，普通规划与超时终局判定共用轮次计数。终局判定使用超时协调器的上下文，暂停不会中断它。
 - **工作**　[Workers](internal/runtime/taskloop/workers.go) 统一处理池内领取和用户消息续跑，两条路径共用重试、取消和结果写回逻辑。
-- **模型与控制**　[模型运行时](internal/runtime/llm/task_agents.go) 每次按任务当前模型链解析 Agent。查询和宿主工具使用 `EngineReader`，任务操作使用 `EngineControl`，Agent 使用 `AgentControl`。[适配器](server/task_control_adapter.go) 共享以下运行状态。
+- **模型与控制**　[模型运行时](internal/runtime/llm/task_agents.go) 每次按任务当前模型链解析 Agent。查询和宿主工具使用 `EngineReader`，任务操作使用 `EngineControl`，Agent 使用 `AgentControl`。[适配器](internal/runtime/taskloop/control.go) 共享以下运行状态。
 
+- **对话和宿主工具**　[主对话](internal/runtime/llm/task_chat.go) 固定当前任务句柄和对话段，新增目标通过同一调度器请求准入。[任务工具](internal/runtime/hosttool/task_actions.go) 通过任务组件创建任务，通过已绑定的注册表暂停任务。
 - **活动发布**　[Publisher](internal/explorationruntime/publisher.go) 为聊天、任务准入和执行循环提供同一条写入与广播路径。写入失败只更新心跳和丢弃计数。任务停止后清理这两项状态。
 - **任务生命周期**　[Runs](internal/runtime/task/runs.go) 管理执行上下文、暂停与删除屏障、在途操作、模型调用计数和任务协程。删除失败时保留原有暂停状态或唤醒运行中的任务。删除成功后先取消并等待循环退出，再清理状态并释放屏障。
 - **工作控制**　[WorkControl](internal/runtime/task/work.go) 按单次执行管理取消、收尾等待和消息队列。工作结束时移除队列，完成状态写入后再通知等待方。

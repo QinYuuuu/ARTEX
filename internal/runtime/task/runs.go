@@ -64,7 +64,7 @@ func (e *Runs) Pause(taskID string, cause error) {
 }
 
 // BeginDelete installs an execution barrier before task data/files are removed.
-// The temporary pause is not a user pause. The server serializes this transition
+// The temporary pause is not a user pause. The scheduler serializes this transition
 // with lifecycle admission and tells AbortDelete whether the persisted task is
 // paused/queued if cleanup fails.
 func (e *Runs) BeginDelete(taskID string) bool {
@@ -307,6 +307,14 @@ func (e *Runs) ActiveLLMCalls(taskID string) int64 {
 }
 
 // ---------- 在跑计数(worker.Execute + planner.Plan),用于 drain ----------
+
+// BeginOperation pairs a successful registration with its release.
+func (e *Runs) BeginOperation(id string) (func(), bool) {
+	if !e.BeginTaskOperation(id) {
+		return nil, false
+	}
+	return func() { e.EndTaskOperation(id) }, true
+}
 
 // BeginTaskOperation atomically registers a task-owned operation unless deletion
 // has already installed its barrier. The delete handler can therefore wait for

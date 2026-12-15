@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/Autumn-27/artex/config"
 )
@@ -33,11 +34,11 @@ func LookupArchiveWorker(cfg *config.Config) (ArchiveLifecycle, *ArchiveSignal, 
 }
 
 func (w archiveWorker) BeginArchive(id string) bool {
-	return w.registry.execution.BeginDelete(id)
+	return w.registry.execution.Admission.BeginDelete(id)
 }
 
 func (w archiveWorker) AbortArchive(id string) {
-	w.registry.execution.AbortDelete(id)
+	w.registry.execution.Admission.AbortDelete(id)
 }
 
 func (w archiveWorker) DrainArchive(ctx context.Context, id string) error {
@@ -54,5 +55,20 @@ func (w archiveWorker) ForgetArchived(id string, numericID int64) {
 
 func (w archiveWorker) LoadRestoredTask(id int64) {
 	exec := w.registry.execution
-	exec.Runner.RestoreTask(exec.Context, id)
+	// A refresh may load several tasks. Restore barriers only for the requested
+	// ID, including when a previous refresh already published its handle.
+	key := strconv.FormatInt(id, 10)
+	var restored Handle
+	for _, t := range w.registry.LoadExisting(exec.Tasks, exec.Interceptor) {
+		if t.TaskID() == key {
+			restored = t
+			break
+		}
+	}
+	if restored == nil {
+		restored = w.registry.exact(key)
+	}
+	if restored != nil {
+		exec.restoreState(restored, restored.LifecycleState())
+	}
 }

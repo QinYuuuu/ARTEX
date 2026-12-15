@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"strconv"
-	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -26,19 +25,18 @@ type Execution struct {
 	Deletion    component.TaskDeletion
 	Admission   Admission
 	Engine      EngineControl
-	Scheduler   Scheduler
-	BeginDelete func(string) bool
-	AbortDelete func(string)
-	Drain       Drain
-	EvictAgents func(string)
-	Goals       GoalDecomposer
+	// RequestReconcile schedules a pass asynchronously, including under the admission lock.
+	RequestReconcile func()
+	Drain            Drain
+	EvictAgents      func(string)
+	Goals            GoalDecomposer
 }
 
 type Runner interface {
 	BeginOperation(string) (release func(), ok bool)
 	Run(context.Context, Handle)
 	StopTask(string)
-	RestoreTask(context.Context, int64)
+	StartDeadline(context.Context, Handle)
 }
 
 var errExecutionUnavailable = apperrors.New(apperrors.Unavailable, "task execution is not initialized")
@@ -133,37 +131,22 @@ func (r *Registry) CreateTask(in dto.TaskCreate, parent string) (CreatedTask, er
 	return createdTask{registry: r, task: task}, nil
 }
 
-// Admission uses the same scheduler for new tasks and follow-up work.
-type Admission struct {
-	Admit func(task Handle, mode string) (queued bool, err error)
-	// ResumePaused runs the paused-task admission path. It rechecks the paused
-	// precondition under the scheduler lock before committing.
-	ResumePaused func(Handle) (queued bool, err error)
+// Admission serializes all ways to start a task with deletion and archiving.
+type Admission interface {
+	Admit(Handle, string) (queued bool, err error)
+	ResumePaused(Handle) (queued bool, err error)
+	BeginDelete(string) bool
+	AbortDelete(string)
 }
 
 // Revive is best effort because the goal write has already committed.
-func (a Admission) Revive(task Handle) {
+func Revive(a Admission, task Handle) {
+	if task == nil {
+		return
+	}
 	if _, err := a.Admit(task, "resume"); err != nil {
 		log.Printf("[revive] task %s 恢复失败: %v", task.TaskID(), err)
 	}
-}
-
-// Drain gives execution, chat and side questions one shared time budget.
-type Drain struct {
-	CancelChat    func(string)
-	PauseChat     func(string)
-	WaitIdle      func(context.Context, string) error
-	SideQuestions func(context.Context, string) error
-}
-
-func (d Drain) Wait(ctx context.Context, id, busyMessage string) error {
-	d.CancelChat(id)
-	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := d.WaitIdle(drainCtx, id); err != nil {
-		return errors.New(busyMessage)
-	}
-	return d.SideQuestions(drainCtx, id)
 }
 
 func (r *Registry) DeleteTask(ctx context.Context, id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
@@ -171,13 +154,13 @@ func (r *Registry) DeleteTask(ctx context.Context, id string, opts dto.TaskDelet
 	if exec == nil {
 		return dto.TaskDeleteResult{}, errExecutionUnavailable
 	}
-	if !exec.BeginDelete(id) {
+	if !exec.Admission.BeginDelete(id) {
 		return dto.TaskDeleteResult{}, apperrors.New(apperrors.Conflict, "任务正在删除")
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			exec.AbortDelete(id)
+			exec.Admission.AbortDelete(id)
 		}
 	}()
 
