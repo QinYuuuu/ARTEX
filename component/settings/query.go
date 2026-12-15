@@ -36,7 +36,7 @@ func (s *service) Get(context.Context) (dto.Settings, error) {
 	}
 	return dto.Settings{
 		TrafficCapture:      state.TrafficCapture,
-		AgentTrafficBinding: s.store.GetBool(settingAgentTrafficBinding, false),
+		AgentTrafficBinding: s.FindingTrafficBindingEnabled(),
 		LLMRecord:           s.models.RecordingEnabled(),
 		WebSearchEnabled:    on, WebSearchBackend: backend,
 		BraveKeySet:    strings.TrimSpace(braveKey) != "",

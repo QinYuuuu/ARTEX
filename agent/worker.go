@@ -54,7 +54,7 @@ type WebSearchOpts struct {
 }
 
 type Worker struct {
-	promptSource
+	agentConfig
 	findingRecorder FindingRecorder
 	prov            llm.Provider
 	model           string
@@ -362,7 +362,7 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 }
 
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, ts *Blackboard, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
-	tsx := NewToolSet(ts, name)
+	tsx := w.newToolSet(ts, name)
 	tsx.SetFindingRecorder(w.findingRecorder)
 	tsx.bindTask(taskID)
 	tsx.SetOwnerNode(intent.ID)         // assets this worker discovers anchor to its intent → visible to the task
@@ -376,7 +376,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, ts *Bla
 	// 收敛工具面、减少低价值调用。其余 SDK 默认工具(Read/Write/Edit/LS/Bash/Sleep)照常。
 	base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
-	tools, def, cleanup := AugmentTools(ctx, "worker", base)
+	tools, def, cleanup := w.AugmentTools(ctx, "worker", base)
 	defer cleanup()
 
 	// 意图是 worker 的【唯一职责、贯穿整个 run 的不变量】→ 连同启动指令、意图锚定的目标资产

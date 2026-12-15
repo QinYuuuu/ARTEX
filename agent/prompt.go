@@ -6,25 +6,14 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
 )
-
-// Cached agents keep the reader. The values belong to a single invocation,
-// including when a chat agent is shared by multiple conversation keys.
-type promptSource struct {
-	options component.AgentOptions
-}
-
-func (s *promptSource) SetAgentOptions(options component.AgentOptions) {
-	s.options = options
-}
 
 type runPrompts struct {
 	key string
 	dto.AgentPrompts
 }
 
-func (s promptSource) promptsFor(key string) runPrompts {
+func (s agentConfig) promptsFor(key string) runPrompts {
 	p := runPrompts{key: key}
 	if s.options != nil {
 		p.AgentPrompts = s.options.RunPrompts(key)

@@ -38,7 +38,7 @@ func TestBuiltinToolSeeds(t *testing.T) {
 		t.Errorf("add_task_scope not seeded / has no agent binding: %v", ts.Agents)
 	}
 	// SDK generic tools (incl. sleep, now part of DefaultTools) are deliberately NOT
-	// seeded — every agent owns them; they flow through ToolResolve untouched.
+	// seeded — every agent owns them; they flow through ToolAssembler.Resolve untouched.
 	for _, k := range []string{"Bash", "Read", "Write", "Edit", "Grep", "sleep"} {
 		if _, ok := byKey[k]; ok {
 			t.Errorf("SDK tool %q should not be seeded", k)

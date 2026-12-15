@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"slices"
 
+	"github.com/Autumn-27/artex/component"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -23,44 +25,48 @@ type DeferredInfo struct {
 	UnlockSkill     func(skillName string)
 }
 
-// ToolAugment, if set, returns the EXTRA tools an agent should see beyond its
-// built-in base set — the agent's visible skills (packed into one Skill meta-tool)
-// and visible MCP servers (expanded to mcp__server__tool). It also returns the
-// DeferredInfo describing how those MCP tools are deferred/gated. The server wires
-// it to the PG agent_visibility table. cleanup releases any spawned MCP clients.
-//
-// When nil, agents run with only their built-in tools — behavior is unchanged
-// until a user assigns a skill/MCP to the agent in the UI.
-var ToolAugment func(ctx context.Context, agentKey string) (extra []actool.CoreTool, def DeferredInfo, cleanup func())
+// ToolAssembler supplies the host's tools and applies the catalog for one run.
+// Implementations must support concurrent runs and keep session state local.
+type ToolAssembler interface {
+	Augment(ctx context.Context, agentKey string) ([]actool.CoreTool, DeferredInfo, func())
+	Resolve(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool
+}
 
-// AugmentTools returns base plus the agent's visible skill/MCP tools, the
-// DeferredInfo, and a cleanup func the caller must defer (closes MCP clients).
-// Built-in base tools are kept as-is — never filtered (内置工具留代码层，不做可见性过滤).
-func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) ([]actool.CoreTool, DeferredInfo, func()) {
-	var (
-		def     DeferredInfo
-		cleanup = func() {}
-		out     = base
-	)
-	if ToolAugment != nil {
-		var extra []actool.CoreTool
-		var cl func()
-		extra, def, cl = ToolAugment(ctx, agentKey)
-		if cl != nil {
-			cleanup = cl
+// Cached agents receive these dependencies before publication. Configuration
+// values and tool sessions are resolved separately for each invocation.
+type agentConfig struct {
+	options   component.AgentOptions
+	assembler ToolAssembler
+}
+
+func (a *agentConfig) SetAgentOptions(options component.AgentOptions) {
+	a.options = options
+}
+
+func (a *agentConfig) SetToolAssembler(assembler ToolAssembler) {
+	a.assembler = assembler
+}
+
+func (a agentConfig) newToolSet(ts *Blackboard, worker string) *ToolSet {
+	tools := NewToolSet(ts, worker)
+	tools.SetAgentOptions(a.options)
+	return tools
+}
+
+// AugmentTools returns the final tools and a per-run cleanup the caller must defer.
+func (a agentConfig) AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) ([]actool.CoreTool, DeferredInfo, func()) {
+	var def DeferredInfo
+	cleanup := func() {}
+	out := base
+	if a.assembler != nil {
+		extra, info, closeSession := a.assembler.Augment(ctx, agentKey)
+		def = info
+		if closeSession != nil {
+			cleanup = closeSession
 		}
-		if len(extra) > 0 {
-			out = append(append([]actool.CoreTool{}, base...), extra...)
-		}
+		out = a.assembler.Resolve(ctx, agentKey, slices.Concat(base, extra))
 	}
-	// DB tools table has the final say on the built-in tools: drop the ones this
-	// agent isn't bound to (or that are disabled) and swap in overridden
-	// descriptions/schemas + default injection. MCP/skill/host tools have no row
-	// and pass through untouched, so deferred/unlock wiring stays consistent.
-	if ToolResolve != nil {
-		out = ToolResolve(ctx, agentKey, out)
-	}
-	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
+	out, def.FindingGuidance = findingWorkflowTools(agentKey, out, findingTrafficBindingEnabled(a.options))
 	for i, t := range out {
 		out[i] = guardPanic(t)
 	}

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -51,6 +52,7 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 // ToolSet exposes the PG-backed dual graph (asset + exploration) to an LLM agent.
 // One ToolSet is created per planner/worker run; per-run signals live here.
 type ToolSet struct {
+	options         component.AgentOptions
 	findingRecorder FindingRecorder
 	assets          db.AssetStore
 	companies       db.CompanyStore
@@ -170,6 +172,10 @@ func NewToolSet(ts *Blackboard, worker string) *ToolSet {
 		tools.rules = db.NewAssetInterceptStoreWithDB(pg)
 	}
 	return tools
+}
+
+func (t *ToolSet) SetAgentOptions(options component.AgentOptions) {
+	t.options = options
 }
 
 // bindTask loads the coverage setting once for a planner, worker or chat turn.
@@ -383,7 +389,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		var p map[string]any
 		_ = json.Unmarshal(h.Payload, &p)
 		hint := map[string]any{"id": h.ID, "state": h.State, "text": p["text"]}
-		if findingTrafficBindingEnabled() && p["traffic_refs"] != nil {
+		if findingTrafficBindingEnabled(t.options) && p["traffic_refs"] != nil {
 			hint["traffic_refs"] = p["traffic_refs"]
 		}
 		hsum = append(hsum, hint)
@@ -1256,7 +1262,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		// models routinely emit fields anyway — failing here would discard a confirmed
 		// finding over a stray parameter. The success path below reports evidence_status
 		// "not_bound" with the "已关闭，可在页面人工关联" note, which is what the caller needs.
-		if !findingTrafficBindingEnabled() {
+		if !findingTrafficBindingEnabled(t.options) {
 			a.TrafficRefs, a.EvidenceHintID = nil, nil
 		}
 		if len(a.EvidenceHintID) > 0 && pid(a.EvidenceHintID) <= 0 {
@@ -1301,7 +1307,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		if len(recorded.Traffic.Bindings) == 0 {
 			result.EvidenceStatus = "not_bound"
 			result.EvidenceNote = "漏洞已保存，未绑定流量。TCP/无包情形可正常继续；若已有核实的 HTTP 流量，请用可用的 bind_finding_traffic 或漏洞页面补绑，再完成证据交接。不要重复创建漏洞。"
-			if !findingTrafficBindingEnabled() {
+			if !findingTrafficBindingEnabled(t.options) {
 				result.EvidenceNote = "漏洞已保存。Agent 自动绑定流量已关闭，可在页面人工关联流量。"
 			}
 		}
@@ -1426,7 +1432,7 @@ type hintItem struct {
 
 // addOneHint 挂一条 hint 节点(active/human)到探索图,可锚定资产,返回 id。
 func (t *ToolSet) addOneHint(it hintItem) (int64, error) {
-	if len(it.TrafficRefs) > 0 && !findingTrafficBindingEnabled() {
+	if len(it.TrafficRefs) > 0 && !findingTrafficBindingEnabled(t.options) {
 		return 0, fmt.Errorf("Agent 自动绑定流量已关闭，未保存携带 traffic_refs 的提示；可在系统设置开启，或仅交接文字")
 	}
 	if strings.TrimSpace(it.Text) == "" {

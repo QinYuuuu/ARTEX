@@ -13,6 +13,7 @@ import (
 type AgentOptions interface {
 	CurrentWebSearch() dto.WebSearchOptions
 	NoaCompactionEnabled() bool
+	FindingTrafficBindingEnabled() bool
 	InjectPlannerConstraints() bool
 	InjectWorkerConstraints() bool
 	RunPrompts(key string) dto.AgentPrompts

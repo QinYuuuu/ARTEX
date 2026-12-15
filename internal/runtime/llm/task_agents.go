@@ -51,6 +51,7 @@ func (e TaskExecution) AgentsForTask(id string) *TaskAgents {
 
 type taskAgent interface {
 	SetAgentOptions(component.AgentOptions)
+	SetToolAssembler(agent.ToolAssembler)
 	SetFindingRecorder(agent.FindingRecorder)
 	SetCompactionWindowResolver(func() int)
 	SetNonStreaming(func() bool)
@@ -62,6 +63,7 @@ type taskAgent interface {
 
 func (e TaskExecution) configureRole(a taskAgent, p *taskRouter, options dto.AgentRunOptions) {
 	a.SetAgentOptions(e.Options)
+	a.SetToolAssembler(e.Assembler)
 	a.SetFindingRecorder(e.Recorder)
 	a.SetCompactionWindowResolver(p.CompactionWindow)
 	a.SetNonStreaming(p.NonStreaming)

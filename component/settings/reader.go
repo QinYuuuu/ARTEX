@@ -39,6 +39,10 @@ func (s *Reader) InjectWorkerConstraints() bool {
 	return s.store == nil || s.store.GetBool(settingConstraintsInjectWorker, true)
 }
 
+func (s *Reader) FindingTrafficBindingEnabled() bool {
+	return s.store != nil && s.store.GetBool(settingAgentTrafficBinding, false)
+}
+
 func (s *Reader) Workers() int {
 	if s.store == nil {
 		return defaultWorkers

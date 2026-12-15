@@ -23,7 +23,7 @@ import (
 // LS/Glob/Grep) plus whatever skills/MCP the key is made visible; NO pentest
 // graph/task context is injected (that stays exclusive to MainAgent).
 type ChatAgent struct {
-	promptSource
+	agentConfig
 	prov           llm.Provider
 	model          string
 	workDir        string
@@ -121,7 +121,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// have no tools-table rows, so they always pass through.
 	base := actool.DefaultTools()
 	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
-	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
+	tools, def, cleanup := c.AugmentTools(ctx, agentKey, base)
 	defer cleanup()
 
 	prompts := c.promptsFor(agentKey)

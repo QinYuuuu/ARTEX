@@ -364,3 +364,15 @@ func TestPublicationPrecedesRuntimeEffects(t *testing.T) {
 	require.EqualError(t, err, "write failed")
 	require.True(t, f.settingsState.RuntimeSnapshot().TrafficCapture)
 }
+
+func TestFindingTrafficBindingReadsCurrentSetting(t *testing.T) {
+	t.Parallel()
+	reader := &Reader{}
+	require.False(t, reader.FindingTrafficBindingEnabled())
+	store := mockdb.NewMockSettingsStore(t)
+	reader.store = store
+	for _, on := range []bool{true, false} {
+		store.EXPECT().GetBool(settingAgentTrafficBinding, false).Return(on).Once()
+		require.Equal(t, on, reader.FindingTrafficBindingEnabled())
+	}
+}

@@ -1,32 +1,30 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/common/dto"
 	actool "github.com/Autumn-27/norma/tool"
+	"github.com/stretchr/testify/require"
 )
 
 func TestFindingWorkflowSharedAssemblyAndSwitch(t *testing.T) {
-	oldPolicy, oldResolve, oldAugment := FindingTrafficBindingEnabled, ToolResolve, ToolAugment
-	t.Cleanup(func() { FindingTrafficBindingEnabled, ToolResolve, ToolAugment = oldPolicy, oldResolve, oldAugment })
-	ToolAugment = nil
-	on := false
-	FindingTrafficBindingEnabled = func() bool { return on }
+	t.Parallel()
+	options := mockcomponent.NewMockAgentOptions(t)
+	var chat ChatAgent
+	chat.SetAgentOptions(options)
 	ts := &ToolSet{worker: "fixture"}
-	ToolResolve = func(_ context.Context, _ string, base []actool.CoreTool) []actool.CoreTool {
-		out := make([]actool.CoreTool, len(base))
-		for i, tool := range base {
-			out[i] = DecorateTool(tool, "CUSTOM DESCRIPTION", tool.InputSchema())
-		}
-		return out
+	base := []actool.CoreTool{ts.addFinding(), ts.addHint()}
+	for i, tool := range base {
+		base[i] = DecorateTool(tool, "CUSTOM DESCRIPTION", tool.InputSchema())
 	}
 	for _, role := range []string{"worker", "planner", "mainagent", "auto", "pentest", "custom-agent"} {
-		for _, enabled := range []bool{false, true, false} {
-			on = enabled
-			out, def, cleanup := AugmentTools(t.Context(), role, []actool.CoreTool{ts.addFinding(), ts.addHint()})
+		for _, on := range []bool{false, true, false} {
+			options.EXPECT().FindingTrafficBindingEnabled().Return(on).Once()
+			out, def, cleanup := chat.AugmentTools(t.Context(), role, base)
 			cleanup()
 			system, _ := deferredSystem("USER CUSTOM PROMPT", def)
 			if !strings.HasPrefix(system[0], "USER CUSTOM PROMPT") {
@@ -44,7 +42,7 @@ func TestFindingWorkflowSharedAssemblyAndSwitch(t *testing.T) {
 				}
 				raw, _ := json.Marshal(tool.InputSchema())
 				var schema map[string]any
-				json.Unmarshal(raw, &schema)
+				require.NoError(t, json.Unmarshal(raw, &schema))
 				props := schema["properties"].(map[string]any)
 				if (props["traffic_refs"] != nil) != on {
 					t.Fatalf("%s: binding schema ignored switch", role)
@@ -58,11 +56,20 @@ func TestFindingWorkflowSharedAssemblyAndSwitch(t *testing.T) {
 			}
 		}
 	}
-	on = true
-	ToolResolve = func(context.Context, string, []actool.CoreTool) []actool.CoreTool { return nil }
-	out, def, cleanup := AugmentTools(t.Context(), "planner", []actool.CoreTool{ts.addFinding()})
+}
+
+func TestToolSetRechecksOptionsAfterAssembly(t *testing.T) {
+	t.Parallel()
+	options := mockcomponent.NewMockAgentOptions(t)
+	var planner Planner
+	planner.SetAgentOptions(options)
+	tools := planner.newToolSet(nil, "fixture")
+	options.EXPECT().FindingTrafficBindingEnabled().Return(true).Once()
+	_, def, cleanup := planner.AugmentTools(t.Context(), "planner", []actool.CoreTool{tools.addHint()})
 	defer cleanup()
-	if len(out) != 0 || def.FindingGuidance != "" {
-		t.Fatal("reintroduced disabled tool or its guidance")
-	}
+	require.NotEmpty(t, def.FindingGuidance)
+
+	options.EXPECT().FindingTrafficBindingEnabled().Return(false).Once()
+	_, err := tools.addOneHint(hintItem{Text: "fixture", TrafficRefs: []dto.TrafficRef{{TrafficID: "fixture"}}})
+	require.ErrorContains(t, err, "已关闭")
 }

@@ -1,8 +1,9 @@
-package mcpruntime
+package mcp
 
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/Autumn-27/artex/builder/mcpclient"
@@ -40,7 +41,11 @@ func TestSessionRetainsAndClosesEveryOpenedClient(t *testing.T) {
 	require.EqualValues(t, 3, session.Servers()[0].ID)
 	require.Zero(t, failed.closes)
 	require.Zero(t, ready.closes)
-	session.Close()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(session.Close)
+	}
+	wg.Wait()
 	session.Close()
 	require.Equal(t, 1, failed.closes)
 	require.Equal(t, 1, ready.closes)
