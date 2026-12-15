@@ -8,7 +8,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/internal/runtime/guard"
 )
 
 // LoadExisting reads outside the membership lock. Publish only missing tasks

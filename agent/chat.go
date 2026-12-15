@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/internal/runtime/guard"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
