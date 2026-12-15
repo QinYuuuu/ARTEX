@@ -10,7 +10,7 @@
 | --- | --- |
 | [cmd/artex](cmd/artex/main.go) | 解析命令行参数，处理更新引导和进程信号，管理数据库。业务服务启动后，使用运行配置快照调用 `router.New` 初始化 HTTP，等待请求清理完成后再退出。 |
 | [server](server/server.go) | `server.go` 统一协调 [startup](server/startup/) 和 [cron](server/cron/) 的启动与关闭。两者互不导入。前者恢复配置、初始化内置数据并[绑定任务运行状态](server/startup/task_bindings.go)，后者管理后台任务。 |
-| [internal](internal/) | 运行模块持有各自的状态、锁和取消句柄。模型客户端、限流和健康状态按配置 ID 隔离。 |
+| [internal/runtime](internal/runtime/) | 运行模块持有各自的状态、锁和取消句柄。模型客户端、限流和健康状态按配置 ID 隔离。 |
 | [db](db/) · [builder](builder/) | 同属基础设施层。`db` 保留在根目录，管理 PostgreSQL 和 Store。`builder` 封装外部协议、文件和 SQLite。 |
 
 ## 运行时与一致性
@@ -37,7 +37,7 @@
 - **模型与控制**　[模型运行时](internal/runtime/llm/task_agents.go) 每次按任务当前模型链解析 Agent。查询和宿主工具使用 `EngineReader`，任务操作使用 `EngineControl`，Agent 使用 `AgentControl`。[适配器](internal/runtime/taskloop/control.go) 共享以下运行状态。
 
 - **对话和宿主工具**　[主对话](internal/runtime/llm/task_chat.go) 固定当前任务句柄和对话段，新增目标通过同一调度器请求准入。[任务工具](internal/runtime/hosttool/task_actions.go) 通过任务组件创建任务，通过已绑定的注册表暂停任务。
-- **活动发布**　[Publisher](internal/explorationruntime/publisher.go) 为聊天、任务准入和执行循环提供同一条写入与广播路径。写入失败只更新心跳和丢弃计数。任务停止后清理这两项状态。
+- **活动发布**　[Publisher](internal/runtime/exploration/publisher.go) 为聊天、任务准入和执行循环提供同一条写入与广播路径。写入失败只更新心跳和丢弃计数。任务停止后清理这两项状态。
 - **任务生命周期**　[Runs](internal/runtime/task/runs.go) 管理执行上下文、暂停与删除屏障、在途操作、模型调用计数和任务协程。删除失败时保留原有暂停状态或唤醒运行中的任务。删除成功后先取消并等待循环退出，再清理状态并释放屏障。
 - **工作控制**　[WorkControl](internal/runtime/task/work.go) 按单次执行管理取消、收尾等待和消息队列。工作结束时移除队列，完成状态写入后再通知等待方。
 - **超时协调**　[Deadlines](internal/runtime/task/deadlines.go) 与工作循环共用任务生命周期。暂停期间仍按绝对截止时间收尾。超时任务重新准入并提交后才清理旧时钟，下一次实际执行时重新计时。

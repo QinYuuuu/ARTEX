@@ -4,7 +4,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/activity"
-	"github.com/Autumn-27/artex/internal/explorationruntime"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )

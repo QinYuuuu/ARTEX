@@ -22,13 +22,13 @@
 | `component/<业务>/` | 业务校验、权限规则、用例编排及业务结果组装 |
 | `db/` | PostgreSQL 连接、schema、持久化记录、Store 接口及私有实现 |
 | `builder/` | Git、模型协议、MCP、通知传输、配置文件等基础设施适配；`store/` 承接 SQLite 存储，`file/` 按业务封装文件操作 |
-| `internal/runtime/task/` 等运行模块 | 内存注册表、配套锁、运行状态和生命周期管理 |
+| `internal/runtime/<业务>/` | 内存注册表、配套锁、运行状态和生命周期管理 |
 | `common/dto/` | 跨层共享的稳定请求、状态和结果值类型 |
 | `common/errors/`、`config/` | 按需建立的公共错误类别，以及启动配置结构与解析 |
 | `internal/compat/` | 迁移期转发与类型适配，迁移完成后删除 |
 | `_mocks/`、`internal/testutil/` | 生成 mock、测试辅助设施 |
 
-现有 `agent/`、`guard/` 等模块先减少依赖，再按需要调整位置；拦截业务统一放在 `component/intercept/`，共享缓存、锁、待审批通道和调用追踪由 `internal/interceptruntime/` 管理；`web/` 前端保持现有目录布局。
+现有 `agent/`、`guard/` 等模块先减少依赖，再按需要调整位置；拦截业务统一放在 `component/intercept/`，共享缓存、锁、待审批通道和调用追踪由 `internal/runtime/intercept/` 管理；`web/` 前端保持现有目录布局。
 
 ## 依赖与构造约定
 

@@ -13,7 +13,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"

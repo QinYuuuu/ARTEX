@@ -23,7 +23,7 @@ import (
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 )
 
 // defaultEnabledTools is the hard-coded set of tools that enter the intercept

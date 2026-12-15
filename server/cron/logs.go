@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/logruntime"
+	logruntime "github.com/Autumn-27/artex/internal/runtime/log"
 )
 
 // Logruntime owns the ring and queue. Cron adopts its worker, preserving the

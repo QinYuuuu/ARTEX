@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/internal/updateruntime"
+	updateruntime "github.com/Autumn-27/artex/internal/runtime/update"
 	"github.com/Autumn-27/artex/selfupdate"
 )
 

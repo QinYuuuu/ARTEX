@@ -13,18 +13,18 @@ import (
 	"github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/chatruntime"
-	"github.com/Autumn-27/artex/internal/notifyruntime"
+	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	modelassembly "github.com/Autumn-27/artex/internal/runtime/llm/assembly"
+	notifyruntime "github.com/Autumn-27/artex/internal/runtime/notify"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
+	skillsyncruntime "github.com/Autumn-27/artex/internal/runtime/skillsync"
 	toolruntime "github.com/Autumn-27/artex/internal/runtime/tool"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
-	"github.com/Autumn-27/artex/internal/skillsyncruntime"
 )
 
 // runtimeBindings exists only during startup. Published callbacks retain

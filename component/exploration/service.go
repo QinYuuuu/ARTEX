@@ -14,7 +14,7 @@ import (
 	"github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/explorationruntime"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 

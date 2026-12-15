@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 )
 
 // Check completes the policy and approval workflow before the hook executes a tool.

@@ -8,7 +8,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/chatruntime"
+	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 

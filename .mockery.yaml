@@ -477,7 +477,7 @@ packages:
           pkgname: mock_workspace
           structname: MockStore
           filename: store.go
-  github.com/Autumn-27/artex/internal/logruntime:
+  github.com/Autumn-27/artex/internal/runtime/log:
     interfaces:
       Reader:
         config:

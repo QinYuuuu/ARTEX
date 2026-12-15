@@ -17,7 +17,7 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/skillsyncruntime"
+	skillsyncruntime "github.com/Autumn-27/artex/internal/runtime/skillsync"
 )
 
 var ErrBusy = apperrors.ErrSkillSyncBusy

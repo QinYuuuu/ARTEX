@@ -17,7 +17,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/explorationruntime"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/stretchr/testify/require"
 )
 

@@ -11,8 +11,8 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 )
 
 // Send validates and records one human turn, then runs it in the background.

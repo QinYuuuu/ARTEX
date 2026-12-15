@@ -13,7 +13,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/notifyruntime"
+	notifyruntime "github.com/Autumn-27/artex/internal/runtime/notify"
 )
 
 // 全局设置键（存在 settings 键值表里，无需建表）。

@@ -11,7 +11,7 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/explorationruntime"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 )
 
 // Scheduler coordinates admission, FIFO promotion and deletion for the live
