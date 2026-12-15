@@ -15,11 +15,19 @@ import (
 )
 
 type service struct {
-	store db.ChatMentionStore
+	store     db.ChatMentionStore
+	findings  db.FindingStore
+	assets    db.AssetStore
+	companies db.CompanyStore
 }
 
 func New(cfg *config.Config) (component.ChatMentions, error) {
-	return &service{store: db.NewChatMentionStore()}, nil
+	return &service{
+		store:     db.NewChatMentionStore(),
+		findings:  db.NewFindingStore(),
+		assets:    db.NewAssetStore(),
+		companies: db.NewCompanyStore(),
+	}, nil
 }
 
 func (s *service) Search(ctx context.Context, in dto.ChatMentionSearch) (dto.ChatMentionPage, error) {

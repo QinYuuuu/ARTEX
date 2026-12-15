@@ -13,7 +13,6 @@ import (
 type ConversationStore interface {
 	ListConversations() ([]*Conversation, error)
 	GetConversation(int64) (*Conversation, error)
-	GetAgentByKey(string) (*Agent, error)
 	CreateConversation(string, string, *int64) (*Conversation, error)
 	UpdateConversation(int64, ConversationPatch) (*Conversation, error)
 	UpdateConversationProfile(int64, *int64) error
@@ -36,10 +35,6 @@ func NewConversationStore() ConversationStore {
 		return nil
 	}
 	return &conversationStore{db: d}
-}
-
-func (s *conversationStore) GetAgentByKey(key string) (*Agent, error) {
-	return NewAgentStoreWithDB(s.db).GetAgentByKey(key)
 }
 
 // Conversation is one ChatGPT-style chat thread bound to an agent key. It lives

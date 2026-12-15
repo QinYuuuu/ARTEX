@@ -87,11 +87,6 @@ func (s *assetInterceptStore) Toggle(ctx context.Context, id int64, enabled bool
 	return err
 }
 
-// Existing rule readers delegate to the same Store without opening another pool.
-func (d *DB) ListAssetInterceptRules() ([]AssetInterceptRule, error) {
-	return NewAssetInterceptStoreWithDB(d).List(context.Background())
-}
-
 // TaskInterceptRuleInput is one task-level rule supplied at task creation.
 // Action: 'block'=拦截 'allow'=允许(白名单)；空视为 'block'。
 type TaskInterceptRuleInput struct {
@@ -112,7 +107,7 @@ func (s *assetStoreImpl) ListTaskInterceptRules(taskID int64) ([]AssetInterceptR
 		return nil, nil
 	}
 	var out []AssetInterceptRule
-	err := s.core.NewSelect().Table("task_intercept_rules").ColumnExpr(taskInterceptRuleCols).
+	err := s.db.Core.NewSelect().Table("task_intercept_rules").ColumnExpr(taskInterceptRuleCols).
 		Where("task_id = ?", taskID).Order("action", "id").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err
@@ -159,7 +154,7 @@ func (s *assetStoreImpl) CreateTaskInterceptRule(taskID int64, action, kind, pat
 		return rule, err
 	}
 	values["task_id"] = taskID
-	err = s.core.NewInsert().Table("task_intercept_rules").Model(&values).
+	err = s.db.Core.NewInsert().Table("task_intercept_rules").Model(&values).
 		Returning(taskInterceptRuleCols).Scan(context.Background(), &rule)
 	return rule, err
 }
@@ -172,7 +167,7 @@ func (s *assetStoreImpl) UpdateTaskInterceptRule(taskID, ruleID int64, action, k
 	if err != nil {
 		return rule, err
 	}
-	err = s.core.NewUpdate().Table("task_intercept_rules").Model(&values).
+	err = s.db.Core.NewUpdate().Table("task_intercept_rules").Model(&values).
 		Where("id = ? AND task_id = ?", ruleID, taskID).
 		Returning(taskInterceptRuleCols).Scan(context.Background(), &rule)
 	return rule, err
@@ -180,7 +175,7 @@ func (s *assetStoreImpl) UpdateTaskInterceptRule(taskID, ruleID int64, action, k
 
 // DeleteTaskInterceptRule removes a task's rule. Returns false if not found.
 func (s *assetStoreImpl) DeleteTaskInterceptRule(taskID, ruleID int64) (bool, error) {
-	res, err := s.core.NewDelete().Table("task_intercept_rules").
+	res, err := s.db.Core.NewDelete().Table("task_intercept_rules").
 		Where("id = ? AND task_id = ?", ruleID, taskID).Exec(context.Background())
 	if err != nil {
 		return false, err
@@ -191,7 +186,7 @@ func (s *assetStoreImpl) DeleteTaskInterceptRule(taskID, ruleID int64) (bool, er
 
 // ToggleTaskInterceptRule flips the enabled state of a task's rule.
 func (s *assetStoreImpl) ToggleTaskInterceptRule(taskID, ruleID int64, enabled bool) error {
-	_, err := s.core.NewUpdate().Table("task_intercept_rules").
+	_, err := s.db.Core.NewUpdate().Table("task_intercept_rules").
 		Set("enabled = ?", enabled).Where("id = ? AND task_id = ?", ruleID, taskID).Exec(context.Background())
 	return err
 }
@@ -393,10 +388,6 @@ func (h AssetInterceptHit) Describe() string {
 	return fmt.Sprintf("%s → %s", h.Asset.InterceptLabel(), h.Reason)
 }
 
-func (s *assetStoreImpl) ListAssetInterceptRules() ([]AssetInterceptRule, error) {
-	return listAssetInterceptRules(context.Background(), s.core.NewSelect())
-}
-
 // CheckAssetsIntercept 按 id 载入资产，逐个执行「先拦截后允许」闸门判定，返回所有
 // 被拒的资产。拦截规则 = 全局 ∪ 任务级 block；允许规则 = 任务级 allow（仅本任务）。
 // 无 id 时快速返回。用全局 GetByIDs（不受任务范围过滤）以保证拦截不被 scope 削弱。
@@ -404,7 +395,7 @@ func (s *assetStoreImpl) CheckAssetsIntercept(taskID int64, ids []int64) ([]Asse
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	blockRules, err := s.ListAssetInterceptRules()
+	blockRules, err := listAssetInterceptRules(context.Background(), s.db.Core.NewSelect())
 	if err != nil {
 		return nil, err
 	}

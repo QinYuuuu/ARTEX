@@ -10,8 +10,9 @@ import (
 // Reader shares the settings read path between the settings service and
 // components that need configuration before model execution is available.
 type Reader struct {
-	store db.SettingsStore
-	state settingsState
+	store    db.SettingsStore
+	profiles db.LLMStore
+	state    settingsState
 }
 
 // NewReader borrows the existing settings state without binding a model.
@@ -20,7 +21,7 @@ func NewReader(cfg *config.Config) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Reader{store: db.NewSettingsStore(), state: state}, nil
+	return &Reader{store: db.NewSettingsStore(), profiles: db.NewLLMStore(), state: state}, nil
 }
 
 func (s *Reader) CurrentWebSearch() dto.WebSearchOptions {
@@ -77,8 +78,8 @@ func (s *Reader) WebSearchOptions(state dto.WebSearchState) dto.WebSearchOptions
 		Backend:  backend,
 		BraveKey: state.BraveKey, TavilyKey: state.TavilyKey, Proxy: state.WebSearchProxy,
 	}
-	if state.WebSearchBackend == "deepseek" && s.store != nil {
-		if profile, err := s.store.ActiveProfile(); err == nil && profile != nil {
+	if state.WebSearchBackend == "deepseek" && s.profiles != nil {
+		if profile, err := s.profiles.ActiveProfile(); err == nil && profile != nil {
 			out.DeepSeekBaseURL, out.DeepSeekAPIKey, out.DeepSeekModel = profile.BaseURL, profile.APIKey, profile.Model
 		}
 	}

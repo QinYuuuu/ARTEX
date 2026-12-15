@@ -32,13 +32,6 @@ func TestAssetInterceptStorePostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, seeded, rows[:len(seeded)])
 	require.Equal(t, []db.AssetInterceptRule{second, first}, rows[len(seeded):])
-	legacy, err := pg.ListAssetInterceptRules()
-	require.NoError(t, err)
-	require.Equal(t, rows, legacy)
-	assets, err := db.NewAssetStoreWithDB(pg).ListAssetInterceptRules()
-	require.NoError(t, err)
-	require.Equal(t, rows, assets)
-
 	updated, err := s.Update(ctx, first.ID, db.AssetInterceptRule{Enabled: true, Kind: "exact_ip", Pattern: "192.0.2.1", Note: "changed", Builtin: true})
 	require.NoError(t, err)
 	require.Equal(t, first.CreatedAt, updated.CreatedAt)

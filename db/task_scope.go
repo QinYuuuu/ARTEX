@@ -208,8 +208,3 @@ func insertTaskCompanyScopes(ctx context.Context, tx bun.IDB, taskID int64, comp
 
 	return nil
 }
-
-// TaskScopes returns the scope store for the same database.
-func (s *assetStoreImpl) TaskScopes() TaskScopeStore {
-	return &taskScopeStoreImpl{core: s.core}
-}

@@ -86,7 +86,7 @@ func newNotifyFixture(t *testing.T) *notifyFixture {
 		}
 	})
 	// 总开关必须是开的（其它用例可能关过它）。
-	if err := pg.SetBool("notify_enabled", true); err != nil {
+	if err := db.NewSettingsStoreWithDB(pg).SetBool("notify_enabled", true); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -126,7 +126,7 @@ func (f *notifyFixture) channel(t *testing.T, id int64) *db.NotificationChannel 
 func (f *notifyFixture) deliver(t *testing.T, chID int64, baseURL string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.pg.SetSetting("notify_public_base_url", baseURL); err != nil {
+	if err := db.NewSettingsStoreWithDB(f.pg).SetSetting("notify_public_base_url", baseURL); err != nil {
 		t.Fatal(err)
 	}
 	f.n.DeliverPending(ctx)

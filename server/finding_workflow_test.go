@@ -46,7 +46,8 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if _, err := pg.Exec(`DELETE FROM settings WHERE key=$1`, settingAgentTrafficBinding); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { pg.SetBool(settingAgentTrafficBinding, false) })
+	settingsStore := db.NewSettingsStoreWithDB(pg)
+	t.Cleanup(func() { settingsStore.SetBool(settingAgentTrafficBinding, false) })
 	var settings struct {
 		AgentTrafficBinding bool `json:"agent_traffic_binding"`
 	}
@@ -73,10 +74,10 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	if r := request("PUT", "/api/settings", `{"agent_traffic_binding":true}`); r.Code != 200 {
 		t.Fatal(r.Code, r.Body)
 	}
-	if !pg.GetBool(settingAgentTrafficBinding, false) {
+	if !settingsStore.GetBool(settingAgentTrafficBinding, false) {
 		t.Fatal("switch was not persisted")
 	}
-	f, _ := pg.GetFinding(initial.FindingID)
+	f, _ := db.NewFindingStoreWithDB(pg).GetFinding(initial.FindingID)
 	task := s.taskRegistry().Resolve(fmt.Sprint(*f.TaskID))
 	refs := []db.TrafficRef{{TrafficID: "handoff-baseline", Role: "baseline", Note: "normal response"}, {TrafficID: "handoff-proof", Role: "proof", Note: "proves the finding"}, {TrafficID: "handoff-verification", Role: "verification", Note: "binary verification"}}
 	// Real cross-task Auto hint handler -> persisted graph -> Planner tool.
@@ -149,7 +150,7 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 	input["finding_id"] = recorded.FindingID
 	// Duplicate append preserves metadata and version.
 	workflowCall(t, ctx, bind, input, false)
-	after, err := pg.GetFindingTraffic(ctx, recorded.FindingID)
+	after, err := db.NewFindingTrafficBindingStoreWithDB(pg).GetFindingTraffic(ctx, recorded.FindingID)
 	if err != nil || len(after.Bindings) != 3 || after.Version != recorded.Traffic.Version || after.Bindings[0].Note != refs[0].Note {
 		t.Fatal("duplicate changed evidence", after, err)
 	}
@@ -210,38 +211,39 @@ func TestFindingWorkflowAutoHintToPlannerAndSetting(t *testing.T) {
 func TestFindingWorkflowMigrationPreservesUserConfiguration(t *testing.T) {
 	s, _, _ := trafficEvidenceServer(t)
 	pg := s.pg
+	tools := db.NewToolStoreWithDB(pg)
 	for _, key := range []string{"report_finding", "add_hint", "add_task_hint", "traffic_search", "traffic_get", "traffic_blob", "bind_finding_traffic", "get_finding_traffic"} {
-		old, err := pg.GetTool(key)
+		old, err := tools.GetTool(context.Background(), key)
 		if err != nil || old == nil {
 			t.Fatal("missing tool", key, err)
 		}
 		t.Cleanup(func() {
 			bindings, _ := json.Marshal(old.Agents)
-			pg.UpdateTool(key, old.Description, old.Schema, bindings, old.Enabled)
+			tools.UpdateTool(context.Background(), key, old.Description, old.Schema, bindings, old.Enabled)
 		})
 	}
 	custom := json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"USER TEXT"},"hints":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string","description":"USER ITEM"}}}}},"required":["text"]}`)
 	for _, key := range []string{"report_finding", "add_hint", "add_task_hint"} {
-		if err := pg.UpdateTool(key, "USER DESCRIPTION", custom, json.RawMessage(`["custom-agent"]`), false); err != nil {
+		if err := tools.UpdateTool(context.Background(), key, "USER DESCRIPTION", custom, json.RawMessage(`["custom-agent"]`), false); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, key := range []string{"traffic_search", "traffic_get"} {
-		row, _ := pg.GetTool(key)
+		row, _ := tools.GetTool(context.Background(), key)
 		bindings := json.RawMessage(`["custom-agent"]`)
 		if key == "traffic_search" {
 			bindings = json.RawMessage(`["worker"]`)
 		}
-		if err := pg.UpdateTool(key, row.Description, row.Schema, bindings, false); err != nil {
+		if err := tools.UpdateTool(context.Background(), key, row.Description, row.Schema, bindings, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := pg.SetSetting("finding_workflow_tools_v2_reporter", "false"); err != nil {
+	if err := db.NewSettingsStoreWithDB(pg).SetSetting("finding_workflow_tools_v2_reporter", "false"); err != nil {
 		t.Fatal(err)
 	}
 	startup.SeedHostTools()
 	for _, key := range []string{"report_finding", "add_hint", "add_task_hint"} {
-		row, _ := pg.GetTool(key)
+		row, _ := tools.GetTool(context.Background(), key)
 		if row.Enabled || row.Description != "USER DESCRIPTION" || len(row.Agents) != 1 || row.Agents[0] != "custom-agent" {
 			t.Fatal("changed user tool configuration", key)
 		}
@@ -256,19 +258,19 @@ func TestFindingWorkflowMigrationPreservesUserConfiguration(t *testing.T) {
 			t.Fatal("missing optional field", key)
 		}
 	}
-	search, _ := pg.GetTool("traffic_search")
-	get, _ := pg.GetTool("traffic_get")
+	search, _ := tools.GetTool(context.Background(), "traffic_search")
+	get, _ := tools.GetTool(context.Background(), "traffic_get")
 	if !strings.Contains(search.Description, "支持裸主机、主机:端口或完整 URL") {
 		t.Fatal("traffic_search description migration missing host/port guidance")
 	}
 	if search.Enabled || !slices.Contains(search.Agents, "reporter") || get.Enabled || len(get.Agents) != 1 || get.Agents[0] != "custom-agent" {
 		t.Fatal("default/custom reader binding migration incorrect")
 	}
-	if err := pg.RemoveAgentFromTool("reporter", "traffic_search"); err != nil {
+	if err := db.NewToolSeedStoreWithDB(pg).RemoveAgentFromTool("reporter", "traffic_search"); err != nil {
 		t.Fatal(err)
 	}
 	startup.SeedHostTools()
-	search, _ = pg.GetTool("traffic_search")
+	search, _ = tools.GetTool(context.Background(), "traffic_search")
 	if slices.Contains(search.Agents, "reporter") {
 		t.Fatal("one-time migration undid later unbinding")
 	}
@@ -278,11 +280,12 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 	s, f, request := trafficEvidenceServer(t)
 	pg := s.pg
 	ctx := context.Background()
-	if err := pg.SetBool(settingAgentTrafficBinding, true); err != nil {
+	settingsStore := db.NewSettingsStoreWithDB(pg)
+	if err := settingsStore.SetBool(settingAgentTrafficBinding, true); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		pg.SetBool(settingAgentTrafficBinding, false)
+		settingsStore.SetBool(settingAgentTrafficBinding, false)
 		request("PUT", "/api/settings", `{"traffic_capture":false}`)
 	})
 	if response := request("PUT", "/api/settings", `{"traffic_capture":true}`); response.Code != 200 {
@@ -298,7 +301,8 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 	for _, name := range []string{"traffic_search", "traffic_get", "get_task_worker_trace", "get_task_node_detail", "bind_finding_traffic", "get_finding_traffic", "update_finding_report"} {
 		workflowTool(t, tools, name)
 	}
-	finding, _ := pg.GetFinding(f.FindingID)
+	findings := db.NewFindingStoreWithDB(pg)
+	finding, _ := findings.GetFinding(f.FindingID)
 	detail := workflowCall(t, ctx, workflowTool(t, tools, "get_task_node_detail"), map[string]any{"task_id": fmt.Sprint(*finding.TaskID), "id": f.NodeID}, false)
 	if !strings.Contains(detail, `"finding_id"`) || !strings.Contains(detail, `"finding_node_id"`) {
 		t.Fatal("reporter lacks explicit ID mapping")
@@ -320,7 +324,7 @@ func TestFindingWorkflowReporterBindsBeforeWritingReport(t *testing.T) {
 		t.Fatal(list, err)
 	}
 	workflowCall(t, ctx, workflowTool(t, tools, "update_finding_report"), map[string]any{"finding_id": f.NodeID, "evidence_version": summary.Version, "report": "## Local report\n\nVerified baseline and proof using saved evidence."}, false)
-	updated, err := pg.GetFinding(f.FindingID)
+	updated, err := findings.GetFinding(f.FindingID)
 	if err != nil || updated.ReportEvidenceVersion != summary.Version || updated.EvidenceVersion != summary.Version {
 		t.Fatal("report did not cover post-binding version", updated, err)
 	}

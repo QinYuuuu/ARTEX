@@ -90,7 +90,7 @@ func TestSettingsSearchOptionsUsePublishedSnapshot(t *testing.T) {
 
 func TestSettingsDeepSeekUsesCurrentProfileEvenWhenDisabled(t *testing.T) {
 	store := &fakeStore{}
-	r := &Reader{store: store}
+	r := &Reader{store: store, profiles: store}
 	state := dto.WebSearchState{WebSearchBackend: "deepseek"}
 	want := dto.WebSearchOptions{Backend: "deepseek"}
 	require.Equal(t, want, r.WebSearchOptions(state))

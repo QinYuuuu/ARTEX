@@ -19,6 +19,7 @@ import (
 )
 
 type fakeStore struct {
+	db.LLMStore
 	values       map[string]string
 	events       *[]string
 	failKey      string
@@ -89,7 +90,7 @@ func newFixture() *fixture {
 	f := &fixture{}
 	f.settingsState.events = &f.events
 	f.store = &fakeStore{values: map[string]string{}, events: &f.events}
-	f.s = &service{Reader: Reader{store: f.store, state: &f.settingsState}, models: f, tasks: f, proxy: f}
+	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: &f.settingsState}, models: f, tasks: f, proxy: f}
 	return f
 }
 

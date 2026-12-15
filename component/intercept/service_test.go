@@ -122,7 +122,9 @@ func TestExecutionErrorsAndDTO(t *testing.T) {
 	store.EXPECT().GetInterceptExecution(int64(1)).Return(nil, nil).Twice()
 	_, err := s.Execution(t.Context(), 1, 0)
 	requireKind(t, err, apperrors.NotFound)
-	store.EXPECT().ConversationExists(int64(4)).Return(false, nil).Once()
+	conversations := mocks.NewMockConversationStore(t)
+	s.conversations = conversations
+	conversations.EXPECT().GetConversation(int64(4)).Return(nil, nil).Once()
 	_, err = s.Execution(t.Context(), 1, 4)
 	requireKind(t, err, apperrors.Gone)
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("fixture", 8*3600))

@@ -772,7 +772,8 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 	t.Cleanup(func() { d.Exec(`DELETE FROM notification_events WHERE finding_id=$1`, f.FindingID) })
 
 	// 建一条复测记录并直接推到完成态。
-	rt, _, _, err := d.CreateFindingRetest(ctx, f.FindingID, "复核")
+	retests := NewFindingRetestStoreWithDB(d)
+	rt, _, _, err := retests.CreateFindingRetest(ctx, f.FindingID, "复核")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -780,13 +781,13 @@ func TestFinishFindingRetestEmitsStatusChange(t *testing.T) {
 		t.Fatal("复测应关联一个会话")
 	}
 	// 复测必须先进入 running 才能落结论（与真实流程一致）。
-	if ok, err := d.StartFindingRetest(ctx, rt.ID); err != nil || !ok {
+	if ok, err := retests.StartFindingRetest(ctx, rt.ID); err != nil || !ok {
 		t.Fatalf("启动复测失败: ok=%v err=%v", ok, err)
 	}
-	if err := d.RecordFindingRetestResult(ctx, *rt.ConversationID, "fixed", "已修复", "证据"); err != nil {
+	if err := retests.RecordFindingRetestResult(ctx, *rt.ConversationID, "fixed", "已修复", "证据"); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.FinishFindingRetest(rt.ID, "completed", ""); err != nil {
+	if err := retests.FinishFindingRetest(rt.ID, "completed", ""); err != nil {
 		t.Fatalf("结束复测失败: %v", err)
 	}
 

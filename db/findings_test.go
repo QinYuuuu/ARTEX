@@ -36,19 +36,20 @@ func TestDeleteFinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fid, err := d.AddFinding(tk.ID, nodeID, "XSS", "反射型 XSS", "high", "summary", "poc", "worker", nil)
+	findingStore := NewFindingStoreWithDB(d)
+	fid, err := findingStore.AddFinding(tk.ID, nodeID, "XSS", "反射型 XSS", "high", "summary", "poc", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	n, err := d.DeleteFinding(fid)
+	n, err := findingStore.DeleteFinding(fid)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
 		t.Fatalf("DeleteFinding rows: want 1, got %d", n)
 	}
-	if f, _ := d.GetFinding(fid); f != nil {
+	if f, _ := findingStore.GetFinding(fid); f != nil {
 		t.Fatalf("finding row should be gone, got %+v", f)
 	}
 	var cnt int
@@ -58,7 +59,7 @@ func TestDeleteFinding(t *testing.T) {
 	}
 
 	// deleting a non-existent finding is a no-op (0 rows), not an error
-	if n, err := d.DeleteFinding(fid); err != nil || n != 0 {
+	if n, err := findingStore.DeleteFinding(fid); err != nil || n != 0 {
 		t.Fatalf("re-delete: want (0,nil), got (%d,%v)", n, err)
 	}
 }
@@ -92,19 +93,20 @@ func TestFindingsPageAndStats(t *testing.T) {
 		{"low", "resolved", ""},
 	}
 	var ids []int64
+	findingStore := NewFindingStoreWithDB(d)
 	for i, s := range seed {
-		id, err := d.AddFinding(0, 0, vc, s.name, s.sev, "summary", "poc", "tester", nil)
+		id, err := findingStore.AddFinding(0, 0, vc, s.name, s.sev, "summary", "poc", "tester", nil)
 		if err != nil {
 			t.Fatalf("AddFinding[%d]: %v", i, err)
 		}
-		if _, err := d.SetFindingStatus(id, s.status); err != nil {
+		if _, err := findingStore.SetFindingStatus(id, s.status); err != nil {
 			t.Fatalf("SetFindingStatus[%d]: %v", i, err)
 		}
 		ids = append(ids, id)
 	}
 
 	// Filter by our vulnclass → exactly the 6 seeded rows, paged 2 per page.
-	p1, total, err := d.ListFindingsPage(FindingFilter{VulnClass: vc, Sort: "severity"}, 1, 2)
+	p1, total, err := findingStore.ListFindingsPage(FindingFilter{VulnClass: vc, Sort: "severity"}, 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +128,7 @@ func TestFindingsPageAndStats(t *testing.T) {
 	}
 
 	// Combined filter: vulnclass + status=pending → 2 rows.
-	pend, total, err := d.ListFindingsPage(FindingFilter{VulnClass: vc, Status: FindingPending}, 1, 50)
+	pend, total, err := findingStore.ListFindingsPage(FindingFilter{VulnClass: vc, Status: FindingPending}, 1, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +137,7 @@ func TestFindingsPageAndStats(t *testing.T) {
 	}
 
 	// Combined filter: vulnclass + severity=high → 3 rows.
-	_, total, err = d.ListFindingsPage(FindingFilter{VulnClass: vc, Severity: "high"}, 1, 50)
+	_, total, err = findingStore.ListFindingsPage(FindingFilter{VulnClass: vc, Severity: "high"}, 1, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +162,7 @@ func TestFindingsPageAndStats(t *testing.T) {
 	}
 
 	// GetFinding: single-row fetch round-trips id/name/severity.
-	one, err := d.GetFinding(ids[0])
+	one, err := findingStore.GetFinding(ids[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +176,7 @@ func TestFindingsPageAndStats(t *testing.T) {
 	if _, err := d.Exec(`UPDATE findings SET report=$1 WHERE id=$2`, "# 报告\n正文", ids[0]); err != nil {
 		t.Fatal(err)
 	}
-	if one, _ = d.GetFinding(ids[0]); one.Report != "# 报告\n正文" {
+	if one, _ = findingStore.GetFinding(ids[0]); one.Report != "# 报告\n正文" {
 		t.Fatalf("report not read back: %q", one.Report)
 	}
 	for _, test := range []struct {
@@ -189,7 +191,7 @@ func TestFindingsPageAndStats(t *testing.T) {
 		{name: "case insensitive vulnclass", query: strings.ToUpper(vc), want: 6},
 	} {
 		t.Run("query_"+test.name, func(t *testing.T) {
-			matches, searchTotal, searchErr := d.ListFindingsPage(
+			matches, searchTotal, searchErr := findingStore.ListFindingsPage(
 				FindingFilter{VulnClass: vc, Query: test.query}, 1, 20,
 			)
 			if searchErr != nil || searchTotal != test.want || len(matches) != test.want {
@@ -200,23 +202,23 @@ func TestFindingsPageAndStats(t *testing.T) {
 	if _, err := d.Exec(`UPDATE findings SET name=$1 WHERE id=$2`, "literal %_ marker", ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	matches, searchTotal, err := d.ListFindingsPage(FindingFilter{VulnClass: vc, Query: "%_"}, 1, 20)
+	matches, searchTotal, err := findingStore.ListFindingsPage(FindingFilter{VulnClass: vc, Query: "%_"}, 1, 20)
 	if err != nil || searchTotal != 1 || len(matches) != 1 || matches[0].ID != ids[1] {
 		t.Fatalf("query wildcards must be literal: matches=%+v total=%d err=%v", matches, searchTotal, err)
 	}
-	if miss, err := d.GetFinding(-1); err != nil || miss != nil {
+	if miss, err := findingStore.GetFinding(-1); err != nil || miss != nil {
 		t.Fatalf("GetFinding(-1): want nil,nil got %+v,%v", miss, err)
 	}
 
 	// SetFindingSeverity: standalone row updates; 0 rows for unknown id.
-	if n, err := d.SetFindingSeverity(ids[0], "high"); err != nil || n != 1 {
+	if n, err := findingStore.SetFindingSeverity(ids[0], "high"); err != nil || n != 1 {
 		t.Fatalf("SetFindingSeverity: want 1,nil got %d,%v", n, err)
 	}
-	one, _ = d.GetFinding(ids[0])
+	one, _ = findingStore.GetFinding(ids[0])
 	if one.Severity != "high" {
 		t.Fatalf("severity not updated: %q", one.Severity)
 	}
-	if n, err := d.SetFindingSeverity(-1, "low"); err != nil || n != 0 {
+	if n, err := findingStore.SetFindingSeverity(-1, "low"); err != nil || n != 0 {
 		t.Fatalf("SetFindingSeverity(-1): want 0,nil got %d,%v", n, err)
 	}
 }
@@ -231,8 +233,9 @@ func TestListFindingsPageUsesStableIDTieBreaker(t *testing.T) {
 	vc := fmt.Sprintf("__test_finding_stable_page_%d__", time.Now().UnixNano())
 	defer d.Exec(`DELETE FROM findings WHERE vulnclass=$1`, vc)
 	ids := make([]int64, 0, 7)
+	findingStore := NewFindingStoreWithDB(d)
 	for i := 0; i < 7; i++ {
-		id, addErr := d.AddFinding(0, 0, vc, "", SeverityHigh, fmt.Sprintf("finding %d", i), "", "test", nil)
+		id, addErr := findingStore.AddFinding(0, 0, vc, "", SeverityHigh, fmt.Sprintf("finding %d", i), "", "test", nil)
 		if addErr != nil {
 			t.Fatalf("AddFinding[%d]: %v", i, addErr)
 		}
@@ -251,7 +254,7 @@ func TestListFindingsPageUsesStableIDTieBreaker(t *testing.T) {
 		t.Run(sort, func(t *testing.T) {
 			var got []int64
 			for page := 1; page <= 3; page++ {
-				items, total, pageErr := d.ListFindingsPage(FindingFilter{VulnClass: vc, Sort: sort}, page, 3)
+				items, total, pageErr := findingStore.ListFindingsPage(FindingFilter{VulnClass: vc, Sort: sort}, page, 3)
 				if pageErr != nil {
 					t.Fatal(pageErr)
 				}
@@ -301,16 +304,17 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 		{taskB.ID, SeverityLow, FindingPending},
 		{0, SeverityMedium, FindingPending},
 	}
+	findingStore := NewFindingStoreWithDB(d)
 	for i, item := range seed {
-		id, addErr := d.AddFinding(item.taskID, 0, vc, "", item.severity, fmt.Sprintf("summary %d", i), "", "test", nil)
+		id, addErr := findingStore.AddFinding(item.taskID, 0, vc, "", item.severity, fmt.Sprintf("summary %d", i), "", "test", nil)
 		if addErr != nil {
 			t.Fatalf("AddFinding[%d]: %v", i, addErr)
 		}
-		if _, setErr := d.SetFindingStatus(id, item.status); setErr != nil {
+		if _, setErr := findingStore.SetFindingStatus(id, item.status); setErr != nil {
 			t.Fatalf("SetFindingStatus[%d]: %v", i, setErr)
 		}
 	}
-	matchedGroups, matchedGroupTotal, matchedFindingTotal, err := d.ListFindingGroups(
+	matchedGroups, matchedGroupTotal, matchedFindingTotal, err := findingStore.ListFindingGroups(
 		FindingFilter{VulnClass: vc, Query: "summary 0"}, 1, 10,
 	)
 	if err != nil || matchedGroupTotal != 1 || matchedFindingTotal != 1 || len(matchedGroups) != 1 ||
@@ -324,14 +328,14 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	page, groupTotal, findingTotal, err := d.ListFindingGroups(FindingFilter{VulnClass: vc, Sort: "severity"}, 1, 1)
+	page, groupTotal, findingTotal, err := findingStore.ListFindingGroups(FindingFilter{VulnClass: vc, Sort: "severity"}, 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(page) != 1 || groupTotal != 2 || findingTotal != 4 {
 		t.Fatalf("page totals: items=%d groups=%d findings=%d", len(page), groupTotal, findingTotal)
 	}
-	groups, _, _, err := d.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
+	groups, _, _, err := findingStore.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +364,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	if err := NewTaskStoreWithDB(d).SetPaused(taskA.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	groups, _, _, err = d.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
+	groups, _, _, err = findingStore.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +377,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	if _, _, err := NewTaskStoreWithDB(d).EnqueueTask(taskA.ID, "resume"); err != nil {
 		t.Fatal(err)
 	}
-	groups, _, _, err = d.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
+	groups, _, _, err = findingStore.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +387,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	if err := NewTaskStoreWithDB(d).SetStatus(taskA.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
-	groups, _, _, err = d.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
+	groups, _, _, err = findingStore.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,21 +395,21 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 		t.Fatalf("terminal task status must win over queued flag: %+v", groups)
 	}
 
-	orphans, total, err := d.ListFindingsPage(FindingFilter{VulnClass: vc, TaskID: FindingUnassignedTask}, 1, 10)
+	orphans, total, err := findingStore.ListFindingsPage(FindingFilter{VulnClass: vc, TaskID: FindingUnassignedTask}, 1, 10)
 	if err != nil || total != 2 || len(orphans) != 2 {
 		t.Fatalf("unassigned page: len=%d total=%d err=%v", len(orphans), total, err)
 	}
 	maxPage := int(^uint(0) >> 1)
-	farFindings, farTotal, err := d.ListFindingsPage(FindingFilter{VulnClass: vc}, maxPage, 200)
+	farFindings, farTotal, err := findingStore.ListFindingsPage(FindingFilter{VulnClass: vc}, maxPage, 200)
 	if err != nil || farTotal != len(seed) || len(farFindings) != 0 {
 		t.Fatalf("far finding page: len=%d total=%d err=%v", len(farFindings), farTotal, err)
 	}
-	farGroups, farGroupTotal, farFindingTotal, err := d.ListFindingGroups(FindingFilter{VulnClass: vc}, maxPage, 100)
+	farGroups, farGroupTotal, farFindingTotal, err := findingStore.ListFindingGroups(FindingFilter{VulnClass: vc}, maxPage, 100)
 	if err != nil || farGroupTotal != 2 || farFindingTotal != len(seed) || len(farGroups) != 0 {
 		t.Fatalf("far group page: len=%d groups=%d findings=%d err=%v",
 			len(farGroups), farGroupTotal, farFindingTotal, err)
 	}
-	filtered, filteredGroups, filteredFindings, err := d.ListFindingGroups(
+	filtered, filteredGroups, filteredFindings, err := findingStore.ListFindingGroups(
 		FindingFilter{VulnClass: vc, Status: FindingResolved}, 1, 10,
 	)
 	if err != nil || filteredGroups != 1 || filteredFindings != 1 || len(filtered) != 1 || filtered[0].High != 1 {
@@ -440,7 +444,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	findingID, err := d.AddFinding(task.ID, findingNodeID, "test", "source", SeverityHigh, "source", "", "worker", []int64{assetID})
+	findingID, err := NewFindingStoreWithDB(d).AddFinding(task.ID, findingNodeID, "test", "source", SeverityHigh, "source", "", "worker", []int64{assetID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,7 +538,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 // 清理会静默失败并把脏数据留在共享开发库里。
 func cleanupTreeFixtures(d *DB, taskID int64, rootDomains ...string) {
 	d.Exec(`DELETE FROM assets WHERE root_domain = ANY($1::text[])`, rootDomains) //nolint:errcheck
-	d.DeleteFindingsByTask(taskID)                                                //nolint:errcheck
+	NewFindingStoreWithDB(d).DeleteFindingsByTask(taskID)                         //nolint:errcheck
 }
 
 // seedTreeAsset inserts one asset row.
@@ -601,19 +605,20 @@ func TestBuildFindingAssetTree(t *testing.T) {
 	})
 
 	// 只把发现挂在最深的 endpoint 上,祖先链要靠构树自己补出来。
-	if _, err := d.AddFinding(tk.ID, 0, "XSS", "反射型 XSS", "high", "s", "e", "w", []int64{epID}); err != nil {
+	findingStore := NewFindingStoreWithDB(d)
+	if _, err := findingStore.AddFinding(tk.ID, 0, "XSS", "反射型 XSS", "high", "s", "e", "w", []int64{epID}); err != nil {
 		t.Fatal(err)
 	}
 	// 直接挂在服务上的一条,用来验证 Self 与 Total 的区别。
-	if _, err := d.AddFinding(tk.ID, 0, "Info", "信息泄露", "low", "s", "e", "w", []int64{svcID}); err != nil {
+	if _, err := findingStore.AddFinding(tk.ID, 0, "Info", "信息泄露", "low", "s", "e", "w", []int64{svcID}); err != nil {
 		t.Fatal(err)
 	}
 	// 资产行不存在(已删除资产)→ 未关联桶。
-	if _, err := d.AddFinding(tk.ID, 0, "Misc", "孤儿", "medium", "s", "e", "w", []int64{999000111}); err != nil {
+	if _, err := findingStore.AddFinding(tk.ID, 0, "Misc", "孤儿", "medium", "s", "e", "w", []int64{999000111}); err != nil {
 		t.Fatal(err)
 	}
 
-	tree, err := d.BuildFindingAssetTree(FindingFilter{TaskID: strconv.FormatInt(tk.ID, 10)})
+	tree, err := findingStore.BuildFindingAssetTree(FindingFilter{TaskID: strconv.FormatInt(tk.ID, 10)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -698,18 +703,19 @@ func TestFindingAssetScopeFilter(t *testing.T) {
 	subID := seedTreeAsset(t, d, "subdomain", map[string]any{"domain": sub, "root_domain": root})
 	otherID := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": other, "root_domain": other})
 
-	if _, err := d.AddFinding(tk.ID, 0, "A", "子域名上的", "high", "s", "e", "w", []int64{subID}); err != nil {
+	findingStore := NewFindingStoreWithDB(d)
+	if _, err := findingStore.AddFinding(tk.ID, 0, "A", "子域名上的", "high", "s", "e", "w", []int64{subID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.AddFinding(tk.ID, 0, "B", "别的根域名上的", "high", "s", "e", "w", []int64{otherID}); err != nil {
+	if _, err := findingStore.AddFinding(tk.ID, 0, "B", "别的根域名上的", "high", "s", "e", "w", []int64{otherID}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.AddFinding(tk.ID, 0, "C", "没有资产的", "high", "s", "e", "w", nil); err != nil {
+	if _, err := findingStore.AddFinding(tk.ID, 0, "C", "没有资产的", "high", "s", "e", "w", nil); err != nil {
 		t.Fatal(err)
 	}
 	// 指向已删除资产的发现,和 asset_ids 为空的一样属于「未关联」——树的桶收下它,
 	// 列表筛选也必须查得出来,两处口径不一致会让桶上的数字大于点开后的条数。
-	if _, err := d.AddFinding(tk.ID, 0, "D", "资产已删除", "high", "s", "e", "w", []int64{999000333}); err != nil {
+	if _, err := findingStore.AddFinding(tk.ID, 0, "D", "资产已删除", "high", "s", "e", "w", []int64{999000333}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -729,7 +735,7 @@ func TestFindingAssetScopeFilter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := base
 			f.AssetScope = tc.scope
-			items, total, err := d.ListFindingsPage(f, 1, 50)
+			items, total, err := findingStore.ListFindingsPage(f, 1, 50)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -740,12 +746,12 @@ func TestFindingAssetScopeFilter(t *testing.T) {
 	}
 
 	// 不带 scope 时四条都在。
-	if _, total, err := d.ListFindingsPage(base, 1, 50); err != nil || total != 4 {
+	if _, total, err := findingStore.ListFindingsPage(base, 1, 50); err != nil || total != 4 {
 		t.Fatalf("unscoped: want 4, got %d (%v)", total, err)
 	}
 
 	// 树上未关联桶的计数必须与点开后查到的条数一致 —— 这正是两处口径分家时会崩的断言。
-	tree, err := d.BuildFindingAssetTree(base)
+	tree, err := findingStore.BuildFindingAssetTree(base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +769,7 @@ func TestFindingStoreMirrorsEditsAndDeletesOriginAtomically(t *testing.T) {
 	exploration := NewExplorationNodeStoreWithDB(pg)
 	node, err := exploration.AddNode(task.ExplorationID, KindFinding, map[string]any{"severity": "low", "summary": "fixture"}, 0, "confirmed", "fixture", nil)
 	require.NoError(t, err)
-	id, err := pg.AddFinding(task.ID, node, "fixture", "name", "low", "summary", "evidence", "fixture", nil)
+	id, err := NewFindingStoreWithDB(pg).AddFinding(task.ID, node, "fixture", "name", "low", "summary", "evidence", "fixture", nil)
 	require.NoError(t, err)
 	store := NewFindingStoreWithDB(pg)
 	before, found, _, err := store.SetFindingStatusWithNotify(t.Context(), id, "confirmed")
@@ -933,7 +939,7 @@ func TestFindingBunEvidenceBorrowsCallerTransaction(t *testing.T) {
 			return aborted
 		})
 		require.ErrorIs(t, err, aborted)
-		row, err := pg.GetFinding(recorded.FindingID)
+		row, err := NewFindingStoreWithDB(pg).GetFinding(recorded.FindingID)
 		require.NoError(t, err)
 		require.Nil(t, row)
 		node, err := nodeStore.GetNode(task.ExplorationID, recorded.NodeID)

@@ -374,13 +374,14 @@ func TestTaskArchiveStatisticsQueries(t *testing.T) {
 	} {
 		require.NoError(t, ledger.InsertToolUsage(&usage))
 	}
-	_, err = d.AddFinding(task.ID, 0, "class", "first", SeverityHigh, "", "", "worker", nil)
+	findingStore := NewFindingStoreWithDB(d)
+	_, err = findingStore.AddFinding(task.ID, 0, "class", "first", SeverityHigh, "", "", "worker", nil)
 	require.NoError(t, err)
-	second, err := d.AddFinding(task.ID, 0, "class", "second", SeverityLow, "", "", "worker", nil)
+	second, err := findingStore.AddFinding(task.ID, 0, "class", "second", SeverityLow, "", "", "worker", nil)
 	require.NoError(t, err)
 	_, err = d.Exec(`UPDATE findings SET status='confirmed' WHERE id=$1`, second)
 	require.NoError(t, err)
-	_, err = d.AddFinding(0, 0, "unrelated", "outside task", SeverityCritical, "", "", "worker", nil)
+	_, err = findingStore.AddFinding(0, 0, "unrelated", "outside task", SeverityCritical, "", "", "worker", nil)
 	require.NoError(t, err)
 
 	tokens, err := reader.archiveTaskTokenStatistics(t.Context(), tx, task.ID, task.ExplorationID)

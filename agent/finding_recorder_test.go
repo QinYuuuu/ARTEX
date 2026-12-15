@@ -46,7 +46,7 @@ func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
 		if err := json.Unmarshal([]byte(strings.SplitN(res.Flatten(), "\n", 2)[1]), &out); err != nil {
 			t.Fatal(err)
 		}
-		f, err := d.GetFinding(out.FindingID)
+		f, err := db.NewFindingStoreWithDB(d).GetFinding(out.FindingID)
 		if err != nil || f == nil || len(out.Traffic.Bindings) != 0 || f.Evidence != "command output proves the finding" {
 			t.Fatalf("lost non-HTTP evidence: %+v %v", f, err)
 		}
@@ -100,7 +100,7 @@ func TestReportFindingAtomicContract(t *testing.T) {
 	if lines[0] != fmt.Sprintf("finding recorded: %d", out.NodeID) || out.FindingID <= 0 || notices != 1 {
 		t.Fatal(got)
 	}
-	f, err := d.GetFinding(out.FindingID)
+	f, err := db.NewFindingStoreWithDB(d).GetFinding(out.FindingID)
 	if err != nil || f == nil || f.NodeID == nil || *f.NodeID != out.NodeID {
 		t.Fatalf("wrong finding/node mapping: %+v %v", f, err)
 	}

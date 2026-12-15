@@ -16,12 +16,10 @@ import (
 
 // InterceptStore owns rule, approval and execution queries.
 type InterceptStore interface {
-	ActiveInterceptProfileID() (int64, error)
 	CreateInterceptPending(ruleID, convID int64, taskID, agentName, toolName string, input []byte, reason string, audits ...*InterceptAudit) (int64, error)
 	CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error)
 	ResolveIntercept(id int64, status, action, reason string) (bool, error)
 	CompleteIntercept(id int64, runID, toolUseID, status, output string, truncated bool) error
-	AppendConvActivity(convID int64, a Activity) (int64, error)
 	ListInterceptRules() ([]InterceptRule, error)
 	CreateInterceptRule(name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error)
 	UpdateInterceptRule(id int64, name, matchTarget, matchType, pattern, action, message string, priority int, enabled bool, timeoutEnabled bool, timeoutSeconds int, timeoutAction string) (InterceptRule, error)
@@ -36,7 +34,6 @@ type InterceptStore interface {
 	GetInterceptDetail(id int64) (*InterceptDetail, error)
 	GetInterceptExecution(id int64) (*InterceptExecution, error)
 	JudgeUsageStats(days int) (JudgeUsage, error)
-	ConversationExists(int64) (bool, error)
 }
 
 type interceptStore struct{ db *DB }
@@ -332,26 +329,6 @@ func (s *interceptStore) listInterceptsPage(taskID string, page, size int, filte
 		return nil, 0, err
 	}
 	return out, total, nil
-}
-
-func (s *interceptStore) ConversationExists(id int64) (bool, error) {
-	conversations := conversationStore{db: s.db}
-	c, err := conversations.GetConversation(id)
-	return c != nil, err
-}
-
-func (s *interceptStore) AppendConvActivity(convID int64, a Activity) (int64, error) {
-	conversations := conversationStore{db: s.db}
-	return conversations.AppendConvActivity(convID, a)
-}
-
-// ActiveInterceptProfileID reads the default model without exposing its credentials.
-func (s *interceptStore) ActiveInterceptProfileID() (int64, error) {
-	p, err := NewLLMStoreWithDB(s.db).ActiveProfile()
-	if err != nil || p == nil {
-		return 0, err
-	}
-	return p.ID, nil
 }
 
 // InterceptContextEntry is a bounded, recorded session event, not model reasoning.

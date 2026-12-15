@@ -108,7 +108,7 @@ type engineTaskStore interface {
 // (re)installed at runtime (LLM configured from the UI); the loops always run
 // but idle until an LLM is set.
 type Engine struct {
-	assets         db.AssetStore
+	assets         agent.AssetStores
 	enrich         *enrich.Engine
 	pg             engineQueries
 	llmStore       db.LLMStore

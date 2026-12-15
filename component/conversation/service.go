@@ -25,6 +25,7 @@ const maxDeleteBatch = 100
 
 type service struct {
 	store     db.ConversationStore
+	agents    db.AgentStore
 	retests   db.FindingRetestStore
 	profiles  llmprofile.Reader
 	execution convruntime.Execution
@@ -57,6 +58,7 @@ func New(cfg *config.Config) (component.Conversation, error) {
 	}
 	return &service{
 		store:     db.NewConversationStore(),
+		agents:    db.NewAgentStore(),
 		retests:   db.NewFindingRetestStore(),
 		profiles:  db.NewLLMStore(),
 		execution: execution,
@@ -139,7 +141,7 @@ func (s *service) Create(ctx context.Context, in dto.ConversationCreate) (dto.Co
 	if utf8.RuneCountInString(in.AgentKey) > maxAgentKeyRunes {
 		return dto.Conversation{}, apperrors.New(apperrors.Invalid, fmt.Sprintf("agent_key 最多 %d 个字符", maxAgentKeyRunes))
 	}
-	a, err := s.store.GetAgentByKey(in.AgentKey)
+	a, err := s.agents.GetAgentByKey(in.AgentKey)
 	if err != nil {
 		return dto.Conversation{}, err
 	}

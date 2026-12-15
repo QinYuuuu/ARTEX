@@ -28,7 +28,7 @@ func evidenceFixture(t *testing.T) (*evidenceFixtureStore, db.RecordFindingInput
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		pg.DeleteFindingsByTask(task.ID)
+		db.NewFindingStoreWithDB(pg).DeleteFindingsByTask(task.ID)
 		db.NewTaskStoreWithDB(pg).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
 	})
 	dir := t.TempDir()
@@ -118,37 +118,39 @@ func TestEvidenceBindingLifecycle(t *testing.T) {
 		}
 	}
 	v := again.Version
-	if _, err = s.DB.SetFindingReportVersionByNodeID(ctx, r.NodeID, "report", &v); err != nil {
+	findings := db.NewFindingStoreWithDB(s.DB)
+	if _, err = findings.SetFindingReportVersionByNodeID(ctx, r.NodeID, "report", &v); err != nil {
 		t.Fatal(err)
 	}
 	note := "updated"
-	if err = s.DB.EditFindingTraffic(ctx, r.FindingID, again.Bindings[0].ID, v, nil, &note, false, nil); err != nil {
+	findingTrafficBindingStore := db.NewFindingTrafficBindingStoreWithDB(s.DB)
+	if err = findingTrafficBindingStore.EditFindingTraffic(ctx, r.FindingID, again.Bindings[0].ID, v, nil, &note, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.DB.SetFindingReportVersionByNodeID(ctx, r.NodeID, "stale report", &v); !errors.Is(err, db.ErrEvidenceConflict) {
+	if _, err = findings.SetFindingReportVersionByNodeID(ctx, r.NodeID, "stale report", &v); !errors.Is(err, db.ErrEvidenceConflict) {
 		t.Fatalf("stale report: %v", err)
 	}
-	f, err := s.DB.GetFinding(r.FindingID)
+	f, err := findings.GetFinding(r.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f.Report != "report" || f.EvidenceVersion == f.ReportEvidenceVersion || f.TrafficCount != 3 {
 		t.Fatalf("finding versions: %+v", f)
 	}
-	if err = s.DB.EditFindingTraffic(ctx, r.FindingID, again.Bindings[0].ID, v, nil, nil, true, nil); !errors.Is(err, db.ErrEvidenceConflict) {
+	if err = findingTrafficBindingStore.EditFindingTraffic(ctx, r.FindingID, again.Bindings[0].ID, v, nil, nil, true, nil); !errors.Is(err, db.ErrEvidenceConflict) {
 		t.Fatalf("stale delete: %v", err)
 	}
-	if _, err = s.DB.SetFindingReportByNodeID(r.NodeID, "legacy report"); err != nil {
+	if _, err = findings.SetFindingReportByNodeID(r.NodeID, "legacy report"); err != nil {
 		t.Fatal(err)
 	}
-	f, err = s.DB.GetFinding(r.FindingID)
+	f, err = findings.GetFinding(r.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f.ReportEvidenceVersion != -1 {
 		t.Fatal("legacy write claimed current evidence")
 	}
-	if _, err = s.DB.DeleteFinding(r.FindingID); err != nil {
+	if _, err = findings.DeleteFinding(r.FindingID); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Collect(ctx, time.Now().Add(48*time.Hour)); err != nil {
@@ -246,7 +248,7 @@ func TestEvidenceConcurrentBindAndDelete(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	list, err := s.DB.GetFindingTraffic(ctx, r.FindingID)
+	list, err := db.NewFindingTrafficBindingStoreWithDB(s.DB).GetFindingTraffic(ctx, r.FindingID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +285,7 @@ func TestEvidenceGCGraceAndActiveRestore(t *testing.T) {
 	if err = s.CopySnapshots(ctx, []db.TrafficEvidenceSnapshot{snap}, archive); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.DB.DeleteFinding(f.FindingID); err != nil {
+	if _, err = db.NewFindingStoreWithDB(s.DB).DeleteFinding(f.FindingID); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()

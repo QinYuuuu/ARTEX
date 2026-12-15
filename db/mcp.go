@@ -155,24 +155,3 @@ func (s *mcpStore) Delete(ctx context.Context, id int64) error {
 		return err
 	})
 }
-
-// Legacy callers forward here until their owning business slices migrate.
-func (d *DB) ListMCP() ([]*MCPServer, error) { return NewMCPStoreWithDB(d).List(context.Background()) }
-
-func (d *DB) MCPToolNames(id int64) ([]string, error) {
-	return NewMCPStoreWithDB(d).ToolNames(context.Background(), id)
-}
-
-func (d *DB) MCPToolsDetailed(id int64) ([]MCPTool, error) {
-	return NewMCPStoreWithDB(d).Tools(context.Background(), id)
-}
-
-func (d *DB) SaveMCPTools(id int64, tools []MCPTool) error {
-	return NewMCPStoreWithDB(d).SaveTools(context.Background(), id, tools)
-}
-
-func (d *DB) SaveMCP(m *MCPServer) (int64, error) {
-	return NewMCPStoreWithDB(d).Save(context.Background(), m)
-}
-
-func (d *DB) DeleteMCP(id int64) error { return NewMCPStoreWithDB(d).Delete(context.Background(), id) }

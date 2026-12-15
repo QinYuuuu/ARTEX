@@ -108,12 +108,12 @@ func (d *DB) EnsureLLMRecordsTable() error {
 // Serialize optional LLM schema upgrades with startup and archive operations.
 // Keep the lock, DDL and any migration on the same connection until commit.
 func (d *DB) ensureLLMTables(statements ...string) error {
-	return d.Core.RunInTx(context.Background(), nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := coordinateWithSchemaMigration(ctx, tx); err != nil {
+	return d.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		if err := coordinateWithSchemaMigration(ctx, tx.Core); err != nil {
 			return err
 		}
 		for _, stmt := range statements {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			if _, err := tx.Core.ExecContext(ctx, stmt); err != nil {
 				return err
 			}
 		}

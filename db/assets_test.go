@@ -1171,7 +1171,7 @@ func TestAssetReadsBunOnly(t *testing.T) {
 	var findingID int64
 	err = d.QueryRow("INSERT INTO findings(task_id,node_id,asset_ids) VALUES ($1,$2,jsonb_build_array($3::bigint)) RETURNING id", task.ID, node, id).Scan(&findingID)
 	require.NoError(t, err)
-	meta, err := store.FindingMetaByNodeID(task.ID)
+	meta, err := NewFindingStoreWithDB(d).FindingMetaByNodeID(task.ID)
 	require.NoError(t, err)
 	require.Equal(t, FindingMeta{ID: findingID, Status: "pending", AssetIDs: []int64{id}}, meta[node])
 }
@@ -1186,7 +1186,7 @@ func TestAssetReadsKeepFiltersAcrossDSLAlternatives(t *testing.T) {
 		('subdomain','other.example','example',ARRAY[$1]::bigint[]),
 		('root_domain','own.example','own.example',ARRAY[$1]::bigint[])`, task.ID)
 	require.NoError(t, err)
-	_, err = store.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "root_domain", Domain: "own.example"})
+	_, err = NewTaskScopeStoreWithDB(d).Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "root_domain", Domain: "own.example"})
 	require.NoError(t, err)
 	const filter = "domain==other.example OR domain==own.example"
 	n, err := store.CountDSL(filter, "root_domain", task.ID)
@@ -1220,12 +1220,12 @@ func TestAssetReadsUseCallerTransaction(t *testing.T) {
 	tx, err := d.Core.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
-	store := &assetStoreImpl{core: tx}
+	store := NewAssetStoreWithDB(&DB{Operator: Operator{Core: tx}})
 	var id int64
 	err = tx.QueryRow(`INSERT INTO assets(type,domain,root_domain,task_ids)
 		VALUES ('root_domain','example.org','example.org',ARRAY[?]::bigint[]) RETURNING id`, task.ID).Scan(&id)
 	require.NoError(t, err)
-	_, err = store.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "root_domain", Domain: "example.org"})
+	_, err = NewTaskScopeStoreWithDB(&DB{Operator: Operator{Core: tx}}).Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "root_domain", Domain: "example.org"})
 	require.NoError(t, err)
 	require.False(t, store.CoverageEnabled(task.ID))
 	counts, err := store.CountsByTypeForTask(task.ID)
@@ -1266,7 +1266,7 @@ func TestAssetReadsBatchGraphConnectors(t *testing.T) {
 		var child int64
 		err = d.QueryRow("INSERT INTO assets(type,domain,root_domain) VALUES ('subdomain',$1,$2) RETURNING id", domain, root).Scan(&child)
 		require.NoError(t, err)
-		_, err = store.TaskScopes().Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "subdomain", Domain: domain})
+		_, err = NewTaskScopeStoreWithDB(d).Upsert(t.Context(), dto.TaskScope{TaskID: task.ID, Kind: "subdomain", Domain: domain})
 		require.NoError(t, err)
 		if root == "missing.example" {
 			edges = append(edges, CoverageGraphEdge{Src: assetKey(child), Dst: "r:" + root})
@@ -1358,7 +1358,7 @@ func TestAssetWritesBorrowCallerTransaction(t *testing.T) {
 	tx, err := d.Core.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
-	s := &assetStoreImpl{core: tx}
+	s := NewAssetStoreWithDB(&DB{Operator: Operator{Core: tx}})
 	id, err := s.UpsertIP(UpsertIPReq{IP: "192.0.2.7"})
 	require.NoError(t, err)
 	require.NoError(t, s.AppendIPBoundDomain("192.0.2.7", "example.org"))
@@ -1383,7 +1383,7 @@ func TestAssetWritesBorrowCallerTransaction(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, detached)
 	require.NoError(t, tx.Rollback())
-	scopes, err := NewAssetStoreWithDB(d).TaskScopes().List(t.Context(), task.ID)
+	scopes, err := NewTaskScopeStoreWithDB(d).List(t.Context(), task.ID)
 	require.NoError(t, err)
 	require.Empty(t, scopes)
 	outside, err = NewAssetStoreWithDB(d).CountsByType()
@@ -1394,9 +1394,10 @@ func TestAssetWritesBorrowCallerTransaction(t *testing.T) {
 func TestAssetWritesAppOwnershipAndDeletion(t *testing.T) {
 	d, _ := initTestDB(t)
 	s := NewAssetStoreWithDB(&DB{Operator: d.Operator})
-	owner, err := s.Companies().UpsertByName("owner")
+	companies := NewCompanyStoreWithDB(d)
+	owner, err := companies.UpsertByName("owner")
 	require.NoError(t, err)
-	other, err := s.Companies().UpsertByName("other")
+	other, err := companies.UpsertByName("other")
 	require.NoError(t, err)
 	req := UpsertAppReq{Name: "first", BundleID: "org.example", CompanyID: &owner}
 	id, err := s.UpsertApp(req)

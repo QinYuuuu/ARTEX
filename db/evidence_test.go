@@ -61,7 +61,7 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 		return nil
 	}), db.ErrEvidenceNotFound)
 
-	_, err = pg.SetFindingReportVersionByNodeID(ctx, recorded.NodeID, "report", &list.Version)
+	_, err = db.NewFindingStoreWithDB(pg).SetFindingReportVersionByNodeID(ctx, recorded.NodeID, "report", &list.Version)
 	require.NoError(t, err)
 	require.NoError(t, store.WithExport(ctx, []int64{recorded.FindingID}, func(exports []db.FindingEvidenceExport) error {
 		require.Len(t, exports, 1)
@@ -143,7 +143,7 @@ func TestEvidenceStoreFindingAndNotificationAtomicity(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, recorded.FindingID)
 	require.Positive(t, recorded.NodeID)
-	finding, err := pg.GetFinding(recorded.FindingID)
+	finding, err := db.NewFindingStoreWithDB(pg).GetFinding(recorded.FindingID)
 	require.NoError(t, err)
 	require.Equal(t, "fixture", finding.Summary)
 	var count int

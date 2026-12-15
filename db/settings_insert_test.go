@@ -20,7 +20,8 @@ func TestInsertSettingIfAbsentDoesNotOverwrite(t *testing.T) {
 	key := fmt.Sprintf("test.insert_if_absent.%d", time.Now().UnixNano())
 	defer func() { _, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, key) }()
 
-	inserted, err := d.InsertSettingIfAbsent(key, "first")
+	settings := &settingsStore{db: d}
+	inserted, err := settings.insertSettingIfAbsent(t.Context(), key, "first")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +29,7 @@ func TestInsertSettingIfAbsentDoesNotOverwrite(t *testing.T) {
 		t.Fatal("首次写入应返回 inserted=true")
 	}
 
-	inserted, err = d.InsertSettingIfAbsent(key, "second")
+	inserted, err = settings.insertSettingIfAbsent(t.Context(), key, "second")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +37,7 @@ func TestInsertSettingIfAbsentDoesNotOverwrite(t *testing.T) {
 		t.Fatal("键已存在时应返回 inserted=false")
 	}
 
-	got, ok, err := d.GetSetting(key)
+	got, ok, err := settings.GetSetting(key)
 	if err != nil || !ok {
 		t.Fatalf("GetSetting: ok=%v err=%v", ok, err)
 	}

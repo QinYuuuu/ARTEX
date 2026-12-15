@@ -80,8 +80,9 @@ func TestConfigWriteOrderingAndRuntimePublication(t *testing.T) {
 
 func TestConfigRejectsUnusableProfileBeforeWrites(t *testing.T) {
 	store := mockdb.NewMockAgentStore(t)
-	store.On("ProfileByID", int64(9)).Return(&db.LLMProfile{APIKey: " \n "}, nil).Once()
-	err := (&service{store: store}).SaveConfig(t.Context(), dto.AgentTarget{Key: "custom"}, dto.AgentConfigPatch{ProfilePresent: true, LLMProfileID: new(int64(9)), MaxTurns: new(10)})
+	profiles := mockdb.NewMockLLMStore(t)
+	profiles.EXPECT().ProfileByID(int64(9)).Return(&db.LLMProfile{APIKey: " \n "}, nil).Once()
+	err := (&service{store: store, profiles: profiles}).SaveConfig(t.Context(), dto.AgentTarget{Key: "custom"}, dto.AgentConfigPatch{ProfilePresent: true, LLMProfileID: new(int64(9)), MaxTurns: new(10)})
 	require.EqualError(t, err, "指定的 LLM 配置不存在或无效")
 }
 
@@ -93,6 +94,29 @@ func TestConfigAlwaysRefreshesTasksWithoutProfileChange(t *testing.T) {
 	require.Equal(t, []string{"agents"}, events)
 }
 
+func TestGetIncludesVisibilityAndProfileChoices(t *testing.T) {
+	ctx := t.Context()
+	agents := mockdb.NewMockAgentStore(t)
+	visibility := mockdb.NewMockVisibilityStore(t)
+	profiles := mockdb.NewMockLLMStore(t)
+	const id int64 = 7
+	agents.EXPECT().GetAgentByKey("custom").Return(&db.Agent{ID: id, Key: "custom"}, nil).Once()
+	agents.EXPECT().CurrentPrompt(id).Return("", nil).Once()
+	agents.EXPECT().PromptVars(id).Return(nil, nil).Once()
+	agents.EXPECT().ListPromptVersions(id).Return(nil, nil).Once()
+	visibility.EXPECT().AgentVisible(ctx, id, "mcp").Return([]int64{13}, nil).Once()
+	visibility.EXPECT().AgentSkillNames(ctx, id).Return([]string{"demo"}, nil).Once()
+	profiles.EXPECT().ListProfiles().Return([]*db.LLMProfile{
+		{ID: 9, Name: "local", Model: "test", IsDefault: true},
+	}, nil).Once()
+
+	s := &service{store: agents, visibility: visibility, profiles: profiles}
+	out, err := s.Get(ctx, "custom")
+	require.NoError(t, err)
+	require.Equal(t, dto.AgentVisibility{MCP: []int64{13}, Skill: []string{"demo"}}, out.Visibility)
+	require.Equal(t, []dto.AgentProfileChoice{{ID: 9, Name: "local", Model: "test", IsDefault: true}}, out.LLMProfiles)
+}
+
 func TestGetPreservesBestEffortReadsAndEmptyShapes(t *testing.T) {
 	store := mockdb.NewMockAgentStore(t)
 	store.On("GetAgentByKey", "custom").Return(&db.Agent{ID: 7, Key: "custom"}, nil).Once()
@@ -100,10 +124,13 @@ func TestGetPreservesBestEffortReadsAndEmptyShapes(t *testing.T) {
 	store.On("CurrentPrompt", int64(7)).Return("", err).Once()
 	store.On("PromptVars", int64(7)).Return(nil, err).Once()
 	store.On("ListPromptVersions", int64(7)).Return(nil, err).Once()
-	store.On("AgentVisible", int64(7), "mcp").Return(nil, err).Once()
-	store.On("AgentSkillNames", int64(7)).Return(nil, err).Once()
-	store.On("ListProfiles").Return(nil, err).Once()
-	out, gotErr := (&service{store: store}).Get(t.Context(), "custom")
+	visibility := mockdb.NewMockVisibilityStore(t)
+	profiles := mockdb.NewMockLLMStore(t)
+	visibility.EXPECT().AgentVisible(t.Context(), int64(7), "mcp").Return(nil, err).Once()
+	visibility.EXPECT().AgentSkillNames(t.Context(), int64(7)).Return(nil, err).Once()
+	profiles.EXPECT().ListProfiles().Return(nil, err).Once()
+	s := &service{store: store, visibility: visibility, profiles: profiles}
+	out, gotErr := s.Get(t.Context(), "custom")
 	require.NoError(t, gotErr)
 	require.Nil(t, out.Visibility.MCP)
 	require.NotNil(t, out.Visibility.Skill)

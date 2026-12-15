@@ -11,6 +11,7 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -20,12 +21,12 @@ const reviewReply = `{"decision":"deny","comment":"实际操作：修改文件�
 func TestReviewerSelectsProfileAndParsesReply(t *testing.T) {
 	for _, configured := range []int64{0, 7} {
 		t.Run(map[int64]string{0: "active", 7: "explicit"}[configured], func(t *testing.T) {
-			store := mockdb.NewMockInterceptStore(t)
+			profiles := mockdb.NewMockLLMStore(t)
 			models := mockclient.NewMockReviewClient(t)
-			e := &engine{store: store, models: models}
+			e := &engine{profiles: profiles, models: models}
 			input := dto.InterceptReviewInput{Version: 4, Tool: "Write", Arguments: json.RawMessage(`{"path":"report"}`)}
 			if configured == 0 {
-				store.EXPECT().ActiveInterceptProfileID().Return(int64(7), nil).Once()
+				profiles.EXPECT().ActiveProfile().Return(&db.LLMProfile{ID: 7}, nil).Once()
 			}
 			models.EXPECT().Complete(t.Context(), int64(7), "policy", input).Return(reviewReply, nil).Once()
 			out, err := e.review(t.Context(), configured, "policy", input)
@@ -52,13 +53,17 @@ func TestReviewerErrorsPreserveEffectiveProfile(t *testing.T) {
 		{name: "invalid reply", active: 7, reply: "not JSON", wantProfile: 7},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := mockdb.NewMockInterceptStore(t)
+			profiles := mockdb.NewMockLLMStore(t)
 			models := mockclient.NewMockReviewClient(t)
-			store.EXPECT().ActiveInterceptProfileID().Return(tc.active, tc.storeErr).Once()
+			var profile *db.LLMProfile
+			if tc.active != 0 {
+				profile = &db.LLMProfile{ID: tc.active}
+			}
+			profiles.EXPECT().ActiveProfile().Return(profile, tc.storeErr).Once()
 			if tc.active != 0 {
 				models.EXPECT().Complete(mock.Anything, tc.active, "policy", dto.InterceptReviewInput{}).Return(tc.reply, tc.errorFromClient).Once()
 			}
-			out, err := (&engine{store: store, models: models}).review(t.Context(), 0, "policy", dto.InterceptReviewInput{})
+			out, err := (&engine{profiles: profiles, models: models}).review(t.Context(), 0, "policy", dto.InterceptReviewInput{})
 			require.Error(t, err)
 			if tc.wantError != "" {
 				require.EqualError(t, err, tc.wantError)
@@ -147,18 +152,18 @@ func TestJudgeClientGatesAndInvalidInput(t *testing.T) {
 func TestJudgeClientVerdictAndParentCancellation(t *testing.T) {
 	for _, reply := range []string{reviewReply, "invalid JSON"} {
 		t.Run(reply, func(t *testing.T) {
-			store := mockdb.NewMockInterceptStore(t)
+			profiles := mockdb.NewMockLLMStore(t)
 			models := mockclient.NewMockReviewClient(t)
 			settings := judgeSettings(t, true, nil)
 			models.EXPECT().Ready().Return(true).Once()
-			store.EXPECT().ActiveInterceptProfileID().Return(int64(7), nil).Once()
+			profiles.EXPECT().ActiveProfile().Return(&db.LLMProfile{ID: 7}, nil).Once()
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			models.EXPECT().Complete(mock.Anything, int64(7), mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, _ int64, _ string, _ dto.InterceptReviewInput) (string, error) {
 				require.ErrorIs(t, ctx.Err(), context.Canceled)
 				return reply, nil
 			}).Once()
-			out, handled := (&engine{store: store, models: models, settings: settings}).Judge(ctx, "Read", json.RawMessage(`{}`))
+			out, handled := (&engine{profiles: profiles, models: models, settings: settings}).Judge(ctx, "Read", json.RawMessage(`{}`))
 			require.True(t, handled)
 			require.Equal(t, int64(7), out.ProfileID)
 			if reply == reviewReply {

@@ -17,8 +17,9 @@ import (
 )
 
 type service struct {
-	store  db.InterceptStore
-	engine *engine
+	store         db.InterceptStore
+	conversations db.ConversationStore
+	engine        *engine
 }
 
 var _ component.Intercept = (*service)(nil)
@@ -32,8 +33,11 @@ func New(cfg *config.Config) (component.Intercept, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &service{store: db.NewInterceptStore()}
-	s.engine = &engine{store: s.store, settings: db.NewSettingsStore(), state: state, models: models}
+	s := &service{store: db.NewInterceptStore(), conversations: db.NewConversationStore()}
+	s.engine = &engine{
+		store: s.store, conversations: s.conversations, profiles: db.NewLLMStore(),
+		settings: db.NewSettingsStore(), state: state, models: models,
+	}
 	return s, nil
 }
 func (s *service) Ready(context.Context) error {
@@ -216,11 +220,11 @@ func (s *service) Execution(ctx context.Context, id, conversation int64) (*dto.I
 	}
 	if row == nil {
 		if conversation > 0 {
-			exists, err := s.store.ConversationExists(conversation)
+			thread, err := s.conversations.GetConversation(conversation)
 			if err != nil {
 				return nil, err
 			}
-			if !exists {
+			if thread == nil {
 				return nil, apperrors.New(apperrors.Gone, "对话已被删除")
 			}
 		}

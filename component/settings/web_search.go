@@ -31,8 +31,8 @@ func (s *service) TestWebSearch(ctx context.Context, in dto.WebSearchTestInput) 
 	cfg := websearch.Config{Backend: backend, Proxy: strings.TrimSpace(in.Proxy), BraveAPIKey: braveKey, TavilyAPIKey: tavilyKey}
 	wall, query := 30*time.Second, "test"
 	if strings.TrimSpace(backend) == "deepseek" {
-		if s.store != nil {
-			if profile, err := s.store.ActiveProfile(); err == nil && profile != nil {
+		if s.profiles != nil {
+			if profile, err := s.profiles.ActiveProfile(); err == nil && profile != nil {
 				cfg.DeepSeekBaseURL, cfg.DeepSeekAPIKey, cfg.DeepSeekModel = profile.BaseURL, profile.APIKey, profile.Model
 			}
 		}

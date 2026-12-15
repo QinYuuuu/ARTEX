@@ -103,7 +103,7 @@ func TestDetachAndScopeErrors(t *testing.T) {
 	require.Equal(t, apperrors.Invalid, app.Kind)
 
 	scopes := dbmock.NewMockTaskScopeStore(t)
-	store.EXPECT().TaskScopes().Return(scopes).Twice()
+	s.scopes = scopes
 	scopes.EXPECT().Delete(t.Context(), int64(7), int64(9)).Return(false, nil).Once()
 	require.EqualError(t, s.DeleteScope(t.Context(), "7", 9), "scope row not found")
 
@@ -164,7 +164,7 @@ func TestAddScopePreservesManualSource(t *testing.T) {
 	scopes := dbmock.NewMockTaskScopeStore(t)
 	s := &service{registry: workspaceRegistry(t, false), assets: store}
 	want := dto.TaskScope{TaskID: 7, Kind: "root_domain", Domain: "example.com", Reason: "test", Source: "manual"}
-	store.EXPECT().TaskScopes().Return(scopes).Once()
+	s.scopes = scopes
 	scopes.EXPECT().Upsert(t.Context(), want).Return(true, nil).Once()
 	got, err := s.AddScope(t.Context(), "7", dto.TaskScopeAddInput{Kind: "root_domain", Value: "API.Example.com:443", Reason: "test"})
 	require.NoError(t, err)

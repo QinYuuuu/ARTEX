@@ -33,6 +33,8 @@ type Runtime struct {
 	init      sync.Once
 	pg        *db.DB
 	store     db.ModelRuntimeStore
+	profiles  db.LLMStore
+	settings  db.SettingsStore
 	jobs      lifecycle.Group
 	recording atomic.Bool
 
@@ -55,11 +57,12 @@ func Get() *Runtime { return &shared }
 // Initialize borrows the explicitly initialized database. Repeated construction
 // by the same application owner never resets caches or circuit breakers.
 func (r *Runtime) Initialize() {
-	r.initialize(db.GetDB(), db.NewModelRuntimeStore())
+	r.initialize(db.GetDB(), db.NewModelRuntimeStore(), db.NewLLMStore(), db.NewSettingsStore())
 }
-func (r *Runtime) initialize(pg *db.DB, store db.ModelRuntimeStore) {
+func (r *Runtime) initialize(pg *db.DB, store db.ModelRuntimeStore, profiles db.LLMStore, settings db.SettingsStore) {
 	r.init.Do(func() {
 		r.pg, r.store = pg, store
+		r.profiles, r.settings = profiles, settings
 		r.agents = db.NewAgentStoreWithDB(pg)
 		r.taskStore = db.NewTaskStoreWithDB(pg)
 		r.provByProfile = make(map[int64]*provEntry)
@@ -67,7 +70,7 @@ func (r *Runtime) initialize(pg *db.DB, store db.ModelRuntimeStore) {
 		if r.store == nil {
 			return
 		}
-		r.recording.Store(r.store.GetBool("llm_record", false))
+		r.recording.Store(r.settings != nil && r.settings.GetBool("llm_record", false))
 		if rows, err := r.store.LoadLLMHealth(); err == nil {
 			for _, h := range rows {
 				st := llmpool.State{Fails: h.Fails, Trips: h.Trips, LastError: h.LastError, LastAt: h.LastAt}
@@ -132,16 +135,16 @@ func (r *Runtime) HealthSnapshot() map[int64]dto.LLMHealthState {
 func (r *Runtime) ResetHealth(id int64) { r.llmHealth.Reset(id) }
 func (r *Runtime) ApplyRetryPolicy() {
 	var pol db.LLMRetryPolicy
-	if r.store != nil {
-		pol = r.store.LLMRetryPolicy()
+	if r.profiles != nil {
+		pol = r.profiles.LLMRetryPolicy()
 	}
 	r.llmHealth.SetPolicy(pol.Breaker.Attempts, pol.Breaker.Interval())
 }
 func (r *Runtime) ActiveConfig() (dto.ModelConfig, string, bool) {
-	if r.store == nil {
+	if r.profiles == nil {
 		return dto.ModelConfig{}, "", false
 	}
-	p, err := r.store.ActiveProfile()
+	p, err := r.profiles.ActiveProfile()
 	if err != nil || p == nil {
 		return dto.ModelConfig{}, "", false
 	}
@@ -173,10 +176,10 @@ func (r *Runtime) NewProvider(cfg dto.ModelConfig, name string) (llm.Provider, e
 }
 
 func (r *Runtime) LoadProfileConfig(id int64) (dto.ModelConfig, bool) {
-	if r.store == nil {
+	if r.profiles == nil {
 		return dto.ModelConfig{}, false
 	}
-	p, err := r.store.ProfileByID(id)
+	p, err := r.profiles.ProfileByID(id)
 	if err != nil || p == nil {
 		return dto.ModelConfig{}, false
 	}
@@ -193,7 +196,7 @@ func (r *Runtime) profileConfig(p *db.LLMProfile) (dto.ModelConfig, bool) {
 	cfg.Stream = p.Streaming
 	cfg.MaxTokens, cfg.MaxTokensField = p.MaxTokens, p.MaxTokensField
 	cfg.SessionHeaderKey = p.SessionHeaderKey
-	cfg.Retry = resolveRetry(p.Retry, r.store.LLMRetryPolicy())
+	cfg.Retry = resolveRetry(p.Retry, r.profiles.LLMRetryPolicy())
 	if cfg.APIKey == "" {
 		return cfg, false
 	}
@@ -224,7 +227,7 @@ func (r *Runtime) poolMember(p *db.LLMProfile, rank int) *llmpool.Member {
 // Returns nil when failover is off or the chain has fewer than two usable members
 // — callers then use the bare provider, which is byte-for-byte the old behavior.
 func (r *Runtime) poolChain(headID int64, headProv llm.Provider, headCfg dto.ModelConfig) *llmpool.Pool {
-	if r.store == nil || !r.store.GetBool("llm_pool_enabled", false) {
+	if r.store == nil || r.profiles == nil || r.settings == nil || !r.settings.GetBool("llm_pool_enabled", false) {
 		return nil
 	}
 	profs, err := r.store.PoolProfiles()
@@ -240,7 +243,7 @@ func (r *Runtime) poolChain(headID int64, headProv llm.Provider, headCfg dto.Mod
 		}
 	}
 	if head == nil { // head excluded from the chain (bound + pool_exclude) — still leads
-		if p, err := r.store.ProfileByID(headID); err == nil && p != nil {
+		if p, err := r.profiles.ProfileByID(headID); err == nil && p != nil {
 			head = p
 		} else {
 			return nil
@@ -291,7 +294,7 @@ func (r *Runtime) PoolForActive(activeID int64, prov llm.Provider, cfg dto.Model
 // are on; otherwise a bound profile stays exclusive (fails hard), which is the
 // default and the documented precedence.
 func (r *Runtime) PoolForBinding(id int64, prov llm.Provider, cfg dto.ModelConfig) llm.Provider {
-	if r.store == nil || !r.store.GetBool("llm_pool_enabled", false) || !r.store.GetBool("llm_pool_bind_fallback", false) {
+	if r.store == nil || r.settings == nil || !r.settings.GetBool("llm_pool_enabled", false) || !r.settings.GetBool("llm_pool_bind_fallback", false) {
 		return prov
 	}
 	if pool := r.poolChain(id, prov, cfg); pool != nil {
@@ -340,7 +343,7 @@ func (r *Runtime) profileEntry(id int64) *provEntry {
 			return nil
 		}
 		// Wrap with recorder, tagged with this profile's name.
-		if p, _ := r.store.ProfileByID(id); p != nil {
+		if p, _ := r.profiles.ProfileByID(id); p != nil {
 			prov = llmrec.Wrap(prov, r.pg, cfg.Model, p.Name, cfg.ThinkingType, cfg.ReasoningEffort, r.RecordingEnabled)
 			prov = sideruntime.BindProvider(prov, cfg, id, p.Name)
 		}

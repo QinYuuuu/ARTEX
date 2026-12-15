@@ -72,7 +72,7 @@ func withSchemaMigrationLock(ctx context.Context, sqlDB *sql.DB, action func(*sq
 // coordinateWithSchemaMigration makes long, multi-table archive transactions
 // mutually exclusive with startup DDL while allowing ordinary runtime queries
 // to continue normally.
-func coordinateWithSchemaMigration(ctx context.Context, tx bun.Tx) error {
+func coordinateWithSchemaMigration(ctx context.Context, tx bun.IDB) error {
 	if _, err := tx.NewSelect().ColumnExpr("pg_advisory_xact_lock(?)", schemaMigrationLockKey).Exec(ctx); err != nil {
 		return fmt.Errorf("coordinate with schema migration: %w", err)
 	}
@@ -245,11 +245,12 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	// Default-on interactive_shell for the runtime agents (planner/worker/mainagent/auto)
 	// ONCE — respects a later user toggle-off (guarded by a settings flag). goals(one-shot
 	// decomposer) stays off. Runs after the column exists (schema applied before seed).
-	if v, _, _ := d.GetSetting("interactive_shell_default_v1"); v != "true" {
+	settings := NewSettingsStoreWithDB(d)
+	if v, _, _ := settings.GetSetting("interactive_shell_default_v1"); v != "true" {
 		if _, err := d.Exec(`UPDATE agents SET interactive_shell=true WHERE key IN ('planner','worker','mainagent','auto')`); err != nil {
 			return fmt.Errorf("seed interactive_shell defaults: %w", err)
 		}
-		_ = d.SetSetting("interactive_shell_default_v1", "true")
+		_ = settings.SetSetting("interactive_shell_default_v1", "true")
 	}
 	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (用户
 	// 需要时自行启用), no proxy by default. The traffic-capture toggle injects/strips
@@ -289,7 +290,8 @@ ON CONFLICT (name) DO NOTHING`,
 // by a settings flag so a user's later disable/delete is never resurrected on
 // restart — same policy as the intercept-rule seed.
 func (d *DB) seedDefaultAssetInterceptRules() error {
-	if v, _, _ := d.GetSetting("asset_intercept_default_rules_v1"); v == "done" {
+	settings := NewSettingsStoreWithDB(d)
+	if v, _, _ := settings.GetSetting("asset_intercept_default_rules_v1"); v == "done" {
 		return nil
 	}
 	rules := []struct {
@@ -310,7 +312,7 @@ ON CONFLICT DO NOTHING`, r.kind, r.pattern, r.note); err != nil {
 			return fmt.Errorf("asset rule %q: %w", r.pattern, err)
 		}
 	}
-	return d.SetSetting("asset_intercept_default_rules_v1", "done")
+	return settings.SetSetting("asset_intercept_default_rules_v1", "done")
 }
 
 // builtinSkillVisibility maps a shipped skill's directory name → the built-in
@@ -345,7 +347,8 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 // first startup. The seed is gated by a settings flag so user edits (disable,
 // delete, re-order) are never overwritten on subsequent restarts.
 func (d *DB) seedDefaultInterceptRules() error {
-	if v, _, _ := d.GetSetting("intercept_default_rules_v1"); v == "done" {
+	settings := NewSettingsStoreWithDB(d)
+	if v, _, _ := settings.GetSetting("intercept_default_rules_v1"); v == "done" {
 		return nil
 	}
 	type rule struct {
@@ -529,7 +532,7 @@ ON CONFLICT DO NOTHING`,
 			return fmt.Errorf("rule %q: %w", r.name, err)
 		}
 	}
-	return d.SetSetting("intercept_default_rules_v1", "done")
+	return settings.SetSetting("intercept_default_rules_v1", "done")
 }
 
 // seedDefaultInterceptRulesV2 migrates the two safety patterns that used to be
@@ -540,7 +543,8 @@ ON CONFLICT DO NOTHING`,
 // curl/wget/nc pipe pattern mis-fires on legitimate CTF/pentest reverse-shell and
 // data-transfer pipes); enable it manually when exfil gating is actually wanted.
 func (d *DB) seedDefaultInterceptRulesV2() error {
-	if v, _, _ := d.GetSetting("intercept_default_rules_v2"); v == "done" {
+	settings := NewSettingsStoreWithDB(d)
+	if v, _, _ := settings.GetSetting("intercept_default_rules_v2"); v == "done" {
 		return nil
 	}
 	rules := []struct {
@@ -578,7 +582,7 @@ ON CONFLICT DO NOTHING`,
 			return fmt.Errorf("rule %q: %w", r.name, err)
 		}
 	}
-	return d.SetSetting("intercept_default_rules_v2", "done")
+	return settings.SetSetting("intercept_default_rules_v2", "done")
 }
 
 // seedDefaultInterceptRulesV3 adds the delete-endpoint path rule. The v1 HTTP rules
@@ -598,7 +602,8 @@ ON CONFLICT DO NOTHING`,
 const deleteEndpointPathPattern = `(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)`
 
 func (d *DB) seedDefaultInterceptRulesV3() error {
-	if v, _, _ := d.GetSetting("intercept_default_rules_v3"); v == "done" {
+	settings := NewSettingsStoreWithDB(d)
+	if v, _, _ := settings.GetSetting("intercept_default_rules_v3"); v == "done" {
 		return nil
 	}
 	const name = "[内置] 删除类接口路径"
@@ -612,5 +617,5 @@ WHERE NOT EXISTS (SELECT 1 FROM intercept_rules WHERE name = $1)`,
 	); err != nil {
 		return fmt.Errorf("rule %q: %w", name, err)
 	}
-	return d.SetSetting("intercept_default_rules_v3", "done")
+	return settings.SetSetting("intercept_default_rules_v3", "done")
 }

@@ -46,15 +46,15 @@ func TestVisibilityStorePostgres(t *testing.T) {
 	for err := range results {
 		require.NoError(t, err)
 	}
-	agents, err := pg.ResourceAgents("mcp", 101)
+	agents, err := s.ResourceAgents(ctx, "mcp", 101)
 	require.NoError(t, err)
 	require.Equal(t, []int64{id}, agents)
-	agents, err = pg.SkillAgents("123")
+	agents, err = s.SkillAgents(ctx, "123")
 	require.NoError(t, err)
 	require.Equal(t, []int64{id}, agents)
-	// Legacy entry points and new stores use exactly the same relations.
-	require.NoError(t, pg.ToggleVisibility(id, "mcp", 101, false))
-	require.NoError(t, pg.ToggleSkillVisibility(id, "123", false))
+	// Repeated revocations remain idempotent.
+	require.NoError(t, s.ToggleVisibility(ctx, id, "mcp", 101, false))
+	require.NoError(t, s.ToggleSkillVisibility(ctx, id, "123", false))
 	require.NoError(t, s.ToggleVisibility(ctx, id, "mcp", 101, false))
 	require.NoError(t, s.ToggleSkillVisibility(ctx, id, "123", false))
 	agents, err = s.ResourceAgents(ctx, "mcp", 101)
@@ -66,12 +66,12 @@ func TestVisibilityStorePostgres(t *testing.T) {
 
 	// Each replacement must keep all statements on its transaction connection.
 	pg.SetMaxOpenConns(1)
-	require.NoError(t, pg.SetAgentVisibilityKind(id, "mcp", []int64{101, 102, 101}))
-	require.NoError(t, pg.SetAgentSkillVisibility(id, []string{"z", "123", "a", "a"}))
-	mcp, err = pg.AgentVisible(id, "mcp")
+	require.NoError(t, s.SetAgentVisibilityKind(ctx, id, "mcp", []int64{101, 102, 101}))
+	require.NoError(t, s.SetAgentSkillVisibility(ctx, id, []string{"z", "123", "a", "a"}))
+	mcp, err = s.AgentVisible(ctx, id, "mcp")
 	require.NoError(t, err)
 	require.ElementsMatch(t, []int64{101, 102}, mcp)
-	skills, err = pg.AgentSkillNames(id)
+	skills, err = s.AgentSkillNames(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, []string{"123", "a", "z"}, skills)
 
@@ -118,7 +118,7 @@ func TestVisibilityStorePostgres(t *testing.T) {
 	require.Equal(t, []int64{102}, mcp)
 
 	// Reconstructing a store cannot reset state or take ownership of the pool.
-	skills, err = db.NewVisibilityStoreWithDB(pg).AgentSkillNames(ctx, id)
+	skills, err = s.AgentSkillNames(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, []string{"123", "a", "z"}, skills)
 	require.NoError(t, pg.PingContext(ctx))

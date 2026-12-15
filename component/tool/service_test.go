@@ -109,7 +109,8 @@ func (f testExecutor) Test(ctx context.Context, in dto.ToolTestInput) dto.ToolTe
 
 func TestUpdateResetAndDetection(t *testing.T) {
 	store := mockdb.NewMockToolStore(t)
-	s := &service{store: store, catalog: testCatalog{"builtin": {Key: "builtin", Description: "default", Agents: []string{"auto"}}}}
+	settings := mockdb.NewMockSettingsStore(t)
+	s := &service{store: store, settings: settings, catalog: testCatalog{"builtin": {Key: "builtin", Description: "default", Agents: []string{"auto"}}}}
 	store.EXPECT().UpdateTool(mock.Anything, "demo", "edited", json.RawMessage(nil), json.RawMessage("null"), false).Return(nil).Once()
 	require.NoError(t, s.Update(t.Context(), dto.Tool{Key: "demo"}, dto.ToolUpdate{Description: "edited"}))
 	store.EXPECT().UpsertToolForce(mock.Anything, "builtin", "default", json.RawMessage(nil), json.RawMessage(`["auto"]`)).Return(nil).Once()
@@ -119,7 +120,7 @@ func TestUpdateResetAndDetection(t *testing.T) {
 	_, err := s.DetectPython(t.Context())
 	kind(t, err, apperrors.NotFound)
 	s.detectPython = func() string { return "/example/python" }
-	store.EXPECT().SetSetting("python_interpreter", "/example/python").Return(nil).Once()
+	settings.EXPECT().SetSetting("python_interpreter", "/example/python").Return(nil).Once()
 	path, err := s.DetectPython(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "/example/python", path)

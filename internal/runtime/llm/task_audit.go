@@ -45,8 +45,8 @@ func (r *taskRouter) emitTaskLLMTransition(t taskruntime.Handle, transition db.T
 	if t == nil {
 		return
 	}
-	previous := auditProfile(r.models.store, &transition.PreviousProfileID)
-	next := auditProfile(r.models.store, transition.NextProfileID)
+	previous := auditProfile(r.models.profiles, &transition.PreviousProfileID)
+	next := auditProfile(r.models.profiles, transition.NextProfileID)
 	mode := "automatic"
 	summary := fmt.Sprintf("%s 额度不足", llmAuditProfileLabel(previous))
 	if transition.NextProfileID != nil {

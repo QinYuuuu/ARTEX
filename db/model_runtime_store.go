@@ -5,14 +5,10 @@ import (
 	"time"
 )
 
-// ModelRuntimeStore supplies configuration and persisted circuit-breaker state
+// ModelRuntimeStore supplies pool candidates and persisted circuit-breaker state
 // to the model resource owner. It borrows the application connection pool.
 type ModelRuntimeStore interface {
-	ActiveProfile() (*LLMProfile, error)
-	ProfileByID(int64) (*LLMProfile, error)
 	PoolProfiles() ([]*LLMProfile, error)
-	LLMRetryPolicy() LLMRetryPolicy
-	GetBool(string, bool) bool
 	LoadLLMHealth() ([]LLMHealth, error)
 	SaveLLMHealth(LLMHealth) error
 	ClearLLMHealth(int64) error
@@ -25,22 +21,6 @@ func NewModelRuntimeStore() ModelRuntimeStore {
 		return &modelRuntimeStore{db: d}
 	}
 	return nil
-}
-
-func (s *modelRuntimeStore) ActiveProfile() (*LLMProfile, error) {
-	return NewLLMStoreWithDB(s.db).ActiveProfile()
-}
-
-func (s *modelRuntimeStore) ProfileByID(id int64) (*LLMProfile, error) {
-	return NewLLMStoreWithDB(s.db).ProfileByID(id)
-}
-
-func (s *modelRuntimeStore) LLMRetryPolicy() LLMRetryPolicy {
-	return NewLLMStoreWithDB(s.db).LLMRetryPolicy()
-}
-
-func (s *modelRuntimeStore) GetBool(key string, fallback bool) bool {
-	return NewSettingsStoreWithDB(s.db).GetBool(key, fallback)
 }
 
 // LLM failover health: one row per profile tracking its circuit-breaker state.

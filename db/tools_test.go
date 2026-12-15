@@ -30,7 +30,7 @@ func TestToolStoreCatalogCompatibility(t *testing.T) {
 	item.Agents = []string{"worker"}
 	item.Deferred = false
 	require.NoError(t, store.UpdateCustomTool(ctx, item))
-	got, err := d.GetTool(key)
+	got, err := store.GetTool(ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, "edited", got.Description)
 	require.Equal(t, []string{"worker"}, got.Agents)
@@ -60,12 +60,13 @@ func TestToolStoreCatalogCompatibility(t *testing.T) {
 	for i := 1; i < len(items); i++ {
 		require.Less(t, items[i-1].Key, items[i].Key)
 	}
-	require.NoError(t, d.DeleteCustomTool(key))
+	require.NoError(t, store.DeleteCustomTool(ctx, key))
 	got, err = store.GetTool(ctx, key)
 	require.NoError(t, err)
 	require.Nil(t, got)
-	require.NoError(t, store.SetSetting("python_interpreter", "/example/python"))
-	value, ok, err := d.GetSetting("python_interpreter")
+	settings := NewSettingsStoreWithDB(d)
+	require.NoError(t, settings.SetSetting("python_interpreter", "/example/python"))
+	value, ok, err := settings.GetSetting("python_interpreter")
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, "/example/python", value)
@@ -81,7 +82,7 @@ func TestToolStoreConditionalMigrations(t *testing.T) {
 	store, ctx := NewToolStoreWithDB(d), t.Context()
 	const key = "conditional_migration"
 	original := json.RawMessage(`{"type":"object","properties":{"existing":{"type":"string","description":"user text"}},"required":["existing"]}`)
-	require.NoError(t, d.SeedTool(key, "original", original, json.RawMessage(`["worker"]`)))
+	require.NoError(t, NewToolSeedStoreWithDB(d).SeedTool(key, "original", original, json.RawMessage(`["worker"]`)))
 	require.NoError(t, store.UpdateTool(ctx, key, "original", original, json.RawMessage(`["worker"]`), false))
 	require.NoError(t, store.UpdateSystemToolDescriptionIfMatch(ctx, key, "original", "new default"))
 	require.NoError(t, store.UpdateSystemToolDescriptionIfMatch(ctx, key, "original", "must not overwrite"))
@@ -148,7 +149,8 @@ func TestCustomToolCRUD(t *testing.T) {
 	d, _ := initTestDB(t)
 
 	key := "ct_test_tool"
-	_ = d.DeleteCustomTool(key) // clean slate
+	toolStore := NewToolStoreWithDB(d)
+	_ = toolStore.DeleteCustomTool(context.Background(), key) // clean slate
 
 	in := &Tool{
 		Key:         key,
@@ -160,12 +162,12 @@ func TestCustomToolCRUD(t *testing.T) {
 		Exec:        json.RawMessage(`{"code":"print(1)"}`),
 		Deferred:    true,
 	}
-	if err := d.CreateCustomTool(in); err != nil {
+	if err := toolStore.CreateCustomTool(context.Background(), in); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	t.Cleanup(func() { _ = d.DeleteCustomTool(key) })
+	t.Cleanup(func() { _ = toolStore.DeleteCustomTool(context.Background(), key) })
 
-	got, err := d.GetTool(key)
+	got, err := toolStore.GetTool(context.Background(), key)
 	if err != nil || got == nil {
 		t.Fatalf("get after create: %v (nil=%v)", err, got == nil)
 	}
@@ -174,7 +176,7 @@ func TestCustomToolCRUD(t *testing.T) {
 	}
 
 	// custom tools appear in ListCustomTools, not among system-only.
-	customs, err := d.ListCustomTools()
+	customs, err := toolStore.ListCustomTools()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,19 +199,19 @@ func TestCustomToolCRUD(t *testing.T) {
 	in.Enabled = false
 	in.Agents = []string{"worker", "planner"}
 	in.Deferred = false
-	if err := d.UpdateCustomTool(in); err != nil {
+	if err := toolStore.UpdateCustomTool(context.Background(), in); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	got2, _ := d.GetTool(key)
+	got2, _ := toolStore.GetTool(context.Background(), key)
 	if got2.Kind != "command" || got2.Enabled || got2.Deferred || len(got2.Agents) != 2 {
 		t.Fatalf("update not applied: %+v", got2)
 	}
 
 	// delete only removes non-system rows.
-	if err := d.DeleteCustomTool(key); err != nil {
+	if err := toolStore.DeleteCustomTool(context.Background(), key); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if g, _ := d.GetTool(key); g != nil {
+	if g, _ := toolStore.GetTool(context.Background(), key); g != nil {
 		t.Fatal("tool still present after delete")
 	}
 }

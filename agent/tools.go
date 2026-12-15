@@ -52,11 +52,10 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 // One ToolSet is created per planner/worker run; per-run signals live here.
 type ToolSet struct {
 	findingRecorder FindingRecorder
-	as              db.AssetStore   // asset store (optional; nil = asset tools not available)
-	cs              db.CompanyStore // company store (optional)
-	ts              *Blackboard
-	worker          string
-	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	AssetStores
+	ts     *Blackboard
+	worker string
+	taskID int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
 	// DB default (true). When true: graphOverviewData drops the coverage block, the
@@ -521,11 +520,11 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	// 资产覆盖度功能关闭时(coverageDisabled)：只保留 host_count(目标主机数的感知信息)，
 	// 丢弃 denominator/tested/pct/by_type/note 等覆盖度度量，避免污染上下文、也不诱导
 	// 已隐藏的 add_task_scope/list_untested_assets。
-	if t.as != nil && t.ts != nil && t.taskID > 0 {
+	if t.assets != nil && t.ts != nil && t.taskID > 0 {
 		{
 			m := map[string]any{}
 			if !t.coverageDisabled {
-				if cov, err := t.as.TaskCoverageWithSources(t.taskID); err == nil {
+				if cov, err := t.assets.TaskCoverageWithSources(t.taskID); err == nil {
 					m["denominator"] = cov.Denominator
 					m["tested"] = cov.Tested
 					m["by_type"] = cov.ByType
@@ -538,7 +537,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 					}
 				}
 			}
-			if hosts, err := t.as.HostsByTaskWithSources(t.taskID); err == nil {
+			if hosts, err := t.assets.HostsByTaskWithSources(t.taskID); err == nil {
 				// 只给主机总数，不再把 host 列表平铺进 graph_overview（大范围任务里那是每轮
 				// 都重复携带的大量字符串，对规划决策价值有限）；具体主机按需 list_assets 查。
 				m["host_count"] = len(hosts)
@@ -818,8 +817,8 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			item["node_stats"] = stats
 		}
 
-		if t.as != nil {
-			if scopeRows, err := t.as.TaskScopes().List(context.Background(), source.TaskID); err == nil && len(scopeRows) > 0 {
+		if t.assets != nil {
+			if scopeRows, err := t.scopes.List(context.Background(), source.TaskID); err == nil && len(scopeRows) > 0 {
 				scopeCount := len(scopeRows)
 				if len(scopeRows) > relatedOverviewMaxScopePerSource {
 					scopeRows = scopeRows[:relatedOverviewMaxScopePerSource]
@@ -843,7 +842,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 				item["asset_scope"] = scope
 				item["asset_scope_count"] = scopeCount
 			}
-			if coverage, err := t.as.TaskCoverage(source.TaskID, source.ExplorationID); err == nil {
+			if coverage, err := t.assets.TaskCoverage(source.TaskID, source.ExplorationID); err == nil {
 				item["asset_coverage"] = map[string]any{
 					"denominator": coverage.Denominator,
 					"tested":      coverage.Tested,
@@ -1050,8 +1049,8 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	}
 	anchors := pidList(it.AssetIDs)
 	// 资产拦截：意图绑定的资产若命中系统资产拦截规则，则禁止下发该意图。
-	if t.as != nil && len(anchors) > 0 {
-		hits, err := t.as.CheckAssetsIntercept(t.taskID, anchors)
+	if t.assets != nil && len(anchors) > 0 {
+		hits, err := t.assets.CheckAssetsIntercept(t.taskID, anchors)
 		if err != nil {
 			return 0, fmt.Errorf("资产拦截校验失败：%w", err)
 		}

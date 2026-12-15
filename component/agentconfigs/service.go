@@ -22,9 +22,11 @@ type agentRuntime interface {
 }
 
 type service struct {
-	store    db.AgentStore
-	triggers db.TriggerStore
-	runtime  agentRuntime
+	store      db.AgentStore
+	visibility db.VisibilityStore
+	profiles   db.LLMStore
+	triggers   db.TriggerStore
+	runtime    agentRuntime
 }
 
 var _ component.AgentConfigs = (*service)(nil)
@@ -35,7 +37,13 @@ func New(cfg *config.Config) (component.AgentConfigs, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: db.NewAgentStore(), triggers: db.NewTriggerStore(), runtime: runtime}, nil
+	return &service{
+		store:      db.NewAgentStore(),
+		visibility: db.NewVisibilityStore(),
+		profiles:   db.NewLLMStore(),
+		triggers:   db.NewTriggerStore(),
+		runtime:    runtime,
+	}, nil
 }
 
 func (s *service) Ready(context.Context) error {
@@ -169,12 +177,12 @@ func (s *service) Get(ctx context.Context, key string) (dto.AgentDetail, error) 
 	if vers == nil {
 		vers = []db.PromptVersion{}
 	}
-	mcp, _ := s.store.AgentVisible(a.ID, "mcp")
-	skills, _ := s.store.AgentSkillNames(a.ID)
+	mcp, _ := s.visibility.AgentVisible(ctx, a.ID, "mcp")
+	skills, _ := s.visibility.AgentSkillNames(ctx, a.ID)
 	if skills == nil {
 		skills = []string{}
 	}
-	profiles, _ := s.store.ListProfiles()
+	profiles, _ := s.profiles.ListProfiles()
 	choices := make([]dto.AgentProfileChoice, 0, len(profiles))
 	for _, p := range profiles {
 		choices = append(choices, dto.AgentProfileChoice{ID: p.ID, Name: p.Name, Model: p.Model, IsDefault: p.IsDefault})

@@ -631,13 +631,16 @@ func lockedIntent(core bun.IDB, expID, id int64) *bun.SelectQuery {
 // 另挂一条 fact)。返回删除前意图的 summary,供 planner 通知使用。副会话随删除态一并清理。
 // 调用方须先停掉运行中的 worker,避免其后续写入。
 func (s *explorationNodeStore) SoftDeleteIntent(expID, id int64, reason string) (string, error) {
-	ctx := context.Background()
-	tx, err := s.db.Core.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
+	var summary string
+	err := s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		var err error
+		summary, err = softDeleteIntentTx(ctx, tx.Core, expID, id, reason)
+		return err
+	})
+	return summary, err
+}
 
+func softDeleteIntentTx(ctx context.Context, tx bun.IDB, expID, id int64, reason string) (string, error) {
 	var state string
 	var rawPayload []byte
 	if err := lockedIntent(tx, expID, id).Column("state", "payload").Scan(ctx, &state, &rawPayload); err != nil {
@@ -669,7 +672,7 @@ func (s *explorationNodeStore) SoftDeleteIntent(expID, id int64, reason string) 
 			summary = sm
 		}
 	}
-	return summary, tx.Commit()
+	return summary, nil
 }
 
 // CancelIntent 物理删除一个意图,以及"仅由该意图支撑"的全部独占子孙节点——从该意图沿
@@ -680,13 +683,16 @@ func (s *explorationNodeStore) SoftDeleteIntent(expID, id int64, reason string) 
 // 边随节点 CASCADE 清理,整个清理保持在一个事务内。调用方须先停掉运行中的 worker 防止其后续写入。
 func (s *explorationNodeStore) CancelIntent(expID, id int64) (IntentCleanup, error) {
 	var out IntentCleanup
-	ctx := context.Background()
-	tx, err := s.db.Core.BeginTx(ctx, nil)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
+	err := s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		var err error
+		out, err = cancelIntentTx(ctx, tx.Core, expID, id)
+		return err
+	})
+	return out, err
+}
 
+func cancelIntentTx(ctx context.Context, tx bun.IDB, expID, id int64) (IntentCleanup, error) {
+	var out IntentCleanup
 	// 锁定意图行确认存在(幂等:已删则 not found)。状态不校验——真删除对任何状态成立,
 	// running 的 worker 由调用方先停。
 	if err := lockedIntent(tx, expID, id).Column("id").Scan(ctx, new(int64)); err != nil {
@@ -824,7 +830,7 @@ func (s *explorationNodeStore) CancelIntent(expID, id int64) (IntentCleanup, err
 	if removed != int64(len(ids)) {
 		return out, fmt.Errorf("intent cleanup changed concurrently")
 	}
-	return out, tx.Commit()
+	return out, nil
 }
 
 // ColdStamps returns cold_since_round for every foldable node (intent/fact):

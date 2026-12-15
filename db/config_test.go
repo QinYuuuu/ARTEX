@@ -95,27 +95,28 @@ func TestConfigStores(t *testing.T) {
 	}
 
 	// agents seeded; prompt versioning
-	ag, err := d.GetAgentByKey("planner")
+	agents := NewAgentStoreWithDB(d)
+	ag, err := agents.GetAgentByKey("planner")
 	if err != nil || ag == nil {
 		t.Fatalf("planner agent: %v", err)
 	}
-	v1, err := d.SavePrompt(ag.ID, "你是规划者 {{.Goal}}", "init", "test")
+	v1, err := agents.SavePrompt(ag.ID, "你是规划者 {{.Goal}}", "init", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	v2, _ := d.SavePrompt(ag.ID, "你是规划者 v2 {{.Goal}} {{.Scope}}", "edit", "test")
+	v2, _ := agents.SavePrompt(ag.ID, "你是规划者 v2 {{.Goal}} {{.Scope}}", "edit", "test")
 	if v2 != v1+1 {
 		t.Fatalf("version should increment: %d -> %d", v1, v2)
 	}
-	cur, _ := d.CurrentPrompt(ag.ID)
+	cur, _ := agents.CurrentPrompt(ag.ID)
 	if cur != "你是规划者 v2 {{.Goal}} {{.Scope}}" {
 		t.Fatalf("current prompt wrong: %q", cur)
 	}
-	vers, _ := d.ListPromptVersions(ag.ID)
+	vers, _ := agents.ListPromptVersions(ag.ID)
 	if len(vers) < 2 {
 		t.Fatalf("want >=2 versions, got %d", len(vers))
 	}
-	pv, _ := d.PromptVars(ag.ID)
+	pv, _ := agents.PromptVars(ag.ID)
 	// planner must have at least the seeded catalog vars (Goal, AssetSummary)
 	if len(pv) < 2 {
 		t.Fatalf("planner catalog want >=2 vars, got %d", len(pv))
@@ -126,7 +127,8 @@ func TestConfigStores(t *testing.T) {
 	// mcp + skill + visibility (bidirectional via one join)
 	// Clean up any leftover MCP from prior runs to keep this test idempotent.
 	d.Exec(`DELETE FROM mcp_servers WHERE name = 't-gh'`)
-	mid, err := d.SaveMCP(&MCPServer{Name: "t-gh", Transport: "stdio", Command: "npx", Args: json.RawMessage(`["server-github"]`), Env: json.RawMessage(`{"GITHUB_TOKEN":"x"}`), Enabled: true})
+	mcps := NewMCPStoreWithDB(d)
+	mid, err := mcps.Save(context.Background(), &MCPServer{Name: "t-gh", Transport: "stdio", Command: "npx", Args: json.RawMessage(`["server-github"]`), Env: json.RawMessage(`{"GITHUB_TOKEN":"x"}`), Enabled: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,45 +137,47 @@ func TestConfigStores(t *testing.T) {
 	// dedicated table. Clear any pre-existing MCP visibility rows so the assertions
 	// below isolate on exactly what this test sets.
 	d.Exec(`DELETE FROM agent_visibility WHERE agent_id = $1 AND resource_kind = 'mcp'`, ag.ID)
-	if err := d.ToggleVisibility(ag.ID, "mcp", mid, true); err != nil {
+	visibilityStore := NewVisibilityStoreWithDB(d)
+	if err := visibilityStore.ToggleVisibility(context.Background(), ag.ID, "mcp", mid, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SetAgentSkillVisibility(ag.ID, nil); err != nil {
+	if err := visibilityStore.SetAgentSkillVisibility(context.Background(), ag.ID, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.ToggleSkillVisibility(ag.ID, "t-skill", true); err != nil {
+	if err := visibilityStore.ToggleSkillVisibility(context.Background(), ag.ID, "t-skill", true); err != nil {
 		t.Fatal(err)
 	}
 	// agent-side read
-	vm, _ := d.AgentVisible(ag.ID, "mcp")
+	visibility := NewVisibilityStoreWithDB(d)
+	vm, _ := visibility.AgentVisible(t.Context(), ag.ID, "mcp")
 	if len(vm) != 1 || vm[0] != mid {
 		t.Fatalf("agent visible mcp: %+v", vm)
 	}
 	// resource-side read (same join row) → bidirectional
-	ra, _ := d.ResourceAgents("mcp", mid)
+	ra, _ := visibilityStore.ResourceAgents(context.Background(), "mcp", mid)
 	if len(ra) != 1 || ra[0] != ag.ID {
 		t.Fatalf("resource agents: %+v", ra)
 	}
 	// toggle off
-	d.ToggleVisibility(ag.ID, "mcp", mid, false)
-	vm2, _ := d.AgentVisible(ag.ID, "mcp")
+	visibilityStore.ToggleVisibility(context.Background(), ag.ID, "mcp", mid, false)
+	vm2, _ := visibility.AgentVisible(t.Context(), ag.ID, "mcp")
 	if len(vm2) != 0 {
 		t.Fatalf("after toggle off: %+v", vm2)
 	}
 	// skill visibility is name-keyed: verify the read, then deleting the skill's
 	// visibility rows (called when a skill is removed) clears it.
-	names, _ := d.AgentSkillNames(ag.ID)
+	names, _ := visibility.AgentSkillNames(t.Context(), ag.ID)
 	if len(names) != 1 || names[0] != "t-skill" {
 		t.Fatalf("agent visible skills: %+v", names)
 	}
-	if err := d.DeleteSkillVisibility("t-skill"); err != nil {
+	if err := NewSkillStoreWithDB(d).DeleteSkillVisibility(context.Background(), "t-skill"); err != nil {
 		t.Fatal(err)
 	}
-	names2, _ := d.AgentSkillNames(ag.ID)
+	names2, _ := visibility.AgentSkillNames(t.Context(), ag.ID)
 	if len(names2) != 0 {
 		t.Fatalf("skill visibility should be cleared on delete: %+v", names2)
 	}
-	d.DeleteMCP(mid)
+	mcps.Delete(context.Background(), mid)
 }
 
 func contains(s, sub string) bool {
@@ -357,13 +361,14 @@ func TestLLMRetryPolicyRoundTrip(t *testing.T) {
 	d, _ := initTestDB(t)
 	llmStore := NewLLMStoreWithDB(d)
 
-	before, hadBefore, err := d.GetSetting(settingLLMRetryPolicy)
+	settingsStore := NewSettingsStoreWithDB(d)
+	before, hadBefore, err := settingsStore.GetSetting(settingLLMRetryPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		if hadBefore {
-			d.SetSetting(settingLLMRetryPolicy, before)
+			settingsStore.SetSetting(settingLLMRetryPolicy, before)
 		} else {
 			d.Exec(`DELETE FROM settings WHERE key=$1`, settingLLMRetryPolicy)
 		}

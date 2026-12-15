@@ -14,10 +14,6 @@ import (
 var ErrChatMentionUnavailable = errors.New("管理后台数据源(PostgreSQL)未连接")
 
 type ChatMentionStore interface {
-	Finding(int64) (*DBFinding, error)
-	Assets([]int64) ([]*Asset, error)
-	Company(int64) (*Company, error)
-	Scope(int64) ([]ScopeRule, error)
 	Search(context.Context, string, string, string) (ChatMentionPage, error)
 }
 
@@ -30,34 +26,6 @@ func NewChatMentionStore() ChatMentionStore { return NewChatMentionStoreWithDB(G
 
 // NewChatMentionStoreWithDB returns a store that reports ErrChatMentionUnavailable for a nil connection.
 func NewChatMentionStoreWithDB(d *DB) ChatMentionStore { return &chatMentionStore{db: d} }
-
-func (s *chatMentionStore) Finding(id int64) (*DBFinding, error) {
-	if s.db == nil {
-		return nil, ErrChatMentionUnavailable
-	}
-	return NewFindingStoreWithDB(s.db).GetFinding(id)
-}
-
-func (s *chatMentionStore) Assets(ids []int64) ([]*Asset, error) {
-	if s.db == nil {
-		return nil, ErrChatMentionUnavailable
-	}
-	return NewAssetStoreWithDB(s.db).GetByIDs(ids)
-}
-
-func (s *chatMentionStore) Company(id int64) (*Company, error) {
-	if s.db == nil {
-		return nil, ErrChatMentionUnavailable
-	}
-	return NewCompanyStoreWithDB(s.db).GetCompany(id)
-}
-
-func (s *chatMentionStore) Scope(id int64) ([]ScopeRule, error) {
-	if s.db == nil {
-		return nil, ErrChatMentionUnavailable
-	}
-	return NewCompanyStoreWithDB(s.db).GetScope(id)
-}
 
 // ChatMention is a lightweight search result. Details are read again on send.
 type ChatMention struct {

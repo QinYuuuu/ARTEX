@@ -11,6 +11,7 @@ import (
 
 type profileStore struct {
 	healthStore
+	db.LLMStore
 	profile *db.LLMProfile
 	err     error
 	reads   int
@@ -38,7 +39,8 @@ func TestProfileAvailabilityPreservesProviderValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			owner := &Runtime{}
-			owner.initialize(nil, &profileStore{profile: tc.profile, err: tc.err})
+			store := &profileStore{profile: tc.profile, err: tc.err}
+			owner.initialize(nil, store, store, store)
 			t.Cleanup(owner.Close)
 			require.Equal(t, tc.want, owner.ProfileAvailable(7))
 		})
@@ -48,7 +50,7 @@ func TestProfileAvailabilityPreservesProviderValidation(t *testing.T) {
 func TestProfileAvailabilitySharesPublishedProviderCache(t *testing.T) {
 	store := &profileStore{profile: &db.LLMProfile{ID: 7, Format: "openai", APIKey: "test-key"}}
 	owner := &Runtime{}
-	owner.initialize(nil, store)
+	owner.initialize(nil, store, store, store)
 	t.Cleanup(owner.Close)
 	cfg := &config.Config{RuntimeID: t.Name()}
 	release, err := Bind(cfg, owner)

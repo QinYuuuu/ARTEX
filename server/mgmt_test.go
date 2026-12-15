@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 // TestMgmtAPI exercises the PostgreSQL-backed management API through the real mux.
@@ -68,7 +70,7 @@ func TestMgmtAPI(t *testing.T) {
 	}
 	mid := int64(out["id"].(float64))
 
-	ag, _ := s.pg.GetAgentByKey("planner")
+	ag, _ := db.NewAgentStoreWithDB(s.pg).GetAgentByKey("planner")
 	code, _ = do("PUT", "/api/agents/planner/visibility", map[string]any{"mcp": []int64{mid}, "skill": []int64{}})
 	if code != 200 {
 		t.Fatalf("set visibility: %d", code)

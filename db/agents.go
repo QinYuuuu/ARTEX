@@ -45,13 +45,56 @@ const agentCols = `id, key, name, description, role, builtin, enabled, llm_profi
  COALESCE(trigger_merge_mode, 'all') AS trigger_merge_mode,
  COALESCE(trigger_max_parallel, 5) AS trigger_max_parallel`
 
-func (s *agentStore) ListAgents() ([]*Agent, error) {
+// AgentStore owns Agent management persistence and borrows the initialized pool.
+// Existing prompt-version and profile-binding transactions remain authoritative.
+type AgentStore interface {
+	SeedFindingRetester(context.Context, string) error
+	ListAgents() ([]*Agent, error)
+	GetAgentByKey(key string) (*Agent, error)
+	AgentBindingCounts() (mcp map[int64]int, skill map[int64]int, tools map[string]int, err error)
+	CreateAgent(key, name, description string) (*Agent, error)
+	UpdateAgentMeta(key, name, description string) error
+	DeleteAgent(key string) error
+	SetAgentMaxTurns(key string, maxTurns int) error
+	SetAgentLLMProfile(key string, id *int64) error
+	SetAgentWebSearch(key string, on bool) error
+	SetAgentInteractiveShell(key string, on bool) error
+	SetAgentWrapupPrompt(key, prompt string) error
+	SetAgentWrapupMaxTurns(key string, n int) error
+	SetAgentTaskTimeoutWrapup(key, prompt string, maxTurns int) error
+	SetAgentRunSeconds(key string, runSecs int) error
+	SetAgentTriggerBehavior(key, runMode, mergeMode string, maxParallel int) error
+	PromptVars(agentID int64) ([]PromptVar, error)
+	CurrentPrompt(agentID int64) (string, error)
+	SeedPromptIfEmpty(agentID int64, tmpl string) error
+	ResetPromptToDefault(agentID int64, tmpl string) (int, error)
+	SavePrompt(agentID int64, template, note, by string) (int, error)
+	ListPromptVersions(agentID int64) ([]PromptVersion, error)
+	RemoveAgentFromToolBindings(agentKey string) error
+}
+
+type agentsStore struct{ db *DB }
+
+var _ AgentStore = (*agentsStore)(nil)
+
+// NewAgentStore borrows the published shared connection without initializing it.
+func NewAgentStore() AgentStore { return NewAgentStoreWithDB(GetDB()) }
+
+// NewAgentStoreWithDB borrows a connection owned by the application lifecycle.
+func NewAgentStoreWithDB(pg *DB) AgentStore {
+	if pg == nil {
+		return nil
+	}
+	return &agentsStore{db: pg}
+}
+
+func (s *agentsStore) ListAgents() ([]*Agent, error) {
 	var out []*Agent
 	err := s.db.Core.NewSelect().Table("agents").ColumnExpr(agentCols).Order("id").Scan(context.Background(), &out)
 	return out, err
 }
 
-func (s *agentStore) GetAgentByKey(key string) (*Agent, error) {
+func (s *agentsStore) GetAgentByKey(key string) (*Agent, error) {
 	if err := postgresTextError(key); err != nil {
 		return nil, err
 	}
@@ -70,7 +113,7 @@ func (s *agentStore) GetAgentByKey(key string) (*Agent, error) {
 // (NO N+1): visible MCP servers and skills keyed by agent id, and bound tools
 // keyed by agent key (tools.agents is a JSONB array of agent keys). Missing keys
 // mean zero. Used to show "MCP N · Skill N · 工具 N" on the agent cards.
-func (s *agentStore) AgentBindingCounts() (mcp map[int64]int, skill map[int64]int, tools map[string]int, err error) {
+func (s *agentsStore) AgentBindingCounts() (mcp map[int64]int, skill map[int64]int, tools map[string]int, err error) {
 	ctx := context.Background()
 	mcp, skill, tools = map[int64]int{}, map[int64]int{}, map[string]int{}
 	byID := func(q *bun.SelectQuery, into map[int64]int) error {
@@ -112,7 +155,7 @@ func (s *agentStore) AgentBindingCounts() (mcp map[int64]int, skill map[int64]in
 // CreateAgent inserts a custom (builtin=false) conversational agent with role
 // 'assistant'. Returns the new row. Callers validate key/name upstream; the DB
 // enforces key charset + uniqueness and the role check constraint.
-func (s *agentStore) CreateAgent(key, name, description string) (*Agent, error) {
+func (s *agentsStore) CreateAgent(key, name, description string) (*Agent, error) {
 	if err := postgresTextError(key, name, description); err != nil {
 		return nil, err
 	}
@@ -126,7 +169,7 @@ func (s *agentStore) CreateAgent(key, name, description string) (*Agent, error) 
 
 // UpdateAgentMeta updates a custom agent's display name + description. Built-in
 // agents are left untouched (guarded by the caller / the builtin flag).
-func (s *agentStore) UpdateAgentMeta(key, name, description string) error {
+func (s *agentsStore) UpdateAgentMeta(key, name, description string) error {
 	if err := postgresTextError(key, name, description); err != nil {
 		return err
 	}
@@ -138,7 +181,7 @@ func (s *agentStore) UpdateAgentMeta(key, name, description string) error {
 // DeleteAgent removes a custom agent. Built-in agents are protected by the
 // builtin=false guard. agent_prompts / agent_prompt_vars / visibility rows cascade
 // via FK; tools.agents bindings for the key are cleaned by the caller.
-func (s *agentStore) DeleteAgent(key string) error {
+func (s *agentsStore) DeleteAgent(key string) error {
 	if err := postgresTextError(key); err != nil {
 		return err
 	}
@@ -146,12 +189,12 @@ func (s *agentStore) DeleteAgent(key string) error {
 	return err
 }
 
-func (s *agentStore) updateAgent(key string) *bun.UpdateQuery {
+func (s *agentsStore) updateAgent(key string) *bun.UpdateQuery {
 	return s.db.Core.NewUpdate().Table("agents").Where("key = ?", key).Err(postgresTextError(key))
 }
 
 // SetAgentMaxTurns updates an agent's max_turns (0 = unlimited).
-func (s *agentStore) SetAgentMaxTurns(key string, maxTurns int) error {
+func (s *agentsStore) SetAgentMaxTurns(key string, maxTurns int) error {
 	if maxTurns < 0 {
 		maxTurns = 0
 	}
@@ -162,7 +205,7 @@ func (s *agentStore) SetAgentMaxTurns(key string, maxTurns int) error {
 // SetAgentLLMProfile binds an agent to a specific LLM profile (id != nil), or clears
 // the binding (id == nil) so the agent follows the task/conversation pin, else the
 // global active profile. Precedence at runtime: agent binding → task/conv pin → active.
-func (s *agentStore) SetAgentLLMProfile(key string, id *int64) error {
+func (s *agentsStore) SetAgentLLMProfile(key string, id *int64) error {
 	if err := postgresTextError(key); err != nil {
 		return err
 	}
@@ -187,28 +230,28 @@ func (s *agentStore) SetAgentLLMProfile(key string, id *int64) error {
 
 // SetAgentWebSearch toggles whether an agent uses network search (still gated by
 // the global web-search master switch + backend/key config).
-func (s *agentStore) SetAgentWebSearch(key string, on bool) error {
+func (s *agentsStore) SetAgentWebSearch(key string, on bool) error {
 	_, err := s.updateAgent(key).Set("web_search = ?", on).Exec(context.Background())
 	return err
 }
 
 // SetAgentInteractiveShell toggles whether an agent gets the interactive shell
 // (持久 PTY 会话) tool family + Bash 提示词联动(见 docs/交互式shell设计.md §14.2).
-func (s *agentStore) SetAgentInteractiveShell(key string, on bool) error {
+func (s *agentsStore) SetAgentInteractiveShell(key string, on bool) error {
 	_, err := s.updateAgent(key).Set("interactive_shell = ?", on).Exec(context.Background())
 	return err
 }
 
 // SetAgentWrapupPrompt stores an agent's wrap-up (settlement) prompt. Empty string
 // means "use the code built-in default" — resolved at runtime by resolveWrapup.
-func (s *agentStore) SetAgentWrapupPrompt(key, prompt string) error {
+func (s *agentsStore) SetAgentWrapupPrompt(key, prompt string) error {
 	_, err := s.updateAgent(key).Set("wrapup_prompt = ?", prompt).Err(postgresTextError(prompt)).Exec(context.Background())
 	return err
 }
 
 // SetAgentWrapupMaxTurns stores the wrap-up phase's own turn budget. 0 means "use
 // the code built-in default" — resolved at runtime by resolveWrapupTurns.
-func (s *agentStore) SetAgentWrapupMaxTurns(key string, n int) error {
+func (s *agentsStore) SetAgentWrapupMaxTurns(key string, n int) error {
 	_, err := s.updateAgent(key).Set("wrapup_max_turns = ?", n).Exec(context.Background())
 	return err
 }
@@ -216,13 +259,13 @@ func (s *agentStore) SetAgentWrapupMaxTurns(key string, n int) error {
 // SetAgentTaskTimeoutWrapup stores an agent's task-timeout wrap-up prompt (empty =
 // use code built-in default; only worker/planner have one) and its turn budget
 // (0 = default). Resolved at runtime by resolveTaskTimeoutWrapup / …Turns.
-func (s *agentStore) SetAgentTaskTimeoutWrapup(key, prompt string, maxTurns int) error {
+func (s *agentsStore) SetAgentTaskTimeoutWrapup(key, prompt string, maxTurns int) error {
 	_, err := s.updateAgent(key).Set("task_timeout_wrapup_prompt = ?", prompt).Set("task_timeout_wrapup_max_turns = ?", maxTurns).Err(postgresTextError(prompt)).Exec(context.Background())
 	return err
 }
 
 // SetAgentRunSeconds updates an agent's run_seconds wall-clock budget (0 = unlimited).
-func (s *agentStore) SetAgentRunSeconds(key string, runSecs int) error {
+func (s *agentsStore) SetAgentRunSeconds(key string, runSecs int) error {
 	if runSecs < 0 {
 		runSecs = 0
 	}
@@ -233,7 +276,7 @@ func (s *agentStore) SetAgentRunSeconds(key string, runSecs int) error {
 // SetAgentTriggerBehavior stores an agent's P3 trigger post-processing策略:
 // runMode(serial|parallel) / mergeMode(by_task|all|none) / maxParallel(parallel 用,0=不限)。
 // 枚举做白名单校验,非法值回落默认,避免脏数据把调度 pump 带偏。
-func (s *agentStore) SetAgentTriggerBehavior(key, runMode, mergeMode string, maxParallel int) error {
+func (s *agentsStore) SetAgentTriggerBehavior(key, runMode, mergeMode string, maxParallel int) error {
 	switch runMode {
 	case "serial", "parallel":
 	default:
@@ -258,7 +301,7 @@ type PromptVar struct {
 	Source      string `json:"source"`
 }
 
-func (s *agentStore) PromptVars(agentID int64) ([]PromptVar, error) {
+func (s *agentsStore) PromptVars(agentID int64) ([]PromptVar, error) {
 	out := []PromptVar{}
 	err := s.db.Core.NewSelect().Table("agent_prompt_vars").ColumnExpr("var_name AS name, description, example, source").
 		Where("agent_id = ?", agentID).Order("var_name").Scan(context.Background(), &out)
@@ -269,7 +312,7 @@ func (s *agentStore) PromptVars(agentID int64) ([]PromptVar, error) {
 }
 
 // CurrentPrompt returns the agent's active template text ("" if none set yet).
-func (s *agentStore) CurrentPrompt(agentID int64) (string, error) {
+func (s *agentsStore) CurrentPrompt(agentID int64) (string, error) {
 	var tmpl string
 	err := s.db.Core.NewSelect().TableExpr("agents AS a").Column("p.template_text").
 		Join("JOIN agent_prompts AS p ON p.id = a.current_prompt_id").Where("a.id = ?", agentID).Scan(context.Background(), &tmpl)
@@ -283,7 +326,7 @@ func (s *agentStore) CurrentPrompt(agentID int64) (string, error) {
 // version ONLY when it has none yet (current_prompt_id IS NULL). Mirrors
 // SeedTool's first-insert-only philosophy: a user's edited prompt is never
 // clobbered on restart. Idempotent — a no-op once any version exists.
-func (s *agentStore) SeedPromptIfEmpty(agentID int64, tmpl string) error {
+func (s *agentsStore) SeedPromptIfEmpty(agentID int64, tmpl string) error {
 	var cur sql.NullInt64
 	if err := s.db.Core.NewSelect().Table("agents").Column("current_prompt_id").Where("id = ?", agentID).Scan(context.Background(), &cur); err != nil {
 		return err
@@ -297,12 +340,12 @@ func (s *agentStore) SeedPromptIfEmpty(agentID int64, tmpl string) error {
 
 // ResetPromptToDefault appends the code-default template as a new version and
 // points current at it — the explicit "恢复为内置默认" action.
-func (s *agentStore) ResetPromptToDefault(agentID int64, tmpl string) (int, error) {
+func (s *agentsStore) ResetPromptToDefault(agentID int64, tmpl string) (int, error) {
 	return s.SavePrompt(agentID, tmpl, "恢复为内置默认", "system")
 }
 
 // SavePrompt appends a new version and points current_prompt_id at it.
-func (s *agentStore) SavePrompt(agentID int64, template, note, by string) (int, error) {
+func (s *agentsStore) SavePrompt(agentID int64, template, note, by string) (int, error) {
 	if err := postgresTextError(template, note, by); err != nil {
 		return 0, err
 	}
@@ -333,7 +376,7 @@ type PromptVersion struct {
 	CreatedAt time.Time `json:"ts"`
 }
 
-func (s *agentStore) ListPromptVersions(agentID int64) ([]PromptVersion, error) {
+func (s *agentsStore) ListPromptVersions(agentID int64) ([]PromptVersion, error) {
 	out := []PromptVersion{}
 	err := s.db.Core.NewSelect().Table("agent_prompts").ColumnExpr("version, template_text AS template, note, created_at").
 		Where("agent_id = ?", agentID).Order("version DESC").Scan(context.Background(), &out)
@@ -343,156 +386,15 @@ func (s *agentStore) ListPromptVersions(agentID int64) ([]PromptVersion, error) 
 	return out, nil
 }
 
-// AgentStore owns Agent management persistence and borrows the initialized pool.
-// Existing prompt-version and profile-binding transactions remain authoritative.
-type AgentStore interface {
-	SeedFindingRetester(context.Context, string) error
-	ListAgents() ([]*Agent, error)
-	GetAgentByKey(key string) (*Agent, error)
-	AgentBindingCounts() (mcp map[int64]int, skill map[int64]int, tools map[string]int, err error)
-	CreateAgent(key, name, description string) (*Agent, error)
-	UpdateAgentMeta(key, name, description string) error
-	DeleteAgent(key string) error
-	SetAgentMaxTurns(key string, maxTurns int) error
-	SetAgentLLMProfile(key string, id *int64) error
-	SetAgentWebSearch(key string, on bool) error
-	SetAgentInteractiveShell(key string, on bool) error
-	SetAgentWrapupPrompt(key, prompt string) error
-	SetAgentWrapupMaxTurns(key string, n int) error
-	SetAgentTaskTimeoutWrapup(key, prompt string, maxTurns int) error
-	SetAgentRunSeconds(key string, runSecs int) error
-	SetAgentTriggerBehavior(key, runMode, mergeMode string, maxParallel int) error
-	PromptVars(agentID int64) ([]PromptVar, error)
-	CurrentPrompt(agentID int64) (string, error)
-	SeedPromptIfEmpty(agentID int64, tmpl string) error
-	ResetPromptToDefault(agentID int64, tmpl string) (int, error)
-	SavePrompt(agentID int64, template, note, by string) (int, error)
-	ListPromptVersions(agentID int64) ([]PromptVersion, error)
-	AgentVisible(id int64, kind string) ([]int64, error)
-	AgentSkillNames(id int64) ([]string, error)
-	ListProfiles() ([]*LLMProfile, error)
-	ProfileByID(id int64) (*LLMProfile, error)
-	RemoveAgentFromToolBindings(agentKey string) error
-}
-
-type agentStore struct{ db *DB }
-
-var _ AgentStore = (*agentStore)(nil)
-
-// NewAgentStore borrows the published shared connection without initializing it.
-func NewAgentStore() AgentStore { return NewAgentStoreWithDB(GetDB()) }
-
-// NewAgentStoreWithDB borrows a connection owned by the application lifecycle.
-func NewAgentStoreWithDB(pg *DB) AgentStore {
-	if pg == nil {
-		return nil
-	}
-	return &agentStore{db: pg}
-}
-
-// Legacy runtime callers forward to the same implementation until they migrate.
-func (d *DB) ListAgents() ([]*Agent, error) { return NewAgentStoreWithDB(d).ListAgents() }
-
-func (d *DB) GetAgentByKey(key string) (*Agent, error) {
-	return NewAgentStoreWithDB(d).GetAgentByKey(key)
-}
-
-func (d *DB) AgentBindingCounts() (mcp map[int64]int, skill map[int64]int, tools map[string]int, err error) {
-	return NewAgentStoreWithDB(d).AgentBindingCounts()
-}
-
-func (d *DB) CreateAgent(key, name, description string) (*Agent, error) {
-	return NewAgentStoreWithDB(d).CreateAgent(key, name, description)
-}
-
-func (d *DB) UpdateAgentMeta(key, name, description string) error {
-	return NewAgentStoreWithDB(d).UpdateAgentMeta(key, name, description)
-}
-
-func (d *DB) DeleteAgent(key string) error { return NewAgentStoreWithDB(d).DeleteAgent(key) }
-
-func (d *DB) SetAgentMaxTurns(key string, maxTurns int) error {
-	return NewAgentStoreWithDB(d).SetAgentMaxTurns(key, maxTurns)
-}
-
-func (d *DB) SetAgentLLMProfile(key string, id *int64) error {
-	return NewAgentStoreWithDB(d).SetAgentLLMProfile(key, id)
-}
-
-func (d *DB) SetAgentWebSearch(key string, on bool) error {
-	return NewAgentStoreWithDB(d).SetAgentWebSearch(key, on)
-}
-
-func (d *DB) SetAgentInteractiveShell(key string, on bool) error {
-	return NewAgentStoreWithDB(d).SetAgentInteractiveShell(key, on)
-}
-
-func (d *DB) SetAgentWrapupPrompt(key, prompt string) error {
-	return NewAgentStoreWithDB(d).SetAgentWrapupPrompt(key, prompt)
-}
-
-func (d *DB) SetAgentWrapupMaxTurns(key string, n int) error {
-	return NewAgentStoreWithDB(d).SetAgentWrapupMaxTurns(key, n)
-}
-
-func (d *DB) SetAgentTaskTimeoutWrapup(key, prompt string, maxTurns int) error {
-	return NewAgentStoreWithDB(d).SetAgentTaskTimeoutWrapup(key, prompt, maxTurns)
-}
-
-func (d *DB) SetAgentRunSeconds(key string, runSecs int) error {
-	return NewAgentStoreWithDB(d).SetAgentRunSeconds(key, runSecs)
-}
-
-func (d *DB) SetAgentTriggerBehavior(key, runMode, mergeMode string, maxParallel int) error {
-	return NewAgentStoreWithDB(d).SetAgentTriggerBehavior(key, runMode, mergeMode, maxParallel)
-}
-
-func (d *DB) PromptVars(agentID int64) ([]PromptVar, error) {
-	return NewAgentStoreWithDB(d).PromptVars(agentID)
-}
-
-func (d *DB) CurrentPrompt(agentID int64) (string, error) {
-	return NewAgentStoreWithDB(d).CurrentPrompt(agentID)
-}
-
-func (d *DB) SeedPromptIfEmpty(agentID int64, tmpl string) error {
-	return NewAgentStoreWithDB(d).SeedPromptIfEmpty(agentID, tmpl)
-}
-
-func (d *DB) ResetPromptToDefault(agentID int64, tmpl string) (int, error) {
-	return NewAgentStoreWithDB(d).ResetPromptToDefault(agentID, tmpl)
-}
-
-func (d *DB) SavePrompt(agentID int64, template, note, by string) (int, error) {
-	return NewAgentStoreWithDB(d).SavePrompt(agentID, template, note, by)
-}
-
-func (d *DB) ListPromptVersions(agentID int64) ([]PromptVersion, error) {
-	return NewAgentStoreWithDB(d).ListPromptVersions(agentID)
-}
-
-func (s *agentStore) AgentVisible(id int64, kind string) ([]int64, error) {
-	return s.db.AgentVisible(id, kind)
-}
-
-func (s *agentStore) AgentSkillNames(id int64) ([]string, error) { return s.db.AgentSkillNames(id) }
-
-func (s *agentStore) ListProfiles() ([]*LLMProfile, error) {
-	return NewLLMStoreWithDB(s.db).ListProfiles()
-}
-
-func (s *agentStore) ProfileByID(id int64) (*LLMProfile, error) {
-	return NewLLMStoreWithDB(s.db).ProfileByID(id)
-}
-
-func (s *agentStore) RemoveAgentFromToolBindings(agentKey string) error {
-	return s.db.RemoveAgentFromToolBindings(agentKey)
+// RemoveAgentFromToolBindings clears the deleted agent’s key from all tool bindings.
+func (s *agentsStore) RemoveAgentFromToolBindings(agentKey string) error {
+	return removeToolBindings(s.db.Core, agentKey, nil)
 }
 
 // SeedFindingRetester installs the editable agent, prompt and completion flag in
 // one transaction. The advisory lock serializes concurrent startup migrations;
 // existing agents and later user edits or deletion remain authoritative.
-func (s *agentStore) SeedFindingRetester(ctx context.Context, prompt string) error {
+func (s *agentsStore) SeedFindingRetester(ctx context.Context, prompt string) error {
 	const flag = "finding_retester_seed_v1"
 	return s.db.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
 		if _, err := tx.Core.NewSelect().ColumnExpr("pg_advisory_xact_lock(7337741010)").Exec(ctx); err != nil {

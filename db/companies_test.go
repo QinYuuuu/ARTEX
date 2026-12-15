@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -487,23 +488,35 @@ func TestCompanyLookupUsesAssetTransaction(t *testing.T) {
 	companies := NewCompanyStoreWithDB(d)
 	companyID, err := companies.UpsertByName("Transaction")
 	require.NoError(t, err)
-	tx, err := d.Core.BeginTx(t.Context(), nil)
+	rollback := errors.New("rollback company and asset")
+	assetStore := NewAssetStoreWithDB(d)
+	err = d.RunInTx(t.Context(), func(ctx context.Context, op Operator) error {
+		bound := &DB{Operator: op}
+		require.NoError(t, bound.RunInTx(ctx, func(_ context.Context, nested Operator) error {
+			require.True(t, op.Core == nested.Core, "a borrowed transaction must keep its executor")
+			return nil
+		}))
+		added, _, err := NewCompanyStoreWithDB(bound).AddScope(companyID, []dto.ParsedScope{
+			{Kind: "icp", Value: "icp-1234", Raw: "ICP-1234"},
+		}, "test")
+		require.NoError(t, err)
+		require.Equal(t, 1, added)
+		assets := NewAssetStoreWithDB(bound)
+		id, err := assets.UpsertSubdomain(UpsertSubdomainReq{Domain: "app.example.org", ICP: "ICP-1234"})
+		require.NoError(t, err)
+		rows, err := assets.GetByIDs([]int64{id})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.Equal(t, &companyID, rows[0].CompanyID)
+		outside, err := assetStore.CountsByType()
+		require.NoError(t, err)
+		require.Empty(t, outside, "the subdomain and its derived root must stay in the transaction")
+		return rollback
+	})
+	require.ErrorIs(t, err, rollback)
+	outside, err := assetStore.CountsByType()
 	require.NoError(t, err)
-	defer tx.Rollback()
-	_, err = tx.Exec(`INSERT INTO company_scope(company_id, kind, value, raw)
-		VALUES (?, 'icp', 'icp-1234', 'ICP-1234')`, companyID)
-	require.NoError(t, err)
-	assets := &assetStoreImpl{core: tx}
-	id, err := assets.UpsertSubdomain(UpsertSubdomainReq{Domain: "app.example.org", ICP: "ICP-1234"})
-	require.NoError(t, err)
-	rows, err := assets.GetByIDs([]int64{id})
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	require.Equal(t, &companyID, rows[0].CompanyID)
-	outside, err := NewAssetStoreWithDB(d).CountsByType()
-	require.NoError(t, err)
-	require.Empty(t, outside, "the subdomain and its derived root must stay in the transaction")
-	require.NoError(t, tx.Rollback())
+	require.Empty(t, outside)
 	resolved, err := companies.ResolveCompanyWithICP("", "", "ICP-1234")
 	require.NoError(t, err)
 	require.Nil(t, resolved)

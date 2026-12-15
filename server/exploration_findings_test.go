@@ -48,7 +48,7 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 		{taskA.TaskID(), db.SeverityHigh},
 		{taskB.TaskID(), db.SeverityLow},
 	} {
-		if _, err := s.pg.AddFinding(mustTaskID(t, seed.taskID), 0, marker, "", seed.severity,
+		if _, err := db.NewFindingStoreWithDB(s.pg).AddFinding(mustTaskID(t, seed.taskID), 0, marker, "", seed.severity,
 			fmt.Sprintf("finding %d", i), "", "test", nil); err != nil {
 			t.Fatalf("AddFinding[%d]: %v", i, err)
 		}
@@ -146,11 +146,12 @@ func TestDeepenFindingCreatesAuditedIntentAndRevivesTask(t *testing.T) {
 	}
 	taskID, _ := strconv.ParseInt(task.TaskID(), 10, 64)
 	defer s.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil)
-	findingID, err := s.pg.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
+	findingStore := db.NewFindingStoreWithDB(s.pg)
+	findingID, err := findingStore.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.pg.DeleteFinding(findingID)
+	defer findingStore.DeleteFinding(findingID)
 	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.TaskID(), "done"); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +255,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	findingID, err := s.pg.AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
+	findingID, err := db.NewFindingStoreWithDB(s.pg).AddFinding(taskID, findingNodeID, "test", "source", db.SeverityHigh, "source", "", "worker", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

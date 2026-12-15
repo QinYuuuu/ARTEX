@@ -73,12 +73,13 @@ func TestCreateValidationAndDefaults(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := mocks.NewMockConversationStore(t)
+			agents := mocks.NewMockAgentStore(t)
 			profiles := mocks.NewMockLLMStore(t)
-			s := &service{store: m, profiles: profiles}
+			s := &service{agents: agents, store: m, profiles: profiles}
 			if tt.key == "missing" {
-				m.On("GetAgentByKey", "missing").Return(nil, nil).Once()
+				agents.On("GetAgentByKey", "missing").Return(nil, nil).Once()
 			} else if tt.agent {
-				m.On("GetAgentByKey", "auto").Return(&db.Agent{}, nil).Once()
+				agents.On("GetAgentByKey", "auto").Return(&db.Agent{}, nil).Once()
 				if tt.profile != nil {
 					profiles.EXPECT().ProfileByID(*tt.profile).Return(nil, nil).Once()
 				}
@@ -99,12 +100,13 @@ func TestCreateValidationAndDefaults(t *testing.T) {
 
 func TestConversationProfileBinding(t *testing.T) {
 	store := mocks.NewMockConversationStore(t)
+	agents := mocks.NewMockAgentStore(t)
 	profiles := mocks.NewMockLLMStore(t)
-	s := &service{store: store, profiles: profiles}
+	s := &service{agents: agents, store: store, profiles: profiles}
 	first, next := int64(9), int64(11)
 	row := &db.Conversation{ID: 7, AgentKey: "auto", Title: "新对话", LLMProfileID: &first}
 	mock.InOrder(
-		store.EXPECT().GetAgentByKey("auto").Return(&db.Agent{}, nil).Once(),
+		agents.EXPECT().GetAgentByKey("auto").Return(&db.Agent{}, nil).Once(),
 		profiles.EXPECT().ProfileByID(first).Return(&db.LLMProfile{APIKey: " key "}, nil).Once(),
 		store.EXPECT().CreateConversation("auto", "新对话", &first).Return(row, nil).Once(),
 		profiles.EXPECT().ProfileByID(next).Return(&db.LLMProfile{APIKey: "key"}, nil).Once(),
@@ -316,13 +318,14 @@ func TestMessagesPaginationAndValues(t *testing.T) {
 }
 func TestRunTurnExecutesRetestAndWritesResults(t *testing.T) {
 	store := mocks.NewMockConversationStore(t)
+	agents := mocks.NewMockAgentStore(t)
 	retests := mocks.NewMockFindingRetestStore(t)
 	c := dto.Conversation{ID: 7, AgentKey: db.FindingRetestAgentKey}
 	retests.EXPECT().FindingRetestForConversation(mock.Anything, c.ID).
 		Return(&db.FindingRetest{ID: 11, Status: "pending"}, nil).Once()
 	retests.EXPECT().StartFindingRetest(mock.Anything, int64(11)).Return(true, nil).Once()
 	retests.EXPECT().FinishFindingRetest(int64(11), "completed", "").Return(nil).Once()
-	store.EXPECT().GetAgentByKey(c.AgentKey).
+	agents.EXPECT().GetAgentByKey(c.AgentKey).
 		Return(&db.Agent{MaxTurns: 2, RunSecs: 30, WebSearch: true}, nil).Once()
 	emitted := false
 	store.EXPECT().AppendConvActivity(c.ID, mock.MatchedBy(func(a db.Activity) bool {
@@ -341,7 +344,7 @@ func TestRunTurnExecutesRetestAndWritesResults(t *testing.T) {
 		emit(convruntime.Activity{Kind: "text", Summary: "step"})
 		return nil
 	}}
-	s := &service{store: store, retests: retests, turns: &convruntime.State{}, execution: &testExecution{runner: runner}, ctx: t.Context()}
+	s := &service{agents: agents, store: store, retests: retests, turns: &convruntime.State{}, execution: &testExecution{runner: runner}, ctx: t.Context()}
 	s.RunTurn(c, dto.ConversationTurn{Message: "do it"})
 	require.True(t, emitted)
 	require.True(t, s.turns.Idle(), "a synchronous turn releases its busy marker")
@@ -364,13 +367,14 @@ func TestRetestTurnSealsFailedWhenModelUnavailable(t *testing.T) {
 
 func TestRunNewCreatesRecordsAndRunsSynchronously(t *testing.T) {
 	store := mocks.NewMockConversationStore(t)
+	agents := mocks.NewMockAgentStore(t)
 	row := &db.Conversation{ID: 7, AgentKey: "custom", Title: "title"}
 	title := strings.Repeat("会", 61)
 	store.EXPECT().CreateConversation("custom", strings.Repeat("会", 60)+"…", (*int64)(nil)).Return(row, nil).Once()
 	store.EXPECT().AppendConvActivity(int64(7), mock.MatchedBy(func(a db.Activity) bool {
 		return a.Worker == "custom" && a.Kind == "user" && a.Summary == "body" && a.Detail == "body"
 	})).Return(int64(1), nil).Once()
-	store.EXPECT().GetAgentByKey("custom").Return(&db.Agent{MaxTurns: 1, RunSecs: 2}, nil).Once()
+	agents.EXPECT().GetAgentByKey("custom").Return(&db.Agent{MaxTurns: 1, RunSecs: 2}, nil).Once()
 	store.EXPECT().TouchConversation(int64(7)).Return(nil).Once()
 
 	started := false
@@ -387,7 +391,7 @@ func TestRunNewCreatesRecordsAndRunsSynchronously(t *testing.T) {
 		started = true
 		return nil
 	}}
-	s := &service{store: store, turns: &convruntime.State{}, execution: &testExecution{users: users, runner: runner}, ctx: t.Context()}
+	s := &service{agents: agents, store: store, turns: &convruntime.State{}, execution: &testExecution{users: users, runner: runner}, ctx: t.Context()}
 	require.NoError(t, s.RunNew("custom", title, "body"))
 	require.True(t, started)
 	require.True(t, s.turns.Idle(), "RunNew waits for the turn and its cleanup")
@@ -396,6 +400,7 @@ func TestRunNewCreatesRecordsAndRunsSynchronously(t *testing.T) {
 
 func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
+	agents := mocks.NewMockAgentStore(t)
 	mentions := mockcomponent.NewMockChatMentions(t)
 	var events []string
 	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
@@ -421,7 +426,7 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 		events = append(events, "run")
 		return nil
 	}}
-	s := &service{store: m, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
+	s := &service{agents: agents, store: m, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
 		users:  users,
 		runner: runner,
 		resolve: func(got dto.Conversation) error {
@@ -442,7 +447,7 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 	}).Return(int64(0), errors.New("write failed")).Once()
 	m.On("RenameConversation", int64(7), "hello").Run(func(mock.Arguments) { events = append(events, "title") }).Return(errors.New("write failed")).Once()
 	m.On("TouchConversation", int64(7)).Run(func(mock.Arguments) { events = append(events, "touch") }).Return(nil)
-	m.On("GetAgentByKey", "auto").Return(&db.Agent{MaxTurns: 3, RunSecs: 9, WebSearch: true}, nil).Once()
+	agents.On("GetAgentByKey", "auto").Return(&db.Agent{MaxTurns: 3, RunSecs: 9, WebSearch: true}, nil).Once()
 	require.NoError(t, s.Send(request, c, dto.ChatInput{Message: " hello\nworld ", Attachments: atts}))
 	users.Wait()
 	require.Equal(t, []string{"mentions", "model", "append", "title", "touch", "model", "run", "touch"}, events)
@@ -497,6 +502,7 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 
 func TestSendAttachmentsOnly(t *testing.T) {
 	store := mocks.NewMockConversationStore(t)
+	agents := mocks.NewMockAgentStore(t)
 	mentions := mockcomponent.NewMockChatMentions(t)
 	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
 	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
@@ -511,7 +517,7 @@ func TestSendAttachmentsOnly(t *testing.T) {
 		started = true
 		return nil
 	}}
-	s := &service{store: store, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
+	s := &service{agents: agents, store: store, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
 		users:  users,
 		runner: runner,
 	}}
@@ -522,7 +528,7 @@ func TestSendAttachmentsOnly(t *testing.T) {
 	})).Return(int64(1), nil).Once()
 	store.EXPECT().RenameConversation(c.ID, "附件消息").Return(nil).Once()
 	store.EXPECT().TouchConversation(c.ID).Return(nil)
-	store.EXPECT().GetAgentByKey("auto").Return(&db.Agent{}, nil).Once()
+	agents.EXPECT().GetAgentByKey("auto").Return(&db.Agent{}, nil).Once()
 	require.NoError(t, s.Send(t.Context(), c, dto.ChatInput{Message: " \n", Attachments: atts}))
 	users.Wait()
 	require.True(t, started)

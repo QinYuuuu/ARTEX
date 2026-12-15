@@ -117,19 +117,12 @@ func NewEvidenceStore() EvidenceStore { return NewEvidenceStoreWithDB(GetDB()) }
 // NewEvidenceStoreWithDB borrows an independently owned connection.
 func NewEvidenceStoreWithDB(db *DB) EvidenceStore { return &evidenceStore{db: db} }
 
-func (s *evidenceStore) withTx(ctx context.Context, fn func(bun.Tx) error) error {
-	if s.db == nil {
-		return errors.New("evidence database is not initialized")
-	}
-	return withEvidenceTx(ctx, s.db.Core, fn)
-}
-
 func (s *evidenceStore) WithLock(ctx context.Context, fn func() error) error {
-	return s.withTx(ctx, func(bun.Tx) error { return fn() })
+	return withEvidenceTx(ctx, s.db, func(bun.IDB) error { return fn() })
 }
 
 func (s *evidenceStore) Record(ctx context.Context, in RecordFindingInput, prepare func() ([]PreparedTrafficEvidence, error)) (out *RecordedFinding, err error) {
-	err = s.withTx(ctx, func(tx bun.Tx) error {
+	err = withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
 		if err := lockTaskEvidence(ctx, tx, in.TaskID); err != nil {
 			return err
 		}
@@ -144,7 +137,7 @@ func (s *evidenceStore) Record(ctx context.Context, in RecordFindingInput, prepa
 }
 
 func (s *evidenceStore) Bind(ctx context.Context, findingID int64, prepare func() ([]PreparedTrafficEvidence, error)) (out *FindingTraffic, err error) {
-	err = s.withTx(ctx, func(tx bun.Tx) error {
+	err = withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
 		if err := lockFindingEvidence(ctx, tx, findingID, nil); err != nil {
 			return err
 		}
@@ -162,7 +155,7 @@ func (s *evidenceStore) Bind(ctx context.Context, findingID int64, prepare func(
 }
 
 func (s *evidenceStore) WithBinding(ctx context.Context, findingID, bindingID int64, fn func(FindingTrafficBinding) error) error {
-	return s.withTx(ctx, func(tx bun.Tx) error {
+	return withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
 		list, err := findingTraffic(ctx, tx, findingID)
 		if err != nil {
 			return err
@@ -178,7 +171,7 @@ func (s *evidenceStore) WithBinding(ctx context.Context, findingID, bindingID in
 
 // WithExport freezes report text and evidence versions until body copying ends.
 func (s *evidenceStore) WithExport(ctx context.Context, findingIDs []int64, copyBodies func([]FindingEvidenceExport) error) error {
-	return s.withTx(ctx, func(tx bun.Tx) error {
+	return withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
 		out := make([]FindingEvidenceExport, 0, len(findingIDs))
 		for _, id := range findingIDs {
 			list, err := findingTraffic(ctx, tx, id)
@@ -198,7 +191,7 @@ func (s *evidenceStore) WithExport(ctx context.Context, findingIDs []int64, copy
 // Collect expires unreferenced metadata, then supplies all live body hashes to
 // filesystem collection. Its callback runs before commit and under the lock.
 func (s *evidenceStore) Collect(ctx context.Context, now time.Time, collectBodies func(map[string]bool) error) error {
-	return s.withTx(ctx, func(tx bun.Tx) error {
+	return withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
 		bindings := tx.NewSelect().TableExpr("finding_traffic_bindings AS b").
 			ColumnExpr("1").Where("b.snapshot_id = traffic_evidence_snapshots.id")
 		if _, err := tx.NewUpdate().Table("traffic_evidence_snapshots").Set("unreferenced_at = ?", now).
@@ -251,27 +244,21 @@ func (t sqlEvidenceTx) NewSelect() *bun.SelectQuery { return t.queries.NewSelect
 func (t sqlEvidenceTx) NewInsert() *bun.InsertQuery { return t.queries.NewInsert().Conn(t.Tx) }
 func (t sqlEvidenceTx) NewUpdate() *bun.UpdateQuery { return t.queries.NewUpdate().Conn(t.Tx) }
 
-func withEvidenceTx(ctx context.Context, core bun.IDB, fn func(bun.Tx) error) error {
-	if core == nil {
+func withEvidenceTx(ctx context.Context, db *DB, fn func(bun.IDB) error) error {
+	if db == nil || db.Core == nil {
 		return errors.New("evidence database is not initialized")
 	}
-	run := func(tx bun.Tx) error {
-		if _, err := tx.NewSelect().ColumnExpr("pg_advisory_xact_lock(?)", FindingEvidenceLockKey).Exec(ctx); err != nil {
+	return db.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
+		if _, err := tx.Core.NewSelect().ColumnExpr("pg_advisory_xact_lock(?)", FindingEvidenceLockKey).Exec(ctx); err != nil {
 			return err
 		}
-		return fn(tx)
-	}
-	switch tx := core.(type) {
-	case bun.Tx:
-		return run(tx)
-	case *bun.Tx:
-		return run(*tx)
-	}
-	return core.RunInTx(ctx, nil, func(_ context.Context, tx bun.Tx) error { return run(tx) })
+		return fn(tx.Core)
+	})
 }
 
 func WithEvidenceTx(ctx context.Context, pool *sql.DB, fn func(*sql.Tx) error) error {
-	return withEvidenceTx(ctx, bun.NewDB(pool, pgdialect.New()), func(tx bun.Tx) error { return fn(tx.Tx) })
+	d := &DB{Operator: Operator{Core: bun.NewDB(pool, pgdialect.New())}}
+	return d.WithEvidenceTx(ctx, fn)
 }
 
 // LockTaskEvidenceTx serializes writes with archive queueing (which locks the
@@ -361,7 +348,16 @@ func bumpEvidenceVersionTx(ctx context.Context, tx evidenceTx, findingID int64) 
 }
 
 func (d *DB) WithEvidenceTx(ctx context.Context, fn func(*sql.Tx) error) error {
-	return withEvidenceTx(ctx, d.Core, func(tx bun.Tx) error { return fn(tx.Tx) })
+	return withEvidenceTx(ctx, d, func(core bun.IDB) error {
+		switch tx := core.(type) {
+		case bun.Tx:
+			return fn(tx.Tx)
+		case *bun.Tx:
+			return fn(tx.Tx)
+		default:
+			return errors.New("expected a Bun transaction")
+		}
+	})
 }
 
 type FindingTrafficBinding = dto.FindingTrafficBinding
@@ -391,14 +387,6 @@ func NewFindingTrafficBindingStoreWithDB(d *DB) FindingTrafficBindingStore {
 }
 
 const findingEvidenceLockKey = FindingEvidenceLockKey
-
-func (d *DB) GetFindingTraffic(ctx context.Context, findingID int64) (*FindingTraffic, error) {
-	return NewFindingTrafficBindingStoreWithDB(d).GetFindingTraffic(ctx, findingID)
-}
-
-func (d *DB) EditFindingTraffic(ctx context.Context, findingID, bindingID, version int64, role, note *string, remove bool, order []int64) error {
-	return NewFindingTrafficBindingStoreWithDB(d).EditFindingTraffic(ctx, findingID, bindingID, version, role, note, remove, order)
-}
 
 func ArchiveEvidenceSnapshots(snapshot *dto.TaskArchiveSnapshot) ([]TrafficEvidenceSnapshot, error) {
 	var out []TrafficEvidenceSnapshot
@@ -536,7 +524,7 @@ func findingTraffic(ctx context.Context, tx evidenceTx, findingID int64) (*Findi
 }
 
 func (s *findingTrafficBindingStore) GetFindingTraffic(ctx context.Context, findingID int64) (out *FindingTraffic, err error) {
-	err = withEvidenceTx(ctx, s.db.Core, func(tx bun.Tx) error {
+	err = withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
 		var txErr error
 		out, txErr = findingTraffic(ctx, tx, findingID)
 		return txErr
@@ -548,7 +536,7 @@ func (s *findingTrafficBindingStore) EditFindingTraffic(ctx context.Context, fin
 	if role != nil && !ValidTrafficRole(*role) {
 		return errors.New("无效的流量用途")
 	}
-	return withEvidenceTx(ctx, s.db.Core, func(tx bun.Tx) error {
+	return withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
 		if err := lockFindingEvidence(ctx, tx, findingID, &version); err != nil {
 			return err
 		}

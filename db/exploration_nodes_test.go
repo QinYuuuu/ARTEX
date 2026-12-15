@@ -175,7 +175,7 @@ func TestIntentPauseResumeAndCancelCleanup(t *testing.T) {
 	if err := edgeStore.Link(expID, intentID, RelYields, directFinding); err != nil {
 		t.Fatal(err)
 	}
-	findingRowID, err := NewExplorationStoreWithDB(d).AddStandaloneFinding(0, directFinding, "test", "cancelled finding", SeverityHigh, "summary", "evidence", "worker", []int64{assetID})
+	findingRowID, err := NewFindingStoreWithDB(d).AddFinding(0, directFinding, "test", "cancelled finding", SeverityHigh, "summary", "evidence", "worker", []int64{assetID})
 	if err != nil {
 		t.Fatal(err)
 	}

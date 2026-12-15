@@ -116,7 +116,7 @@ func TestSkillUsageLedger(t *testing.T) {
 		t.Errorf("missing calls: want 2, got %d", missCalls)
 	}
 
-	calls, err := d.RecentSkillCalls(skillA, 10)
+	calls, err := NewSkillStoreWithDB(d).RecentSkillCalls(context.Background(), skillA, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

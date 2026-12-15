@@ -66,7 +66,7 @@ type CompanyStore interface {
 	ResolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error)
 }
 
-type companyStoreImpl struct{ core bun.IDB }
+type companyStoreImpl struct{ db *DB }
 
 var _ CompanyStore = (*companyStoreImpl)(nil)
 
@@ -77,7 +77,7 @@ func NewCompanyStoreWithDB(pg *DB) CompanyStore {
 	if pg == nil {
 		return nil
 	}
-	return &companyStoreImpl{core: pg.Core}
+	return &companyStoreImpl{db: pg}
 }
 
 var (
@@ -109,7 +109,7 @@ func companyInsert(core bun.IDB, name, logo string) (*bun.InsertQuery, error) {
 
 // UpsertCompany preserves the previous logo when no logo is supplied.
 func (s *companyStoreImpl) UpsertCompany(name, logo string) (id int64, created bool, err error) {
-	insert, err := companyInsert(s.core, name, logo)
+	insert, err := companyInsert(s.db.Core, name, logo)
 	if err != nil {
 		return 0, false, err
 	}
@@ -129,7 +129,7 @@ func (s *companyStoreImpl) UpsertByName(name string) (int64, error) {
 
 // CreateCompanyWithScope commits the new company, initial rules and attribution together.
 func (s *companyStoreImpl) CreateCompanyWithScope(name, logo string, rules []dto.ParsedScope, reason string) (id int64, added, skipped int, err error) {
-	err = withCompanyScopeLock(s.core, func(ctx context.Context, tx bun.IDB) error {
+	err = withCompanyScopeLock(s.db, func(ctx context.Context, tx bun.IDB) error {
 		insert, err := companyInsert(tx, name, logo)
 		if err != nil {
 			return err
@@ -156,7 +156,7 @@ func (s *companyStoreImpl) CreateCompanyWithScope(name, logo string, rules []dto
 
 // Keep PostgreSQL's timestamp text format for the existing API.
 func (s *companyStoreImpl) selectCompanies() *bun.SelectQuery {
-	return s.core.NewSelect().TableExpr("companies AS c").
+	return s.db.Core.NewSelect().TableExpr("companies AS c").
 		Column("c.id", "c.name", "c.nkey", "c.logo").
 		ColumnExpr("c.created_at::text AS created_at, c.updated_at::text AS updated_at")
 }
@@ -189,7 +189,7 @@ func (s *companyStoreImpl) DeleteCompany(id int64) error {
 // Removing the company detaches explicit links through the foreign key.
 // Recompute their fallback ownership before releasing the scope lock.
 func (s *companyStoreImpl) DeleteCompanyWithAssets(id int64, deleteAssets bool) (assetsDeleted int64, err error) {
-	err = withCompanyScopeLock(s.core, func(ctx context.Context, tx bun.IDB) error {
+	err = withCompanyScopeLock(s.db, func(ctx context.Context, tx bun.IDB) error {
 		if deleteAssets {
 			res, err := tx.NewDelete().Table("assets").Where("company_id = ?", id).Exec(ctx)
 			if err != nil {
@@ -253,7 +253,7 @@ func (s *companyStoreImpl) ListCompanies() ([]*CompanyWithScope, error) {
 }
 
 func (s *companyStoreImpl) selectScope() *bun.SelectQuery {
-	return s.core.NewSelect().Table("company_scope").
+	return s.db.Core.NewSelect().Table("company_scope").
 		Column("id", "company_id", "kind", "raw").
 		ColumnExpr("COALESCE(domain, '') AS domain").
 		ColumnExpr("COALESCE(net::text, '') AS net").
@@ -277,12 +277,12 @@ func lockCompanyScopeMutation(ctx context.Context, tx bun.IDB) error {
 }
 
 // Company edits and asset writes must serialize before resolving any ownership.
-func withCompanyScopeLock(core bun.IDB, fn func(context.Context, bun.IDB) error) error {
-	return withAssetTx(core, func(ctx context.Context, tx bun.IDB) error {
-		if err := lockCompanyScopeMutation(ctx, tx); err != nil {
+func withCompanyScopeLock(db *DB, fn func(context.Context, bun.IDB) error) error {
+	return db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+		if err := lockCompanyScopeMutation(ctx, tx.Core); err != nil {
 			return err
 		}
-		return fn(ctx, tx)
+		return fn(ctx, tx.Core)
 	})
 }
 
@@ -296,7 +296,7 @@ func (s *companyStoreImpl) ReplaceScope(companyID int64, rules []dto.ParsedScope
 }
 
 func (s *companyStoreImpl) writeScope(companyID int64, rules []dto.ParsedScope, reason string, replace bool) (added, skipped int, err error) {
-	err = withCompanyScopeLock(s.core, func(ctx context.Context, tx bun.IDB) error {
+	err = withCompanyScopeLock(s.db, func(ctx context.Context, tx bun.IDB) error {
 		exists, err := tx.NewSelect().Table("companies").Where("id = ?", companyID).Exists(ctx)
 		if err != nil {
 			return err
@@ -381,7 +381,7 @@ func insertScopeRuleTx(ctx context.Context, tx bun.IDB, companyID int64, rule dt
 // RecomputeAttribution rebuilds only scope-derived ownership. Explicit links
 // remain intact. Each pass considers only the assets still without an owner.
 func (s *companyStoreImpl) RecomputeAttribution() error {
-	return withCompanyScopeLock(s.core, recomputeAttributionTx)
+	return withCompanyScopeLock(s.db, recomputeAttributionTx)
 }
 
 func recomputeAttributionTx(ctx context.Context, tx bun.IDB) error {
@@ -449,7 +449,7 @@ const malformedIPAssetsSampled = 5
 // MalformedIPAssetWarning also runs outside the mutation when the API needs
 // to report malformed addresses independently of the scope write result.
 func (s *companyStoreImpl) MalformedIPAssetWarning() (string, error) {
-	return malformedIPAssetWarning(context.Background(), s.core)
+	return malformedIPAssetWarning(context.Background(), s.db.Core)
 }
 
 func malformedIPAssetWarning(ctx context.Context, core bun.IDB) (string, error) {
@@ -486,7 +486,7 @@ func (s *companyStoreImpl) ResolveCompany(rootDomain, ipStr string) (*int64, err
 }
 
 func (s *companyStoreImpl) ResolveCompanyWithICP(rootDomain, ipStr, icp string) (*int64, error) {
-	return resolveCompanyWithICP(context.Background(), s.core, rootDomain, ipStr, icp)
+	return resolveCompanyWithICP(context.Background(), s.db.Core, rootDomain, ipStr, icp)
 }
 
 // Asset writes must resolve ownership on the executor holding the scope lock.

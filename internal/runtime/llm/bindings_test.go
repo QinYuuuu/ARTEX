@@ -12,6 +12,7 @@ import (
 
 type healthStore struct {
 	db.ModelRuntimeStore
+	db.SettingsStore
 	rows    []db.LLMHealth
 	mu      sync.Mutex
 	cleared []int64
@@ -33,7 +34,7 @@ func TestBindingsShareHealthAndKeepOwnerLifecycle(t *testing.T) {
 		{ProfileID: 8, Trips: 1, OpenUntil: &until},
 	}}
 	owner := &Runtime{}
-	owner.initialize(nil, store)
+	owner.initialize(nil, store, nil, store)
 	t.Cleanup(owner.Close)
 	cfg := &config.Config{RuntimeID: t.Name()}
 	release, err := Bind(cfg, owner)
@@ -66,7 +67,7 @@ func TestBindingsShareHealthAndKeepOwnerLifecycle(t *testing.T) {
 
 func TestBindingIsolationValidationAndStaleRelease(t *testing.T) {
 	owner := &Runtime{}
-	owner.initialize(nil, nil)
+	owner.initialize(nil, nil, nil, nil)
 	t.Cleanup(owner.Close)
 	cfg := &config.Config{RuntimeID: t.Name()}
 	for _, invalid := range []*config.Config{nil, {}} {

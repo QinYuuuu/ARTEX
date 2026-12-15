@@ -422,14 +422,6 @@ func (d *DB) TokenTotalsAll() (map[int64]TokenUsage, error) {
 	return out, nil
 }
 
-// LastActivityAll returns the unix time of the most recent activity per
-// exploration (exploration_id → max created_at epoch), one query for all tasks.
-// Persisted (unlike Engine.LastActivity's in-memory map), so it survives restarts
-// and gives终态任务 a stable "ran until" time for computing run duration.
-func (d *DB) LastActivityAll() (map[int64]int64, error) {
-	return NewActivityStoreWithDB(d).LastActivityAll()
-}
-
 // TokenStatsByWorker sums token usage per worker for this exploration (from the
 // kind='result' records that carry usage). Used by the per-agent token display.
 func (s *explorationActivityStore) TokenStatsByWorker(expID int64) ([]TokenUsage, error) {
@@ -589,14 +581,6 @@ func NewActivityStoreWithDB(d *DB) ActivityStore {
 		return nil
 	}
 	return &activityStore{db: d}
-}
-
-func (d *DB) ListCommands(id *int64, q string, page, size int) ([]CommandRecord, int, error) {
-	return NewActivityStoreWithDB(d).ListCommands(id, q, page, size)
-}
-
-func (d *DB) ToolStats(id *int64, q string) ([]ToolStat, error) {
-	return NewActivityStoreWithDB(d).ToolStats(id, q)
 }
 
 func (s *activityStore) LastActivityAll() (map[int64]int64, error) {

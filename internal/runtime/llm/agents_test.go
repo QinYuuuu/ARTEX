@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
@@ -17,6 +18,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestChatUnavailableReasonUsesProfileStore(t *testing.T) {
+	profiles := mockdb.NewMockLLMStore(t)
+	e := Execution{Runtime: &Runtime{profiles: profiles}}
+	profiles.EXPECT().ListProfiles().Return(nil, nil).Once()
+	require.Contains(t, e.ChatUnavailableReason(), "尚未配置 LLM")
+
+	profiles.EXPECT().ListProfiles().Return([]*db.LLMProfile{{ID: 1}}, nil).Once()
+	profiles.EXPECT().ActiveProfile().Return(nil, nil).Once()
+	require.Contains(t, e.ChatUnavailableReason(), "没有已激活的 LLM 配置")
+}
+
 type agentEnv struct {
 	options *mockcomponent.MockAgentOptions
 	roles   []string
@@ -27,6 +39,7 @@ type agentEnv struct {
 
 type agentProfiles struct {
 	healthStore
+	db.LLMStore
 	profiles map[int64]*db.LLMProfile
 	pool     bool
 }
@@ -63,7 +76,7 @@ func agentFixture(t *testing.T) (TaskExecution, *agentEnv, *agentProfiles) {
 		2: {ID: 2, Name: "other", Model: "second", Format: "openai", APIKey: "key"},
 	}}
 	r := &Runtime{}
-	r.initialize(nil, store)
+	r.initialize(nil, store, store, store)
 	t.Cleanup(r.Close)
 	r.agents = agentBindings{}
 	env := &agentEnv{
@@ -256,7 +269,7 @@ func TestExecutionBindingSharesOwnerAndReleasesAccess(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, r.Ready())
 	other := &Runtime{}
-	other.initialize(nil, nil)
+	other.initialize(nil, nil, nil, nil)
 	t.Cleanup(other.Close)
 	releaseOther, err := Bind(cfg, other)
 	require.NoError(t, err)

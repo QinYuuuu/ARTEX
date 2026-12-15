@@ -45,7 +45,8 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 			t.Fatalf("unexpected task asset provenance: %+v", asset)
 		}
 	}
-	scopes, err := assetStore.TaskScopes().List(t.Context(), task.ID)
+	taskScopeStore := NewTaskScopeStoreWithDB(d)
+	scopes, err := taskScopeStore.List(t.Context(), task.ID)
 	if err != nil || len(scopes) != 5 {
 		t.Fatalf("task scope=%+v err=%v", scopes, err)
 	}
@@ -80,7 +81,7 @@ func TestRegisterTaskAssetScopesCreatesAssetsAndPersistsTextScope(t *testing.T) 
 	if rollbackAssets != 0 {
 		t.Fatalf("invalid request created %d assets", rollbackAssets)
 	}
-	remaining, err := assetStore.TaskScopes().List(t.Context(), task.ID)
+	remaining, err := taskScopeStore.List(t.Context(), task.ID)
 	if err != nil || len(remaining) != len(scopes) {
 		t.Fatalf("failed registration changed task scope: %+v err=%v", remaining, err)
 	}
