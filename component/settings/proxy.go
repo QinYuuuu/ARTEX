@@ -8,7 +8,7 @@ import (
 
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 type proxySource interface {

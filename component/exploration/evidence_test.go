@@ -12,14 +12,14 @@ import (
 	files "github.com/Autumn-27/artex/builder/file/finding"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-type evidenceSourceFunc func(context.Context, []string, func(traffic.EvidenceExchange) error) error
+type evidenceSourceFunc func(context.Context, []string, func(trafficruntime.EvidenceExchange) error) error
 
-func (f evidenceSourceFunc) ReadEvidence(ctx context.Context, ids []string, consume func(traffic.EvidenceExchange) error) error {
+func (f evidenceSourceFunc) ReadEvidence(ctx context.Context, ids []string, consume func(trafficruntime.EvidenceExchange) error) error {
 	return f(ctx, ids, consume)
 }
 
@@ -58,11 +58,11 @@ func TestEvidenceRecordPreparesBodiesInsideAtomicOperation(t *testing.T) {
 					return "", fileErr
 				}
 				return strings.Repeat("a", 64), nil
-			}}, source: func() (evidenceSource, error) {
+			}}, source: func() (trafficruntime.EvidenceReader, error) {
 				require.True(t, locked)
-				return evidenceSourceFunc(func(_ context.Context, ids []string, consume func(traffic.EvidenceExchange) error) error {
+				return evidenceSourceFunc(func(_ context.Context, ids []string, consume func(trafficruntime.EvidenceExchange) error) error {
 					require.Equal(t, []string{"capture"}, ids)
-					return consume(traffic.EvidenceExchange{ID: "capture", URL: "https://local.invalid/", RespHead: "HTTP 200\x00\xff", Request: strings.NewReader(""), Response: strings.NewReader("")})
+					return consume(trafficruntime.EvidenceExchange{ID: "capture", URL: "https://local.invalid/", RespHead: "HTTP 200\x00\xff", Request: strings.NewReader(""), Response: strings.NewReader("")})
 				}), nil
 			}}
 			input := db.RecordFindingInput{TaskID: 12, ExplorationID: 34}

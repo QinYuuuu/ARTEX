@@ -11,7 +11,7 @@ import (
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/google/uuid"
 )
@@ -80,8 +80,8 @@ func (r *Runtime) initRuntimeResources(cfg *config.Config, reviews *llmruntime.R
 		return err
 	}
 	releases = append(releases, release)
-	if proxy.Recorder != nil {
-		life.cron.StartTrafficProxy(context.Background(), cfg.ProxyAddr, proxy.Recorder)
+	if proxy.Listener != nil {
+		life.cron.StartTrafficProxy(context.Background(), cfg.ProxyAddr, proxy.Listener)
 	}
 	startup.RestoreProxy(app, proxy)
 	r.dir, r.runtimeConfig = dir, app

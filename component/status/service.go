@@ -5,20 +5,20 @@ import (
 	"context"
 	"time"
 
-	trafficstore "github.com/Autumn-27/artex/builder/store/traffic"
+	"github.com/Autumn-27/artex/builder/store/database/sqlite"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 type service struct {
 	version string
 	runtime taskruntime.TaskReader
-	traffic trafficstore.Store
+	traffic sqlite.ExchangeReader
 	assets  db.AssetStore
 	store   db.ExplorationNodeStore
 }
@@ -32,11 +32,14 @@ func New(cfg *config.Config, version string) (component.Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &service{version: version, runtime: runtime,
-		traffic: trafficstore.New(traffic.Recorder),
-		store:   db.NewExplorationNodeStore(),
+	s := &service{
+		version: version, runtime: runtime,
+		store:  db.NewExplorationNodeStore(),
+		assets: db.NewAssetStore(),
 	}
-	s.assets = db.NewAssetStore()
+	if traffic.Recorder != nil {
+		s.traffic = traffic.Recorder.Exchanges()
+	}
 	return s, nil
 }
 

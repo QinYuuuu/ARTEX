@@ -450,6 +450,8 @@ type Logs interface {
 
 // Traffic manages recorded data; downloads expose only metadata and bounded chunks.
 type Traffic interface {
+	Search(context.Context, dto.TrafficSearch) ([]dto.TrafficMatch, error)
+	BlobRange(context.Context, string, int64, int64) (dto.TrafficChunk, error)
 	Ready(context.Context) error
 	List(context.Context, dto.TrafficQuery) dto.TrafficPage
 	Hosts(context.Context) ([]dto.TrafficHost, error)

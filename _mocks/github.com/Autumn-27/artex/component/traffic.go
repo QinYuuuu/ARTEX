@@ -47,6 +47,84 @@ func (_m *MockTraffic) EXPECT() *MockTraffic_Expecter {
 	return &MockTraffic_Expecter{mock: &_m.Mock}
 }
 
+// BlobRange provides a mock function for the type MockTraffic
+func (_mock *MockTraffic) BlobRange(context1 context.Context, s string, n int64, n1 int64) (dto.TrafficChunk, error) {
+	ret := _mock.Called(context1, s, n, n1)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BlobRange")
+	}
+
+	var r0 dto.TrafficChunk
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, int64) (dto.TrafficChunk, error)); ok {
+		return returnFunc(context1, s, n, n1)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, int64) dto.TrafficChunk); ok {
+		r0 = returnFunc(context1, s, n, n1)
+	} else {
+		r0 = ret.Get(0).(dto.TrafficChunk)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, int64, int64) error); ok {
+		r1 = returnFunc(context1, s, n, n1)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTraffic_BlobRange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BlobRange'
+type MockTraffic_BlobRange_Call struct {
+	*mock.Call
+}
+
+// BlobRange is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - n int64
+//   - n1 int64
+func (_e *MockTraffic_Expecter) BlobRange(context1 any, s any, n any, n1 any) *MockTraffic_BlobRange_Call {
+	return &MockTraffic_BlobRange_Call{Call: _e.mock.On("BlobRange", context1, s, n, n1)}
+}
+
+func (_c *MockTraffic_BlobRange_Call) Run(run func(context1 context.Context, s string, n int64, n1 int64)) *MockTraffic_BlobRange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 int64
+		if args[3] != nil {
+			arg3 = args[3].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTraffic_BlobRange_Call) Return(trafficChunk dto.TrafficChunk, err error) *MockTraffic_BlobRange_Call {
+	_c.Call.Return(trafficChunk, err)
+	return _c
+}
+
+func (_c *MockTraffic_BlobRange_Call) RunAndReturn(run func(context1 context.Context, s string, n int64, n1 int64) (dto.TrafficChunk, error)) *MockTraffic_BlobRange_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CloseBlob provides a mock function for the type MockTraffic
 func (_mock *MockTraffic) CloseBlob(v uint64) {
 	_mock.Called(v)
@@ -645,6 +723,74 @@ func (_c *MockTraffic_Ready_Call) Return(err error) *MockTraffic_Ready_Call {
 }
 
 func (_c *MockTraffic_Ready_Call) RunAndReturn(run func(context1 context.Context) error) *MockTraffic_Ready_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Search provides a mock function for the type MockTraffic
+func (_mock *MockTraffic) Search(context1 context.Context, trafficSearch dto.TrafficSearch) ([]dto.TrafficMatch, error) {
+	ret := _mock.Called(context1, trafficSearch)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Search")
+	}
+
+	var r0 []dto.TrafficMatch
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TrafficSearch) ([]dto.TrafficMatch, error)); ok {
+		return returnFunc(context1, trafficSearch)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TrafficSearch) []dto.TrafficMatch); ok {
+		r0 = returnFunc(context1, trafficSearch)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]dto.TrafficMatch)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.TrafficSearch) error); ok {
+		r1 = returnFunc(context1, trafficSearch)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTraffic_Search_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Search'
+type MockTraffic_Search_Call struct {
+	*mock.Call
+}
+
+// Search is a helper method to define mock.On call
+//   - context1 context.Context
+//   - trafficSearch dto.TrafficSearch
+func (_e *MockTraffic_Expecter) Search(context1 any, trafficSearch any) *MockTraffic_Search_Call {
+	return &MockTraffic_Search_Call{Call: _e.mock.On("Search", context1, trafficSearch)}
+}
+
+func (_c *MockTraffic_Search_Call) Run(run func(context1 context.Context, trafficSearch dto.TrafficSearch)) *MockTraffic_Search_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.TrafficSearch
+		if args[1] != nil {
+			arg1 = args[1].(dto.TrafficSearch)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTraffic_Search_Call) Return(trafficMatchs []dto.TrafficMatch, err error) *MockTraffic_Search_Call {
+	_c.Call.Return(trafficMatchs, err)
+	return _c
+}
+
+func (_c *MockTraffic_Search_Call) RunAndReturn(run func(context1 context.Context, trafficSearch dto.TrafficSearch) ([]dto.TrafficMatch, error)) *MockTraffic_Search_Call {
 	_c.Call.Return(run)
 	return _c
 }

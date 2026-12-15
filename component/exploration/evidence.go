@@ -12,30 +12,28 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
-	"github.com/Autumn-27/artex/traffic"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
-
-type evidenceSource interface {
-	ReadEvidence(context.Context, []string, func(traffic.EvidenceExchange) error) error
-}
 
 // findingEvidence coordinates PostgreSQL and immutable files. Callbacks retain
 // the database -> traffic lock order and existing commit boundaries.
 type findingEvidence struct {
 	metadata db.EvidenceStore
 	bodies   finding.Store
-	source   func() (evidenceSource, error)
+	source   func() (trafficruntime.EvidenceReader, error)
 }
 
 func newFindingEvidence(cfg *config.Config, dataDir string) (*findingEvidence, error) {
 	return &findingEvidence{
 		metadata: db.NewEvidenceStore(),
 		bodies:   finding.New(filepath.Join(dataDir, "evidence")),
-		source: func() (evidenceSource, error) {
+		source: func() (trafficruntime.EvidenceReader, error) {
 			runtime, err := trafficruntime.Lookup(cfg)
 			if err != nil {
 				return nil, err
+			}
+			if runtime.Recorder == nil {
+				return nil, errors.New("流量录制存储不可用")
 			}
 			return runtime.Recorder, nil
 		},
@@ -97,7 +95,7 @@ func (s *findingEvidence) prepare(ctx context.Context, refs []dto.TrafficRef) ([
 	if err != nil {
 		return nil, err
 	}
-	err = source.ReadEvidence(ctx, ids, func(e traffic.EvidenceExchange) error {
+	err = source.ReadEvidence(ctx, ids, func(e trafficruntime.EvidenceExchange) error {
 		rh, err := s.bodies.WriteBody(e.Request, e.ReqLen, e.ReqHash)
 		if err != nil {
 			return err

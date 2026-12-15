@@ -17,7 +17,8 @@
 
 - **运行时绑定**　[Runtime](server/runtime.go) 为每次启动分配一个 ID，拦截、流量、任务和[模型执行](internal/runtime/llm/assembly/)共用该 ID。[业务绑定](server/runtime_bindings.go) 失败时按注册逆序撤销，正常退出时先等待使用者结束，再关闭模型、刷新旁路提问快照、解绑业务并释放底层资源。
 - **生命周期**　`InitDB`、`MigrateDB` 完成建表和初始化数据后才发布共享连接。`GetDB` 只读。重复构造组件不得重置状态或启动后台任务。退出时先停止接收请求，由 [Lifetime](server/lifetime.go) 取消并等待资源使用者退出，最后由入口关闭数据库。
-- **流量索引**　启用流量记录时，[SQLite](builder/store/database/sqlite/) 通过 Bun 执行[版本化迁移](builder/store/database/sqlite/migrations/)，成功后发布连接池。四张表各有一个 Store，跨表写入、导入和删除共用 SQLite 事务。[Traffic](traffic/) 负责文件暂存、恢复及写锁。
+- **流量索引**　启用流量记录时，[SQLite](builder/store/database/sqlite/) 通过 Bun 执行[版本化迁移](builder/store/database/sqlite/migrations/)，成功后发布连接池。四张表各有一个 Store，跨表写入、导入和删除共用 SQLite 事务。[文件 Store](builder/store/file/traffic/) 管理 Blob、旧版正文、归档文件和删除暂存日志。[记录器](internal/runtime/traffic/recorder.go) 持有写锁，协调录制、删除、归档、证据读取和后台回收。启动时先恢复删除暂存，再发布记录器并启动监听。退出时先停止监听，等待使用者和回收任务结束后由入口关闭共享索引。
+- **流量代理与查询**　[代理适配器](builder/trafficproxy/) 管理监听、上游代理和透传状态，通过同步回调交给记录器写入。[管理接口](api/handler/traffic/) 和 [Agent 流量工具](internal/runtime/hosttool/traffic.go) 共用[流量组件](component/traffic/)查询索引、组装报文和读取正文。工具注册和运行使用同一份定义，运行时按当前采集开关决定是否启用。
 - **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](component/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[hosttool](internal/runtime/hosttool/) 提供依赖运行中任务的宿主工具。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
 - **任务状态**　[任务运行模块](internal/runtime/task/records.go) 在创建和恢复时共用数据库记录到[运行句柄](internal/runtime/task/handle.go)的转换逻辑。[注册表](internal/runtime/task/registry.go) 持有索引、选中项和锁。恢复时先读取记录，再持锁补入缺失的句柄，保留已有句柄和当前选择。单次请求固定首次选择，执行时从句柄读取 `ExplorationID`。
 - **任务准入**　[Scheduler](internal/runtime/task/admission.go) 使用注册表的准入锁串行化准入、暂停、删除和归档屏障操作。启用并发限制时，[调度器](internal/runtime/task/reconcile.go) 将模型不可用且没有在途模型调用的运行中任务放回队列，按 [FIFO](internal/runtime/task/scheduling.go) 补位。补位前复核排队、暂停和终态，成功提交后才启动任务并扣减可用名额。

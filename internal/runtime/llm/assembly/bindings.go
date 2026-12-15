@@ -31,7 +31,10 @@ func Bind(cfg *config.Config, owner *llmruntime.Runtime, target *llmruntime.Task
 		Options: tools.Options, Interceptor: policy, Tasks: tools.Registry,
 	}
 	if tools.Engine != nil {
-		execution.Assembler = agenttool.New(cfg, tools)
+		execution.Assembler, err = agenttool.New(cfg, tools)
+		if err != nil {
+			return nil, err
+		}
 	}
 	release, err := llmruntime.BindExecution(cfg, execution)
 	if err != nil {

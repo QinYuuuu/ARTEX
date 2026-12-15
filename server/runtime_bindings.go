@@ -22,9 +22,9 @@ import (
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	toolruntime "github.com/Autumn-27/artex/internal/runtime/tool"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
 	"github.com/Autumn-27/artex/internal/skillsyncruntime"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
 )
 
 // runtimeBindings exists only during startup. Published callbacks retain

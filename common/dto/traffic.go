@@ -55,3 +55,24 @@ type TrafficBlob struct {
 	Hash string
 	Size int64
 }
+
+// TrafficSearch uses zero-based pages and accepts a host, authority or URL.
+type TrafficSearch struct {
+	Host, Contains string
+	BodyContains   string `json:"body_contains"`
+	Limit, Page    int
+}
+
+// TrafficMatch is the compact result exposed by traffic_search.
+type TrafficMatch struct {
+	ID      string `json:"id"`
+	Method  string `json:"method"`
+	URL     string `json:"url"`
+	Status  int    `json:"status"`
+	RespLen int    `json:"resp_len"`
+}
+
+type TrafficChunk struct {
+	Data  []byte
+	Total int64
+}

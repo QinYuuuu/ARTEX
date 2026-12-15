@@ -33,7 +33,11 @@ type toolAssembler struct {
 }
 
 // New borrows the application's live resources. Each run owns its MCP session.
-func New(cfg *config.Config, resources hosttool.Resources) agent.ToolAssembler {
+func New(cfg *config.Config, resources hosttool.Resources) (agent.ToolAssembler, error) {
+	provider, err := hosttool.New(cfg, resources)
+	if err != nil {
+		return nil, err
+	}
 	return &toolAssembler{
 		usage:      db.NewUsageStore(),
 		agents:     db.NewAgentStore(),
@@ -47,8 +51,8 @@ func New(cfg *config.Config, resources hosttool.Resources) agent.ToolAssembler {
 			session := mcpruntime.Open(ctx, servers)
 			return session.Servers(), session.Close
 		},
-		hostTools: hosttool.New(cfg, resources).Tools,
-	}
+		hostTools: provider.Tools,
+	}, nil
 }
 
 func (h *toolAssembler) Augment(ctx context.Context, agentKey string) ([]actool.CoreTool, agent.DeferredInfo, func()) {

@@ -19,8 +19,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
-	"github.com/Autumn-27/artex/traffic"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 type worker struct {
@@ -31,7 +30,7 @@ type worker struct {
 	evidence     component.FindingEvidence
 	runtime      taskruntime.ArchiveLifecycle
 	notifyWorker func()
-	traffic      *traffic.Traffic
+	traffic      trafficruntime.ArchiveStore
 	activity     pgdb.ExplorationActivityStore
 }
 
@@ -171,7 +170,7 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 			_ = os.Remove(archivePath)
 		}
 	}()
-	var trafficStage *traffic.HostDeleteStage
+	var trafficStage trafficruntime.DeleteStage
 	if w.traffic != nil && len(snapshot.ExclusiveHosts) > 0 {
 		_ = w.store.UpdateTaskArchiveProgress(job.ID, "compact_traffic", 68)
 		trafficStage, err = w.traffic.StageDeleteHostsExactForArchive(snapshot.ExclusiveHosts, job.ID, job.TaskID)

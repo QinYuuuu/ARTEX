@@ -11,8 +11,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
-	"github.com/Autumn-27/artex/traffic"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 type deletion struct {
@@ -54,7 +53,7 @@ func (d *deletion) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDelete
 		result.FilesDeleted = fileStage.Deleted()
 	}
 
-	var trafficStage *traffic.HostDeleteStage
+	var trafficStage trafficruntime.DeleteStage
 	var prepare func(pgdb.TaskDeletePreparation) error
 	if opts.DeleteTraffic && runtime.Recorder != nil {
 		prepare = func(p pgdb.TaskDeletePreparation) error {
@@ -102,7 +101,7 @@ func (d *deletion) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDelete
 	return result, nil
 }
 
-func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, fileStage *taskfiles.DeleteStage) error {
+func rollbackTaskDelete(cause error, trafficStage trafficruntime.DeleteStage, fileStage *taskfiles.DeleteStage) error {
 	errs := []error{cause}
 	// Reverse the preparation order. Both restorations are attempted even if the
 	// first one fails, and errors.Join preserves the original PostgreSQL error.
