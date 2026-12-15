@@ -42,7 +42,7 @@ func (e chatExecution) EmitActivity(taskID string, activity chatruntime.Activity
 		return
 	}
 	seg := activity.MainSeg
-	e.tasks.engine.events.Emit(t.Info(), dto.ActivityEvent{
+	e.tasks.events.Emit(t.Info(), dto.ActivityEvent{
 		Worker:  activity.Worker,
 		Kind:    activity.Kind,
 		Summary: activity.Summary,
@@ -75,12 +75,12 @@ func (r chatMainAgent) Run(ctx context.Context, seg int, message string, attachm
 	// taskDir = agent 的工作目录(CWD),与 chatUpload 落盘、ensureRunDir 一致。
 	taskDir := filepath.Join(r.tasks.dir, "tasks", info.ID)
 	agentMsg := agent.MessageWithAttachments(message, attachments, taskDir)
-	r.tasks.engine.BeginLLMCall(info.ID)
-	defer r.tasks.engine.EndLLMCall(info.ID)
+	r.tasks.runs.BeginLLMCall(info.ID)
+	defer r.tasks.runs.EndLLMCall(info.ID)
 	_, err := r.main.Chat(ctx, maTaskID, seg, agent.NewBlackboard(info.ExplorationID), info.Goal, agentMsg,
 		func(rec db.Activity) {
 			rec.MainSeg = &seg
-			r.tasks.engine.events.Emit(info, dto.ActivityEvent(rec))
+			r.tasks.events.Emit(info, dto.ActivityEvent(rec))
 		},
 		t.Notify, resume, t.NotifyGoal, t.NotifyHint)
 	return err

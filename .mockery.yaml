@@ -188,6 +188,11 @@ packages:
           pkgname: mock_component
           structname: MockTaskArchive
           filename: task_archive.go
+      TaskDeletion:
+        config:
+          pkgname: mock_component
+          structname: MockTaskDeletion
+          filename: task_deletion.go
       TaskIntents:
         config:
           pkgname: mock_component

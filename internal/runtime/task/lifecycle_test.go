@@ -6,23 +6,13 @@ import (
 	"testing"
 	"time"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
-
-type lifecycleStore struct {
-	insert func(dto.TaskCreate, string) (Handle, error)
-	remove func(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
-}
-
-func (s lifecycleStore) Insert(in dto.TaskCreate, parent string) (Handle, error) {
-	return s.insert(in, parent)
-}
-func (s lifecycleStore) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-	return s.remove(id, opts)
-}
-func (s lifecycleStore) ApplyPause(string) (string, error) { return "", nil }
 
 type lifecycleRunner struct {
 	begin   func(string) (func(), bool)
@@ -43,16 +33,14 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}}
 	failure := errors.New("insert failed")
 	insertErr := failure
-	r.execution = &Execution{
-		Storage: lifecycleStore{insert: func(got dto.TaskCreate, parent string) (Handle, error) {
-			require.Equal(t, in, got)
-			require.Equal(t, "1", parent)
-			require.False(t, r.state().companyMu.TryLock())
-			require.Equal(t, "1", r.ActiveID())
-			require.False(t, r.Exists("7"))
-			return fixtureHandle("7"), insertErr
-		}},
-	}
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().CreateTaskWithOptions(in.Description, in.Goal, db.TaskCreateOptions{CompanyIDs: in.CompanyIDs}).RunAndReturn(func(string, string, db.TaskCreateOptions) (*db.Task, error) {
+		require.False(t, r.state().companyMu.TryLock())
+		require.Equal(t, "1", r.ActiveID())
+		require.False(t, r.Exists("7"))
+		return &db.Task{ID: 7, Description: in.Description, Goal: in.Goal}, insertErr
+	}).Twice()
+	r.execution = &Execution{Tasks: store}
 	_, err := r.CreateTask(in, "1")
 	require.ErrorIs(t, err, failure)
 	require.False(t, r.Exists("7"))
@@ -63,19 +51,23 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "7", r.ActiveID())
 	require.True(t, r.Exists("7"))
-	require.Equal(t, fixtureHandle("7").Info(), created.Info())
+	require.Equal(t, "7", created.Info().ID)
+	require.Equal(t, "1", created.Info().ParentRef)
+	require.Equal(t, in.Description, created.Info().Description)
 	require.True(t, r.state().companyMu.TryLock())
 	r.state().companyMu.Unlock()
 }
 
 func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
-	original := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}, LifecycleSnapshot{}, LLMState{}, nil)
+	var original Handle
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7, ExplorationID: 70}, nil).Once()
 	restored := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
 	r := &Registry{}
 	deleting := true
 	releases := 0
 	r.execution = &Execution{
-		Storage: lifecycleStore{insert: func(dto.TaskCreate, string) (Handle, error) { return original, nil }},
+		Tasks: store,
 		Runner: lifecycleRunner{begin: func(id string) (func(), bool) {
 			require.Equal(t, "7", id)
 			if deleting {
@@ -91,6 +83,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	}
 	created, err := r.CreateTask(dto.TaskCreate{}, "")
 	require.NoError(t, err)
+	original = r.Resolve("7")
 	_, ok := created.BeginOperation()
 	require.False(t, ok)
 	deleting = false
@@ -137,6 +130,13 @@ func TestDeleteLifecycle(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			opts := dto.TaskDeleteOptions{DeleteFiles: true}
+			deletion := mockcomponent.NewMockTaskDeletion(t)
+			if tc.name != "duplicate" && tc.name != "busy" && tc.name != "side" {
+				deletion.EXPECT().Delete("7", opts).Run(func(id string, got dto.TaskDeleteOptions) {
+					record("delete", id)
+					require.True(t, r.Exists(id))
+				}).Return(dto.TaskDeleteResult{Deleted: "7", FilesDeleted: true, AssetsDetached: 2}, tc.storeErr).Once()
+			}
 			r.execution = &Execution{
 				BeginDelete: func(id string) bool { record("begin", id); return tc.name != "duplicate" },
 				AbortDelete: func(id string) { record("abort", id) },
@@ -162,12 +162,7 @@ func TestDeleteLifecycle(t *testing.T) {
 						return nil
 					},
 				},
-				Storage: lifecycleStore{remove: func(id string, got dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-					record("delete", id)
-					require.Equal(t, opts, got)
-					require.True(t, r.Exists(id))
-					return dto.TaskDeleteResult{Deleted: id, FilesDeleted: true, AssetsDetached: 2}, tc.storeErr
-				}},
+				Deletion: deletion,
 				Runner: lifecycleRunner{stop: func(id string) {
 					record("stop", id)
 					require.False(t, r.Exists(id))

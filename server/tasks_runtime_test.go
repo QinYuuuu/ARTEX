@@ -11,7 +11,7 @@ import (
 func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	task := taskWithLifecycleForTest(dto.TaskInfo{ID: "7"}, taskruntime.LifecycleSnapshot{Status: "done", SourceTaskIDs: []int64{1}})
 	task.SetTaskLLMState(taskruntime.LLMState{ProfileIDs: []int64{2}})
-	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("7", task), ctx: t.Context(), engine: newEngine()})
+	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("7", task), ctx: t.Context()})
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(s.shutdownForTest)
@@ -31,7 +31,7 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	require.Equal(t, []int64{2}, runtime.Get("7").LLM.ProfileIDs)
 	require.Nil(t, runtime.Get("007"))
 	require.Zero(t, runtime.LastActivity("7"))
-	require.False(t, s.engine.Started("7"), "binding the runtime must not start work")
+	require.False(t, s.runs.Started("7"), "binding the runtime must not start work")
 	s.shutdownForTest()
 	_, err = taskruntime.LookupQueries(cfg)
 	require.ErrorContains(t, err, "not initialized")

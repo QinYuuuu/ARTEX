@@ -41,7 +41,7 @@ type LLMState struct {
 }
 
 // LifecycleState is the live lifecycle snapshot task control needs. Terminal is
-// derived by the handle so the runtime does not import the database package.
+// derived from the same status snapshot as the pause and queue flags.
 type LifecycleState struct {
 	Status   string
 	Paused   bool
@@ -107,7 +107,7 @@ func (r *Registry) PauseTaskWithCause(id string, cause PauseCause) (dto.TaskCont
 // (for example the orchestration pause tool).
 func PauseTask(registry *Registry, exec *Execution, id string, cause PauseCause) (dto.TaskControlResult, error) {
 	if registry == nil || exec == nil || exec.Engine == nil || exec.Scheduler == nil ||
-		exec.Storage == nil || exec.Drain.PauseChat == nil || exec.Runner == nil {
+		exec.Tasks == nil || exec.Drain.PauseChat == nil || exec.Runner == nil {
 		return dto.TaskControlResult{}, errExecutionUnavailable
 	}
 	if registry.exact(id) == nil {
@@ -134,7 +134,7 @@ func PauseTask(registry *Registry, exec *Execution, id string, cause PauseCause)
 		wasQueued := state.Queued
 		wasEnginePaused := exec.Engine.IsPaused(id)
 		exec.Engine.Pause(id, cause)
-		if err := ApplyPause(registry, exec.Storage, id); err != nil {
+		if err := ApplyPause(registry, exec.Tasks, id); err != nil {
 			if !wasEnginePaused && !wasQueued {
 				exec.Engine.Resume(current)
 			}

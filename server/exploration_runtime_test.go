@@ -13,7 +13,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("1",
 		taskWithLifecycleForTest(dto.TaskInfo{ID: "1", ExplorationID: 10, Description: "first"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{3}}),
 		newTestHandle(dto.TaskInfo{ID: "2", ExplorationID: 20}),
-	), ctx: t.Context(), engine: newEngine()})
+	), ctx: t.Context()})
 	cfg, err := s.bindRuntime()
 	require.NoError(t, err)
 	t.Cleanup(s.shutdownForTest)
@@ -37,7 +37,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.Equal(t, "2", task.ID)
 	require.EqualValues(t, 20, task.ExplorationID)
 	require.False(t, queries.IsDeleting("2"))
-	s.engine.BeginDelete("2")
+	s.runs.BeginDelete("2")
 	require.True(t, queries.IsDeleting("2"))
 	require.Len(t, s.life.releases, 1)
 	s.shutdownForTest()

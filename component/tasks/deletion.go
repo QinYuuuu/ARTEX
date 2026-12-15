@@ -16,22 +16,23 @@ import (
 )
 
 type deletion struct {
-	dir     string
-	tasks   pgdb.TaskStore
-	traffic *traffic.Traffic
+	dir   string
+	tasks pgdb.TaskStore
+	cfg   *config.Config
 }
 
 // NewDeletion prepares the cross-storage operation without starting workers.
-func NewDeletion(cfg *config.Config, dir string) (component.TaskDeletion, error) {
-	runtime, err := trafficruntime.Lookup(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &deletion{dir: dir, tasks: pgdb.NewTaskStore(), traffic: runtime.Recorder}, nil
+func NewDeletion(cfg *config.Config, dir string) component.TaskDeletion {
+	return &deletion{dir: dir, tasks: pgdb.NewTaskStore(), cfg: cfg}
 }
 
 func (d *deletion) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	result := dto.TaskDeleteResult{Deleted: id}
+	// Resolve the recorder only after the runtime has drained this task.
+	runtime, err := trafficruntime.Lookup(d.cfg)
+	if err != nil {
+		return result, err
+	}
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return result, err
@@ -55,12 +56,12 @@ func (d *deletion) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDelete
 
 	var trafficStage *traffic.HostDeleteStage
 	var prepare func(pgdb.TaskDeletePreparation) error
-	if opts.DeleteTraffic && d.traffic != nil {
+	if opts.DeleteTraffic && runtime.Recorder != nil {
 		prepare = func(p pgdb.TaskDeletePreparation) error {
 			if len(p.TrafficHosts) == 0 {
 				return nil
 			}
-			trafficStage, err = d.traffic.StageDeleteHostsExact(p.TrafficHosts)
+			trafficStage, err = runtime.Recorder.StageDeleteHostsExact(p.TrafficHosts)
 			if err != nil {
 				return err
 			}

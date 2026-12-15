@@ -8,13 +8,14 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 )
 
 // Deadlines coordinates one absolute clock per task, including while paused.
 // The planner callback is supplied by the execution loop when a timer starts.
 type Deadlines struct {
 	Runs  *Runs
-	Store ExecutionStore
+	Store db.TaskStore
 
 	settling     sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
 	deadline     sync.Map // taskID -> int64 unix, 绝对截止时刻(首次运行时盖章;0/缺省=不限)

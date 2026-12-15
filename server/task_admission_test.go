@@ -20,11 +20,11 @@ import (
 func admissionServer(t *testing.T, tasks ...taskruntime.Handle) (*Server, *mockdb.MockTaskStore, *mockcomponent.MockSettings) {
 	t.Helper()
 	store := mockdb.NewMockTaskStore(t)
-	settings := mockcomponent.NewMockSettings(t)
-	s := testServer(&Runtime{
-		ctx: t.Context(), engine: newEngine(), registry: registryForTest("", tasks...), taskStore: store,
+
+	s := testTaskServer(t, &Runtime{
+		ctx: t.Context(), registry: registryForTest("", tasks...), taskStore: store,
 	})
-	s.settings = settings
+	settings := s.settings.(*mockcomponent.MockSettings)
 	return s, store, settings
 }
 
@@ -65,8 +65,8 @@ func TestReconcileRechecksQueuedTaskBeforePromotion(t *testing.T) {
 			require.Equal(t, status, task.LifecycleState().Status)
 			require.True(t, task.LifecycleState().Queued)
 			require.Empty(t, task.Wakeups())
-			require.False(t, s.engine.Started("7"))
-			require.Zero(t, s.engine.InflightCount("7"))
+			require.False(t, s.runs.Started("7"))
+			require.Zero(t, s.runs.InflightCount("7"))
 		})
 	}
 }
@@ -82,15 +82,15 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 	}
 	s, store, settings := admissionServer(t, tasks...)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Once()
-	s.engine.SetAuthoritativeAgentResolver(func(h taskruntime.Handle) (*agent.Planner, *agent.Worker) {
+	s.reader = taskReader{Runs: s.runs, resolve: func(h taskruntime.Handle) (*agent.Planner, *agent.Worker) {
 		if h.TaskID() == "7" {
 			return nil, nil
 		}
 		return readyForAdmission(h)
-	})
+	}}
 	for _, task := range tasks {
-		s.engine.Pause(task.TaskID(), agent.AbortPausedByUser)
-		startIdleTask(t, s.engine, task)
+		s.runs.Pause(task.TaskID(), agent.AbortPausedByUser)
+		startIdleTask(t, s.runs, task)
 	}
 	mock.InOrder(
 		store.EXPECT().ApplyTaskAdmission(int64(2), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, sql.ErrNoRows).Once(),
@@ -101,9 +101,9 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 		id := task.TaskID()
 		promoted := id == "10"
 		require.Equal(t, !promoted, task.LifecycleState().Queued, id)
-		require.Equal(t, !promoted, s.engine.IsPaused(id), id)
+		require.Equal(t, !promoted, s.runs.IsPaused(id), id)
 		require.Equal(t, promoted, len(task.Wakeups()) > 0, id)
-		require.Zero(t, s.engine.InflightCount(id), id)
+		require.Zero(t, s.runs.InflightCount(id), id)
 	}
 }
 
@@ -116,10 +116,10 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 	}
 	s, store, settings := admissionServer(t, tasks...)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
-	s.engine.SetAuthoritativeAgentResolver(readyForAdmission)
+	s.reader = taskReader{Runs: s.runs, resolve: readyForAdmission}
 	for _, task := range tasks {
-		startIdleTask(t, s.engine, task)
-		s.engine.Pause(task.TaskID(), agent.AbortPausedByUser)
+		startIdleTask(t, s.runs, task)
+		s.runs.Pause(task.TaskID(), agent.AbortPausedByUser)
 	}
 	at := time.Unix(20, 1)
 	mock.InOrder(
@@ -127,7 +127,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 		store.EXPECT().ApplyTaskAdmission(mock.Anything, "running", true, "resume", false, "running").Return(db.TaskAdmissionState{QueuedAt: &at, QueueMode: "resume"}, nil).Once(),
 	)
 	activity := mockcomponent.NewMockActivityWriter(t)
-	s.engine.events.Writer = activity
+	s.events.Writer = activity
 	activity.EXPECT().Append(mock.Anything, dto.ActivityEvent{
 		Worker: "system", Kind: "text", Summary: "已排队：达到并发上限 1，等待空位后自动开始",
 	}).Return(1, nil).Once()
@@ -149,8 +149,8 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 		require.NoError(t, errs[i])
 		require.Equal(t, queued[i], task.LifecycleState().Queued)
 		require.False(t, task.LifecycleState().Paused)
-		require.Equal(t, queued[i], s.engine.IsPaused(task.TaskID()))
-		require.Zero(t, s.engine.InflightCount(task.TaskID()))
+		require.Equal(t, queued[i], s.runs.IsPaused(task.TaskID()))
+		require.Zero(t, s.runs.InflightCount(task.TaskID()))
 	}
 	require.Equal(t, 1, s.runningTaskCount(""))
 }
@@ -172,18 +172,18 @@ func TestAdmissionFailureRestoresOnlyNewBarrier(t *testing.T) {
 			s, store, settings := admissionServer(t, task)
 			settings.EXPECT().ConcurrencyLimit().Return(true, 1).Once()
 			if tc.held {
-				s.engine.Pause("7", agent.AbortPausedByUser)
+				s.runs.Pause("7", agent.AbortPausedByUser)
 			}
 			store.EXPECT().ApplyTaskAdmission(int64(7), "running", true, tc.mode, tc.state.Queued, "running").
 				Run(func(int64, string, bool, string, bool, string) {
-					require.True(t, s.engine.IsPaused("7"))
+					require.True(t, s.runs.IsPaused("7"))
 					require.Equal(t, tc.state, task.SnapshotLifecycle())
 				}).Return(db.TaskAdmissionState{}, failure).Once()
 			_, err := s.admitTask(task, "resume")
 			require.ErrorIs(t, err, failure)
 			require.Equal(t, tc.state, task.SnapshotLifecycle())
-			require.Equal(t, tc.held, s.engine.IsPaused("7"))
-			require.Zero(t, s.engine.InflightCount("7"))
+			require.Equal(t, tc.held, s.runs.IsPaused("7"))
+			require.Zero(t, s.runs.InflightCount("7"))
 		})
 	}
 }
@@ -192,28 +192,28 @@ func TestReconcileUnavailableModelWaitsForCallsAndCompensatesOnFailure(t *testin
 	task := taskWithLifecycleForTest(dto.TaskInfo{ID: "7"}, taskruntime.LifecycleSnapshot{Status: "running", FirstRunAt: 1})
 	s, store, settings := admissionServer(t, task)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
-	s.engine.BeginLLMCall("7")
+	s.runs.BeginLLMCall("7")
 	s.reconcileConcurrency()
-	require.False(t, s.engine.IsPaused("7"))
+	require.False(t, s.runs.IsPaused("7"))
 	require.Equal(t, 1, s.runningTaskCount(""))
-	s.engine.EndLLMCall("7")
+	s.runs.EndLLMCall("7")
 	store.EXPECT().EnqueueTask(int64(7), "resume").Run(func(int64, string) {
-		require.True(t, s.engine.IsPaused("7"))
+		require.True(t, s.runs.IsPaused("7"))
 	}).Return(time.Time{}, "", errors.New("queue failed")).Once()
 	s.reconcileConcurrency()
 	require.False(t, task.LifecycleState().Queued)
-	require.False(t, s.engine.IsPaused("7"))
+	require.False(t, s.runs.IsPaused("7"))
 	require.Len(t, task.Wakeups(), 1)
 }
 
 func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 	task := taskWithLifecycleForTest(dto.TaskInfo{ID: "7", ExplorationID: 70}, taskruntime.LifecycleSnapshot{Status: "running", FirstRunAt: 1})
 	s, store, settings := admissionServer(t, task)
-	startIdleTask(t, s.engine, task)
+	startIdleTask(t, s.runs, task)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
 	at := time.Unix(20, 1)
 	activity := mockcomponent.NewMockActivityWriter(t)
-	s.engine.events.Writer = activity
+	s.events.Writer = activity
 	mock.InOrder(
 		store.EXPECT().EnqueueTask(int64(7), "resume").Return(at, "resume", nil).Once(),
 		activity.EXPECT().Append(task.Info(), dto.ActivityEvent{
@@ -225,14 +225,24 @@ func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 	require.True(t, parked.Queued)
 	require.Equal(t, at.UnixNano(), parked.QueuedAt)
 	require.Equal(t, "resume", parked.QueueMode)
-	require.True(t, s.engine.IsPaused("7"))
+	require.True(t, s.runs.IsPaused("7"))
 	require.Empty(t, task.Wakeups())
 
-	s.engine.SetAuthoritativeAgentResolver(readyForAdmission)
+	s.reader = taskReader{Runs: s.runs, resolve: readyForAdmission}
 	store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, nil).Once()
 	s.reconcileConcurrency()
 	require.False(t, task.LifecycleState().Queued)
 	require.Zero(t, task.SnapshotLifecycle().QueuedAt)
-	require.False(t, s.engine.IsPaused("7"))
+	require.False(t, s.runs.IsPaused("7"))
 	require.Len(t, task.Wakeups(), 1)
+}
+
+func TestAdmissionRejectsStaleHandleAfterRestore(t *testing.T) {
+	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
+	old, current := newTestHandle(info), newTestHandle(info)
+	s, _, _ := admissionServer(t, current)
+	_, err := s.admitTask(old, "resume")
+	require.ErrorContains(t, err, "being deleted")
+	require.Empty(t, current.Wakeups())
+	require.Zero(t, s.runs.InflightCount(info.ID))
 }

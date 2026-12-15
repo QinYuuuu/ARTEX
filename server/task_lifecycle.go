@@ -7,17 +7,19 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/component/tasks"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 func (s *TaskCoordinator) taskExecution(ctx context.Context) taskruntime.Execution {
-	control := taskEngineControl{s: s}
 	return taskruntime.Execution{
 		Context:     ctx,
-		Runner:      control,
-		Storage:     s.taskStorage(),
+		Runner:      s.runner,
+		Tasks:       s.taskStore,
+		Interceptor: s.interceptor,
+		Deletion:    tasks.NewDeletion(s.resourceConfig, s.dir),
 		Admission:   s.taskAdmission(),
-		Engine:      control,
+		Engine:      s.control,
 		Scheduler:   taskScheduler{s: s},
 		BeginDelete: s.beginTaskDelete,
 		AbortDelete: s.abortTaskDelete,
@@ -54,10 +56,10 @@ func (s *TaskCoordinator) taskAdmission() taskruntime.Admission {
 func (s *TaskCoordinator) beginTaskDelete(taskID string) bool {
 	s.concMu.Lock()
 	defer s.concMu.Unlock()
-	if s.engine.IsDeleting(taskID) {
+	if s.runs.IsDeleting(taskID) {
 		return false
 	}
-	return s.engine.BeginDelete(taskID)
+	return s.runs.BeginDelete(taskID)
 }
 
 // abortTaskDelete restores the execution barrier from the committed task row,
@@ -83,7 +85,7 @@ func (s *TaskCoordinator) abortTaskDelete(taskID string) {
 			keepPaused = false
 		}
 	}
-	s.engine.AbortDelete(taskID, keepPaused)
+	s.runs.AbortDelete(taskID, keepPaused)
 }
 
 func (s *TaskCoordinator) waitTaskQuiescent(ctx context.Context, taskID string) error {
@@ -91,7 +93,7 @@ func (s *TaskCoordinator) waitTaskQuiescent(ctx context.Context, taskID string) 
 	defer ticker.Stop()
 	for {
 		chatBusy := s.chatTurns.Busy(taskID)
-		if s.engine.InflightCount(taskID) == 0 && !chatBusy {
+		if s.runs.InflightCount(taskID) == 0 && !chatBusy {
 			return nil
 		}
 		select {

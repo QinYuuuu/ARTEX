@@ -5,8 +5,11 @@ import (
 	"sync"
 	"testing"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -114,7 +117,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 				runs++
 			},
 		},
-		Storage: lifecycleStore{},
+		Tasks: mockdb.NewMockTaskStore(t), Deletion: mockcomponent.NewMockTaskDeletion(t),
 		Admission: Admission{
 			Admit:        func(Handle, string) (bool, error) { return false, nil },
 			ResumePaused: func(Handle) (bool, error) { return false, nil },
@@ -190,9 +193,9 @@ func TestExecutionBindingAndRun(t *testing.T) {
 			otherRuns++
 		},
 	}
-	other.Storage = lifecycleStore{insert: func(dto.TaskCreate, string) (Handle, error) {
-		return fixtureHandle("8"), nil
-	}}
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 8}, nil).Once()
+	other.Tasks = store
 	engine := queryEngine{started: true, readyFor: func(h Handle) bool { return h.TaskID() == "8" }}
 	releaseOther, err := BindExecution(otherCfg, registry, engine, other)
 	require.NoError(t, err)

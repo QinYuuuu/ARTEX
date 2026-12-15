@@ -8,6 +8,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
+	"github.com/Autumn-27/artex/internal/explorationruntime"
 	interceptruntime "github.com/Autumn-27/artex/internal/interceptruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
@@ -24,16 +25,19 @@ import (
 // business or assemble tools.
 //
 // The zero value is not usable; construct it through New, which wires the
-// task coordinator and engine to the same instance.
+// task coordinator and task loops to the same instance.
 type Runtime struct {
 	runtimeOnce   sync.Once
 	runtimeConfig *config.Config
 	runtimeErr    error
 
-	life   *Lifetime
-	engine *Engine
-	agents llmruntime.TaskExecution
-	ctx    context.Context
+	life      *Lifetime
+	runs      *taskruntime.Runs
+	deadlines taskruntime.Deadlines
+	work      taskruntime.WorkControl
+	events    explorationruntime.Publisher
+	agents    llmruntime.TaskExecution
+	ctx       context.Context
 
 	// Data plane. The application entry point owns the database pool; the
 	// stores and registry borrow it and live for the application's lifetime.

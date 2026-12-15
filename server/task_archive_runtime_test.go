@@ -16,24 +16,24 @@ func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
 		{ID: 7, Paused: true, Status: "done", TimeoutSeconds: 60},
 		{ID: 8, Paused: true, Status: "running"},
 	}, nil).Twice()
-	s := testServer(&Runtime{taskStore: store, engine: newEngine()})
-	control := taskEngineControl{s: s.TaskCoordinator}
+	s := testTaskServer(t, &Runtime{taskStore: store})
+	control := s.runner
 	control.RestoreTask(t.Context(), 7)
-	require.True(t, s.engine.IsPaused("7"))
-	require.False(t, s.engine.IsPaused("8"))
-	require.False(t, s.engine.timeouts.Started("7"))
+	require.True(t, s.runs.IsPaused("7"))
+	require.False(t, s.runs.IsPaused("8"))
+	require.False(t, s.deadlines.Started("7"))
 	// The first refresh also loaded 8. Reuse the same handle on its restore.
 	before, ok := s.taskRegistry().LookupExact("8")
 	require.True(t, ok)
 	control.RestoreTask(t.Context(), 8)
-	require.True(t, s.engine.IsPaused("8"))
+	require.True(t, s.runs.IsPaused("8"))
 	after, ok := s.taskRegistry().LookupExact("8")
 	require.True(t, ok)
 	require.Same(t, before, after)
 }
 
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
-	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("2",
+	s := testTaskServer(t, &Runtime{life: &Lifetime{}, registry: registryForTest("2",
 		newTestHandle(dto.TaskInfo{ID: "1"}),
 		taskWithLifecycleForTest(dto.TaskInfo{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}}),
 	)})

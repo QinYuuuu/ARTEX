@@ -1,5 +1,5 @@
 // Package task owns the live task registry and its synchronization.
-// It has no dependency on HTTP, persistence, or the legacy server package.
+// Lifecycle operations use db.TaskStore directly and publish committed state.
 package task
 
 import (

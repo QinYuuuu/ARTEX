@@ -8,9 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Autumn-27/artex/component/activity"
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
-	"github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/config"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -118,24 +116,6 @@ func (s *Runtime) initRuntimeResources(cfg *config.Config) error {
 	}
 	life.closeModels = models.Close
 	return nil
-}
-
-// buildEngine binds the existing application resources without retaining the
-// composition root as the task loader. Keep the query interface nil for
-// pool-free tests.
-func (s *Runtime) buildEngine() *Engine {
-	e := newEngine()
-	if s.pg != nil {
-		e.intents = tasks.NewIntents()
-		e.events.Writer = activity.NewWriter()
-		e.retryRules = s.modelRuntime().WorkerRetryRules
-	}
-	e.Registry = s.taskRegistry()
-	e.tasks = s.taskStorage()
-	e.timeouts.Store = e.tasks
-	e.Users = &s.life.users
-	e.resourceConfig = s.resourceConfig
-	return e
 }
 
 func (s *Runtime) agentProxy() trafficruntime.AgentProxy {

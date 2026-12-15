@@ -19,8 +19,8 @@ import (
 
 func TestLifetimeJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
 	var app Lifetime
-	s := testServer(&Runtime{life: &app})
-	e := s.buildEngine()
+	s := testTaskServer(t, &Runtime{life: &app})
+	e := s.runs
 	task := newTestHandle(dto.TaskInfo{ID: "1"})
 	cleaning, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once

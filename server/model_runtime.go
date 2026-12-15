@@ -21,7 +21,7 @@ func (s *Server) bindModelExecution(cfg *config.Config) (func(), error) {
 	}
 	if s.pg != nil {
 		execution.Assembler = agenttool.New(cfg, hosttool.Resources{
-			Context: s.ctx, Registry: registry, Engine: s.engine,
+			Context: s.ctx, Registry: registry, Engine: s.reader,
 			Actions: taskToolActions{tasks: s.TaskCoordinator, cfg: cfg},
 			Options: options, Evidence: s.evidence, Sync: s.skillSync,
 			Runner: s.customToolRunner(),
@@ -32,7 +32,7 @@ func (s *Server) bindModelExecution(cfg *config.Config) (func(), error) {
 		return nil, err
 	}
 	s.agents = llmruntime.TaskExecution{
-		Execution: execution, Control: s.engine, Recorder: s.evidence,
+		Execution: execution, Control: s.agentControl(), Recorder: s.evidence,
 	}
 	return release, nil
 }
