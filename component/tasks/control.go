@@ -132,12 +132,8 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 		if node.State != "paused" {
 			return out, fmt.Errorf("仅已暂停的意图可以恢复")
 		}
-		changed, err := s.nodes.CompareAndSetIntentState(expID, iid, "paused", "open")
-		if err != nil {
+		if err := transitionPaused(s.nodes, expID, iid, "open"); err != nil {
 			return out, err
-		}
-		if !changed {
-			return out, fmt.Errorf("%w: 意图不再是 paused 状态", db.ErrIntentStateConflict)
 		}
 		s.registry.Notify(id)
 		out.State = "open"

@@ -5,9 +5,7 @@ import (
 	"testing"
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -41,9 +39,9 @@ func TestBootstrapStopsWhenDeletedDuringInitialization(t *testing.T) {
 	s := testServer(&Runtime{engine: newEngine(), ctx: t.Context()})
 	goals := mockcomponent.NewMockTaskGoals(t)
 	s.goals = goals
-	activity := mockdb.NewMockExplorationActivityStore(t)
-	s.engine.activity = activity
-	round := activity.EXPECT().AppendActivity(info.ExplorationID, db.Activity{
+	activity := mockcomponent.NewMockActivityWriter(t)
+	s.engine.events.Writer = activity
+	round := activity.EXPECT().Append(info, dto.ActivityEvent{
 		Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解",
 	}).Return(1, nil).Once()
 	goals.EXPECT().Initialize(mock.Anything, info).RunAndReturn(func(ctx context.Context, _ dto.TaskInfo) []string {
@@ -63,21 +61,21 @@ func TestBootstrapPublishesSummariesBeforeWakingEngine(t *testing.T) {
 	task := newTestHandle(info)
 	s := testServer(&Runtime{engine: newEngine(), ctx: t.Context()})
 	// Use the already-running path so Run only wakes the task.
-	s.engine.started.Store(info.ID, true)
+	startIdleTask(t, s.engine, task)
 	goals := mockcomponent.NewMockTaskGoals(t)
 	s.goals = goals
-	activity := mockdb.NewMockExplorationActivityStore(t)
-	s.engine.activity = activity
+	activity := mockcomponent.NewMockActivityWriter(t)
+	s.engine.events.Writer = activity
 	expect := func(kind, summary string) *mock.Call {
-		return activity.EXPECT().AppendActivity(info.ExplorationID, db.Activity{
+		return activity.EXPECT().Append(info, dto.ActivityEvent{
 			Worker: "planner", Kind: kind, Summary: summary,
-		}).Run(func(int64, db.Activity) {
+		}).Run(func(dto.TaskInfo, dto.ActivityEvent) {
 			require.Empty(t, task.Wakeups())
 		}).Return(1, nil).Once()
 	}
 	mock.InOrder(
 		expect("round", "第 0 轮目标拆解"),
-		goals.EXPECT().Initialize(s.engine.execContextFor(s.ctx, info.ID), info).Return([]string{"first", "[class] second"}).Once(),
+		goals.EXPECT().Initialize(s.engine.ExecContext(s.ctx, info.ID), info).Return([]string{"first", "[class] second"}).Once(),
 		expect("text", "first"),
 		expect("text", "[class] second"),
 	)

@@ -1,4 +1,4 @@
-// Package activity maps persisted activity records to the shared response format.
+// Package activity persists execution events and maps them to API responses.
 package activity
 
 import (
@@ -10,6 +10,10 @@ import (
 )
 
 func FromRecord(a db.Activity) dto.Activity {
+	return FromEvent(dto.ActivityEvent(a))
+}
+
+func FromEvent(a dto.ActivityEvent) dto.Activity {
 	d := dto.Activity{
 		Seq:              a.ID,
 		Worker:           a.Worker,

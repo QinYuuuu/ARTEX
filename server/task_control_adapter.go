@@ -6,7 +6,6 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/activity"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -14,11 +13,26 @@ import (
 // compensation and result assembly live in the runtime and component layers.
 type taskEngineControl struct{ s *TaskCoordinator }
 
+// BeginOperation reserves an in-flight slot until the caller releases it.
+func (c taskEngineControl) BeginOperation(id string) (func(), bool) {
+	e := c.s.engine
+	if !e.BeginTaskOperation(id) {
+		return nil, false
+	}
+	return func() { e.EndTaskOperation(id) }, true
+}
+
+func (c taskEngineControl) Run(ctx context.Context, h taskruntime.Handle) {
+	c.s.engine.Run(ctx, h)
+}
+
+func (c taskEngineControl) StopTask(id string) { c.s.engine.StopTask(id) }
+
 func (c taskEngineControl) IsDeleting(id string) bool { return c.s.engine.IsDeleting(id) }
 
 func (c taskEngineControl) IsPaused(id string) bool { return c.s.engine.IsPaused(id) }
 
-func (c taskEngineControl) Settling(id string) bool { return c.s.engine.isSettling(id) }
+func (c taskEngineControl) Settling(id string) bool { return c.s.engine.timeouts.IsSettling(id) }
 
 func (c taskEngineControl) Pause(id string, cause taskruntime.PauseCause) {
 	if cause == taskruntime.PauseByOrchestrator {
@@ -48,12 +62,12 @@ func (c taskEngineControl) EmitActivity(h taskruntime.Handle, a taskruntime.Acti
 
 func (c taskEngineControl) Touch(h taskruntime.Handle) {
 	if c.s.engine != nil {
-		c.s.engine.touch(h.TaskID())
+		c.s.engine.events.Touch(h.TaskID())
 	}
 }
 
 func (e *Engine) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.Activity {
-	record := db.Activity{
+	record := dto.ActivityEvent{
 		IsError:  a.IsError,
 		Worker:   a.Worker,
 		Kind:     a.Kind,
@@ -61,7 +75,7 @@ func (e *Engine) EmitActivity(h taskruntime.Handle, a taskruntime.Activity) dto.
 		Detail:   a.Detail,
 		Metadata: a.Metadata,
 	}
-	return activity.FromRecord(e.emitActivity(h.Info(), record))
+	return activity.FromEvent(e.events.Emit(h.Info(), record))
 }
 
 // taskScheduler serializes control against the shared admission lock and

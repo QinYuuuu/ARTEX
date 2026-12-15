@@ -16,7 +16,7 @@ func TestEngineDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
 	e := newEngine()
 	const taskID = "42"
 
-	if !e.beginTaskOperation(taskID) {
+	if !e.BeginTaskOperation(taskID) {
 		t.Fatal("first task operation should be admitted")
 	}
 	if !e.BeginDelete(taskID) {
@@ -28,13 +28,13 @@ func TestEngineDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
 	if !e.IsPaused(taskID) {
 		t.Fatal("delete should temporarily pause task execution")
 	}
-	if e.beginTaskOperation(taskID) {
+	if e.BeginTaskOperation(taskID) {
 		t.Fatal("operation started after BeginDelete returned")
 	}
-	if got := e.inflightCount(taskID); got != 1 {
+	if got := e.InflightCount(taskID); got != 1 {
 		t.Fatalf("existing operation must remain drainable, inflight=%d", got)
 	}
-	e.decInflight(taskID)
+	e.EndTaskOperation(taskID)
 
 	if e.BeginDelete(taskID) {
 		t.Fatal("duplicate delete must not acquire the barrier")
@@ -43,10 +43,10 @@ func TestEngineDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
 	if e.IsPaused(taskID) {
 		t.Fatal("aborted delete should restore a previously running task")
 	}
-	if !e.beginTaskOperation(taskID) {
+	if !e.BeginTaskOperation(taskID) {
 		t.Fatal("aborting deletion should reopen operation admission")
 	}
-	e.decInflight(taskID)
+	e.EndTaskOperation(taskID)
 }
 
 func TestAbortDeletePreservesExistingPause(t *testing.T) {
@@ -126,20 +126,22 @@ func TestTaskAdmissionRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 	e := newEngine()
 	const taskID = "42"
-	e.deleteMu.RLock()
-	rt := e.registerTaskRoutines(context.Background(), taskID, 1)
-	e.started.Store(taskID, true)
-	e.lastAct.Store(taskID, int64(1))
-	e.paused.Store(taskID, true)
+	task := newTestHandle(dto.TaskInfo{ID: taskID, TimeoutSeconds: 60})
+	e.Registry = registryForTest(taskID, task)
+	e.events.Touch(taskID)
+	e.Pause(taskID, agent.AbortPausedByUser)
 	e.plannerRound.Store(taskID, 3)
-	e.coordStarted.Store(taskID, true)
-	e.deleteMu.RUnlock()
-
 	done := make(chan struct{})
-	runTaskRoutine(rt, func(ctx context.Context) {
+	if !e.StartLoops(t.Context(), task, nil, func(ctx context.Context) {
 		<-ctx.Done()
 		close(done)
-	})
+	}) {
+		t.Fatal("failed to start task")
+	}
+	e.startDeadlineCoordinator(t.Context(), task)
+	if !e.timeouts.Started(taskID) {
+		t.Fatal("failed to start coordinator")
+	}
 	e.StopTask(taskID)
 
 	select {
@@ -151,21 +153,16 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 		t.Fatalf("task lifecycle maps were not cleared: started=%v paused=%v deleting=%v",
 			e.Started(taskID), e.IsPaused(taskID), e.IsDeleting(taskID))
 	}
-	if _, ok := e.lastAct.Load(taskID); ok {
+	if e.LastActivity(taskID) != 0 {
 		t.Fatal("last activity state was retained")
 	}
 	if _, ok := e.plannerRound.Load(taskID); ok {
 		t.Fatal("planner round state was retained")
 	}
-	if _, ok := e.coordStarted.Load(taskID); ok {
+	if e.timeouts.Started(taskID) {
 		t.Fatal("deadline coordinator state was retained")
 	}
-	e.runtimeMu.Lock()
-	_, retained := e.runtimes[taskID]
-	e.runtimeMu.Unlock()
-	if retained {
-		t.Fatal("task runtime retained after StopTask")
-	}
+
 }
 
 func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
@@ -175,7 +172,7 @@ func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
 		engine: e,
 	})
 	startChatForTest(t, s, "7", chatCancel)
-	if !e.beginTaskOperation("7") {
+	if !e.BeginTaskOperation("7") {
 		t.Fatal("task operation should be admitted")
 	}
 
@@ -208,7 +205,7 @@ func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
 		t.Fatalf("wait returned while engine operation was active: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
-	e.decInflight("7")
+	e.EndTaskOperation("7")
 	if err := <-waitDone; err != nil {
 		t.Fatalf("wait for quiescence: %v", err)
 	}

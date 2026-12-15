@@ -495,7 +495,6 @@ flowchart TB
   subgraph SUB["支撑子系统"]
     PROXY["流量记录代理　MITM + CA 留痕"]
     GUARD["guard / intercept　工具审批门"]
-    ENR["enrich　DNS / HTTP 异步补全"]
     EXT["MCP · skills · memory · report"]
   end
 
@@ -511,7 +510,6 @@ flowchart TB
   GO --> DB
   WK -->|"Bash / HTTP 全程留痕"| PROXY
   WK --> GUARD
-  WK --> ENR
   PL -.-> EXT
   WK -.-> EXT
   MA -.-> EXT
@@ -524,7 +522,7 @@ flowchart TB
 | **engine** | 每任务一个 `plannerLoop` + N 个 worker goroutine；意图领取、超时/暂停/drain |
 | **agent** | goals / planner / worker / mainagent，`ToolSet` 把双图暴露成 LLM 工具 |
 | **db** | 双图的 Postgres 落地（pgx）；schema 随 `go:embed` 每次启动幂等建表 |
-| **支撑** | 记录型 MITM 代理、审批门、异步补全、MCP/技能/记忆/报告 |
+| **支撑** | 记录型 MITM 代理、审批门、MCP/技能/记忆/报告 |
 
 ### 双图架构：探索图 + 资产图
 

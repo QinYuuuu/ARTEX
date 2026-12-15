@@ -188,6 +188,16 @@ packages:
           pkgname: mock_component
           structname: MockTaskArchive
           filename: task_archive.go
+      TaskIntents:
+        config:
+          pkgname: mock_component
+          structname: MockTaskIntents
+          filename: task_intents.go
+      ActivityWriter:
+        config:
+          pkgname: mock_component
+          structname: MockActivityWriter
+          filename: activity_writer.go
       TaskGoals:
         config:
           pkgname: mock_component

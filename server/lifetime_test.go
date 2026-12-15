@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -20,20 +21,19 @@ func TestLifetimeJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
 	var app Lifetime
 	s := testServer(&Runtime{life: &app})
 	e := s.buildEngine()
-	rt := e.registerTaskRoutines(context.Background(), "1", 1)
-	require.NotNil(t, rt)
+	task := newTestHandle(dto.TaskInfo{ID: "1"})
 	cleaning, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(unblock)
-	runTaskRoutine(rt, func(ctx context.Context) {
+	require.True(t, e.StartLoops(context.Background(), task, nil, func(ctx context.Context) {
 		<-ctx.Done()
 		if code, _, _, ok := agent.AbortReason(ctx); !ok || code != "shutdown" {
 			t.Errorf("task cancellation cause = %v", context.Cause(ctx))
 		}
 		close(cleaning)
 		<-release
-	})
+	}))
 	userCtx, finish, ok := app.users.Begin(context.Background())
 	require.True(t, ok)
 	t.Cleanup(finish)
@@ -51,7 +51,7 @@ func TestLifetimeJoinsBusinessUsersAndTaskRoutinesBeforeRelease(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("business user was not canceled")
 	}
-	require.Nil(t, e.registerTaskRoutines(context.Background(), "2", 1), "shutdown must reject late task registration")
+	require.False(t, e.StartLoops(context.Background(), newTestHandle(dto.TaskInfo{ID: "2"}), nil, func(context.Context) {}), "shutdown must reject late task registration")
 	finish()
 	select {
 	case <-resourcesReleased:

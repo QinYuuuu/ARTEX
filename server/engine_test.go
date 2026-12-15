@@ -2,17 +2,18 @@ package server
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,12 +24,9 @@ func TestEngineLLMRetryPolicy(t *testing.T) {
 	require.Equal(t, modelErrorRetryBackoff, backoff)
 	require.Equal(t, defaultEmptyTurnNudges, engine.emptyTurnNudgeLimit())
 
-	store := mockdb.NewMockLLMStore(t)
-	store.EXPECT().LLMRetryPolicy().Return(db.LLMRetryPolicy{
-		Intent: db.RetryRule{Attempts: 4, IntervalMS: 250},
-		Empty:  db.RetryRule{Attempts: -1},
-	}).Twice()
-	engine.llmStore = store
+	engine.retryRules = func() (dto.RetryRule, dto.RetryRule) {
+		return dto.RetryRule{Attempts: 4, IntervalMS: 250}, dto.RetryRule{Attempts: -1}
+	}
 	retries, backoff = engine.modelErrorRetryPolicy()
 	require.Equal(t, 4, retries)
 	require.Equal(t, 250*time.Millisecond, backoff)
@@ -41,14 +39,14 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	task := &wrapped{newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})}
 	other := newTestHandle(dto.TaskInfo{ID: "8", ExplorationID: 80})
 	engine := newEngine()
-	engine.registry = registryForTest("7", task, other)
-	store := mockdb.NewMockExplorationActivityStore(t)
-	store.EXPECT().AppendActivity(int64(70), db.Activity{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
-	engine.activity = store
-	events, unsubscribe := engine.Broadcaster().Subscribe("7")
+	engine.Registry = registryForTest("7", task, other)
+	store := mockcomponent.NewMockActivityWriter(t)
+	store.EXPECT().Append(task.Info(), dto.ActivityEvent{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
+	engine.events.Writer = store
+	events, unsubscribe := engine.events.Subscribe("7")
 	defer unsubscribe()
-	captured := engine.registry.Resolve("active")
-	require.True(t, engine.registry.SelectActive("8"))
+	captured := engine.Registry.Resolve("active")
+	require.True(t, engine.Registry.SelectActive("8"))
 
 	result := engine.EmitActivity(captured, taskruntime.Activity{Kind: "text", Summary: "event"})
 	require.EqualValues(t, 42, result.Seq)
@@ -58,18 +56,22 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	require.Zero(t, engine.LastActivity("8"))
 }
 
-func TestEngineActivityDiagnosesMissingExploration(t *testing.T) {
-	engine := newEngine()
-	activity := mockdb.NewMockExplorationActivityStore(t)
-	explorations := mockdb.NewMockExplorationStore(t)
-	engine.activity, engine.explorations = activity, explorations
-	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
-	event := db.Activity{Kind: "text", Summary: "event"}
-	activity.EXPECT().AppendActivity(info.ExplorationID, event).Return(0, &pgconn.PgError{Code: "23503"}).Times(3)
-	explorations.EXPECT().ExplorationDiag(info.ExplorationID).Return(false, 0, 71, nil).Once()
-
-	require.Equal(t, event, engine.emitActivity(info, event))
-	require.NotZero(t, engine.LastActivity(info.ID))
+func TestEngineDetachedClaimFailureReleasesOperation(t *testing.T) {
+	e := newEngine()
+	intents := mockcomponent.NewMockTaskIntents(t)
+	e.intents = intents
+	e.SetAuthoritativeAgentResolver(func(taskruntime.Handle) (*agent.Planner, *agent.Worker) {
+		return nil, &agent.Worker{}
+	})
+	task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})
+	failure := errors.New("claim failed")
+	intents.EXPECT().ClaimPaused(int64(70), int64(10)).Run(func(int64, int64) {
+		require.EqualValues(t, 1, e.InflightCount("7"))
+	}).Return(nil, failure).Once()
+	err := e.runDetachedIntent(t.Context(), task, 10, "request", "message", "resolved")
+	require.ErrorIs(t, err, failure)
+	require.Zero(t, e.InflightCount("7"))
+	require.Empty(t, task.Wakeups())
 }
 
 func TestEngineActiveLLMCallsConcurrent(t *testing.T) {
@@ -243,5 +245,50 @@ func TestSteerHooksStopNudgesEmptyTurn(t *testing.T) {
 		if _, blocking, _ := h.Stop(context.Background(), empty); blocking != nil {
 			t.Fatalf("无计数器时不应注入: %v", blocking)
 		}
+	})
+}
+
+// Keep admission tests on the already-started path without starting agents.
+func startIdleTask(t *testing.T, e *Engine, task taskruntime.Handle) {
+	t.Helper()
+	require.True(t, e.StartLoops(t.Context(), task, nil, func(ctx context.Context) { <-ctx.Done() }))
+	t.Cleanup(func() { e.StopTask(task.TaskID()) })
+}
+
+// Install the barrier between the worker's initial pause check and admission.
+type deletingOnRead struct {
+	taskruntime.Handle
+	once  sync.Once
+	begin func()
+}
+
+func (h *deletingOnRead) LifecycleState() taskruntime.LifecycleState {
+	h.once.Do(h.begin)
+	return h.Handle.LifecycleState()
+}
+
+func TestWorkerLoopSurvivesRolledBackDeletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEngine()
+		task := &deletingOnRead{
+			Handle: newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}),
+			begin:  func() { e.BeginDelete("7") },
+		}
+		e.Registry = registryForTest("7", task)
+		intents := mockcomponent.NewMockTaskIntents(t)
+		e.intents = intents
+		e.SetAuthoritativeAgentResolver(func(taskruntime.Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} })
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		intents.EXPECT().ClaimNext(int64(70), "worker").Run(func(int64, string) { cancel() }).Return(nil).Once()
+		go e.workerLoop(ctx, task, "worker")
+		synctest.Wait()
+		require.True(t, e.IsDeleting("7"))
+		require.Zero(t, e.InflightCount("7"))
+		e.AbortDelete("7", false)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		require.Zero(t, e.InflightCount("7"))
 	})
 }

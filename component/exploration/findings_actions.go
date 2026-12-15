@@ -133,10 +133,10 @@ func (s *service) StartFindingRetest(ctx context.Context, in dto.FindingRetestSt
 			return invalid(apperrors.Conflict, "请为复测 Agent 启用并绑定工具："+key)
 		}
 	}
-	if s.chat == nil || !s.chat.Available(db.FindingRetestAgentKey) {
+	if s.chat == nil || !s.chat.ChatAvailable(db.FindingRetestAgentKey) {
 		reason := "LLM 未就绪，无法复测"
 		if s.chat != nil {
-			reason = s.chat.UnavailableReason()
+			reason = s.chat.ChatUnavailableReason()
 		}
 		return invalid(apperrors.Unavailable, reason)
 	}

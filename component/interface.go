@@ -159,6 +159,22 @@ type Tasks interface {
 	LLMResolution(context.Context, string) (dto.TaskLLMRoles, error)
 }
 
+// ActivityWriter appends one engine event and returns its committed sequence.
+type ActivityWriter interface {
+	Append(dto.TaskInfo, dto.ActivityEvent) (int64, error)
+}
+
+// TaskIntents owns exploration checks and conditional intent transitions
+// used by the task engine. The engine owns execution and cancellation.
+type TaskIntents interface {
+	HasOpenGoal(expID int64) (bool, error)
+	HasActiveIntent(expID int64) (bool, error)
+	ClaimNext(expID int64, worker string) *dto.WorkerIntent
+	ClaimPaused(expID, id int64) (*dto.WorkerIntent, error)
+	TransitionRunning(expID, id int64, next string) error
+	BlockForQuota(expID, id int64) error
+}
+
 // TaskGoals prepares initial objectives before the task engine starts.
 type TaskGoals interface {
 	NeedsInitialization(explorationID int64) bool

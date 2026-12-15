@@ -26,8 +26,14 @@ type PauseStore interface {
 // the row was removed or its expected state changed concurrently.
 type LifecycleStore interface {
 	PauseStore
+	ExecutionStore
 	ApplyAdmission(id, expectedStatus, status string, queued bool, mode string, preservePosition bool) (AdmissionCommit, error)
 	Enqueue(id, mode string) (queuedAt time.Time, committedMode string, err error)
+}
+
+// ExecutionStore limits running tasks to clock and status writes. Admission
+// and pause operations belong to the coordinator.
+type ExecutionStore interface {
 	StampFirstRun(id string, timeoutSeconds int) (deadline *time.Time, err error)
 	SetTerminalStatusGuarded(id, status string) (won bool, err error)
 	SetStatus(id, status string) (terminal bool, err error)
@@ -160,7 +166,7 @@ func Enqueue(r *Registry, store LifecycleStore, id, mode string) error {
 // StampFirstRun stamps the first real run and its absolute deadline, then
 // mirrors the deadline on the live handle. The store is idempotent, so a
 // restart keeps the original clock.
-func StampFirstRun(r *Registry, store LifecycleStore, id string, timeoutSeconds int) (int64, error) {
+func StampFirstRun(r *Registry, store ExecutionStore, id string, timeoutSeconds int) (int64, error) {
 	if r == nil || store == nil {
 		return 0, errExecutionUnavailable
 	}
@@ -185,7 +191,7 @@ func StampFirstRun(r *Registry, store LifecycleStore, id string, timeoutSeconds 
 
 // SetStatusGuarded commits a terminal status only when no other terminal
 // writer won, then publishes the won status to the live handle.
-func SetStatusGuarded(r *Registry, store LifecycleStore, id, status string) (won bool, err error) {
+func SetStatusGuarded(r *Registry, store ExecutionStore, id, status string) (won bool, err error) {
 	if r == nil || store == nil {
 		return false, errExecutionUnavailable
 	}
@@ -206,7 +212,7 @@ func SetStatusGuarded(r *Registry, store LifecycleStore, id, status string) (won
 
 // SetStatus persists a lifecycle status and mirrors the database's
 // completed_at rule on the live handle without a reload.
-func SetStatus(r *Registry, store LifecycleStore, id, status string) error {
+func SetStatus(r *Registry, store ExecutionStore, id, status string) error {
 	if r == nil || store == nil {
 		return errExecutionUnavailable
 	}

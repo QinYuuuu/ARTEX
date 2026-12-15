@@ -8,10 +8,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Autumn-27/artex/component/activity"
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
+	"github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/enrich"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/trafficruntime"
@@ -106,9 +106,6 @@ func (s *Runtime) initRuntimeResources(cfg *config.Config) error {
 			log.Printf("[proxy] 全局代理 %q 无效，已忽略: %v", proxy, err)
 		}
 	}
-	// Asset auto-completion engine (§5): HTTP probes routed through the recording
-	// proxy (via ProxyAddr, which honors the traffic-capture toggle).
-	s.enrich = enrich.New(s.assets, s.ProxyAddr, 4)
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
 	// restart with capture already on keeps Playwright routed through the proxy.
 	settingscomponent.SyncBrowserProxy(s.resourceConfig)
@@ -128,28 +125,21 @@ func (s *Runtime) initRuntimeResources(cfg *config.Config) error {
 // pool-free tests.
 func (s *Runtime) buildEngine() *Engine {
 	e := newEngine()
-	e.enrich = s.enrich
 	if s.pg != nil {
-		e.explorations = db.NewExplorationStoreWithDB(s.pg)
-		e.llmStore = db.NewLLMStoreWithDB(s.pg)
-		e.nodes = db.NewExplorationNodeStoreWithDB(s.pg)
-		e.activity = db.NewExplorationActivityStoreWithDB(s.pg)
+		e.intents = tasks.NewIntents()
+		e.events.Writer = activity.NewWriter()
+		e.retryRules = s.modelRuntime().WorkerRetryRules
 	}
-	e.registry = s.taskRegistry()
+	e.Registry = s.taskRegistry()
 	e.tasks = s.taskStorage()
-	e.users = &s.life.users
+	e.timeouts.Store = e.tasks
+	e.Users = &s.life.users
 	e.resourceConfig = s.resourceConfig
 	return e
 }
 
 func (s *Runtime) agentProxy() trafficruntime.AgentProxy {
 	return trafficruntime.AgentProxy{Settings: &s.settingsState, Recorder: s.traffic}
-}
-
-// ProxyAddr reports the recording proxy address honoring the capture toggle.
-func (s *Runtime) ProxyAddr() string {
-	addr, _ := s.agentProxy().Snapshot()
-	return addr
 }
 
 // modelRuntime returns the process-level model runtime. Construction is lazy so

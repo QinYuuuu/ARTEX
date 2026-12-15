@@ -7,7 +7,6 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	interceptruntime "github.com/Autumn-27/artex/internal/interceptruntime"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
@@ -39,7 +38,6 @@ type Runtime struct {
 	// Data plane. The application entry point owns the database pool; the
 	// stores and registry borrow it and live for the application's lifetime.
 	pg        *db.DB
-	assets    db.AssetStore
 	taskStore db.TaskStore
 	dir       string
 
@@ -55,7 +53,6 @@ type Runtime struct {
 	interceptState  *interceptruntime.State
 	interceptModels *llmruntime.ReviewModels
 	traffic         *traffic.Traffic
-	enrich          *enrich.Engine
 
 	configPath              string
 	sideRequestOutputTokens int

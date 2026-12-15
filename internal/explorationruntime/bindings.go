@@ -12,8 +12,8 @@ import (
 // when it is not, the user-facing reason. The model runtime implements it
 // without exposing its agent cache or providers to this package.
 type ChatAvailability interface {
-	Available(key string) bool
-	UnavailableReason() string
+	ChatAvailable(key string) bool
+	ChatUnavailableReason() string
 }
 
 // Runtime is the per-application exploration environment. The application owns

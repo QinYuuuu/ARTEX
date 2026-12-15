@@ -5,7 +5,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -16,18 +15,18 @@ func (s *TaskCoordinator) startTaskEngine(t taskruntime.Handle) {
 		return
 	}
 	info := t.Info()
-	ctx := s.engine.execContextFor(s.ctx, info.ID)
+	ctx := s.engine.ExecContext(s.ctx, info.ID)
 	if ctx.Err() != nil || s.engine.IsDeleting(info.ID) {
 		return
 	}
-	s.engine.emitActivity(info, db.Activity{Worker: "planner", Kind: "round",
+	s.engine.events.Emit(info, dto.ActivityEvent{Worker: "planner", Kind: "round",
 		Summary: "第 0 轮目标拆解"})
 	summaries := s.goals.Initialize(ctx, info)
 	if ctx.Err() != nil || s.engine.IsDeleting(info.ID) {
 		return
 	}
 	for _, summary := range summaries {
-		s.engine.emitActivity(info, db.Activity{Worker: "planner", Kind: "text", Summary: summary})
+		s.engine.events.Emit(info, dto.ActivityEvent{Worker: "planner", Kind: "text", Summary: summary})
 	}
 	if ctx.Err() != nil || s.engine.IsDeleting(info.ID) {
 		return
@@ -42,9 +41,7 @@ func (r *Runtime) decomposeGoals(ctx context.Context, info dto.TaskInfo) []dto.G
 	r.engine.BeginLLMCall(info.ID)
 	defer r.engine.EndLLMCall(info.ID)
 	goals := r.agents.AgentsForTask(info.ID).Goals
-	specs := goals.Decompose(ctx, r.dir, info.Goal, info.Description, agent.NewBlackboard(info.ExplorationID), taskID, func(record db.Activity) {
-		r.engine.emitActivity(info, record)
-	})
+	specs := goals.Decompose(ctx, r.dir, info.Goal, info.Description, agent.NewBlackboard(info.ExplorationID), taskID, r.engine.events.AgentEmitter(info))
 	out := make([]dto.GoalInput, len(specs))
 	for i, spec := range specs {
 		out[i] = dto.GoalInput(spec)

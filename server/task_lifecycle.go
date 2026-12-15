@@ -11,12 +11,13 @@ import (
 )
 
 func (s *TaskCoordinator) taskExecution(ctx context.Context) taskruntime.Execution {
+	control := taskEngineControl{s: s}
 	return taskruntime.Execution{
 		Context:     ctx,
-		Runner:      s.engine,
+		Runner:      control,
 		Storage:     s.taskStorage(),
 		Admission:   s.taskAdmission(),
-		Engine:      taskEngineControl{s: s},
+		Engine:      control,
 		Scheduler:   taskScheduler{s: s},
 		BeginDelete: s.beginTaskDelete,
 		AbortDelete: s.abortTaskDelete,
@@ -45,14 +46,6 @@ func (s *TaskCoordinator) taskAdmission() taskruntime.Admission {
 		Admit:        s.admitTask,
 		ResumePaused: s.admitPausedTask,
 	}
-}
-
-// BeginOperation reserves an in-flight slot until the caller releases it.
-func (e *Engine) BeginOperation(id string) (func(), bool) {
-	if !e.beginTaskOperation(id) {
-		return nil, false
-	}
-	return func() { e.decInflight(id) }, true
 }
 
 // beginTaskDelete serializes the delete barrier with pause, resume, admission,
@@ -98,7 +91,7 @@ func (s *TaskCoordinator) waitTaskQuiescent(ctx context.Context, taskID string) 
 	defer ticker.Stop()
 	for {
 		chatBusy := s.chatTurns.Busy(taskID)
-		if s.engine.inflightCount(taskID) == 0 && !chatBusy {
+		if s.engine.InflightCount(taskID) == 0 && !chatBusy {
 			return nil
 		}
 		select {
