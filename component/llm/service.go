@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
-	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
@@ -19,21 +18,8 @@ type service struct {
 	store    db.LLMStore
 	settings db.SettingsStore
 	tasks    profileTasks
-	models   modelState
+	models   llmruntime.ModelRuntime
 	client   llmclient.Client
-}
-
-// modelState is the shared model state used by configuration and status queries.
-type modelState interface {
-	HealthSnapshot() map[int64]dto.LLMHealthState
-	ResetHealth(int64)
-	ApplyRetryPolicy()
-	Current() (dto.ModelConfig, string, bool)
-	InvalidateProfiles()
-	ActiveConfig() (dto.ModelConfig, string, bool)
-	Apply(dto.ModelConfig, string) error
-	ReapplyActive()
-	TaskAvailable(taskruntime.LLMState, ...string) bool
 }
 
 func New(cfg *config.Config) (component.LLM, error) {

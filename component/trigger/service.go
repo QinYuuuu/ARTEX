@@ -31,7 +31,7 @@ type service struct {
 	agents  agentReader
 	run     component.Conversation
 	runtime queue
-	ready   func() bool
+	models  llmruntime.ModelRuntime
 }
 
 var _ component.Trigger = (*service)(nil)
@@ -56,14 +56,14 @@ func New(cfg *config.Config) (component.Trigger, error) {
 		agents:  db.NewAgentStore(),
 		run:     run,
 		runtime: state,
-		ready:   models.ChatReady,
+		models:  models,
 	}, nil
 }
 
 // Fire snapshots the agent's behavior and submits one assembled event. The
 // behavior read happens before the queue lock is taken.
 func (s *service) Fire(in dto.TriggerFire) {
-	if s.runtime == nil || s.store == nil || (s.ready != nil && !s.ready()) {
+	if s.runtime == nil || s.store == nil || (s.models != nil && !s.models.ChatReady()) {
 		return
 	}
 	s.runtime.Submit(in.AgentKey, s.behavior(in.AgentKey), triggerruntime.Run{

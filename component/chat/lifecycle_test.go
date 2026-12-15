@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	chatfile "github.com/Autumn-27/artex/builder/file/chat"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"

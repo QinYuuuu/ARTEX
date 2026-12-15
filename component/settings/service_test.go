@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -86,11 +86,23 @@ type fixture struct {
 	proxyErr      error
 }
 
-func newFixture() *fixture {
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
 	f := &fixture{}
 	f.settingsState.events = &f.events
 	f.store = &fakeStore{values: map[string]string{}, events: &f.events}
-	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: &f.settingsState}, models: f, tasks: f, proxy: f}
+	models := mockruntime.NewMockModelRuntime(t)
+	models.EXPECT().InvalidateProfiles().Run(func() { f.events = append(f.events, "invalidate") }).Maybe()
+	models.EXPECT().Rebuild().RunAndReturn(func() error {
+		f.events = append(f.events, "rebuild")
+		return f.rebuildErr
+	}).Maybe()
+	models.EXPECT().RecordingEnabled().RunAndReturn(func() bool { return f.recording }).Maybe()
+	models.EXPECT().SetRecordingEnabled(mock.Anything).Run(func(on bool) {
+		f.events = append(f.events, "publish:recording")
+		f.recording = on
+	}).Maybe()
+	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: &f.settingsState}, models: models, tasks: f, proxy: f}
 	return f
 }
 
@@ -103,20 +115,10 @@ func (f *fixture) SetUpstreamProxy(address string) error {
 	return f.proxyErr
 }
 
-func (f *fixture) InvalidateProfiles() { f.events = append(f.events, "invalidate") }
-func (f *fixture) Rebuild() error      { f.events = append(f.events, "rebuild"); return f.rebuildErr }
-
-func (f *fixture) RecordingEnabled() bool { return f.recording }
-
-func (f *fixture) SetRecordingEnabled(on bool) {
-	f.events = append(f.events, "publish:recording")
-	f.recording = on
-}
-
 func ptr[T any](v T) *T { return &v }
 
 func TestGetDefaultsAndSecrets(t *testing.T) {
-	f := newFixture()
+	f := newFixture(t)
 	f.settingsState.State.PublishGlobalProxy("http://localhost:8080")
 	f.settingsState.State.Publish(dto.WebSearchUpdate{BraveKey: ptr(" secret-brave "), TavilyKey: ptr("\n")})
 	f.store.values[settingPythonInterp] = " /usr/bin/python3 "
@@ -147,7 +149,7 @@ func TestGetDefaultsAndSecrets(t *testing.T) {
 }
 
 func TestUpdateNormalizesAndKeepsPartialValues(t *testing.T) {
-	f := newFixture()
+	f := newFixture(t)
 	f.settingsState.State.Publish(dto.WebSearchUpdate{Enabled: ptr(true), Backend: ptr("tavily"), BraveKey: ptr("saved"), TavilyKey: ptr("saved2"), Proxy: ptr("http://saved:80")})
 	f.store.values[settingConcurrencyOn] = "true"
 	f.store.values[settingConcurrencyLimit] = "9"
@@ -178,7 +180,7 @@ func TestUpdateNormalizesAndKeepsPartialValues(t *testing.T) {
 }
 
 func TestUpdateEffectsFollowPersistence(t *testing.T) {
-	f := newFixture()
+	f := newFixture(t)
 	out, err := f.s.Update(t.Context(), dto.SettingsPatch{
 		ConstraintsInjectPlanner: ptr(false), ConstraintsInjectWorker: ptr(false), NoaCompaction: ptr(true), NotifyEnabled: ptr(false),
 		LLMRecord: ptr(true), LLMPoolEnabled: ptr(true), LLMPoolBindFallback: ptr(true),
@@ -217,7 +219,7 @@ func TestUpdateValidationAndHistoricalFailureCategories(t *testing.T) {
 		{"notify storage", dto.SettingsPatch{NotifyEnabled: ptr(true)}, settingNotifyEnabled, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture()
+			f := newFixture(t)
 			f.store.failKey = tc.failKey
 			_, err := f.s.Update(t.Context(), tc.in)
 			require.Error(t, err)
@@ -239,13 +241,13 @@ func TestUpdateValidationAndHistoricalFailureCategories(t *testing.T) {
 
 func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 	t.Run("late validation", func(t *testing.T) {
-		f := newFixture()
+		f := newFixture(t)
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{NotifyEnabled: ptr(false), NotifyBaseURL: ptr("ftp://bad")})
 		require.Error(t, err)
 		require.Equal(t, "false", f.store.values[settingNotifyEnabled])
 	})
 	t.Run("second pool write", func(t *testing.T) {
-		f := newFixture()
+		f := newFixture(t)
 		f.store.failKey = settingLLMPoolBindFallback
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{LLMPoolEnabled: ptr(true), LLMPoolBindFallback: ptr(true)})
 		require.Error(t, err)
@@ -253,7 +255,7 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 		require.NotContains(t, f.events, "invalidate")
 	})
 	t.Run("web search staged publication", func(t *testing.T) {
-		f := newFixture()
+		f := newFixture(t)
 		f.store.failKey = settingTavilyKey
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{WebSearchEnabled: ptr(true), WebSearchBackend: ptr(" "), BraveKey: ptr(" raw "), TavilyKey: ptr("new"), WebSearchProxy: ptr("http://proxy:80")})
 		require.Error(t, err)
@@ -265,7 +267,7 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 		require.NotContains(t, f.events, "rebuild")
 	})
 	t.Run("rebuild failure", func(t *testing.T) {
-		f := newFixture()
+		f := newFixture(t)
 		f.rebuildErr = errors.New("rebuild failed")
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{TrafficCapture: ptr(true)})
 		require.ErrorIs(t, err, f.rebuildErr)
@@ -273,7 +275,7 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 		require.Equal(t, "true", f.store.values[settingTrafficCapture])
 	})
 	t.Run("proxy effect failure", func(t *testing.T) {
-		f := newFixture()
+		f := newFixture(t)
 		f.proxyErr = errors.New("proxy apply failed")
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{GlobalProxy: ptr("http://localhost:80")})
 		require.EqualError(t, err, "proxy apply failed")
@@ -283,7 +285,7 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 }
 
 func TestEmptyUpdateAndUnavailable(t *testing.T) {
-	f := newFixture()
+	f := newFixture(t)
 	_, err := f.s.Update(t.Context(), dto.SettingsPatch{})
 	require.NoError(t, err)
 	require.Empty(t, f.events)
@@ -295,12 +297,11 @@ func TestEmptyUpdateAndUnavailable(t *testing.T) {
 }
 
 func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
-	f := newFixture()
-	models := &llmruntime.Execution{Runtime: &llmruntime.Runtime{}}
-	f.s.models = models
+	f := newFixture(t)
+	models := f.s.models
 	reader := &service{Reader: f.s.Reader, tasks: f, proxy: f, models: models}
 	// The live recorder state, rather than a persisted or Server snapshot, is authoritative.
-	models.SetRecordingEnabled(true)
+	f.recording = true
 	out, err := reader.Get(t.Context())
 	require.NoError(t, err)
 	require.True(t, out.LLMRecord)
@@ -344,7 +345,7 @@ func TestRuntimeOperationsRequirePublishedResourcesBeforeWriting(t *testing.T) {
 }
 
 func TestPublicationPrecedesRuntimeEffects(t *testing.T) {
-	f := newFixture()
+	f := newFixture(t)
 	store := mockdb.NewMockMCPStore(t)
 	f.s.mcp = store
 	store.EXPECT().List(mock.Anything).RunAndReturn(func(context.Context) ([]*db.MCPServer, error) {

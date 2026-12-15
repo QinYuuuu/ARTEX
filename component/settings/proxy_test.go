@@ -13,7 +13,7 @@ import (
 )
 
 func TestBrowserSyncUsesPublishedSettingsAndPreservesOtherFields(t *testing.T) {
-	f := newFixture()
+	f := newFixture(t)
 	store := mockdb.NewMockMCPStore(t)
 	f.s.mcp = store
 	other := &db.MCPServer{Name: "other"}

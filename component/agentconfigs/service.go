@@ -16,17 +16,12 @@ import (
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 )
 
-type agentRuntime interface {
-	InvalidateProfiles()
-	RefreshAgents()
-}
-
 type service struct {
 	store      db.AgentStore
 	visibility db.VisibilityStore
 	profiles   db.LLMStore
 	triggers   db.TriggerStore
-	runtime    agentRuntime
+	runtime    llmruntime.ModelRuntime
 }
 
 var _ component.AgentConfigs = (*service)(nil)

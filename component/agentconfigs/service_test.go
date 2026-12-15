@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -44,16 +45,11 @@ func TestPrepareBuiltinGuards(t *testing.T) {
 	require.EqualError(t, err, "agent not found")
 }
 
-type observedRuntime struct{ events *[]string }
-
-func (r observedRuntime) InvalidateProfiles() { *r.events = append(*r.events, "profiles") }
-func (r observedRuntime) RefreshAgents()      { *r.events = append(*r.events, "agents") }
-
 func TestConfigWriteOrderingAndRuntimePublication(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "later write fails"}[fail], func(t *testing.T) {
 			store := mockdb.NewMockAgentStore(t)
-			var events []string
+			models := mockruntime.NewMockModelRuntime(t)
 			var writeErr error
 			if fail {
 				writeErr = errors.New("write failed")
@@ -64,15 +60,16 @@ func TestConfigWriteOrderingAndRuntimePublication(t *testing.T) {
 			if !fail {
 				store.On("SetAgentTriggerBehavior", "custom", "parallel", "all", 5).Return(nil).Once().NotBefore(c3)
 			}
-			s := &service{store: store, runtime: observedRuntime{&events}}
+			if !fail {
+				mock.InOrder(models.EXPECT().InvalidateProfiles().Once().NotBefore(c3), models.EXPECT().RefreshAgents().Once())
+			}
+			s := &service{store: store, runtime: models}
 			err := s.SaveConfig(t.Context(), dto.AgentTarget{Key: "custom", TriggerRunMode: "serial", TriggerMergeMode: "all", TriggerMaxParallel: 5},
 				dto.AgentConfigPatch{ProfilePresent: true, MaxTurns: new(-2), RunSeconds: new(12), TriggerRunMode: new("parallel")})
 			if fail {
 				require.ErrorIs(t, err, writeErr)
-				require.Empty(t, events)
 			} else {
 				require.NoError(t, err)
-				require.Equal(t, []string{"profiles", "agents"}, events)
 			}
 		})
 	}
@@ -88,10 +85,10 @@ func TestConfigRejectsUnusableProfileBeforeWrites(t *testing.T) {
 
 func TestConfigAlwaysRefreshesTasksWithoutProfileChange(t *testing.T) {
 	store := mockdb.NewMockAgentStore(t)
-	var events []string
-	s := &service{store: store, runtime: observedRuntime{&events}}
+	models := mockruntime.NewMockModelRuntime(t)
+	models.EXPECT().RefreshAgents().Once()
+	s := &service{store: store, runtime: models}
 	require.NoError(t, s.SaveConfig(t.Context(), dto.AgentTarget{Key: "custom"}, dto.AgentConfigPatch{}))
-	require.Equal(t, []string{"agents"}, events)
 }
 
 func TestGetIncludesVisibilityAndProfileChoices(t *testing.T) {

@@ -33,7 +33,7 @@ type service struct {
 	constraints db.TaskConstraintStore
 	categories  db.TaskCategoryStore
 	agents      db.AgentStore
-	providers   profileProvider
+	providers   llmruntime.ModelRuntime
 	mentions    component.ChatMentions
 	registry    taskruntime.TaskRegistry
 	queries     taskruntime.TaskReader

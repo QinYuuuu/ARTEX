@@ -23,7 +23,7 @@ type profileTasks struct {
 // Deleting a profile may advance or clear a chain. Re-read committed rows
 // before reloading the global model. Only quota-blocked work can be reopened,
 // and a paused task stays paused.
-func (t profileTasks) restoreAfterDelete(models modelState) {
+func (t profileTasks) restoreAfterDelete(models llmruntime.ModelRuntime) {
 	for _, id := range t.registry.OrderedIDs() {
 		n, err := strconv.ParseInt(id, 10, 64)
 		if err != nil {

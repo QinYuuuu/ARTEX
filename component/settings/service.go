@@ -28,7 +28,7 @@ type service struct {
 	proxy      proxySource
 	mcp        db.MCPStore
 	tasks      interface{ Reconcile() }
-	models     modelState
+	models     llmruntime.ModelRuntime
 	search     websearch.Client
 }
 
@@ -38,13 +38,6 @@ type settingsState interface {
 	PublishGlobalProxy(string)
 	Snapshot() dto.WebSearchState
 	Publish(dto.WebSearchUpdate)
-}
-
-type modelState interface {
-	InvalidateProfiles()
-	Rebuild() error
-	RecordingEnabled() bool
-	SetRecordingEnabled(bool)
 }
 
 // New borrows the initialized database without reading settings or starting work.

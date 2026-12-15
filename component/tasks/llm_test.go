@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -13,22 +13,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
-
-type readyProvider struct {
-	available bool
-	current   dto.ModelConfig
-	name      string
-}
-
-func (p readyProvider) Current() (dto.ModelConfig, string, bool) {
-	return p.current, p.name, p.current.Model != ""
-}
-
-func (p readyProvider) LoadProfileConfig(int64) (dto.ModelConfig, bool) {
-	return p.current, p.available
-}
-
-func (p readyProvider) ProfileAvailable(int64) bool { return p.available }
 
 func TestUpdateLLMValidationAndMapping(t *testing.T) {
 	profiles := mockdb.NewMockLLMStore(t)
@@ -213,7 +197,9 @@ func TestLLMResolutionPrefersAgentBinding(t *testing.T) {
 		agents.EXPECT().GetAgentByKey(key).Return(&db.Agent{LLMProfileID: &binding}, nil).Once()
 		profiles.EXPECT().ProfileByID(binding).Return(&db.LLMProfile{ID: binding, APIKey: "key", Name: "bound", Format: "openai", Model: "m"}, nil).Once()
 	}
-	s := &service{registry: registry, agents: agents, profiles: profiles, providers: readyProvider{available: true}}
+	models := mockruntime.NewMockModelRuntime(t)
+	models.EXPECT().ProfileAvailable(binding).Return(true).Times(3)
+	s := &service{registry: registry, agents: agents, profiles: profiles, providers: models}
 	out, err := s.LLMResolution(t.Context(), "7")
 	require.NoError(t, err)
 	require.True(t, out.MainAgent.Available)
@@ -241,7 +227,9 @@ func TestTaskRoleReadsCurrentModelAndNameTogether(t *testing.T) {
 		profiles := mockdb.NewMockLLMStore(t)
 		agents.EXPECT().GetAgentByKey("planner").Return(nil, nil).Once()
 		profiles.EXPECT().ActiveProfile().Return(nil, nil).Once()
-		s := &service{agents: agents, profiles: profiles, providers: readyProvider{current: dto.ModelConfig{Model: "environment-model"}, name: name}}
+		models := mockruntime.NewMockModelRuntime(t)
+		models.EXPECT().Current().Return(dto.ModelConfig{Model: "environment-model"}, name, true).Once()
+		s := &service{agents: agents, profiles: profiles, providers: models}
 		got, err := s.resolveTaskRoleLLM(taskruntime.LLMState{}, "planner")
 		require.NoError(t, err)
 		if name == "" {

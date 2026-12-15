@@ -30,7 +30,7 @@ func TestWebSearchSavedFallbackAndUnsavedOverrides(t *testing.T) {
 		{"form overrides", dto.WebSearchTestInput{Backend: " brave-free ", BraveKey: " new-brave ", TavilyKey: "new-tavily", Proxy: " http://proxy:80 "}, websearch.Config{Backend: " brave-free ", BraveAPIKey: " new-brave ", TavilyAPIKey: "new-tavily", Proxy: "http://proxy:80"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture()
+			f := newFixture(t)
 			f.settingsState.State.Publish(dto.WebSearchUpdate{Backend: ptr("tavily"), BraveKey: ptr("saved-brave"), TavilyKey: ptr("saved-tavily"), Proxy: ptr("http://saved:80")})
 			before := f.settingsState.Snapshot()
 			var probeCtx context.Context
@@ -65,7 +65,7 @@ func TestWebSearchDeepSeekCredentialsAndTimeout(t *testing.T) {
 		{"read error", &db.LLMProfile{APIKey: "ignored"}, errors.New("read failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture()
+			f := newFixture(t)
 			f.store.profile = tc.profile
 			f.store.profileError = tc.err
 			f.s.search = probeFunc(func(ctx context.Context, cfg websearch.Config, query string, limit int) (int, error) {
@@ -103,12 +103,12 @@ func TestWebSearchFailuresAndRequestCancellation(t *testing.T) {
 		{"provider", 2, errors.New("probe failed"), "probe failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture()
+			f := newFixture(t)
 			f.s.search = probeFunc(func(context.Context, websearch.Config, string, int) (int, error) { return tc.count, tc.err })
 			require.Equal(t, dto.WebSearchTestResult{Backend: "ddgs", Error: tc.want}, f.s.TestWebSearch(t.Context(), dto.WebSearchTestInput{}))
 		})
 	}
-	f := newFixture()
+	f := newFixture(t)
 	f.s.search = probeFunc(func(ctx context.Context, _ websearch.Config, _ string, _ int) (int, error) { return 0, ctx.Err() })
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -120,7 +120,7 @@ func TestSearchPublicationPreservesPartialWriteBoundaries(t *testing.T) {
 	old := dto.WebSearchState{WebSearchBackend: "tavily", BraveKey: "old-brave", TavilyKey: "old-tavily", WebSearchProxy: "old-proxy"}
 	for i, failKey := range []string{settingWebSearchOn, settingWebSearchBackend, settingBraveKey, settingTavilyKey, settingWebSearchProxy} {
 		t.Run(failKey, func(t *testing.T) {
-			f := newFixture()
+			f := newFixture(t)
 			state := &settingsruntime.State{}
 			state.Publish(dto.WebSearchUpdate{Backend: &old.WebSearchBackend, BraveKey: &old.BraveKey, TavilyKey: &old.TavilyKey, Proxy: &old.WebSearchProxy})
 			f.s.state = state

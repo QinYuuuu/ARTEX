@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
@@ -44,7 +45,9 @@ func TestBindingsShareHealthAndKeepOwnerLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	second, err := Lookup(&config.Config{RuntimeID: cfg.RuntimeID})
 	require.NoError(t, err)
-	require.Same(t, owner, first)
+	require.Same(t, owner, first.(*binding).Runtime)
+	require.ErrorIs(t, first.Apply(dto.ModelConfig{}, ""), errAgentEnvironment)
+	require.False(t, first.Ready())
 	require.Same(t, first, second)
 	snapshot := first.HealthSnapshot()
 	require.Equal(t, 2, snapshot[7].Fails)
@@ -97,7 +100,7 @@ func TestBindingIsolationValidationAndStaleRelease(t *testing.T) {
 		wg.Go(func() {
 			runtime, err := Lookup(cfg)
 			require.NoError(t, err)
-			require.Same(t, owner, runtime)
+			require.Same(t, owner, runtime.(*binding).Runtime)
 			runtime.ResetHealth(7)
 		})
 	}
