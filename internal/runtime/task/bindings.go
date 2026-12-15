@@ -99,6 +99,18 @@ func LookupExecution(cfg *config.Config) (TaskRegistry, TaskReader, error) {
 	return q.registry, q, nil
 }
 
+// LookupGoalDecomposer borrows only the first-round model operation.
+func LookupGoalDecomposer(cfg *config.Config) (GoalDecomposer, error) {
+	r, err := Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if r.execution == nil || r.execution.Goals == nil {
+		return nil, errExecutionUnavailable
+	}
+	return r.execution.Goals, nil
+}
+
 // ArchiveSignal coalesces wakeups for one application's archive worker.
 // The durable queue remains the source of truth.
 type ArchiveSignal struct {

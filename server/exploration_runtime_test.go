@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"testing"
 
 	"github.com/Autumn-27/artex/common/dto"
@@ -42,10 +41,4 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.ErrorContains(t, err, "not initialized")
 	_, err = explorationruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
-}
-
-func TestCreateGoalsNilTask(t *testing.T) {
-	if got := (testServer(&Runtime{})).createGoals(context.Background(), nil, nil); len(got) != 0 {
-		t.Fatalf("nil task produced goals: %+v", got)
-	}
 }

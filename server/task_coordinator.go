@@ -1,6 +1,10 @@
 package server
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/Autumn-27/artex/component"
+)
 
 // TaskCoordinator owns task execution adaptation: admission and concurrency
 // scheduling, the delete/drain barriers, task storage adaptation and the live
@@ -13,5 +17,7 @@ import "sync"
 // over-promote past the limit.
 type TaskCoordinator struct {
 	*Runtime
-	concMu sync.Mutex
+	concMu   sync.Mutex
+	goals    component.TaskGoals
+	settings component.Settings
 }

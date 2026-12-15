@@ -188,6 +188,11 @@ packages:
           pkgname: mock_component
           structname: MockTaskArchive
           filename: task_archive.go
+      TaskGoals:
+        config:
+          pkgname: mock_component
+          structname: MockTaskGoals
+          filename: task_goals.go
       Tasks:
         config:
           pkgname: mock_component
