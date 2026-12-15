@@ -159,14 +159,14 @@ func TestTaskTemplateOptionalFieldsAndJSON(t *testing.T) {
 		t.Fatalf("explicit clearing failed: %+v", cleared)
 	}
 	var storedRules string
-	if err := d.QueryRow(`SELECT intercept_rules::text FROM task_templates WHERE id=$1`, created.ID).Scan(&storedRules); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT intercept_rules::text FROM task_templates WHERE id=$1`, created.ID).Scan(&storedRules); err != nil {
 		t.Fatal(err)
 	}
 	if storedRules != "[]" {
 		t.Fatalf("stored rules = %q, want []", storedRules)
 	}
 	// Existing JSON null rows must retain the prior empty-array API response.
-	if _, err := d.Exec(`UPDATE task_templates SET intercept_rules='null'::jsonb WHERE id=$1`, created.ID); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE task_templates SET intercept_rules='null'::jsonb WHERE id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := store.GetTaskTemplate(created.ID)

@@ -63,7 +63,7 @@ func TestMgmtAPI(t *testing.T) {
 
 	// mcp create → visible to planner → resource-side sees planner → delete clears it
 	// Remove any leftover from prior run to keep the test idempotent.
-	s.pg.Exec(`DELETE FROM mcp_servers WHERE name = 't-itest'`)
+	s.pg.BunDB.DB.Exec(`DELETE FROM mcp_servers WHERE name = 't-itest'`)
 	code, out = do("POST", "/api/mcp", map[string]any{"name": "t-itest", "transport": "stdio", "command": "x", "enabled": true})
 	if code != 200 {
 		t.Fatalf("create mcp: %d", code)
@@ -85,8 +85,8 @@ func TestMgmtAPI(t *testing.T) {
 
 	// cleanup
 	do("DELETE", "/api/mcp/"+itoaTest(mid), nil)
-	s.pg.Exec(`DELETE FROM agent_prompts WHERE agent_id=$1`, ag.ID)
-	s.pg.Exec(`UPDATE agents SET current_prompt_id=NULL WHERE id=$1`, ag.ID)
+	s.pg.BunDB.DB.Exec(`DELETE FROM agent_prompts WHERE agent_id=$1`, ag.ID)
+	s.pg.BunDB.DB.Exec(`UPDATE agents SET current_prompt_id=NULL WHERE id=$1`, ag.ID)
 }
 
 func itoaTest(n int64) string {

@@ -14,8 +14,8 @@ import (
 
 // cleanup helpers to remove test data
 func cleanupCompany(d *DB, id int64) {
-	d.Exec(`DELETE FROM company_scope WHERE company_id = $1`, id)
-	d.Exec(`DELETE FROM companies WHERE id = $1`, id)
+	d.BunDB.DB.Exec(`DELETE FROM company_scope WHERE company_id = $1`, id)
+	d.BunDB.DB.Exec(`DELETE FROM companies WHERE id = $1`, id)
 }
 
 func TestCompanyUpsertAndGet(t *testing.T) {
@@ -280,13 +280,13 @@ func TestDeleteCompanyWithAssetsDeletesBoth(t *testing.T) {
 	defer cleanupCompany(d, id)
 	var assetID int64
 	domain := fmt.Sprintf("delete-assets-%d.example", stamp)
-	if err := d.QueryRow(`
+	if err := d.BunDB.DB.QueryRow(`
 INSERT INTO assets(type, domain, root_domain, company_id, company_source)
 VALUES ('root_domain', $1, $1, $2, 'explicit')
 RETURNING id`, domain, id).Scan(&assetID); err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM assets WHERE id = $1`, assetID) //nolint:errcheck
+	defer d.BunDB.DB.Exec(`DELETE FROM assets WHERE id = $1`, assetID) //nolint:errcheck
 
 	deleted, err := cs.DeleteCompanyWithAssets(id, true)
 	if err != nil {
@@ -303,7 +303,7 @@ RETURNING id`, domain, id).Scan(&assetID); err != nil {
 		t.Fatalf("company still exists: %+v", company)
 	}
 	var assetsRemaining int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM assets WHERE id = $1`, assetID).Scan(&assetsRemaining); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM assets WHERE id = $1`, assetID).Scan(&assetsRemaining); err != nil {
 		t.Fatal(err)
 	}
 	if assetsRemaining != 0 {
@@ -321,18 +321,18 @@ func TestRecomputeAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanupCompany(d, id)
-	defer d.Exec(`DELETE FROM assets WHERE root_domain = 'attr-test.com'`)
+	defer d.BunDB.DB.Exec(`DELETE FROM assets WHERE root_domain = 'attr-test.com'`)
 
 	// insert asset before adding scope
 	assetID, err := as.UpsertRootDomain(UpsertRootDomainReq{Domain: "attr-test.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM assets WHERE id = $1`, assetID)
+	defer d.BunDB.DB.Exec(`DELETE FROM assets WHERE id = $1`, assetID)
 
 	// asset should not be attributed yet
 	var companyID *int64
-	d.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, assetID).Scan(&companyID)
+	d.BunDB.DB.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, assetID).Scan(&companyID)
 	if companyID != nil {
 		t.Error("expected no company before scope added")
 	}
@@ -343,7 +343,7 @@ func TestRecomputeAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, assetID).Scan(&companyID)
+	d.BunDB.DB.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, assetID).Scan(&companyID)
 	if companyID == nil || *companyID != id {
 		t.Errorf("RecomputeAttribution: expected company %d, got %v", id, companyID)
 	}
@@ -413,13 +413,13 @@ func TestCompanyStoreBunOnly(t *testing.T) {
 	require.NotNil(t, company.Logo)
 	require.Equal(t, logo, *company.Logo)
 	var createdAt, updatedAt string
-	require.NoError(t, d.QueryRow("SELECT created_at::text, updated_at::text FROM companies WHERE id=$1", id).Scan(&createdAt, &updatedAt))
+	require.NoError(t, d.BunDB.DB.QueryRow("SELECT created_at::text, updated_at::text FROM companies WHERE id=$1", id).Scan(&createdAt, &updatedAt))
 	require.Equal(t, createdAt, company.CreatedAt)
 	require.Equal(t, updatedAt, company.UpdatedAt)
 
 	other, err := store.UpsertByName("Alpha")
 	require.NoError(t, err)
-	_, err = d.Exec("INSERT INTO assets(type, domain, company_id) VALUES ('root_domain', 'zeta.example', $1)", id)
+	_, err = d.BunDB.DB.Exec("INSERT INTO assets(type, domain, company_id) VALUES ('root_domain', 'zeta.example', $1)", id)
 	require.NoError(t, err)
 	before := d.BunDB.DBStats().Queries
 	companies, err = store.ListCompanies()
@@ -528,7 +528,7 @@ func TestCompanyMalformedIPWarningSamples(t *testing.T) {
 	warning, err := store.MalformedIPAssetWarning()
 	require.NoError(t, err)
 	require.Empty(t, warning)
-	_, err = d.Exec(`INSERT INTO assets(type, ip)
+	_, err = d.BunDB.DB.Exec(`INSERT INTO assets(type, ip)
 		SELECT 'ip', 'bad-' || i FROM generate_series(1, 6) AS i ORDER BY i`)
 	require.NoError(t, err)
 	require.NoError(t, store.RecomputeAttribution())
@@ -555,7 +555,7 @@ func TestCompanyAttributionPrecedenceAfterScopeRemoval(t *testing.T) {
 	host := add("Host", dto.ParsedScope{Kind: "ip", Net: "192.0.2.8/32"})
 	domain := add("Domain", dto.ParsedScope{Kind: "domain", Domain: "example.org"})
 	var assetID int64
-	err := d.QueryRow(`INSERT INTO assets(type, domain, root_domain, ip, icp)
+	err := d.BunDB.DB.QueryRow(`INSERT INTO assets(type, domain, root_domain, ip, icp)
 		VALUES ('subdomain', 'api.example.org', 'example.org', '192.0.2.8', 'ICP 123') RETURNING id`).Scan(&assetID)
 	require.NoError(t, err)
 	require.NoError(t, store.RecomputeAttribution())
@@ -564,13 +564,13 @@ func TestCompanyAttributionPrecedenceAfterScopeRemoval(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, &want, resolved)
 		var owner *int64
-		require.NoError(t, d.QueryRow("SELECT company_id FROM assets WHERE id=$1", assetID).Scan(&owner))
+		require.NoError(t, d.BunDB.DB.QueryRow("SELECT company_id FROM assets WHERE id=$1", assetID).Scan(&owner))
 		require.Equal(t, &want, owner)
 		_, err = store.ReplaceScope(want, nil, "")
 		require.NoError(t, err)
 	}
 	var owner *int64
-	require.NoError(t, d.QueryRow("SELECT company_id FROM assets WHERE id=$1", assetID).Scan(&owner))
+	require.NoError(t, d.BunDB.DB.QueryRow("SELECT company_id FROM assets WHERE id=$1", assetID).Scan(&owner))
 	require.Nil(t, owner)
 }
 
@@ -597,7 +597,7 @@ func TestExplicitCompanyAttributionSurvivesScopeRebuild(t *testing.T) {
 	// A pre-existing row with company_id and no provenance value represents old
 	// installations. The schema default conservatively treats it as explicit.
 	var assetID int64
-	if err := d.QueryRow(`INSERT INTO assets(type,domain,root_domain,company_id)
+	if err := d.BunDB.DB.QueryRow(`INSERT INTO assets(type,domain,root_domain,company_id)
 		VALUES ('root_domain',$1,$1,$2) RETURNING id`, domain, explicitCompany).Scan(&assetID); err != nil {
 		t.Fatal(err)
 	}
@@ -628,7 +628,7 @@ func TestExplicitCompanyAttributionSurvivesScopeRebuild(t *testing.T) {
 		t.Helper()
 		var got *int64
 		var gotSource string
-		if err := d.QueryRow(`SELECT company_id,company_source FROM assets WHERE id=$1`, id).Scan(&got, &gotSource); err != nil {
+		if err := d.BunDB.DB.QueryRow(`SELECT company_id,company_source FROM assets WHERE id=$1`, id).Scan(&got, &gotSource); err != nil {
 			t.Fatal(err)
 		}
 		if got == nil || *got != want || gotSource != source {
@@ -649,7 +649,7 @@ func TestExplicitCompanyAttributionSurvivesScopeRebuild(t *testing.T) {
 	assertCompany(appID, explicitCompany, "explicit")
 	var autoCompanyID *int64
 	var autoSource string
-	if err := d.QueryRow(`SELECT company_id,company_source FROM assets WHERE id=$1`, autoAssetID).Scan(&autoCompanyID, &autoSource); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT company_id,company_source FROM assets WHERE id=$1`, autoAssetID).Scan(&autoCompanyID, &autoSource); err != nil {
 		t.Fatal(err)
 	}
 	if autoCompanyID != nil || autoSource != "scope" {
@@ -690,7 +690,7 @@ func TestCompanyICPAttribution(t *testing.T) {
 	t.Cleanup(func() { d.Close() })
 
 	var suffix int64
-	if err := d.QueryRow(`SELECT COALESCE(MAX(id),0)+1 FROM companies`).Scan(&suffix); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT COALESCE(MAX(id),0)+1 FROM companies`).Scan(&suffix); err != nil {
 		t.Fatal(err)
 	}
 	cs := NewCompanyStoreWithDB(d)
@@ -701,10 +701,10 @@ func TestCompanyICPAttribution(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		// 不吞错误：清理失败会污染后续用例，必须让它在本次运行里显形。
-		if _, err := d.Exec(`DELETE FROM assets WHERE task_ids @> ARRAY[$1]::bigint[]`, suffix); err != nil {
+		if _, err := d.BunDB.DB.Exec(`DELETE FROM assets WHERE task_ids @> ARRAY[$1]::bigint[]`, suffix); err != nil {
 			t.Errorf("清理测试资产失败: %v", err)
 		}
-		if _, err := d.Exec(`DELETE FROM companies WHERE id=$1`, companyID); err != nil {
+		if _, err := d.BunDB.DB.Exec(`DELETE FROM companies WHERE id=$1`, companyID); err != nil {
 			t.Errorf("清理测试公司失败: %v", err)
 		}
 	})
@@ -740,7 +740,7 @@ func TestCompanyICPAttribution(t *testing.T) {
 	assertCompany := func(assetID int64, want *int64) {
 		t.Helper()
 		var got *int64
-		if err := d.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, assetID).Scan(&got); err != nil {
+		if err := d.BunDB.DB.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, assetID).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
 		if want == nil && got != nil {
@@ -765,12 +765,12 @@ func TestCompanyScopeAttribution(t *testing.T) {
 	cs := NewCompanyStoreWithDB(d)
 
 	var startMax int64
-	if err := d.QueryRow(`SELECT COALESCE(MAX(id),0) FROM assets`).Scan(&startMax); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT COALESCE(MAX(id),0) FROM assets`).Scan(&startMax); err != nil {
 		d.Close()
 		t.Fatalf("startMax: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = d.Exec(`DELETE FROM assets WHERE id > $1`, startMax)
+		_, _ = d.BunDB.DB.Exec(`DELETE FROM assets WHERE id > $1`, startMax)
 		d.Close()
 	})
 
@@ -792,7 +792,7 @@ func TestCompanyScopeAttribution(t *testing.T) {
 		t.Fatalf("pre upsert: %v", err)
 	}
 	var preCompanyID *int64
-	d.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, preID).Scan(&preCompanyID)
+	d.BunDB.DB.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, preID).Scan(&preCompanyID)
 	if preCompanyID != nil {
 		t.Fatalf("pre-scope asset should be unattributed, got %v", *preCompanyID)
 	}
@@ -801,7 +801,7 @@ func TestCompanyScopeAttribution(t *testing.T) {
 
 	mustCid := func(id int64, want int64, label string) {
 		var cID *int64
-		d.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, id).Scan(&cID)
+		d.BunDB.DB.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, id).Scan(&cID)
 		if cID == nil {
 			t.Fatalf("%s company_id = nil, want %d", label, want)
 		}
@@ -811,7 +811,7 @@ func TestCompanyScopeAttribution(t *testing.T) {
 	}
 	mustNil := func(id int64, label string) {
 		var cID *int64
-		d.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, id).Scan(&cID)
+		d.BunDB.DB.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, id).Scan(&cID)
 		if cID != nil {
 			t.Fatalf("%s should be unattributed, got %d", label, *cID)
 		}
@@ -861,8 +861,8 @@ func TestAssetUpsertWaitsForCompanyScopeMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = d.Exec(`DELETE FROM assets WHERE domain = $1`, domain)
-		_, _ = d.Exec(`DELETE FROM companies WHERE id IN ($1,$2)`, oldCompany, newCompany)
+		_, _ = d.BunDB.DB.Exec(`DELETE FROM assets WHERE domain = $1`, domain)
+		_, _ = d.BunDB.DB.Exec(`DELETE FROM companies WHERE id IN ($1,$2)`, oldCompany, newCompany)
 	})
 	if added, _, err := companies.AddScope(oldCompany, []dto.ParsedScope{
 		{Kind: "domain", Domain: domain},
@@ -919,7 +919,7 @@ func TestAssetUpsertWaitsForCompanyScopeMutation(t *testing.T) {
 		t.Fatal(got.err)
 	}
 	var companyID *int64
-	if err := d.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, got.id).Scan(&companyID); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, got.id).Scan(&companyID); err != nil {
 		t.Fatal(err)
 	}
 	if companyID == nil || *companyID != newCompany {
@@ -947,8 +947,8 @@ func TestResolveAndRecomputeUseStableCompanyIDTieBreak(t *testing.T) {
 	icp := fmt.Sprintf("ICP-TIE-%d", stamp)
 	appName := fmt.Sprintf("Tie Break App %d", stamp)
 	t.Cleanup(func() {
-		_, _ = d.Exec(`DELETE FROM assets WHERE domain=$1 OR ip=$2 OR app_name=$3`, domain, ip, appName)
-		_, _ = d.Exec(`DELETE FROM companies WHERE id IN ($1,$2)`, first, second)
+		_, _ = d.BunDB.DB.Exec(`DELETE FROM assets WHERE domain=$1 OR ip=$2 OR app_name=$3`, domain, ip, appName)
+		_, _ = d.BunDB.DB.Exec(`DELETE FROM companies WHERE id IN ($1,$2)`, first, second)
 	})
 
 	rules := []dto.ParsedScope{
@@ -994,7 +994,7 @@ func TestResolveAndRecomputeUseStableCompanyIDTieBreak(t *testing.T) {
 		t.Helper()
 		for _, id := range []int64{rootID, ipID, appID} {
 			var got *int64
-			if err := d.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, id).Scan(&got); err != nil {
+			if err := d.BunDB.DB.QueryRow(`SELECT company_id FROM assets WHERE id=$1`, id).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
 			if got == nil || *got != want {
@@ -1032,7 +1032,7 @@ func TestCompanyScopeLimitsAndCheckedErrors(t *testing.T) {
 		t.Fatalf("append past the old cap: added=%d err=%v", added, err)
 	}
 	var count int
-	if err := d.QueryRow(`SELECT count(*) FROM company_scope WHERE company_id=$1`, companyID).Scan(&count); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM company_scope WHERE company_id=$1`, companyID).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != bulk+1 {

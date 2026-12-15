@@ -175,8 +175,8 @@ func TestTaskArchiveStoreLifecycle(t *testing.T) {
 			assetID, err := db.NewAssetStoreWithDB(d).UpsertRootDomain(db.UpsertRootDomainReq{Domain: mode + ".example", TaskID: task.ID})
 			require.NoError(t, err)
 			var companyID int64
-			require.NoError(t, d.QueryRow(`INSERT INTO companies(name,nkey) VALUES($1,$1) RETURNING id`, mode).Scan(&companyID))
-			_, err = d.Exec(`UPDATE tasks SET company_id=$2 WHERE id=$1`, task.ID, companyID)
+			require.NoError(t, d.BunDB.DB.QueryRow(`INSERT INTO companies(name,nkey) VALUES($1,$1) RETURNING id`, mode).Scan(&companyID))
+			_, err = d.BunDB.DB.Exec(`UPDATE tasks SET company_id=$2 WHERE id=$1`, task.ID, companyID)
 			require.NoError(t, err)
 			require.NoError(t, llmStore.InsertLLMUsage(&db.LLMUsage{TaskID: fmt.Sprint(task.ID), ExplorationID: task.ExplorationID, InputTokens: 12}))
 			require.NoError(t, llmStore.InsertLLMRecord(&db.LLMRecord{TaskID: fmt.Sprint(task.ID), RawRequest: "request", RawResponse: "response"}))
@@ -205,7 +205,7 @@ func TestTaskArchiveStoreLifecycle(t *testing.T) {
 			live, err := tasks.GetTask(task.ID)
 			require.NoError(t, err)
 			require.Nil(t, live)
-			_, err = d.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
+			_, err = d.BunDB.DB.Exec(`DELETE FROM companies WHERE id=$1`, companyID)
 			require.NoError(t, err)
 			_, err = store.QueueTaskArchiveRestore(job.ID)
 			require.NoError(t, err)
@@ -231,12 +231,12 @@ func TestTaskArchiveStoreLifecycle(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, mode, live.Name)
 			var restoredCompanyID *int64
-			require.NoError(t, d.QueryRow(`SELECT company_id FROM tasks WHERE id=$1`, task.ID).Scan(&restoredCompanyID))
+			require.NoError(t, d.BunDB.DB.QueryRow(`SELECT company_id FROM tasks WHERE id=$1`, task.ID).Scan(&restoredCompanyID))
 			require.Nil(t, restoredCompanyID)
 			var count int
-			require.NoError(t, d.QueryRow(`SELECT count(*) FROM assets WHERE id=$1 AND $2=ANY(task_ids)`, assetID, task.ID).Scan(&count))
+			require.NoError(t, d.BunDB.DB.QueryRow(`SELECT count(*) FROM assets WHERE id=$1 AND $2=ANY(task_ids)`, assetID, task.ID).Scan(&count))
 			require.Equal(t, 1, count)
-			require.NoError(t, d.QueryRow(`SELECT count(*) FROM llm_records WHERE task_id=$1 AND raw_response='response'`, fmt.Sprint(task.ID)).Scan(&count))
+			require.NoError(t, d.BunDB.DB.QueryRow(`SELECT count(*) FROM llm_records WHERE task_id=$1 AND raw_response='response'`, fmt.Sprint(task.ID)).Scan(&count))
 			require.Equal(t, 1, count)
 			var afterStream bytes.Buffer
 			after, err := (&service{store: store}).SnapshotTaskArchiveWithLLMRecords(task.ID, &afterStream)
@@ -266,7 +266,7 @@ func TestTaskArchiveStoreLifecycle(t *testing.T) {
 				require.Equal(t, want, afterValues[name], "restored table %s", name)
 			}
 			var nullAudit bool
-			require.NoError(t, d.QueryRow(`SELECT audit IS NULL FROM intercept_pending WHERE task_id=$1`, fmt.Sprint(task.ID)).Scan(&nullAudit))
+			require.NoError(t, d.BunDB.DB.QueryRow(`SELECT audit IS NULL FROM intercept_pending WHERE task_id=$1`, fmt.Sprint(task.ID)).Scan(&nullAudit))
 			require.True(t, nullAudit, "SQL NULL audit must remain NULL")
 			require.NoError(t, store.CompleteTaskArchiveRestore(job.ID))
 		})
@@ -291,11 +291,15 @@ func inlineArchiveLLMRecords(t *testing.T, snapshot *dto.TaskArchiveSnapshot, re
 // Populate each row shape for the end-to-end archive/restore contract.
 func seedTypedArchiveRows(t *testing.T, d *db.DB, task *db.Task, assetID int64) {
 	t.Helper()
-	exec := func(query string, args ...any) { t.Helper(); _, err := d.Exec(query, args...); require.NoError(t, err) }
+	exec := func(query string, args ...any) {
+		t.Helper()
+		_, err := d.BunDB.DB.Exec(query, args...)
+		require.NoError(t, err)
+	}
 	var nodeID, childID, findingID, profileID int64
-	require.NoError(t, d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,payload,content_version,cold_since_round)
+	require.NoError(t, d.BunDB.DB.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state,payload,content_version,cold_since_round)
  VALUES($1,'intent','done',jsonb_build_object('asset_ids',jsonb_build_array($2::bigint),'counter',9007199254740993::bigint),3,7) RETURNING id`, task.ExplorationID, assetID).Scan(&nodeID))
-	require.NoError(t, d.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state) VALUES($1,'fact','confirmed') RETURNING id`, task.ExplorationID).Scan(&childID))
+	require.NoError(t, d.BunDB.DB.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,state) VALUES($1,'fact','confirmed') RETURNING id`, task.ExplorationID).Scan(&childID))
 	exec(`INSERT INTO exploration_edges(exploration_id,src_id,dst_id,rel) VALUES($1,$2,$3,'yields')`, task.ExplorationID, nodeID, childID)
 	exec(`INSERT INTO exploration_anchors(node_id,asset_id) VALUES($1,$2)`, nodeID, assetID)
 	exec(`INSERT INTO task_constraints(exploration_id,kind,text,origin) VALUES($1,'allow','fixture','')`, task.ExplorationID)
@@ -305,17 +309,20 @@ func seedTypedArchiveRows(t *testing.T, d *db.DB, task *db.Task, assetID int64) 
 	source, err := db.NewTaskStoreWithDB(d).CreateTaskWithOptions("archive source", "fixture", db.TaskCreateOptions{})
 	require.NoError(t, err)
 	exec(`INSERT INTO task_relations(task_id,source_task_id) VALUES($1,$2)`, task.ID, source.ID)
-	require.NoError(t, d.QueryRow(`INSERT INTO llm_profiles(name,format,model) VALUES($1,'openai','fixture') RETURNING id`, fmt.Sprintf("archive-%d", task.ID)).Scan(&profileID))
+	require.NoError(t, d.BunDB.DB.QueryRow(`INSERT INTO llm_profiles(name,format,model) VALUES($1,'openai','fixture') RETURNING id`, fmt.Sprintf("archive-%d", task.ID)).Scan(&profileID))
 	exec(`INSERT INTO task_llm_profiles(task_id,profile_id,position,last_error) VALUES($1,$2,0,'')`, task.ID, profileID)
-	require.NoError(t, d.QueryRow(`INSERT INTO findings(task_id,node_id,asset_ids,severity,evidence_version,report_evidence_version)
- VALUES($1,$2,jsonb_build_array($3::bigint),'low',7,5) RETURNING id`, task.ID, childID, assetID).Scan(&findingID))
+	require.NoError(t, d.BunDB.DB.QueryRow(`INSERT INTO findings(task_id,node_id,asset_ids,severity,evidence_version,report_evidence_version)
+ VALUES($1,$2,jsonb_build_array($3::bigint),'low',6,5) RETURNING id`, task.ID, childID, assetID).Scan(&findingID))
 	evidence := db.TrafficEvidenceSnapshot{SourceTrafficID: fmt.Sprintf("archive-%d", task.ID), CapturedAt: 123456, URL: "https://fixture.example/", Method: "GET", Status: 200, ReqHead: "GET / HTTP/1.1", RespHead: "HTTP/1.1 200 OK"}
 	evidence.ID = db.TrafficSnapshotID(evidence)
-	tx, err := d.Begin()
+	traffic, err := db.NewEvidenceStoreWithDB(d).Bind(t.Context(), findingID, func() ([]db.PreparedTrafficEvidence, error) {
+		return []db.PreparedTrafficEvidence{{
+			Ref:      db.TrafficRef{TrafficID: evidence.SourceTrafficID, Role: "supporting", Note: "fixture"},
+			Snapshot: evidence,
+		}}, nil
+	})
 	require.NoError(t, err)
-	require.NoError(t, db.InsertEvidenceSnapshotTx(tx, evidence))
-	require.NoError(t, tx.Commit())
-	exec(`INSERT INTO finding_traffic_bindings(finding_id,snapshot_id,role,note,position) VALUES($1,$2,'supporting','fixture',0)`, findingID, evidence.ID)
+	require.EqualValues(t, 7, traffic.Version)
 	exec(`INSERT INTO skill_usage(task_id,exploration_id,skill,agent_key,found) VALUES($1,$2,'fixture','',false)`, task.ID, task.ExplorationID)
 	exec(`INSERT INTO tool_usage(task_id,exploration_id,tool_key,agent_key) VALUES($1,$2,'fixture',NULL)`, task.ID, task.ExplorationID)
 	exec(`INSERT INTO intercept_pending(task_id,tool_name,status,reason,decision_source,tool_input,audit)

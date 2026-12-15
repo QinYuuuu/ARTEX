@@ -703,14 +703,11 @@ func (d *findingStore) SetFindingReportVersionByNodeID(ctx context.Context, node
 	return
 }
 
-// RecordFinding is the atomic legacy/no-recorder path used by tools and tests.
-func (s *explorationStore) RecordFinding(ctx context.Context, in RecordFindingInput) (out *RecordedFinding, err error) {
-	err = withEvidenceTx(ctx, s.db, func(tx bun.IDB) error {
-		var txErr error
-		out, txErr = recordFinding(ctx, tx, in, nil)
-		return txErr
+// RecordFinding shares the evidence write path when no traffic was captured.
+func (s *explorationStore) RecordFinding(ctx context.Context, in RecordFindingInput) (*RecordedFinding, error) {
+	return NewEvidenceStoreWithDB(s.db).Record(ctx, in, func() ([]PreparedTrafficEvidence, error) {
+		return nil, nil
 	})
-	return
 }
 
 func (d *findingStore) FindingIDByNodeID(nodeID int64) (id int64, err error) {
@@ -750,14 +747,9 @@ func (s *explorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
 	return nil
 }
 
-// RecordFindingTx coordinates finding creation, notification registration and
-// evidence binding on the caller's transaction. Notification failure is isolated
-// by a savepoint; failures in the remaining writes roll back the entire operation.
-func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, prepared []PreparedTrafficEvidence) (*RecordedFinding, error) {
-	return recordFinding(ctx, legacyEvidenceTx(tx), in, prepared)
-}
-
-func recordFinding(ctx context.Context, tx evidenceTx, in RecordFindingInput, prepared []PreparedTrafficEvidence) (*RecordedFinding, error) {
+// The caller locks the task before preparing evidence. A savepoint isolates
+// notification failures from the finding and its evidence bindings.
+func recordFinding(ctx context.Context, tx bun.IDB, in RecordFindingInput, prepared []PreparedTrafficEvidence) (*RecordedFinding, error) {
 	out, err := createFindingTx(ctx, tx, in)
 	if err != nil {
 		return nil, err
@@ -777,10 +769,7 @@ func recordFinding(ctx context.Context, tx evidenceTx, in RecordFindingInput, pr
 	return out, err
 }
 
-func createFindingTx(ctx context.Context, tx evidenceTx, in RecordFindingInput) (*RecordedFinding, error) {
-	if err := lockTaskEvidence(ctx, tx, in.TaskID); err != nil {
-		return nil, err
-	}
+func createFindingTx(ctx context.Context, tx bun.IDB, in RecordFindingInput) (*RecordedFinding, error) {
 	if in.TaskID > 0 {
 		var expID int64
 		if err := tx.NewSelect().Table("tasks").Column("exploration_id").Where("id = ?", in.TaskID).Scan(ctx, &expID); err != nil {

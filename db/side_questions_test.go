@@ -203,9 +203,9 @@ func TestSideClearRollsBackGenerationAndMemoryOnDeleteFailure(t *testing.T) {
 	require.NoError(t, store.SaveMemory(ctx, *request, memory))
 
 	// Force the delete to fail after Clear has updated the session.
-	_, err = d.ExecContext(ctx, `CREATE TABLE side_delete_blocker (request_id TEXT REFERENCES side_question_requests(id))`)
+	_, err = d.BunDB.DB.ExecContext(ctx, `CREATE TABLE side_delete_blocker (request_id TEXT REFERENCES side_question_requests(id))`)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `INSERT INTO side_delete_blocker VALUES ($1)`, request.ID)
+	_, err = d.BunDB.DB.ExecContext(ctx, `INSERT INTO side_delete_blocker VALUES ($1)`, request.ID)
 	require.NoError(t, err)
 	require.Error(t, store.Clear(ctx, snapshot.Parent.Key()))
 
@@ -241,7 +241,7 @@ func TestSideMemoryClearRace(t *testing.T) {
 		}()
 		wg.Wait()
 		var raw []byte
-		if err = d.QueryRow(`SELECT memory FROM side_question_sessions WHERE session_key=$1`, s.Parent.Key()).Scan(&raw); err != nil || string(raw) != "{}" {
+		if err = d.BunDB.DB.QueryRow(`SELECT memory FROM side_question_sessions WHERE session_key=$1`, s.Parent.Key()).Scan(&raw); err != nil || string(raw) != "{}" {
 			t.Fatalf("late cache write: %s %v", raw, err)
 		}
 	}

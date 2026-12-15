@@ -23,7 +23,7 @@ func TestToolStoreCatalogCompatibility(t *testing.T) {
 	require.False(t, item.System)
 	require.True(t, item.Deferred)
 	var agents string
-	require.NoError(t, d.QueryRow(`SELECT agents::text FROM tools WHERE key=$1`, key).Scan(&agents))
+	require.NoError(t, d.BunDB.DB.QueryRow(`SELECT agents::text FROM tools WHERE key=$1`, key).Scan(&agents))
 	require.Equal(t, "null", agents, "nil bindings retain the existing JSON storage format")
 	require.Error(t, store.CreateCustomTool(ctx, &Tool{Key: key, Kind: "shell"}), "duplicate keys remain constrained by PostgreSQL")
 	item.Description = "edited"

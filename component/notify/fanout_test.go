@@ -30,7 +30,7 @@ func TestFanOutRoutesEventsByFilter(t *testing.T) {
 	changes := create(`{"on_status_change":true}`)
 
 	// 最后一行模拟旧快照，分派以事件行的 kind 为准。
-	_, err := pg.ExecContext(ctx, `INSERT INTO notification_events (kind, finding_id, snapshot) VALUES
+	_, err := pg.BunDB.DB.ExecContext(ctx, `INSERT INTO notification_events (kind, finding_id, snapshot) VALUES
 		('finding_created', 1, '{"severity":"high","vulnclass":"SQL注入"}'),
 		('finding_created', 2, '{"severity":"low","vulnclass":"XSS"}'),
 		('finding_created', 3, '{"severity":"critical","vulnclass":"XSS"}'),

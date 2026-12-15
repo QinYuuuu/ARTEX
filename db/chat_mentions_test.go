@@ -31,14 +31,14 @@ func TestChatMentionPagination(t *testing.T) {
 		t.Cleanup(func() { _, _ = findings.DeleteFinding(id) })
 	}
 	var companyID, assetID int64
-	if err := pg.QueryRow(`INSERT INTO companies(name,nkey) VALUES($1,$1) RETURNING id`, query).Scan(&companyID); err != nil {
+	if err := pg.BunDB.DB.QueryRow(`INSERT INTO companies(name,nkey) VALUES($1,$1) RETURNING id`, query).Scan(&companyID); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = pg.Exec(`DELETE FROM companies WHERE id=$1`, companyID) })
-	if err := pg.QueryRow(`INSERT INTO assets(type,app_name,bundle_id) VALUES('app',$1,$1) RETURNING id`, query).Scan(&assetID); err != nil {
+	t.Cleanup(func() { _, _ = pg.BunDB.DB.Exec(`DELETE FROM companies WHERE id=$1`, companyID) })
+	if err := pg.BunDB.DB.QueryRow(`INSERT INTO assets(type,app_name,bundle_id) VALUES('app',$1,$1) RETURNING id`, query).Scan(&assetID); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = pg.Exec(`DELETE FROM assets WHERE id=$1`, assetID) })
+	t.Cleanup(func() { _, _ = pg.BunDB.DB.Exec(`DELETE FROM assets WHERE id=$1`, assetID) })
 	cursor := ""
 	seen := map[string]bool{}
 	for pageNum := 0; ; pageNum++ {
@@ -97,8 +97,8 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 	pg := tests.InitTestDB(t)
 	store := db.NewChatMentionStoreWithDB(pg)
 	var cid int64
-	require.NoError(t, pg.QueryRow(`INSERT INTO companies(name,nkey) VALUES('引用测试公司','mention-test-company') RETURNING id`).Scan(&cid))
-	_, err := pg.Exec(`INSERT INTO company_scope(company_id,kind,domain,raw) VALUES($1,'domain','mention.example','mention.example')`, cid)
+	require.NoError(t, pg.BunDB.DB.QueryRow(`INSERT INTO companies(name,nkey) VALUES('引用测试公司','mention-test-company') RETURNING id`).Scan(&cid))
+	_, err := pg.BunDB.DB.Exec(`INSERT INTO company_scope(company_id,kind,domain,raw) VALUES($1,'domain','mention.example','mention.example')`, cid)
 	require.NoError(t, err)
 	companies := db.NewCompanyStoreWithDB(pg)
 	company, err := companies.GetCompany(cid)
@@ -111,7 +111,7 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 	var assetIDs []int64
 	for _, kind := range []string{"root_domain", "subdomain", "ip", "app", "service", "endpoint"} {
 		var id int64
-		require.NoError(t, pg.QueryRow(`INSERT INTO assets(type,company_id,domain,ip,app_name,url,method,extra)
+		require.NoError(t, pg.BunDB.DB.QueryRow(`INSERT INTO assets(type,company_id,domain,ip,app_name,url,method,extra)
           VALUES($1,$2,$3,'192.0.2.81','引用测试应用',$4,'GET','{"note":"参数和扩展信息"}') RETURNING id`,
 			kind, cid, kind+".mention.example", "https://"+kind+".mention.example/path").Scan(&id))
 		assetIDs = append(assetIDs, id)
@@ -133,7 +133,7 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 	findingStore := db.NewFindingStoreWithDB(pg)
 	fid, err := findingStore.AddFinding(0, 0, "reference", "引用测试", "low", "summary", "original proof", "test", assetIDs)
 	require.NoError(t, err)
-	_, err = pg.Exec(`UPDATE findings SET report='完整报告内容',summary='最新摘要' WHERE id=$1`, fid)
+	_, err = pg.BunDB.DB.Exec(`UPDATE findings SET report='完整报告内容',summary='最新摘要' WHERE id=$1`, fid)
 	require.NoError(t, err)
 	finding, err := findingStore.GetFinding(fid)
 	require.NoError(t, err)
@@ -152,7 +152,7 @@ func TestChatMentionStoreCatalogAndRecords(t *testing.T) {
 	const literal = `a'b%_\c`
 	name := literal + strings.Repeat("企", 160)
 	nkey := strings.Repeat("名", 241)
-	_, err = pg.Exec(`INSERT INTO companies(name,nkey) VALUES ($1,$2), ('a''bxxc','decoy')`, name, nkey)
+	_, err = pg.BunDB.DB.Exec(`INSERT INTO companies(name,nkey) VALUES ($1,$2), ('a''bxxc','decoy')`, name, nkey)
 	require.NoError(t, err)
 	page, err = store.Search(t.Context(), "", literal, "")
 	require.NoError(t, err)
@@ -168,11 +168,11 @@ func TestChatMentionCrossTableCursor(t *testing.T) {
 	store := db.NewChatMentionStoreWithDB(pg)
 	ctx := t.Context()
 	// 精确 ID 优先，随后 18 条文本匹配让第 20 条落在三个同 ID 结果之间。
-	_, err := pg.Exec(`INSERT INTO companies(id,name,nkey) VALUES (42,'exact','exact'), (100,'item 42','company')`)
+	_, err := pg.BunDB.DB.Exec(`INSERT INTO companies(id,name,nkey) VALUES (42,'exact','exact'), (100,'item 42','company')`)
 	require.NoError(t, err)
-	_, err = pg.Exec(`INSERT INTO findings(id,name) SELECT n,'item 42' FROM generate_series(100,118) AS n`)
+	_, err = pg.BunDB.DB.Exec(`INSERT INTO findings(id,name) SELECT n,'item 42' FROM generate_series(100,118) AS n`)
 	require.NoError(t, err)
-	_, err = pg.Exec(`INSERT INTO assets(id,type,app_name) VALUES (100,'app','item 42')`)
+	_, err = pg.BunDB.DB.Exec(`INSERT INTO assets(id,type,app_name) VALUES (100,'app','item 42')`)
 	require.NoError(t, err)
 
 	first, err := store.Search(ctx, "", "42", "")

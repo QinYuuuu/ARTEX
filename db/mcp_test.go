@@ -95,7 +95,7 @@ func TestMCPStoreConfigurationAndCache(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, tools)
 	// Borrowed stores never close the shared pool.
-	require.NoError(t, pg.PingContext(ctx))
+	require.NoError(t, pg.BunDB.PingContext(ctx))
 }
 
 func TestMCPDeleteRollbackAndRequestCancellation(t *testing.T) {
@@ -108,9 +108,9 @@ func TestMCPDeleteRollbackAndRequestCancellation(t *testing.T) {
 	require.NoError(t, err)
 	visibility := db.NewVisibilityStoreWithDB(pg)
 	require.NoError(t, visibility.ToggleVisibility(context.Background(), planner.ID, "mcp", id, true))
-	_, err = pg.Exec(`CREATE TABLE mcp_delete_blocker (server_id BIGINT REFERENCES mcp_servers(id))`)
+	_, err = pg.BunDB.DB.Exec(`CREATE TABLE mcp_delete_blocker (server_id BIGINT REFERENCES mcp_servers(id))`)
 	require.NoError(t, err)
-	_, err = pg.Exec(`INSERT INTO mcp_delete_blocker VALUES ($1)`, id)
+	_, err = pg.BunDB.DB.Exec(`INSERT INTO mcp_delete_blocker VALUES ($1)`, id)
 	require.NoError(t, err)
 	require.Error(t, store.Delete(ctx, id))
 	ids, err := visibility.ResourceAgents(context.Background(), "mcp", id)
@@ -122,7 +122,7 @@ func TestMCPDeleteRollbackAndRequestCancellation(t *testing.T) {
 	_, err = store.List(canceled)
 	require.Error(t, err)
 	// Cache queries run after the listing cursor is released.
-	pg.SetMaxOpenConns(1)
+	pg.BunDB.DB.SetMaxOpenConns(1)
 	_, err = store.List(ctx)
 	require.NoError(t, err)
 }

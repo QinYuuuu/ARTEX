@@ -133,7 +133,7 @@ func (s *findingEvidence) WithBinding(ctx context.Context, findingID, bindingID 
 // Binding resolves one binding's metadata under the evidence lock and releases
 // the lock before returning. Callers that then stream a body to a client must
 // use this instead of WithBinding: verifyFile+io.Copy is O(body size), so a
-// large download (or a slow client) holding WithEvidenceTx would block every
+// large download (or a slow client) holding the evidence lock would block every
 // evidence write process-wide. Reading the blob afterwards is safe — blobs are
 // content-addressed and GC only reaps unreferenced files after a 24h grace
 // period, and an already-open fd survives an unlink regardless.

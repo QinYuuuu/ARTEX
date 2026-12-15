@@ -8,17 +8,13 @@ import (
 )
 
 func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Fatalf("initialize PostgreSQL: %v", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	expID, err := NewExplorationStoreWithDB(d).Create("source activity boundary", "source activity boundary")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) })
+	t.Cleanup(func() { _, _ = d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID) })
 	store := NewExplorationActivityStoreWithDB(d)
 	nodeStore := NewExplorationNodeStoreWithDB(d)
 	intentID, err := nodeStore.AddIntent(expID, map[string]any{"summary": "source work"}, 1, nil, "planner")
@@ -92,11 +88,7 @@ func TestInheritedActivityReadsRequireTerminalIntent(t *testing.T) {
 }
 
 func TestExplorationDirectSourceReadView(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Fatalf("initialize PostgreSQL: %v", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	grand, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("grand source", "grand goal", TaskCreateOptions{})
 	if err != nil {
@@ -313,11 +305,7 @@ func TestExplorationDirectSourceReadView(t *testing.T) {
 }
 
 func TestTaskAssetContextUsesDirectSourceScopeAndAnchors(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Fatalf("initialize PostgreSQL: %v", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	grand, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("grand assets", "grand goal", TaskCreateOptions{})
 	if err != nil {

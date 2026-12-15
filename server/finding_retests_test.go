@@ -47,7 +47,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 		cancel()
 		waitRetestIdle(t, s)
 		agent.ToolAugment, agent.ToolResolve = oldAugment, oldResolve
-		_, _ = pg.Exec(`DELETE FROM conversations WHERE id IN (SELECT conversation_id FROM finding_retests WHERE finding_id=$1)`, fid)
+		_, _ = pg.BunDB.DB.Exec(`DELETE FROM conversations WHERE id IN (SELECT conversation_id FROM finding_retests WHERE finding_id=$1)`, fid)
 		_, _ = findings.DeleteFinding(fid)
 		s.shutdownForTest()
 	})
@@ -319,7 +319,7 @@ func TestRetestValidationSeedingAndScope(t *testing.T) {
 		t.Fatal("missing editable retester")
 	}
 	var triggers int
-	if err := s.pg.QueryRow(`SELECT count(*) FROM agent_triggers WHERE agent_key=$1`, db.FindingRetestAgentKey).Scan(&triggers); err != nil || triggers != 0 {
+	if err := s.pg.BunDB.DB.QueryRow(`SELECT count(*) FROM agent_triggers WHERE agent_key=$1`, db.FindingRetestAgentKey).Scan(&triggers); err != nil || triggers != 0 {
 		t.Fatal("unexpected automatic trigger", triggers, err)
 	}
 	if _, err := agents.SavePrompt(a.ID, "customized retest prompt", "test", "test"); err != nil {
@@ -329,7 +329,7 @@ func TestRetestValidationSeedingAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	var prompt string
-	if err := s.pg.QueryRow(`SELECT p.template_text FROM agent_prompts p JOIN agents a ON a.current_prompt_id=p.id WHERE a.key=$1`, a.Key).Scan(&prompt); err != nil || prompt != "customized retest prompt" {
+	if err := s.pg.BunDB.DB.QueryRow(`SELECT p.template_text FROM agent_prompts p JOIN agents a ON a.current_prompt_id=p.id WHERE a.key=$1`, a.Key).Scan(&prompt); err != nil || prompt != "customized retest prompt" {
 		t.Fatal("seed overwrote prompt", prompt, err)
 	}
 	_, _ = agents.SavePrompt(a.ID, agent.RetesterDefaultPrompt, "restore", "test")

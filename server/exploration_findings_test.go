@@ -23,7 +23,7 @@ func TestFindingGroupsReturnsTaskBucketsAndNormalizesPagination(t *testing.T) {
 	marker := fmt.Sprintf("__server_finding_groups_%d__", time.Now().UnixNano())
 	createdTaskIDs := []int64{}
 	defer func() {
-		_, _ = s.pg.Exec(`DELETE FROM findings WHERE vulnclass=$1`, marker)
+		_, _ = s.pg.BunDB.DB.Exec(`DELETE FROM findings WHERE vulnclass=$1`, marker)
 		for _, taskID := range createdTaskIDs {
 			_, _ = s.taskStore.DeleteTaskCascadePrepared(taskID, false, false, false, nil)
 		}
@@ -247,7 +247,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	}
 	taskID, _ := strconv.ParseInt(task.TaskID(), 10, 64)
 	defer func() {
-		_, _ = s.pg.Exec(`UPDATE tasks SET deleted_at=NULL WHERE id=$1`, taskID)
+		_, _ = s.pg.BunDB.DB.Exec(`UPDATE tasks SET deleted_at=NULL WHERE id=$1`, taskID)
 		s.deleteTestTask(task.TaskID(), dto.TaskDeleteOptions{})
 	}()
 	nodeStore := db.NewExplorationNodeStoreWithDB(s.pg)
@@ -264,7 +264,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var activitiesBefore int
-	if err := s.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Info().ExplorationID).Scan(&activitiesBefore); err != nil {
+	if err := s.pg.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Info().ExplorationID).Scan(&activitiesBefore); err != nil {
 		t.Fatal(err)
 	}
 	if err := taskruntime.SetStatus(s.taskRegistry(), s.taskStorage(), task.TaskID(), "done"); err != nil {
@@ -272,7 +272,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 	}
 	// Keep the in-memory handle and graph available while forcing the atomic
 	// admission UPDATE to reject this soft-deleted row.
-	if _, err := s.pg.Exec(`UPDATE tasks SET deleted_at=now() WHERE id=$1`, taskID); err != nil {
+	if _, err := s.pg.BunDB.DB.Exec(`UPDATE tasks SET deleted_at=now() WHERE id=$1`, taskID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -297,7 +297,7 @@ func TestDeepenAdmissionFailureDiscardsFollowUpIntent(t *testing.T) {
 		t.Fatalf("failed admission left an orphan follow-up: before=%d after=%d nodes=%+v", len(before), len(after), after)
 	}
 	var activitiesAfter int
-	if err := s.pg.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Info().ExplorationID).Scan(&activitiesAfter); err != nil {
+	if err := s.pg.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.Info().ExplorationID).Scan(&activitiesAfter); err != nil {
 		t.Fatal(err)
 	}
 	if activitiesAfter != activitiesBefore {

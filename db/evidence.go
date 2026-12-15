@@ -13,7 +13,6 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/uptrace/bun"
-	"github.com/uptrace/bun/dialect/pgdialect"
 )
 
 var (
@@ -218,57 +217,23 @@ func (s *evidenceStore) Collect(ctx context.Context, now time.Time, collectBodie
 
 // This lock covers the evidence filesystem as well as its SQL references. All
 // processes sharing the database use it, including readers, exports and GC.
-const FindingEvidenceLockKey int64 = 7337741004
-
-// The store paths pass bun.Tx directly. The older exported helpers accept
-// *sql.Tx, whose owner may not have published a shared DB (e.g. archive tools).
-type evidenceTx interface {
-	NewSelect() *bun.SelectQuery
-	NewInsert() *bun.InsertQuery
-	NewUpdate() *bun.UpdateQuery
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}
-
-// Build queries only. No connection is opened and every query is bound
-// explicitly to the SQL transaction supplied by the caller.
-type sqlEvidenceTx struct {
-	*sql.Tx
-	queries *bun.DB
-}
-
-func legacyEvidenceTx(tx *sql.Tx) sqlEvidenceTx {
-	return sqlEvidenceTx{tx, bun.NewDB(nil, pgdialect.New())}
-}
-
-func (t sqlEvidenceTx) NewSelect() *bun.SelectQuery { return t.queries.NewSelect().Conn(t.Tx) }
-func (t sqlEvidenceTx) NewInsert() *bun.InsertQuery { return t.queries.NewInsert().Conn(t.Tx) }
-func (t sqlEvidenceTx) NewUpdate() *bun.UpdateQuery { return t.queries.NewUpdate().Conn(t.Tx) }
+const findingEvidenceLockKey int64 = 7337741004
 
 func withEvidenceTx(ctx context.Context, db *DB, fn func(bun.IDB) error) error {
 	if db == nil || db.Core == nil {
 		return errors.New("evidence database is not initialized")
 	}
 	return db.RunInTx(ctx, func(ctx context.Context, tx Operator) error {
-		if _, err := tx.Core.NewSelect().ColumnExpr("pg_advisory_xact_lock(?)", FindingEvidenceLockKey).Exec(ctx); err != nil {
+		if _, err := tx.Core.NewSelect().ColumnExpr("pg_advisory_xact_lock(?)", findingEvidenceLockKey).Exec(ctx); err != nil {
 			return err
 		}
 		return fn(tx.Core)
 	})
 }
 
-func WithEvidenceTx(ctx context.Context, pool *sql.DB, fn func(*sql.Tx) error) error {
-	d := &DB{Operator: Operator{Core: bun.NewDB(pool, pgdialect.New())}}
-	store := &evidenceStore{db: d}
-	return store.withSQLTx(ctx, fn)
-}
-
-// LockTaskEvidenceTx serializes writes with archive queueing (which locks the
-// same task row). Once queued, its snapshot must not acquire new evidence.
-func LockTaskEvidenceTx(tx *sql.Tx, taskID int64) error {
-	return lockTaskEvidence(context.Background(), legacyEvidenceTx(tx), taskID)
-}
-
-func lockTaskEvidence(ctx context.Context, tx evidenceTx, taskID int64) error {
+// lockTaskEvidence serializes writes with archive queueing on the same task row.
+// Once queued, the task snapshot must not acquire new evidence.
+func lockTaskEvidence(ctx context.Context, tx bun.IDB, taskID int64) error {
 	if taskID == 0 {
 		return nil
 	}
@@ -290,11 +255,7 @@ func lockTaskEvidence(ctx context.Context, tx evidenceTx, taskID int64) error {
 	return nil
 }
 
-func LockFindingEvidenceTx(tx *sql.Tx, findingID int64, version *int64) error {
-	return lockFindingEvidence(context.Background(), legacyEvidenceTx(tx), findingID, version)
-}
-
-func lockFindingEvidence(ctx context.Context, tx evidenceTx, findingID int64, version *int64) error {
+func lockFindingEvidence(ctx context.Context, tx bun.IDB, findingID int64, version *int64) error {
 	var taskID sql.NullInt64
 	if err := tx.NewSelect().Table("findings").Column("task_id").Where("id = ?", findingID).Scan(ctx, &taskID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -318,10 +279,6 @@ func lockFindingEvidence(ctx context.Context, tx evidenceTx, findingID int64, ve
 	return nil
 }
 
-func InsertEvidenceSnapshotTx(tx *sql.Tx, s TrafficEvidenceSnapshot) error {
-	return insertEvidenceSnapshot(context.Background(), legacyEvidenceTx(tx).NewInsert(), s)
-}
-
 func insertEvidenceSnapshot(ctx context.Context, q *bun.InsertQuery, s TrafficEvidenceSnapshot) error {
 	if s.ID != TrafficSnapshotID(s) {
 		return errors.New("证据快照元数据哈希不匹配")
@@ -343,23 +300,9 @@ func insertEvidenceSnapshot(ctx context.Context, q *bun.InsertQuery, s TrafficEv
 	return err
 }
 
-func bumpEvidenceVersionTx(ctx context.Context, tx evidenceTx, findingID int64) error {
+func bumpEvidenceVersionTx(ctx context.Context, tx bun.IDB, findingID int64) error {
 	_, err := tx.NewUpdate().Table("findings").Set("evidence_version = evidence_version + 1").Where("id = ?", findingID).Exec(ctx)
 	return err
-}
-
-// withSQLTx adapts the locked Bun transaction for legacy SQL callbacks.
-func (s *evidenceStore) withSQLTx(ctx context.Context, fn func(*sql.Tx) error) error {
-	return withEvidenceTx(ctx, s.db, func(core bun.IDB) error {
-		switch tx := core.(type) {
-		case bun.Tx:
-			return fn(tx.Tx)
-		case *bun.Tx:
-			return fn(tx.Tx)
-		default:
-			return errors.New("expected a Bun transaction")
-		}
-	})
 }
 
 type FindingTrafficBinding = dto.FindingTrafficBinding
@@ -387,8 +330,6 @@ func NewFindingTrafficBindingStoreWithDB(d *DB) FindingTrafficBindingStore {
 	}
 	return &findingTrafficBindingStore{db: d}
 }
-
-const findingEvidenceLockKey = FindingEvidenceLockKey
 
 func ArchiveEvidenceSnapshots(snapshot *dto.TaskArchiveSnapshot) ([]TrafficEvidenceSnapshot, error) {
 	var out []TrafficEvidenceSnapshot
@@ -460,11 +401,7 @@ func restoreFindingTrafficTx(ctx context.Context, tx bun.Tx, snapshot *dto.TaskA
 	return err
 }
 
-func AddFindingTrafficTx(tx *sql.Tx, findingID int64, prepared []PreparedTrafficEvidence) error {
-	return addFindingTraffic(context.Background(), legacyEvidenceTx(tx), findingID, prepared)
-}
-
-func addFindingTraffic(ctx context.Context, tx evidenceTx, findingID int64, prepared []PreparedTrafficEvidence) error {
+func addFindingTraffic(ctx context.Context, tx bun.IDB, findingID int64, prepared []PreparedTrafficEvidence) error {
 	var position int
 	if err := tx.NewSelect().Table("finding_traffic_bindings").ColumnExpr("COALESCE(MAX(position)+1,0)").Where("finding_id = ?", findingID).Scan(ctx, &position); err != nil {
 		return err
@@ -502,11 +439,7 @@ func addFindingTraffic(ctx context.Context, tx evidenceTx, findingID int64, prep
 	return nil
 }
 
-func FindingTrafficTx(tx *sql.Tx, findingID int64) (*FindingTraffic, error) {
-	return findingTraffic(context.Background(), legacyEvidenceTx(tx), findingID)
-}
-
-func findingTraffic(ctx context.Context, tx evidenceTx, findingID int64) (*FindingTraffic, error) {
+func findingTraffic(ctx context.Context, tx bun.IDB, findingID int64) (*FindingTraffic, error) {
 	out := &FindingTraffic{FindingID: findingID, Bindings: []FindingTrafficBinding{}}
 	if err := tx.NewSelect().Table("findings").Column("evidence_version", "report_evidence_version").Where("id = ?", findingID).Scan(ctx, &out.Version, &out.ReportVersion); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

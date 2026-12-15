@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,17 +17,12 @@ import (
 // TestDeleteFinding verifies删除漏洞 removes both the findings row and its
 // originating exploration node (kind='finding').
 func TestDeleteFinding(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	tk, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("删除漏洞测试", "目标", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(tk.ID, false, false, false, nil)
 
 	// seed a finding node in the task's exploration graph, then a findings row on it
 	es := NewExplorationNodeStoreWithDB(d)
@@ -53,7 +47,7 @@ func TestDeleteFinding(t *testing.T) {
 		t.Fatalf("finding row should be gone, got %+v", f)
 	}
 	var cnt int
-	d.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE id=$1`, nodeID).Scan(&cnt)
+	d.BunDB.DB.QueryRow(`SELECT count(*) FROM exploration_nodes WHERE id=$1`, nodeID).Scan(&cnt)
 	if cnt != 0 {
 		t.Fatalf("originating finding node should be deleted, still %d", cnt)
 	}
@@ -64,22 +58,10 @@ func TestDeleteFinding(t *testing.T) {
 	}
 }
 
-// TestFindingsPageAndStats exercises ListFindingsPage (filter/sort/paging) and
-// FindingStats against the live dev PG. It tags its rows with a unique vulnclass
-// so assertions are isolated from any pre-existing data, and cleans up after.
 func TestFindingsPageAndStats(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	const vc = "__test_vc_pagination__"
-	// clean any leftovers from a prior aborted run, and clean up on exit
-	cleanup := func() { _, _ = d.Exec(`DELETE FROM findings WHERE vulnclass=$1`, vc) }
-	cleanup()
-	defer cleanup()
-
 	// Seed 6 findings under the marker vulnclass: 1 critical, 3 high, 2 low; 2 pending.
 	// The critical row carries a name to verify round-trip.
 	seed := []struct {
@@ -173,7 +155,7 @@ func TestFindingsPageAndStats(t *testing.T) {
 		t.Fatalf("new finding report should be empty, got %q", one.Report)
 	}
 	// report column round-trips through GetFinding.
-	if _, err := d.Exec(`UPDATE findings SET report=$1 WHERE id=$2`, "# 报告\n正文", ids[0]); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE findings SET report=$1 WHERE id=$2`, "# 报告\n正文", ids[0]); err != nil {
 		t.Fatal(err)
 	}
 	if one, _ = findingStore.GetFinding(ids[0]); one.Report != "# 报告\n正文" {
@@ -199,7 +181,7 @@ func TestFindingsPageAndStats(t *testing.T) {
 			}
 		})
 	}
-	if _, err := d.Exec(`UPDATE findings SET name=$1 WHERE id=$2`, "literal %_ marker", ids[1]); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE findings SET name=$1 WHERE id=$2`, "literal %_ marker", ids[1]); err != nil {
 		t.Fatal(err)
 	}
 	matches, searchTotal, err := findingStore.ListFindingsPage(FindingFilter{VulnClass: vc, Query: "%_"}, 1, 20)
@@ -224,14 +206,9 @@ func TestFindingsPageAndStats(t *testing.T) {
 }
 
 func TestListFindingsPageUsesStableIDTieBreaker(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
-	vc := fmt.Sprintf("__test_finding_stable_page_%d__", time.Now().UnixNano())
-	defer d.Exec(`DELETE FROM findings WHERE vulnclass=$1`, vc)
+	const vc = "__test_finding_stable_page__"
 	ids := make([]int64, 0, 7)
 	findingStore := NewFindingStoreWithDB(d)
 	for i := 0; i < 7; i++ {
@@ -242,7 +219,7 @@ func TestListFindingsPageUsesStableIDTieBreaker(t *testing.T) {
 		ids = append(ids, id)
 	}
 	sharedCreatedAt := time.Date(2026, time.August, 21, 8, 30, 0, 0, time.UTC)
-	if _, err := d.Exec(`UPDATE findings SET created_at=$1 WHERE vulnclass=$2`, sharedCreatedAt, vc); err != nil {
+	if _, err := d.BunDB.DB.Exec(`UPDATE findings SET created_at=$1 WHERE vulnclass=$2`, sharedCreatedAt, vc); err != nil {
 		t.Fatal(err)
 	}
 
@@ -273,26 +250,18 @@ func TestListFindingsPageUsesStableIDTieBreaker(t *testing.T) {
 }
 
 func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
-	vc := fmt.Sprintf("__test_finding_groups_%d__", time.Now().UnixNano())
-	cleanupFindings := func() { _, _ = d.Exec(`DELETE FROM findings WHERE vulnclass=$1`, vc) }
-	defer cleanupFindings()
+	const vc = "__test_finding_groups__"
 
 	taskA, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("group A", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(taskA.ID, false, false, false, nil)
 	taskB, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("group B", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(taskB.ID, false, false, false, nil)
 
 	seed := []struct {
 		taskID   int64
@@ -418,17 +387,12 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 }
 
 func TestAddFindingFollowUpIntent(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	task, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("finding follow-up", "goal", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(task.ID, false, false, false, nil)
 	assetID, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{
 		Domain: fmt.Sprintf("follow-up-%d.example.test", time.Now().UnixNano()),
 		TaskID: task.ID,
@@ -436,7 +400,6 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM assets WHERE id=$1`, assetID)
 
 	store := NewExplorationStoreWithDB(d)
 	nodeStore := NewExplorationNodeStoreWithDB(d)
@@ -480,10 +443,10 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 		t.Fatalf("follow-up intent metadata: %+v", node)
 	}
 	var anchorCount, edgeCount int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM exploration_anchors WHERE node_id=$1 AND asset_id=$2`, intentID, assetID).Scan(&anchorCount); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM exploration_anchors WHERE node_id=$1 AND asset_id=$2`, intentID, assetID).Scan(&anchorCount); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.QueryRow(`SELECT COUNT(*) FROM exploration_edges
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM exploration_edges
 		WHERE exploration_id=$1 AND src_id=$2 AND rel=$3 AND dst_id=$4`,
 		task.ExplorationID, findingNodeID, RelDerivedFrom, intentID).Scan(&edgeCount); err != nil {
 		t.Fatal(err)
@@ -492,7 +455,7 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 		t.Fatalf("follow-up lineage: anchors=%d edges=%d", anchorCount, edgeCount)
 	}
 	var persistedAuditCount int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM activity
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM activity
 		WHERE id=$1 AND exploration_id=$2 AND node_id=$3 AND worker='system' AND summary=$4`,
 		audit.ID, task.ExplorationID, intentID, expectedAuditSummary).Scan(&persistedAuditCount); err != nil {
 		t.Fatal(err)
@@ -502,10 +465,10 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 	}
 
 	var nodesBefore, activitiesBefore int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM exploration_nodes WHERE exploration_id=$1`, task.ExplorationID).Scan(&nodesBefore); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM exploration_nodes WHERE exploration_id=$1`, task.ExplorationID).Scan(&nodesBefore); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.ExplorationID).Scan(&activitiesBefore); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.ExplorationID).Scan(&activitiesBefore); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.AddFindingFollowUpIntent(task.ExplorationID, findingID, findingNodeID, "must roll back", Activity{
@@ -514,10 +477,10 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 		t.Fatal("invalid activity metadata should fail the transaction")
 	}
 	var nodesAfter, activitiesAfter int
-	if err := d.QueryRow(`SELECT COUNT(*) FROM exploration_nodes WHERE exploration_id=$1`, task.ExplorationID).Scan(&nodesAfter); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM exploration_nodes WHERE exploration_id=$1`, task.ExplorationID).Scan(&nodesAfter); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.ExplorationID).Scan(&activitiesAfter); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*) FROM activity WHERE exploration_id=$1`, task.ExplorationID).Scan(&activitiesAfter); err != nil {
 		t.Fatal(err)
 	}
 	if nodesAfter != nodesBefore || activitiesAfter != activitiesBefore {
@@ -525,20 +488,12 @@ func TestAddFindingFollowUpIntent(t *testing.T) {
 			nodesBefore, nodesAfter, activitiesBefore, activitiesAfter)
 	}
 
-	if _, err := d.Exec(`DELETE FROM exploration_nodes WHERE id=$1`, findingNodeID); err != nil {
+	if _, err := d.BunDB.DB.Exec(`DELETE FROM exploration_nodes WHERE id=$1`, findingNodeID); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.AddFindingFollowUpIntent(task.ExplorationID, findingID, findingNodeID, "should fail", auditInput); !errors.Is(err, ErrFindingOriginUnavailable) {
 		t.Fatalf("missing source node: want ErrFindingOriginUnavailable, got %v", err)
 	}
-}
-
-// cleanupTreeFixtures 删除一个用例造出来的资产与发现。必须用 defer 注册(而不是
-// t.Cleanup):t.Cleanup 跑在测试函数返回之后,那时 defer d.Close() 已经把连接关了,
-// 清理会静默失败并把脏数据留在共享开发库里。
-func cleanupTreeFixtures(d *DB, taskID int64, rootDomains ...string) {
-	d.Exec(`DELETE FROM assets WHERE root_domain = ANY($1::text[])`, rootDomains) //nolint:errcheck
-	NewFindingStoreWithDB(d).DeleteFindingsByTask(taskID)                         //nolint:errcheck
 }
 
 // seedTreeAsset inserts one asset row.
@@ -555,7 +510,7 @@ func seedTreeAsset(t *testing.T, d *DB, kind string, cols map[string]any) int64 
 	q := "INSERT INTO assets(" + strings.Join(names, ",") + ") VALUES (" +
 		strings.Join(placeholders, ",") + ") RETURNING id"
 	var id int64
-	if err := d.QueryRow(q, values...).Scan(&id); err != nil {
+	if err := d.BunDB.DB.QueryRow(q, values...).Scan(&id); err != nil {
 		t.Fatalf("seed %s asset: %v", kind, err)
 	}
 	return id
@@ -576,21 +531,15 @@ func nodeByKey(tree *FindingAssetTree, key string) *FindingAssetNode {
 // finding stay out, and a finding whose asset row is gone lands in the
 // unassigned bucket.
 func TestBuildFindingAssetTree(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	tk, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("资产树测试", "目标", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(tk.ID, false, false, false, nil)
 
 	const root = "tree-test.example"
 	const sub = "api.tree-test.example"
-	defer cleanupTreeFixtures(d, tk.ID, root)
 	rootID := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": root, "root_domain": root})
 	subID := seedTreeAsset(t, d, "subdomain", map[string]any{"domain": sub, "root_domain": root})
 	svcID := seedTreeAsset(t, d, "service", map[string]any{
@@ -683,22 +632,16 @@ func TestBuildFindingAssetTree(t *testing.T) {
 // TestFindingAssetScopeFilter verifies选中一个节点 narrows the findings list to
 // that node's whole subtree, and that the unassigned sentinel works too.
 func TestFindingAssetScopeFilter(t *testing.T) {
-	d, err := Open(testDSN(t))
-	if err != nil {
-		t.Skipf("postgres unavailable (%v) — skipping", err)
-	}
-	defer d.Close()
+	d, _ := initTestDB(t)
 
 	tk, err := NewTaskStoreWithDB(d).CreateTaskWithOptions("资产筛选测试", "目标", TaskCreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer NewTaskStoreWithDB(d).DeleteTaskCascadePrepared(tk.ID, false, false, false, nil)
 
 	const root = "scope-test.example"
 	const sub = "api.scope-test.example"
 	const other = "other-scope-test.example"
-	defer cleanupTreeFixtures(d, tk.ID, root, other)
 	rootID := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": root, "root_domain": root})
 	subID := seedTreeAsset(t, d, "subdomain", map[string]any{"domain": sub, "root_domain": root})
 	otherID := seedTreeAsset(t, d, "root_domain", map[string]any{"domain": other, "root_domain": other})
@@ -891,66 +834,51 @@ func TestFindingBunEvidenceBorrowsCallerTransaction(t *testing.T) {
 	snapshot.ID = TrafficSnapshotID(snapshot)
 	prepared := []PreparedTrafficEvidence{{Snapshot: snapshot, Ref: TrafficRef{Role: "proof", Note: in.Name}}}
 	aborted := errors.New("caller rollback")
-	for _, legacy := range []bool{false, true} {
-		var recorded *RecordedFinding
-		err = pg.RunInTx(ctx, func(ctx context.Context, op Operator) error {
-			borrowed := &DB{Operator: op}
-			if legacy {
-				store := &evidenceStore{db: borrowed}
-				err := store.withSQLTx(ctx, func(tx *sql.Tx) error {
-					var err error
-					recorded, err = RecordFindingTx(ctx, tx, in, prepared)
-					if err != nil {
-						return err
-					}
-					require.NoError(t, LockFindingEvidenceTx(tx, recorded.FindingID, &recorded.Traffic.Version))
-					require.NoError(t, AddFindingTrafficTx(tx, recorded.FindingID, prepared))
-					traffic, err := FindingTrafficTx(tx, recorded.FindingID)
-					require.NoError(t, err)
-					require.Equal(t, recorded.Traffic, traffic)
-					return nil
-				})
-				require.NoError(t, err)
-			} else {
-				var err error
-				recorded, err = NewEvidenceStoreWithDB(borrowed).Record(ctx, in, func() ([]PreparedTrafficEvidence, error) { return prepared, nil })
-				require.NoError(t, err)
-			}
-			require.Len(t, recorded.Traffic.Bindings, 1)
-			binding := recorded.Traffic.Bindings[0]
-			require.Equal(t, snapshot.ID, binding.Snapshot.ID)
-			require.Equal(t, in.Name, binding.Note)
-			require.EqualValues(t, 1, recorded.Traffic.Version)
-			store := NewFindingStoreWithDB(borrowed)
-			_, err := store.SetFindingReportVersionByNodeID(ctx, recorded.NodeID, "report", &recorded.Traffic.Version)
-			require.NoError(t, err)
-			_, found, notified, err := store.SetFindingStatusWithNotify(ctx, recorded.FindingID, FindingConfirmed)
-			require.NoError(t, err)
-			require.True(t, found)
-			require.True(t, notified)
-			row, err := store.GetFinding(recorded.FindingID)
-			require.NoError(t, err)
-			require.NotNil(t, row)
-			require.Equal(t, 1, row.TrafficCount)
-			require.Equal(t, "report", row.Report)
-			require.Equal(t, recorded.Traffic.Version, row.ReportEvidenceVersion)
-			events, err := op.Core.NewSelect().Table("notification_events").Where("finding_id = ?", row.ID).Count(ctx)
-			require.NoError(t, err)
-			require.Equal(t, 2, events)
-			return aborted
-		})
-		require.ErrorIs(t, err, aborted)
-		row, err := NewFindingStoreWithDB(pg).GetFinding(recorded.FindingID)
+	var recorded *RecordedFinding
+	err = pg.RunInTx(ctx, func(ctx context.Context, op Operator) error {
+		borrowed := &DB{Operator: op}
+		evidence := NewEvidenceStoreWithDB(borrowed)
+		prepare := func() ([]PreparedTrafficEvidence, error) { return prepared, nil }
+		var writeErr error
+		recorded, writeErr = evidence.Record(ctx, in, prepare)
+		require.NoError(t, writeErr)
+		traffic, bindErr := evidence.Bind(ctx, recorded.FindingID, prepare)
+		require.NoError(t, bindErr)
+		require.Equal(t, recorded.Traffic, traffic)
+		require.Len(t, recorded.Traffic.Bindings, 1)
+		binding := recorded.Traffic.Bindings[0]
+		require.Equal(t, snapshot.ID, binding.Snapshot.ID)
+		require.Equal(t, in.Name, binding.Note)
+		require.EqualValues(t, 1, recorded.Traffic.Version)
+		store := NewFindingStoreWithDB(borrowed)
+		_, err := store.SetFindingReportVersionByNodeID(ctx, recorded.NodeID, "report", &recorded.Traffic.Version)
 		require.NoError(t, err)
-		require.Nil(t, row)
-		node, err := nodeStore.GetNode(task.ExplorationID, recorded.NodeID)
+		_, found, notified, err := store.SetFindingStatusWithNotify(ctx, recorded.FindingID, FindingConfirmed)
 		require.NoError(t, err)
-		require.Nil(t, node)
-		for _, table := range []string{"notification_events", "traffic_evidence_snapshots", "finding_traffic_bindings"} {
-			n, err := pg.Core.NewSelect().Table(table).Count(ctx)
-			require.NoError(t, err)
-			require.Zero(t, n, table)
-		}
+		require.True(t, found)
+		require.True(t, notified)
+		row, err := store.GetFinding(recorded.FindingID)
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		require.Equal(t, 1, row.TrafficCount)
+		require.Equal(t, "report", row.Report)
+		require.Equal(t, recorded.Traffic.Version, row.ReportEvidenceVersion)
+		events, err := op.Core.NewSelect().Table("notification_events").Where("finding_id = ?", row.ID).Count(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 2, events)
+		return aborted
+	})
+	require.ErrorIs(t, err, aborted)
+	row, err := NewFindingStoreWithDB(pg).GetFinding(recorded.FindingID)
+	require.NoError(t, err)
+	require.Nil(t, row)
+	node, err := nodeStore.GetNode(task.ExplorationID, recorded.NodeID)
+	require.NoError(t, err)
+	require.Nil(t, node)
+	for _, table := range []string{"notification_events", "traffic_evidence_snapshots", "finding_traffic_bindings"} {
+		n, err := pg.Core.NewSelect().Table(table).Count(ctx)
+		require.NoError(t, err)
+		require.Zero(t, n, table)
 	}
 }
 

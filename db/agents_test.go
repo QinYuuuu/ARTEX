@@ -15,19 +15,19 @@ func TestFindingRetesterSeedAtomicity(t *testing.T) {
 	settingsStore := NewSettingsStoreWithDB(d)
 	require.NoError(t, settingsStore.SetSetting(flag, "false"))
 	// Reject the last write, after both the agent and prompt have been inserted.
-	_, err := d.Exec(`ALTER TABLE settings ADD CONSTRAINT test_seed_flag CHECK (key <> 'finding_retester_seed_v1' OR value <> 'true')`)
+	_, err := d.BunDB.DB.Exec(`ALTER TABLE settings ADD CONSTRAINT test_seed_flag CHECK (key <> 'finding_retester_seed_v1' OR value <> 'true')`)
 	require.NoError(t, err)
 	require.Error(t, store.SeedFindingRetester(ctx, "initial prompt"))
 	a, err := store.GetAgentByKey(FindingRetestAgentKey)
 	require.NoError(t, err)
 	require.Nil(t, a)
 	var prompts int
-	require.NoError(t, d.QueryRow(`SELECT count(*) FROM agent_prompts WHERE template_text='initial prompt'`).Scan(&prompts))
+	require.NoError(t, d.BunDB.DB.QueryRow(`SELECT count(*) FROM agent_prompts WHERE template_text='initial prompt'`).Scan(&prompts))
 	require.Zero(t, prompts)
 	value, _, err := settingsStore.GetSetting(flag)
 	require.NoError(t, err)
 	require.Equal(t, "false", value)
-	_, err = d.Exec(`ALTER TABLE settings DROP CONSTRAINT test_seed_flag`)
+	_, err = d.BunDB.DB.Exec(`ALTER TABLE settings DROP CONSTRAINT test_seed_flag`)
 	require.NoError(t, err)
 	require.NoError(t, store.SeedFindingRetester(ctx, "initial prompt"))
 	a, err = store.GetAgentByKey(FindingRetestAgentKey)
@@ -92,7 +92,7 @@ func TestFindingRetesterSeedConcurrent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, versions, 1)
 	var triggers int
-	require.NoError(t, d.QueryRow(`SELECT count(*) FROM agent_triggers WHERE agent_key=$1`, a.Key).Scan(&triggers))
+	require.NoError(t, d.BunDB.DB.QueryRow(`SELECT count(*) FROM agent_triggers WHERE agent_key=$1`, a.Key).Scan(&triggers))
 	require.Zero(t, triggers)
 }
 
@@ -114,7 +114,7 @@ func TestAgentSettingsAndBindingCounts(t *testing.T) {
 	require.Zero(t, got.TriggerMaxParallel)
 	require.Equal(t, prompt, got.TaskTimeoutWrapupPrompt)
 	require.Equal(t, 3, got.TaskTimeoutWrapupMaxTurns)
-	_, err = d.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,mcp_tool_name,enabled)
+	_, err = d.BunDB.DB.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,mcp_tool_name,enabled)
  VALUES ($1,'mcp',1,'a',true),($1,'mcp',1,'b',true),($1,'mcp',2,'c',false)`, a.ID)
 	require.NoError(t, err)
 	require.NoError(t, NewVisibilityStoreWithDB(d).SetAgentSkillVisibility(context.Background(), a.ID, []string{"one", "two"}))

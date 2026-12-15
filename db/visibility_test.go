@@ -65,7 +65,7 @@ func TestVisibilityStorePostgres(t *testing.T) {
 	require.Nil(t, agents)
 
 	// Each replacement must keep all statements on its transaction connection.
-	pg.SetMaxOpenConns(1)
+	pg.BunDB.DB.SetMaxOpenConns(1)
 	require.NoError(t, s.SetAgentVisibilityKind(ctx, id, "mcp", []int64{101, 102, 101}))
 	require.NoError(t, s.SetAgentSkillVisibility(ctx, id, []string{"z", "123", "a", "a"}))
 	mcp, err = s.AgentVisible(ctx, id, "mcp")
@@ -77,7 +77,7 @@ func TestVisibilityStorePostgres(t *testing.T) {
 
 	// Failure after deleting and inserting part of a replacement rolls back all
 	// of that replacement, preserving the old complete selection.
-	_, err = pg.Exec(`ALTER TABLE agent_visibility ADD CONSTRAINT visibility_test_failure CHECK (resource_id <> 777)`)
+	_, err = pg.BunDB.DB.Exec(`ALTER TABLE agent_visibility ADD CONSTRAINT visibility_test_failure CHECK (resource_id <> 777)`)
 	require.NoError(t, err)
 	require.Error(t, s.SetAgentVisibilityKind(ctx, id, "mcp", []int64{103, 777}))
 	mcp, err = s.AgentVisible(ctx, id, "mcp")
@@ -98,7 +98,7 @@ func TestVisibilityStorePostgres(t *testing.T) {
 	require.Error(t, s.ToggleSkillVisibility(ctx, -1, "demo", true))
 
 	// Resource revocation removes any per-tool rows too, as before migration.
-	_, err = pg.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,mcp_tool_name,enabled) VALUES ($1,'mcp',101,'named-tool',true)`, id)
+	_, err = pg.BunDB.DB.Exec(`INSERT INTO agent_visibility(agent_id,resource_kind,resource_id,mcp_tool_name,enabled) VALUES ($1,'mcp',101,'named-tool',true)`, id)
 	require.NoError(t, err)
 	require.NoError(t, s.ToggleVisibility(ctx, id, "mcp", 101, false))
 	agents, err = s.ResourceAgents(ctx, "mcp", 101)
@@ -121,5 +121,5 @@ func TestVisibilityStorePostgres(t *testing.T) {
 	skills, err = s.AgentSkillNames(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, []string{"123", "a", "z"}, skills)
-	require.NoError(t, pg.PingContext(ctx))
+	require.NoError(t, pg.BunDB.PingContext(ctx))
 }

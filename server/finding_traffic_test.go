@@ -37,7 +37,7 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	}
 	tid, _ := strconv.ParseInt(task.TaskID(), 10, 64)
 	t.Cleanup(func() {
-		s.pg.Exec(`DELETE FROM task_archives WHERE task_id=$1`, tid)
+		s.pg.BunDB.DB.Exec(`DELETE FROM task_archives WHERE task_id=$1`, tid)
 		s.taskStore.DeleteTaskCascadePrepared(tid, false, false, false, nil)
 	})
 	// The archive test below replaces the service context. Wait for all startup
@@ -324,13 +324,13 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	consumeWake()
 	// Force a database error after validated body installation; then retry normally.
-	if _, err = s.pg.Exec(`CREATE FUNCTION fail_evidence_restore_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'restore fixture failure'; END $$`); err != nil {
+	if _, err = s.pg.BunDB.DB.Exec(`CREATE FUNCTION fail_evidence_restore_test() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'restore fixture failure'; END $$`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.pg.Exec(`CREATE TRIGGER fail_evidence_restore_test BEFORE INSERT ON finding_traffic_bindings FOR EACH ROW EXECUTE FUNCTION fail_evidence_restore_test()`); err != nil {
+	if _, err = s.pg.BunDB.DB.Exec(`CREATE TRIGGER fail_evidence_restore_test BEFORE INSERT ON finding_traffic_bindings FOR EACH ROW EXECUTE FUNCTION fail_evidence_restore_test()`); err != nil {
 		t.Fatal(err)
 	}
-	defer s.pg.Exec(`DROP FUNCTION IF EXISTS fail_evidence_restore_test() CASCADE`)
+	defer s.pg.BunDB.DB.Exec(`DROP FUNCTION IF EXISTS fail_evidence_restore_test() CASCADE`)
 	if err = worker.RunOne(ctx); err == nil {
 		t.Fatal("expected restore failure")
 	}
@@ -338,7 +338,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if got, _ := findings.GetFinding(f.FindingID); got != nil {
 		t.Fatal("partial restore")
 	}
-	if _, err = s.pg.Exec(`DROP FUNCTION fail_evidence_restore_test() CASCADE`); err != nil {
+	if _, err = s.pg.BunDB.DB.Exec(`DROP FUNCTION fail_evidence_restore_test() CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = archives.Restore(ctx, job.ID)

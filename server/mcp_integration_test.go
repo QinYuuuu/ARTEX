@@ -100,7 +100,7 @@ func TestMCPHTTPIntegration(t *testing.T) {
 	require.Equal(t, 200, w.Code)
 	w = call(h.Tools, "GET", id, "")
 	require.JSONEq(t, `{"tools":[]}`, w.Body.String())
-	require.NoError(t, pg.PingContext(t.Context()))
+	require.NoError(t, pg.BunDB.PingContext(t.Context()))
 }
 
 func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
@@ -163,6 +163,6 @@ func TestMCPStartupDiscoveryShutdownWaitsForClient(t *testing.T) {
 	default:
 		t.Fatal("server stopped before discovery client cleanup")
 	}
-	require.NoError(t, pg.PingContext(t.Context()), "server shutdown must not close the borrowed database")
+	require.NoError(t, pg.BunDB.PingContext(t.Context()), "server shutdown must not close the borrowed database")
 	require.Same(t, pg, db.GetDB(), "server shutdown must not unpublish the shared database")
 }

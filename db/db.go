@@ -36,11 +36,9 @@ type Operator struct {
 	Core bun.IDB
 }
 
-// DB owns one PostgreSQL pool shared by Bun and the existing SQL stores.
-// Operator supplies the Bun interface used by both connections and transactions.
+// DB owns one PostgreSQL pool. Stores use Core so an outer transaction can
+// supply its own executor without exposing the pool to transaction-bound code.
 type DB struct {
-	// DB preserves database/sql methods and PostgreSQL $n placeholders for existing stores.
-	*sql.DB
 	Operator
 	BunDB *bun.DB
 
@@ -89,7 +87,7 @@ func NewDB(ctx context.Context, config DBConfig) (*DB, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping PostgreSQL: %w", err)
 	}
-	return &DB{DB: sqlDB, Operator: Operator{Core: bunDB}, BunDB: bunDB, pgxPool: pool}, nil
+	return &DB{Operator: Operator{Core: bunDB}, BunDB: bunDB, pgxPool: pool}, nil
 }
 
 // InitDB opens the shared connection using the resolved startup snapshot.
@@ -170,8 +168,6 @@ func (db *DB) Close() error {
 	db.closeOnce.Do(func() {
 		if db.BunDB != nil {
 			db.closeErr = db.BunDB.Close()
-		} else if db.DB != nil {
-			db.closeErr = db.DB.Close()
 		}
 		if db.pgxPool != nil {
 			db.pgxPool.Close()

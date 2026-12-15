@@ -1288,8 +1288,8 @@ CREATE TRIGGER trg_task_intercept_rules_upd BEFORE UPDATE ON task_intercept_rule
 -- =====================================================================
 -- M. 漏洞 IM 推送
 --
--- 三张表刻意分开，核心是**爆炸半径**：写漏洞的那个事务(RecordFindingTx，
--- 持任务行锁)只允许做一次盲 INSERT，不读渠道表、不跑用户的过滤规则。否则
+-- 登记漏洞的事务持有任务行锁，通知部分只写入一次事件快照，
+-- 不读渠道表、不跑用户的过滤规则。否则
 -- 一条配错的 webhook 过滤条件就能污染/中止事务，导致漏洞存不进去。
 --
 --   notification_channels   渠道实例配置(可变、含凭据、UI 管理)
@@ -1333,8 +1333,8 @@ DROP TRIGGER IF EXISTS trg_notification_channels_upd ON notification_channels;
 CREATE TRIGGER trg_notification_channels_upd BEFORE UPDATE ON notification_channels
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- 事件事实。由 RecordFindingTx / 状态变更事务**同事务**写入，保证「漏洞落库」
--- 与「推送任务存在」原子一致——不存在提交成功但没入队、消息永久丢失的窗口。
+-- 事件快照与漏洞登记或状态变更共用事务。写入快照失败时回滚到保存点，
+-- 允许漏洞变更继续提交。
 -- snapshot 刻意冗余：漏洞事后会被改名/改级别/改状态，推送内容应反映「事发当时」，
 -- 且 fan-out 与渲染不必回查 findings/tasks/assets 多张表。
 -- finding 删除后事件不级联删除：与 findings 表「任务删除仍独立留存」的语义一致。

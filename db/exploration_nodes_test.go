@@ -17,7 +17,7 @@ func TestNodesPageQueryMatchesID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	es := NewExplorationNodeStoreWithDB(d)
 
 	target, err := es.AddNode(expID, "fact", map[string]any{"summary": "needle-alpha"}, 0, "confirmed", "worker-a", nil)
@@ -61,7 +61,7 @@ func TestIntentListPagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	es := NewExplorationNodeStoreWithDB(d)
 
 	const total = 25
@@ -108,7 +108,7 @@ func TestIntentPauseResumeAndCancelCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	es := NewExplorationNodeStoreWithDB(d)
 
 	assetID, err := NewAssetStoreWithDB(d).UpsertRootDomain(UpsertRootDomainReq{
@@ -215,7 +215,7 @@ func TestIntentPauseResumeAndCancelCleanup(t *testing.T) {
 	assertCount := func(query string, want int, args ...any) {
 		t.Helper()
 		var got int
-		if err := d.QueryRow(query, args...).Scan(&got); err != nil {
+		if err := d.BunDB.DB.QueryRow(query, args...).Scan(&got); err != nil {
 			t.Fatal(err)
 		}
 		if got != want {
@@ -236,7 +236,7 @@ func TestCompareAndSetIntentStateAllowsSingleWinner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	store := NewExplorationNodeStoreWithDB(d)
 	intentID, err := store.AddIntent(expID, map[string]any{"summary": "controlled"}, 1, nil, "planner")
 	if err != nil {
@@ -282,7 +282,7 @@ func TestCancelIntentPreservesTokenMeteringWithoutDoubleCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	store := NewExplorationNodeStoreWithDB(d)
 	intentID, err := store.AddIntent(expID, map[string]any{"summary": "cancelled"}, 1, nil, "planner")
 	if err != nil {
@@ -309,7 +309,7 @@ func TestCancelIntentPreservesTokenMeteringWithoutDoubleCount(t *testing.T) {
 		if appendErr != nil {
 			t.Fatal(appendErr)
 		}
-		if _, updateErr := d.Exec(`UPDATE activity SET created_at=$1 WHERE id=$2`, at, activityID); updateErr != nil {
+		if _, updateErr := d.BunDB.DB.Exec(`UPDATE activity SET created_at=$1 WHERE id=$2`, at, activityID); updateErr != nil {
 			t.Fatal(updateErr)
 		}
 	}
@@ -383,7 +383,7 @@ func TestCancelIntentPreservesTokenMeteringWithoutDoubleCount(t *testing.T) {
 		t.Fatalf("cancelled intent leaked into sessions: %+v", sessions)
 	}
 	var rollups, datedRollups int
-	if err := d.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (
+	if err := d.BunDB.DB.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (
 			WHERE metadata->>'token_day'=TO_CHAR(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')
 		) FROM activity
 		WHERE exploration_id=$1 AND worker='token-ledger' AND kind='result'
@@ -447,7 +447,7 @@ func TestCancelIntentPreservesOutputsYieldedByAnotherIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	store := NewExplorationNodeStoreWithDB(d)
 	first, err := store.AddIntent(expID, map[string]any{"summary": "first"}, 1, nil, "planner")
 	if err != nil {
@@ -538,7 +538,7 @@ func TestSoftDeleteIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	es := NewExplorationNodeStoreWithDB(d)
 
 	intent := mustIntent(t, es, expID, "待删意图")
@@ -581,7 +581,7 @@ func TestHardDeleteCascadesExclusiveDescendants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	es := NewExplorationNodeStoreWithDB(d)
 
 	// intent1 --yields--> fact1 --derived_from--> intent2 --yields--> fact2(叶子)
@@ -615,7 +615,7 @@ func TestHardDeletePreservesSharedAndGoal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	defer d.BunDB.DB.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
 	es := NewExplorationNodeStoreWithDB(d)
 
 	goal, err := es.AddGoal(expID, map[string]any{"text": "拿下后台"}, "human")

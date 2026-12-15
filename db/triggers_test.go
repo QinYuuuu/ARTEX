@@ -38,7 +38,7 @@ func TestTriggerStoreConfigurationAndState(t *testing.T) {
 	require.NotNil(t, rows[0].LastFire)
 	require.Equal(t, AgentTrigger{ID: first.ID, AgentKey: "a", OnTaskCreate: true, ToolNames: []string{}, LastFire: rows[0].LastFire}, *rows[0])
 	var names string
-	require.NoError(t, d.QueryRow("SELECT tool_names FROM agent_triggers WHERE id=$1", first.ID).Scan(&names))
+	require.NoError(t, d.BunDB.DB.QueryRow("SELECT tool_names FROM agent_triggers WHERE id=$1", first.ID).Scan(&names))
 	require.Empty(t, names)
 	enabled, err = s.ListEnabledTriggers()
 	require.NoError(t, err)
@@ -49,7 +49,7 @@ func TestTriggerStoreConfigurationAndState(t *testing.T) {
 	rows, err = s.ListTriggersFor("a")
 	require.NoError(t, err)
 	require.Equal(t, []*AgentTrigger{}, rows)
-	_, err = d.Exec("UPDATE agent_triggers SET tool_names='malformed' WHERE id=$1", other.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE agent_triggers SET tool_names='malformed' WHERE id=$1", other.ID)
 	require.NoError(t, err)
 	rows, err = s.ListTriggersFor("b")
 	require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestTriggerStoreEvents(t *testing.T) {
 	require.NoError(t, err)
 	deleted, err := tasks.CreateTaskWithOptions("old", "old", TaskCreateOptions{})
 	require.NoError(t, err)
-	_, err = d.Exec("UPDATE tasks SET status='timeout', deleted_at=CASE WHEN id=$1 THEN now() END", deleted.ID)
+	_, err = d.BunDB.DB.Exec("UPDATE tasks SET status='timeout', deleted_at=CASE WHEN id=$1 THEN now() END", deleted.ID)
 	require.NoError(t, err)
 	expected := []TaskEvent{{NodeID: live.ID, TaskID: live.ID, TaskDesc: "desc", TaskGoal: "goal", Summary: "goal"}}
 	for _, list := range []func(int64) ([]TaskEvent, error){s.TimedOutTasksSince, s.NewTasksSince} {
@@ -87,7 +87,7 @@ func TestTriggerStoreEvents(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []TaskEvent{}, events)
 	}
-	_, err = d.Exec(`INSERT INTO exploration_nodes(exploration_id,kind,state,payload) VALUES
+	_, err = d.BunDB.DB.Exec(`INSERT INTO exploration_nodes(exploration_id,kind,state,payload) VALUES
         ($1,'finding','confirmed','{"summary":"one","vulnclass":"class","severity":"high"}'),
         ($1,'goal','met','{"text":"text","summary":"other"}'),
         ($1,'goal','met','{"summary":"fallback"}'),
@@ -106,7 +106,7 @@ func TestTriggerStoreEvents(t *testing.T) {
 	require.Len(t, goals, 2)
 	require.Equal(t, "text", goals[0].Summary)
 	require.Equal(t, "fallback", goals[1].Summary)
-	_, err = d.Exec(`INSERT INTO activity(exploration_id,kind,tool_use_id,tool,detail,is_error) VALUES
+	_, err = d.BunDB.DB.Exec(`INSERT INTO activity(exploration_id,kind,tool_use_id,tool,detail,is_error) VALUES
         ($1,'tool_use','k','demo','input',false), ($2,'tool_use','k','demo','other',false),
         ($1,'tool_result','k','demo','output',true), ($1,'tool_result','lost','demo',NULL,false),
         ($1,'tool_result','blank','','',false), ($2,'tool_result','k','demo','old',false)`, live.ExplorationID, deleted.ExplorationID)

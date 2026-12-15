@@ -221,7 +221,7 @@ func (s *notificationStore) Assets(ctx context.Context, ids []int64) ([]Asset, e
 // recordNotificationEventTx registers an event on the caller's transaction.
 // A savepoint isolates notification failures so finding writes can still commit.
 // Actual channel selection and delivery happen after the transaction commits.
-func recordNotificationEventTx(ctx context.Context, tx evidenceTx, snap dto.NotifySnapshot) bool {
+func recordNotificationEventTx(ctx context.Context, tx bun.IDB, snap dto.NotifySnapshot) bool {
 	findingID := snap.FindingID
 	raw, err := json.Marshal(snap)
 	if err != nil {

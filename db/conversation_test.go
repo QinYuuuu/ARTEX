@@ -54,7 +54,7 @@ func TestConversationStoreProfileAndInterception(t *testing.T) {
 	exists, err = conversations.GetConversation(c.ID)
 	require.NoError(t, err)
 	require.Nil(t, exists)
-	require.NoError(t, owner.Ping())
+	require.NoError(t, owner.BunDB.Ping())
 }
 
 func TestDeleteConversationsReturnsExistingIDs(t *testing.T) {
@@ -148,5 +148,5 @@ func TestConversationStoreIntegration(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, tail)
 	// A Store never takes ownership of the shared pool.
-	require.NoError(t, pg.Ping())
+	require.NoError(t, pg.BunDB.Ping())
 }

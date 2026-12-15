@@ -38,7 +38,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 	}
 
 	replaceDB, replacePID := openSingleConnectionTestDB(t, dsn)
-	replaceBlocker, err := d.Begin()
+	replaceBlocker, err := d.BunDB.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestTaskLLMProfileMutationsLockTaskBeforeProfile(t *testing.T) {
 	}
 
 	deleteDB, deletePID := openSingleConnectionTestDB(t, dsn)
-	deleteBlocker, err := d.Begin()
+	deleteBlocker, err := d.BunDB.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		blocker, err := d.Begin()
+		blocker, err := d.BunDB.DB.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +168,7 @@ func TestDeleteProfileLocksNonTaskReferencesBeforeProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		blocker, err := d.Begin()
+		blocker, err := d.BunDB.DB.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -254,7 +254,7 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		blocker, err := d.Begin()
+		blocker, err := d.BunDB.DB.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,7 +296,7 @@ func TestNonTaskProfileMutationsLockReferenceBeforeProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		blocker, err := d.Begin()
+		blocker, err := d.BunDB.DB.Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -337,7 +337,7 @@ func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
 	}
 	title := fmt.Sprintf("conversation create race %d", suffix)
 
-	profileBlocker, err := d.Begin()
+	profileBlocker, err := d.BunDB.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestCreateConversationAndDeleteProfileDoNotDeadlock(t *testing.T) {
 		t.Fatalf("delete profile during conversation creation: %v", err)
 	}
 	var persisted int
-	if err := d.QueryRow(`SELECT count(*) FROM conversations WHERE title=$1`, title).Scan(&persisted); err != nil {
+	if err := d.BunDB.DB.QueryRow(`SELECT count(*) FROM conversations WHERE title=$1`, title).Scan(&persisted); err != nil {
 		t.Fatal(err)
 	}
 	if created.err == nil {
@@ -417,7 +417,7 @@ func TestDeleteProfileRetriesReferenceCommittedAfterInitialScan(t *testing.T) {
 	// Keep the new reference uncommitted while deletion takes its initial
 	// READ COMMITTED snapshot. The task is therefore absent from the first lock
 	// set, while its FK KEY SHARE lock makes deletion wait at the profile row.
-	referenceTx, err := d.Begin()
+	referenceTx, err := d.BunDB.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,7 +457,7 @@ VALUES ($1,$2,0)`, task.ID, profileID); err != nil {
 
 func assertProfilesUnlocked(t *testing.T, d *DB, profileIDs ...int64) {
 	t.Helper()
-	probe, err := d.Begin()
+	probe, err := d.BunDB.DB.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}

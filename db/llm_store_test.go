@@ -127,11 +127,11 @@ func TestLLMRecordsPaginationAndNulls(t *testing.T) {
 	require.NoError(t, store.EnsureLLMRecordsTable())
 	require.NoError(t, store.InsertLLMRecord(&LLMRecord{}))
 	var empty bool
-	require.NoError(t, d.QueryRow(`SELECT task_id IS NULL AND worker IS NULL AND profile_name IS NULL
+	require.NoError(t, d.BunDB.DB.QueryRow(`SELECT task_id IS NULL AND worker IS NULL AND profile_name IS NULL
         AND error IS NULL AND request_body IS NULL AND response_body IS NULL AND raw_request IS NULL AND raw_response IS NULL
         AND model='' AND session_id='' AND status='' FROM llm_records`).Scan(&empty))
 	require.True(t, empty)
-	_, err := d.Exec("INSERT INTO llm_records DEFAULT VALUES")
+	_, err := d.BunDB.DB.Exec("INSERT INTO llm_records DEFAULT VALUES")
 	require.NoError(t, err)
 	records, total, err := store.ListLLMRecords("", "", "", 0, 10)
 	require.NoError(t, err)

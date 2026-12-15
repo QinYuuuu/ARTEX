@@ -85,7 +85,7 @@ func TestRecorderPersistsRawWireBodies(t *testing.T) {
 	}
 
 	var id int64
-	if err := pg.QueryRow(`SELECT id FROM llm_records WHERE session_id=$1 ORDER BY id DESC LIMIT 1`, session).Scan(&id); err != nil {
+	if err := pg.BunDB.DB.QueryRow(`SELECT id FROM llm_records WHERE session_id=$1 ORDER BY id DESC LIMIT 1`, session).Scan(&id); err != nil {
 		t.Fatalf("no record written: %v", err)
 	}
 	got, err := llmStore.GetLLMRecord(id)
