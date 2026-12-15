@@ -11,13 +11,13 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	interceptcomponent "github.com/Autumn-27/artex/component/intercept"
+	assetintercept "github.com/Autumn-27/artex/component/intercept/asset"
 	"github.com/Autumn-27/artex/config"
 )
 
 type Handler struct {
 	intercept component.Intercept
 	assets    component.AssetIntercept
-	taskRules component.TaskAssetRules
 }
 
 func New(cfg *config.Config) (*Handler, error) {
@@ -25,15 +25,7 @@ func New(cfg *config.Config) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	assets, err := interceptcomponent.NewAssetRules(cfg)
-	if err != nil {
-		return nil, err
-	}
-	taskRules, err := interceptcomponent.NewTaskAssetRules(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return &Handler{intercept: s, assets: assets, taskRules: taskRules}, nil
+	return &Handler{intercept: s, assets: assetintercept.New()}, nil
 }
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	httpbase.WriteJSON(w, status, v)

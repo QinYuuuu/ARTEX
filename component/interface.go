@@ -464,7 +464,7 @@ type Traffic interface {
 	CloseBlob(uint64)
 }
 
-// AssetIntercept manages the global asset blocklist independently of tool approvals.
+// AssetIntercept manages and enforces global and task-level asset rules.
 type AssetIntercept interface {
 	Ready(context.Context) error
 	ListRules(context.Context) ([]dto.AssetInterceptRule, error)
@@ -472,16 +472,17 @@ type AssetIntercept interface {
 	UpdateRule(context.Context, int64, dto.AssetInterceptRuleInput) (dto.AssetInterceptRule, error)
 	DeleteRule(context.Context, int64) error
 	ToggleRule(context.Context, int64, bool) error
-}
 
-// TaskAssetRules manages the per-task asset block/allow list.
-type TaskAssetRules interface {
-	Ready(context.Context) error
-	ListRules(context.Context, int64) ([]dto.AssetInterceptRule, error)
-	CreateRule(context.Context, int64, dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)
-	UpdateRule(context.Context, int64, int64, dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)
-	DeleteRule(context.Context, int64, int64) (bool, error)
-	ToggleRule(context.Context, int64, int64, bool) error
+	ListTaskRules(ctx context.Context, taskID int64) ([]dto.AssetInterceptRule, error)
+	CreateTaskRule(ctx context.Context, taskID int64, in dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)
+	UpdateTaskRule(ctx context.Context, taskID, ruleID int64, in dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)
+	DeleteTaskRule(ctx context.Context, taskID, ruleID int64) (bool, error)
+	ToggleTaskRule(ctx context.Context, taskID, ruleID int64, enabled bool) error
+
+	// CheckAssetsIntercept returns rejection descriptions in asset query order.
+	CheckAssetsIntercept(ctx context.Context, taskID int64, ids []int64) ([]string, error)
+	// CheckAssetInputs returns rejection messages keyed by the original batch index.
+	CheckAssetInputs(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget) map[int]string
 }
 
 // Intercept manages approval rules, records and live configuration.

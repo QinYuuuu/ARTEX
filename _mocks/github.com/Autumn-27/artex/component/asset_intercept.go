@@ -47,6 +47,145 @@ func (_m *MockAssetIntercept) EXPECT() *MockAssetIntercept_Expecter {
 	return &MockAssetIntercept_Expecter{mock: &_m.Mock}
 }
 
+// CheckAssetInputs provides a mock function for the type MockAssetIntercept
+func (_mock *MockAssetIntercept) CheckAssetInputs(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget) map[int]string {
+	ret := _mock.Called(ctx, taskID, inputs)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CheckAssetInputs")
+	}
+
+	var r0 map[int]string
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, []dto.AssetInterceptTarget) map[int]string); ok {
+		r0 = returnFunc(ctx, taskID, inputs)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(map[int]string)
+		}
+	}
+	return r0
+}
+
+// MockAssetIntercept_CheckAssetInputs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CheckAssetInputs'
+type MockAssetIntercept_CheckAssetInputs_Call struct {
+	*mock.Call
+}
+
+// CheckAssetInputs is a helper method to define mock.On call
+//   - ctx context.Context
+//   - taskID int64
+//   - inputs []dto.AssetInterceptTarget
+func (_e *MockAssetIntercept_Expecter) CheckAssetInputs(ctx any, taskID any, inputs any) *MockAssetIntercept_CheckAssetInputs_Call {
+	return &MockAssetIntercept_CheckAssetInputs_Call{Call: _e.mock.On("CheckAssetInputs", ctx, taskID, inputs)}
+}
+
+func (_c *MockAssetIntercept_CheckAssetInputs_Call) Run(run func(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget)) *MockAssetIntercept_CheckAssetInputs_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 []dto.AssetInterceptTarget
+		if args[2] != nil {
+			arg2 = args[2].([]dto.AssetInterceptTarget)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAssetIntercept_CheckAssetInputs_Call) Return(intToString map[int]string) *MockAssetIntercept_CheckAssetInputs_Call {
+	_c.Call.Return(intToString)
+	return _c
+}
+
+func (_c *MockAssetIntercept_CheckAssetInputs_Call) RunAndReturn(run func(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget) map[int]string) *MockAssetIntercept_CheckAssetInputs_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CheckAssetsIntercept provides a mock function for the type MockAssetIntercept
+func (_mock *MockAssetIntercept) CheckAssetsIntercept(ctx context.Context, taskID int64, ids []int64) ([]string, error) {
+	ret := _mock.Called(ctx, taskID, ids)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CheckAssetsIntercept")
+	}
+
+	var r0 []string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, []int64) ([]string, error)); ok {
+		return returnFunc(ctx, taskID, ids)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, []int64) []string); ok {
+		r0 = returnFunc(ctx, taskID, ids)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]string)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64, []int64) error); ok {
+		r1 = returnFunc(ctx, taskID, ids)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAssetIntercept_CheckAssetsIntercept_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CheckAssetsIntercept'
+type MockAssetIntercept_CheckAssetsIntercept_Call struct {
+	*mock.Call
+}
+
+// CheckAssetsIntercept is a helper method to define mock.On call
+//   - ctx context.Context
+//   - taskID int64
+//   - ids []int64
+func (_e *MockAssetIntercept_Expecter) CheckAssetsIntercept(ctx any, taskID any, ids any) *MockAssetIntercept_CheckAssetsIntercept_Call {
+	return &MockAssetIntercept_CheckAssetsIntercept_Call{Call: _e.mock.On("CheckAssetsIntercept", ctx, taskID, ids)}
+}
+
+func (_c *MockAssetIntercept_CheckAssetsIntercept_Call) Run(run func(ctx context.Context, taskID int64, ids []int64)) *MockAssetIntercept_CheckAssetsIntercept_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 []int64
+		if args[2] != nil {
+			arg2 = args[2].([]int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAssetIntercept_CheckAssetsIntercept_Call) Return(strings []string, err error) *MockAssetIntercept_CheckAssetsIntercept_Call {
+	_c.Call.Return(strings, err)
+	return _c
+}
+
+func (_c *MockAssetIntercept_CheckAssetsIntercept_Call) RunAndReturn(run func(ctx context.Context, taskID int64, ids []int64) ([]string, error)) *MockAssetIntercept_CheckAssetsIntercept_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CreateRule provides a mock function for the type MockAssetIntercept
 func (_mock *MockAssetIntercept) CreateRule(context1 context.Context, assetInterceptRuleInput dto.AssetInterceptRuleInput) (dto.AssetInterceptRule, error) {
 	ret := _mock.Called(context1, assetInterceptRuleInput)
@@ -113,6 +252,78 @@ func (_c *MockAssetIntercept_CreateRule_Call) RunAndReturn(run func(context1 con
 	return _c
 }
 
+// CreateTaskRule provides a mock function for the type MockAssetIntercept
+func (_mock *MockAssetIntercept) CreateTaskRule(ctx context.Context, taskID int64, in dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error) {
+	ret := _mock.Called(ctx, taskID, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateTaskRule")
+	}
+
+	var r0 dto.AssetInterceptRule
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)); ok {
+		return returnFunc(ctx, taskID, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, dto.TaskAssetInterceptRuleInput) dto.AssetInterceptRule); ok {
+		r0 = returnFunc(ctx, taskID, in)
+	} else {
+		r0 = ret.Get(0).(dto.AssetInterceptRule)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64, dto.TaskAssetInterceptRuleInput) error); ok {
+		r1 = returnFunc(ctx, taskID, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAssetIntercept_CreateTaskRule_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateTaskRule'
+type MockAssetIntercept_CreateTaskRule_Call struct {
+	*mock.Call
+}
+
+// CreateTaskRule is a helper method to define mock.On call
+//   - ctx context.Context
+//   - taskID int64
+//   - in dto.TaskAssetInterceptRuleInput
+func (_e *MockAssetIntercept_Expecter) CreateTaskRule(ctx any, taskID any, in any) *MockAssetIntercept_CreateTaskRule_Call {
+	return &MockAssetIntercept_CreateTaskRule_Call{Call: _e.mock.On("CreateTaskRule", ctx, taskID, in)}
+}
+
+func (_c *MockAssetIntercept_CreateTaskRule_Call) Run(run func(ctx context.Context, taskID int64, in dto.TaskAssetInterceptRuleInput)) *MockAssetIntercept_CreateTaskRule_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 dto.TaskAssetInterceptRuleInput
+		if args[2] != nil {
+			arg2 = args[2].(dto.TaskAssetInterceptRuleInput)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAssetIntercept_CreateTaskRule_Call) Return(assetInterceptRule dto.AssetInterceptRule, err error) *MockAssetIntercept_CreateTaskRule_Call {
+	_c.Call.Return(assetInterceptRule, err)
+	return _c
+}
+
+func (_c *MockAssetIntercept_CreateTaskRule_Call) RunAndReturn(run func(ctx context.Context, taskID int64, in dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)) *MockAssetIntercept_CreateTaskRule_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // DeleteRule provides a mock function for the type MockAssetIntercept
 func (_mock *MockAssetIntercept) DeleteRule(context1 context.Context, n int64) error {
 	ret := _mock.Called(context1, n)
@@ -166,6 +377,78 @@ func (_c *MockAssetIntercept_DeleteRule_Call) Return(err error) *MockAssetInterc
 }
 
 func (_c *MockAssetIntercept_DeleteRule_Call) RunAndReturn(run func(context1 context.Context, n int64) error) *MockAssetIntercept_DeleteRule_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteTaskRule provides a mock function for the type MockAssetIntercept
+func (_mock *MockAssetIntercept) DeleteTaskRule(ctx context.Context, taskID int64, ruleID int64) (bool, error) {
+	ret := _mock.Called(ctx, taskID, ruleID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteTaskRule")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, int64) (bool, error)); ok {
+		return returnFunc(ctx, taskID, ruleID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, int64) bool); ok {
+		r0 = returnFunc(ctx, taskID, ruleID)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64, int64) error); ok {
+		r1 = returnFunc(ctx, taskID, ruleID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAssetIntercept_DeleteTaskRule_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteTaskRule'
+type MockAssetIntercept_DeleteTaskRule_Call struct {
+	*mock.Call
+}
+
+// DeleteTaskRule is a helper method to define mock.On call
+//   - ctx context.Context
+//   - taskID int64
+//   - ruleID int64
+func (_e *MockAssetIntercept_Expecter) DeleteTaskRule(ctx any, taskID any, ruleID any) *MockAssetIntercept_DeleteTaskRule_Call {
+	return &MockAssetIntercept_DeleteTaskRule_Call{Call: _e.mock.On("DeleteTaskRule", ctx, taskID, ruleID)}
+}
+
+func (_c *MockAssetIntercept_DeleteTaskRule_Call) Run(run func(ctx context.Context, taskID int64, ruleID int64)) *MockAssetIntercept_DeleteTaskRule_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAssetIntercept_DeleteTaskRule_Call) Return(b bool, err error) *MockAssetIntercept_DeleteTaskRule_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockAssetIntercept_DeleteTaskRule_Call) RunAndReturn(run func(ctx context.Context, taskID int64, ruleID int64) (bool, error)) *MockAssetIntercept_DeleteTaskRule_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -228,6 +511,74 @@ func (_c *MockAssetIntercept_ListRules_Call) Return(assetInterceptRules []dto.As
 }
 
 func (_c *MockAssetIntercept_ListRules_Call) RunAndReturn(run func(context1 context.Context) ([]dto.AssetInterceptRule, error)) *MockAssetIntercept_ListRules_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListTaskRules provides a mock function for the type MockAssetIntercept
+func (_mock *MockAssetIntercept) ListTaskRules(ctx context.Context, taskID int64) ([]dto.AssetInterceptRule, error) {
+	ret := _mock.Called(ctx, taskID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListTaskRules")
+	}
+
+	var r0 []dto.AssetInterceptRule
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) ([]dto.AssetInterceptRule, error)); ok {
+		return returnFunc(ctx, taskID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) []dto.AssetInterceptRule); ok {
+		r0 = returnFunc(ctx, taskID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]dto.AssetInterceptRule)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
+		r1 = returnFunc(ctx, taskID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAssetIntercept_ListTaskRules_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListTaskRules'
+type MockAssetIntercept_ListTaskRules_Call struct {
+	*mock.Call
+}
+
+// ListTaskRules is a helper method to define mock.On call
+//   - ctx context.Context
+//   - taskID int64
+func (_e *MockAssetIntercept_Expecter) ListTaskRules(ctx any, taskID any) *MockAssetIntercept_ListTaskRules_Call {
+	return &MockAssetIntercept_ListTaskRules_Call{Call: _e.mock.On("ListTaskRules", ctx, taskID)}
+}
+
+func (_c *MockAssetIntercept_ListTaskRules_Call) Run(run func(ctx context.Context, taskID int64)) *MockAssetIntercept_ListTaskRules_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAssetIntercept_ListTaskRules_Call) Return(assetInterceptRules []dto.AssetInterceptRule, err error) *MockAssetIntercept_ListTaskRules_Call {
+	_c.Call.Return(assetInterceptRules, err)
+	return _c
+}
+
+func (_c *MockAssetIntercept_ListTaskRules_Call) RunAndReturn(run func(ctx context.Context, taskID int64) ([]dto.AssetInterceptRule, error)) *MockAssetIntercept_ListTaskRules_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -346,6 +697,75 @@ func (_c *MockAssetIntercept_ToggleRule_Call) RunAndReturn(run func(context1 con
 	return _c
 }
 
+// ToggleTaskRule provides a mock function for the type MockAssetIntercept
+func (_mock *MockAssetIntercept) ToggleTaskRule(ctx context.Context, taskID int64, ruleID int64, enabled bool) error {
+	ret := _mock.Called(ctx, taskID, ruleID, enabled)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ToggleTaskRule")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, int64, bool) error); ok {
+		r0 = returnFunc(ctx, taskID, ruleID, enabled)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockAssetIntercept_ToggleTaskRule_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ToggleTaskRule'
+type MockAssetIntercept_ToggleTaskRule_Call struct {
+	*mock.Call
+}
+
+// ToggleTaskRule is a helper method to define mock.On call
+//   - ctx context.Context
+//   - taskID int64
+//   - ruleID int64
+//   - enabled bool
+func (_e *MockAssetIntercept_Expecter) ToggleTaskRule(ctx any, taskID any, ruleID any, enabled any) *MockAssetIntercept_ToggleTaskRule_Call {
+	return &MockAssetIntercept_ToggleTaskRule_Call{Call: _e.mock.On("ToggleTaskRule", ctx, taskID, ruleID, enabled)}
+}
+
+func (_c *MockAssetIntercept_ToggleTaskRule_Call) Run(run func(ctx context.Context, taskID int64, ruleID int64, enabled bool)) *MockAssetIntercept_ToggleTaskRule_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 bool
+		if args[3] != nil {
+			arg3 = args[3].(bool)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAssetIntercept_ToggleTaskRule_Call) Return(err error) *MockAssetIntercept_ToggleTaskRule_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockAssetIntercept_ToggleTaskRule_Call) RunAndReturn(run func(ctx context.Context, taskID int64, ruleID int64, enabled bool) error) *MockAssetIntercept_ToggleTaskRule_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // UpdateRule provides a mock function for the type MockAssetIntercept
 func (_mock *MockAssetIntercept) UpdateRule(context1 context.Context, n int64, assetInterceptRuleInput dto.AssetInterceptRuleInput) (dto.AssetInterceptRule, error) {
 	ret := _mock.Called(context1, n, assetInterceptRuleInput)
@@ -414,6 +834,84 @@ func (_c *MockAssetIntercept_UpdateRule_Call) Return(assetInterceptRule dto.Asse
 }
 
 func (_c *MockAssetIntercept_UpdateRule_Call) RunAndReturn(run func(context1 context.Context, n int64, assetInterceptRuleInput dto.AssetInterceptRuleInput) (dto.AssetInterceptRule, error)) *MockAssetIntercept_UpdateRule_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateTaskRule provides a mock function for the type MockAssetIntercept
+func (_mock *MockAssetIntercept) UpdateTaskRule(ctx context.Context, taskID int64, ruleID int64, in dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error) {
+	ret := _mock.Called(ctx, taskID, ruleID, in)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateTaskRule")
+	}
+
+	var r0 dto.AssetInterceptRule
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, int64, dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)); ok {
+		return returnFunc(ctx, taskID, ruleID, in)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, int64, dto.TaskAssetInterceptRuleInput) dto.AssetInterceptRule); ok {
+		r0 = returnFunc(ctx, taskID, ruleID, in)
+	} else {
+		r0 = ret.Get(0).(dto.AssetInterceptRule)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64, int64, dto.TaskAssetInterceptRuleInput) error); ok {
+		r1 = returnFunc(ctx, taskID, ruleID, in)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAssetIntercept_UpdateTaskRule_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateTaskRule'
+type MockAssetIntercept_UpdateTaskRule_Call struct {
+	*mock.Call
+}
+
+// UpdateTaskRule is a helper method to define mock.On call
+//   - ctx context.Context
+//   - taskID int64
+//   - ruleID int64
+//   - in dto.TaskAssetInterceptRuleInput
+func (_e *MockAssetIntercept_Expecter) UpdateTaskRule(ctx any, taskID any, ruleID any, in any) *MockAssetIntercept_UpdateTaskRule_Call {
+	return &MockAssetIntercept_UpdateTaskRule_Call{Call: _e.mock.On("UpdateTaskRule", ctx, taskID, ruleID, in)}
+}
+
+func (_c *MockAssetIntercept_UpdateTaskRule_Call) Run(run func(ctx context.Context, taskID int64, ruleID int64, in dto.TaskAssetInterceptRuleInput)) *MockAssetIntercept_UpdateTaskRule_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 dto.TaskAssetInterceptRuleInput
+		if args[3] != nil {
+			arg3 = args[3].(dto.TaskAssetInterceptRuleInput)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAssetIntercept_UpdateTaskRule_Call) Return(assetInterceptRule dto.AssetInterceptRule, err error) *MockAssetIntercept_UpdateTaskRule_Call {
+	_c.Call.Return(assetInterceptRule, err)
+	return _c
+}
+
+func (_c *MockAssetIntercept_UpdateTaskRule_Call) RunAndReturn(run func(ctx context.Context, taskID int64, ruleID int64, in dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)) *MockAssetIntercept_UpdateTaskRule_Call {
 	_c.Call.Return(run)
 	return _c
 }

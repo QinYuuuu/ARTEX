@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
@@ -15,9 +16,9 @@ import (
 func assetTools(t *testing.T) (*ToolSet, *mockdb.MockAssetStore) {
 	t.Helper()
 	assets := mockdb.NewMockAssetStore(t)
-	rules := mockdb.NewMockAssetInterceptStore(t)
-	rules.EXPECT().List(mock.Anything).Return(nil, nil).Once()
-	tools := &ToolSet{assets: assets, rules: rules}
+	gate := mockcomponent.NewMockAssetIntercept(t)
+	gate.EXPECT().CheckAssetInputs(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
+	tools := &ToolSet{assets: assets, assetIntercept: gate}
 	return tools, assets
 }
 
@@ -35,7 +36,6 @@ func TestInsertAssetsSubdomainSideEffects(t *testing.T) {
 	scopes := mockdb.NewMockTaskScopeStore(t)
 	tools.scopes = scopes
 
-	assets.EXPECT().TaskInterceptRulesSplit(taskID).Return(nil, nil, nil).Once()
 	assets.EXPECT().UpsertSubdomain(db.UpsertSubdomainReq{
 		Domain: "sub.example.org", RecordType: "A", RecordValue: []string{"192.0.2.1"}, TaskID: taskID,
 	}).Return(42, nil).Once()
@@ -128,4 +128,21 @@ func TestListCompaniesUsesCompanyStoreAlone(t *testing.T) {
 	result, err := tools.listCompanies().Call(t.Context(), json.RawMessage(`{"search":"example"}`), nil)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"count":1,"companies":[{"id":17,"name":"Example","asset_count":2,"scope":["example.org"]}]}`, result.Flatten())
+}
+
+func TestInsertAssetsSkipsRejectedItems(t *testing.T) {
+	assets := mockdb.NewMockAssetStore(t)
+	gate := mockcomponent.NewMockAssetIntercept(t)
+	tools := &ToolSet{assets: assets, assetIntercept: gate, taskID: 17}
+	gate.EXPECT().CheckAssetInputs(mock.Anything, int64(17), []dto.AssetInterceptTarget{
+		{Type: "service", Domain: "example.test", IP: "192.0.2.1", ServiceIP: "192.0.2.2", URL: "https://example.test", BoundDomains: []string{"other.test"}},
+		{Type: "app"},
+	}).Return(map[int]string{0: "blocked"}).Once()
+	assets.EXPECT().UpsertApp(db.UpsertAppReq{Name: "Example", TaskID: 17}).Return(42, nil).Once()
+	assets.EXPECT().SetTaskAssetSource(int64(17), int64(42), "agent", "Agent 通过 insert_assets 登记", (*int64)(nil)).Return(nil).Once()
+	callInsertAssets(t, tools, `{"task_id":999,"assets":[
+		{"type":"service","domain":"example.test","ip":"192.0.2.1","service_ip":"192.0.2.2","url":"https://example.test","bound_domains":["other.test"]},
+		{"type":"app","app_name":"Example"}
+	]}`, `{"results":[{"index":1,"id":42,"type":"app"}],"errors":[{"index":0,"error":"blocked"}]}`)
+	require.Equal(t, 1, tools.writes.Assets)
 }

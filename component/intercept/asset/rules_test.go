@@ -1,4 +1,4 @@
-package intercept
+package asset
 
 import (
 	"database/sql"
@@ -9,12 +9,11 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
-func TestNormalizeAssetRule(t *testing.T) {
+func TestNormalizeRule(t *testing.T) {
 	for _, tc := range []struct{ kind, pattern, wantErr string }{
 		{"exact_domain", " EXAMPLE.test ", ""}, {"exact_url", " custom text ", ""},
 		{"fuzzy_domain", " .test ", ""}, {"fuzzy_ip", " 192.0. ", ""}, {"fuzzy_url", " /path ", ""},
@@ -27,7 +26,7 @@ func TestNormalizeAssetRule(t *testing.T) {
 	} {
 		t.Run(tc.kind+tc.pattern, func(t *testing.T) {
 			in := dto.AssetInterceptRuleInput{Kind: tc.kind, Pattern: tc.pattern, Note: " keep whitespace ", Enabled: true}
-			out, err := NormalizeAssetRule(in)
+			out, err := NormalizeRule(in)
 			if tc.wantErr != "" {
 				require.EqualError(t, err, tc.wantErr)
 				var app *apperrors.Error
@@ -46,7 +45,7 @@ func TestNormalizeAssetRule(t *testing.T) {
 
 func TestAssetRulesValuesAndEmptyList(t *testing.T) {
 	store := mockdb.NewMockAssetInterceptStore(t)
-	s := &assetRules{store: store}
+	s := &service{global: store, assets: mockdb.NewMockAssetStore(t)}
 	store.EXPECT().List(t.Context()).Return(nil, nil).Once()
 	rows, err := s.ListRules(t.Context())
 	require.NoError(t, err)
@@ -76,7 +75,7 @@ func TestAssetRulesValuesAndEmptyList(t *testing.T) {
 
 func TestAssetRulesRejectBeforeWritingAndPreserveStoreErrors(t *testing.T) {
 	store := mockdb.NewMockAssetInterceptStore(t)
-	s := &assetRules{store: store}
+	s := &service{global: store, assets: mockdb.NewMockAssetStore(t)}
 	_, err := s.CreateRule(t.Context(), dto.AssetInterceptRuleInput{})
 	require.EqualError(t, err, "pattern 不能为空")
 	_, err = s.UpdateRule(t.Context(), 1, dto.AssetInterceptRuleInput{Kind: "exact_ip", Pattern: "invalid"})
@@ -99,14 +98,14 @@ func TestAssetRulesRejectBeforeWritingAndPreserveStoreErrors(t *testing.T) {
 }
 
 func TestAssetRulesConstructorDoesNotNeedRuntimeBinding(t *testing.T) {
-	cfg := &config.Config{}
 	for range 2 {
-		s, err := NewAssetRules(cfg)
-		require.NoError(t, err)
+		s := New()
+		_, checkErr := s.CheckAssetsIntercept(t.Context(), 1, []int64{2})
+		require.Empty(t, s.CheckAssetInputs(t.Context(), 1, []dto.AssetInterceptTarget{{Type: "app"}}))
 		_, listErr := s.ListRules(t.Context())
 		_, createErr := s.CreateRule(t.Context(), dto.AssetInterceptRuleInput{})
 		_, updateErr := s.UpdateRule(t.Context(), 1, dto.AssetInterceptRuleInput{})
-		for _, err := range []error{s.Ready(t.Context()), listErr, createErr, updateErr, s.DeleteRule(t.Context(), 1), s.ToggleRule(t.Context(), 1, true)} {
+		for _, err := range []error{s.Ready(t.Context()), checkErr, listErr, createErr, updateErr, s.DeleteRule(t.Context(), 1), s.ToggleRule(t.Context(), 1, true)} {
 			var app *apperrors.Error
 			require.ErrorAs(t, err, &app)
 			require.Equal(t, apperrors.Unavailable, app.Kind)

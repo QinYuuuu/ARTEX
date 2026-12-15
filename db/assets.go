@@ -130,12 +130,10 @@ type AssetStore interface {
 	ListUntestedAssetsWithSources(taskID int64, typ string, limit, offset int) ([]CoverageAsset, int, error)
 	HostsByTaskWithSources(taskID int64) ([]string, error)
 	ListTaskInterceptRules(taskID int64) ([]AssetInterceptRule, error)
-	TaskInterceptRulesSplit(taskID int64) (block, allow []AssetInterceptRule, err error)
 	CreateTaskInterceptRule(taskID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error)
 	UpdateTaskInterceptRule(taskID, ruleID int64, action, kind, pattern, note string, enabled bool) (AssetInterceptRule, error)
 	DeleteTaskInterceptRule(taskID, ruleID int64) (bool, error)
 	ToggleTaskInterceptRule(taskID, ruleID int64, enabled bool) error
-	CheckAssetsIntercept(taskID int64, ids []int64) ([]AssetInterceptHit, error)
 }
 
 type assetStoreImpl struct{ db *DB }

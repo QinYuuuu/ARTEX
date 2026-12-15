@@ -53,11 +53,6 @@ packages:
           pkgname: mock_component
           structname: MockAssetIntercept
           filename: asset_intercept.go
-      TaskAssetRules:
-        config:
-          pkgname: mock_component
-          structname: MockTaskAssetRules
-          filename: task_asset_rules.go
       Intercept:
         config:
           pkgname: mock_component

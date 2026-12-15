@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/component"
+	assetintercept "github.com/Autumn-27/artex/component/intercept/asset"
 	"github.com/Autumn-27/artex/db"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -57,7 +58,7 @@ type ToolSet struct {
 	assets          db.AssetStore
 	companies       db.CompanyStore
 	scopes          db.TaskScopeStore
-	rules           db.AssetInterceptStore
+	assetIntercept  component.AssetIntercept
 	ts              *Blackboard
 	worker          string
 	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
@@ -151,7 +152,7 @@ func (w WriteCounts) String() string {
 // honest breakdown instead of calling assets/findings "facts").
 func (t *ToolSet) Writes() WriteCounts { return t.writes }
 
-// NewToolSet borrows the published database for all four stores. Without
+// NewToolSet borrows the published database for its stores. Without
 // a database, asset tools remain unavailable even if a Blackboard is present.
 func NewToolSet(ts *Blackboard, worker string) *ToolSet {
 	tools := &ToolSet{ts: ts, worker: worker}
@@ -159,7 +160,7 @@ func NewToolSet(ts *Blackboard, worker string) *ToolSet {
 		tools.assets = db.NewAssetStoreWithDB(pg)
 		tools.companies = db.NewCompanyStoreWithDB(pg)
 		tools.scopes = db.NewTaskScopeStoreWithDB(pg)
-		tools.rules = db.NewAssetInterceptStoreWithDB(pg)
+		tools.assetIntercept = assetintercept.New()
 	}
 	return tools
 }
@@ -1056,8 +1057,8 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 	}
 	anchors := pidList(it.AssetIDs)
 	// 资产拦截：意图绑定的资产若命中系统资产拦截规则，则禁止下发该意图。
-	if t.assets != nil && len(anchors) > 0 {
-		hits, err := t.assets.CheckAssetsIntercept(t.taskID, anchors)
+	if t.assetIntercept != nil && len(anchors) > 0 {
+		hits, err := t.assetIntercept.CheckAssetsIntercept(context.Background(), t.taskID, anchors)
 		if err != nil {
 			return 0, fmt.Errorf("资产拦截校验失败：%w", err)
 		}
@@ -1065,7 +1066,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 			var b strings.Builder
 			fmt.Fprintf(&b, "意图「%s」绑定的资产未通过测试范围校验，请停止对相关资产进行测试：", it.Summary)
 			for _, h := range hits {
-				fmt.Fprintf(&b, "\n - %s", h.Describe())
+				fmt.Fprintf(&b, "\n - %s", h)
 			}
 			return 0, fmt.Errorf("%s", b.String())
 		}
