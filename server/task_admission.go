@@ -34,14 +34,14 @@ func (s *TaskCoordinator) occupiesConcurrencySlot(t taskruntime.Handle) bool {
 	if lifecycle.Queued || lifecycle.Paused || lifecycle.Terminal {
 		return false
 	}
-	// Deletion temporarily pauses the Engine but has not committed yet. Preserve
+	// Deletion temporarily pauses execution but has not committed yet. Preserve
 	// the task's slot until PostgreSQL deletion succeeds; otherwise FIFO promotion
 	// during the drain window could over-admit if deletion later aborts and the
 	// persisted running task is restored.
-	if s.engine.IsDeleting(id) {
+	if s.reader.IsDeleting(id) {
 		return true
 	}
-	return !s.engine.IsPaused(id) && (s.engine.ReadyForTask(t) || s.engine.ActiveLLMCalls(id) > 0)
+	return !s.reader.IsPaused(id) && (s.reader.ReadyForTask(t) || s.reader.ActiveLLMCalls(id) > 0)
 }
 
 func (s *TaskCoordinator) runningTaskCount(excludeID string) int {
@@ -63,7 +63,7 @@ func (s *TaskCoordinator) admitTask(t taskruntime.Handle, mode string) (queued b
 
 // admitPausedTask is the task-control resume path. The paused precondition is
 // checked under the same scheduler lock as admission so a concurrent pause,
-// dequeue or FIFO promotion cannot leave database and Engine state divergent.
+// dequeue or FIFO promotion cannot leave database and runtime state divergent.
 func (s *TaskCoordinator) admitPausedTask(t taskruntime.Handle) (queued bool, err error) {
 	return s.admitTaskWhen(t, "resume", true)
 }
@@ -80,15 +80,16 @@ func (s *TaskCoordinator) admitTaskWhen(t taskruntime.Handle, mode string, requi
 	defer s.concMu.Unlock()
 	// Delete installs its barrier under concMu as well. Re-resolve after acquiring
 	// the lock so a request that captured a task pointer before successful deletion
-	// cannot revive that stale handle after StopTask clears its Engine maps.
+	// cannot revive that stale handle after StopTask clears its runtime state.
 	current, exists := s.taskRegistry().LookupExact(id)
-	if !exists || current != t || s.engine.IsDeleting(id) {
+	if !exists || current != t || s.reader.IsDeleting(id) {
 		return false, fmt.Errorf("task is being deleted")
 	}
-	if !s.engine.BeginTaskOperation(id) {
+	release, ok := s.runner.BeginOperation(id)
+	if !ok {
 		return false, fmt.Errorf("task is being deleted")
 	}
-	defer s.engine.EndTaskOperation(id)
+	defer release()
 	lifecycle := t.SnapshotLifecycle()
 	if requirePaused {
 		if dto.IsTaskTerminal(lifecycle.Status) {
@@ -102,9 +103,9 @@ func (s *TaskCoordinator) admitTaskWhen(t taskruntime.Handle, mode string, requi
 	enabled, limit := s.settings.ConcurrencyLimit()
 	state := taskruntime.AdmissionState{
 		Lifecycle:    lifecycle,
-		EnginePaused: s.engine.IsPaused(id),
-		Started:      s.engine.Started(id),
-		Ready:        s.engine.ReadyForTask(t),
+		EnginePaused: s.reader.IsPaused(id),
+		Started:      s.reader.Started(id),
+		Ready:        s.reader.ReadyForTask(t),
 		Limited:      enabled,
 		Limit:        limit,
 	}
@@ -131,21 +132,21 @@ func (s *TaskCoordinator) admitTaskWhen(t taskruntime.Handle, mode string, requi
 	// this ordering, its already-running worker loops can claim the newly-opened
 	// intent in the gap between status=running and queued=true.
 	if decision.Pause {
-		s.engine.Pause(id, agent.Causef("queued_for_admission", "任务等待运行准入",
+		s.runs.Pause(id, agent.Causef("queued_for_admission", "任务等待运行准入",
 			"任务正在等待并发队列或准入状态提交，本次执行已停止；只有获得运行槽后才会重新领取意图"))
 	}
 
-	if err := taskruntime.ApplyAdmission(s.taskRegistry(), s.taskStorage(), id, lifecycle.Status, decision.Status, shouldQueue, mode, lifecycle.Queued); err != nil {
+	if err := taskruntime.ApplyAdmission(s.taskRegistry(), s.taskStore, id, lifecycle.Status, decision.Status, shouldQueue, mode, lifecycle.Queued); err != nil {
 		if decision.ResumeOnFailure {
-			s.engine.Resume(t)
+			s.runs.Resume(t)
 		}
 		return false, err
 	}
 	if lifecycle.Status == "timeout" && decision.Status == "running" {
 		// ApplyTaskAdmission reset this timed-out run's persisted clock. Clear the
-		// matching Engine gates before either parking it in FIFO or starting work;
+		// matching deadline gates before either parking it in FIFO or starting work;
 		// otherwise the old settling flag would make every worker skip forever.
-		s.engine.timeouts.Reset(id)
+		s.deadlines.Reset(id)
 	}
 	if shouldQueue {
 		if !lifecycle.Queued {
@@ -156,7 +157,7 @@ func (s *TaskCoordinator) admitTaskWhen(t taskruntime.Handle, mode string, requi
 			case taskruntime.ReadyBacklog:
 				summary = "已排队：已有更早的任务等待运行，将按 FIFO 顺序自动开始"
 			}
-			s.engine.events.Emit(t.Info(), dto.ActivityEvent{Worker: "system", Kind: "text", Summary: summary})
+			s.events.Emit(t.Info(), dto.ActivityEvent{Worker: "system", Kind: "text", Summary: summary})
 		}
 		return true, nil
 	}
@@ -167,7 +168,7 @@ func (s *TaskCoordinator) admitTaskWhen(t taskruntime.Handle, mode string, requi
 func (s *TaskCoordinator) hasReadyQueuedTask(excludeID string) bool {
 	for _, task := range s.taskRegistry().Ordered() {
 		lifecycle := task.LifecycleState()
-		if task.TaskID() != excludeID && lifecycle.Queued && !lifecycle.Paused && !lifecycle.Terminal && s.engine.ReadyForTask(task) {
+		if task.TaskID() != excludeID && lifecycle.Queued && !lifecycle.Paused && !lifecycle.Terminal && s.reader.ReadyForTask(task) {
 			return true
 		}
 	}
@@ -181,30 +182,31 @@ func (s *TaskCoordinator) startAdmittedTask(t taskruntime.Handle, mode string) {
 		if !ok {
 			return
 		}
-		if !s.engine.BeginTaskOperation(id) {
+		release, ok := s.runner.BeginOperation(id)
+		if !ok {
 			finish()
 			return
 		}
-		// A first-run task may have kept the Engine pause barrier while waiting
+		// A first-run task may have kept the execution pause barrier while waiting
 		// in the concurrency queue. Clear it only after operation admission, or
-		// startTaskEngine's first ExecContext call would return a cancelled
+		// bootstrapTask's first ExecContext call would return a cancelled
 		// context and silently strand the dequeued task.
-		if s.engine.IsPaused(id) {
-			s.engine.Resume(t)
+		if s.reader.IsPaused(id) {
+			s.runs.Resume(t)
 		}
 		go func() {
 			defer finish()
-			defer s.engine.EndTaskOperation(id)
-			s.startTaskEngine(t)
+			defer release()
+			s.bootstrapTask(t)
 		}()
 		return
 	}
-	s.engine.Run(s.ctx, t)
-	s.engine.Resume(t)
+	s.runner.Run(s.ctx, t)
+	s.runs.Resume(t)
 	// Run returns early for an already-started task. Explicitly ensure a timeout
 	// coordinator exists after resume; Reset cleared the completed
 	// coordinator's marker and the next real call will stamp a fresh deadline.
-	s.engine.startDeadlineCoordinator(s.ctx, t)
+	s.deadlines.Start(s.ctx, t, s.finalRound)
 }
 
 func (s *TaskCoordinator) reconcileConcurrency() {
@@ -219,19 +221,19 @@ func (s *TaskCoordinator) reconcileConcurrency() {
 		for _, task := range s.taskRegistry().Ordered() {
 			id := task.TaskID()
 			lifecycle := task.LifecycleState()
-			if lifecycle.Queued || lifecycle.Paused || s.engine.IsPaused(id) || s.engine.IsDeleting(id) ||
-				lifecycle.Terminal || s.engine.ReadyForTask(task) || s.engine.ActiveLLMCalls(id) > 0 {
+			if lifecycle.Queued || lifecycle.Paused || s.reader.IsPaused(id) || s.reader.IsDeleting(id) ||
+				lifecycle.Terminal || s.reader.ReadyForTask(task) || s.reader.ActiveLLMCalls(id) > 0 {
 				continue
 			}
 			mode := s.resumeAdmissionMode(task)
-			s.engine.Pause(id, agent.Causef("llm_unavailable_queued", "LLM 不可用，任务进入等待队列",
+			s.runs.Pause(id, agent.Causef("llm_unavailable_queued", "LLM 不可用，任务进入等待队列",
 				"任务当前无法解析可运行的 Planner/Worker LLM，已释放并发槽；配置恢复后按队列顺序继续"))
-			if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStorage(), id, mode); err != nil {
-				s.engine.Resume(task)
+			if err := taskruntime.Enqueue(s.taskRegistry(), s.taskStore, id, mode); err != nil {
+				s.runs.Resume(task)
 				log.Printf("[concurrency] task %s 因 LLM 不可用入队失败: %v", id, err)
 				continue
 			}
-			s.engine.events.Emit(task.Info(), dto.ActivityEvent{Worker: "system", Kind: "text",
+			s.events.Emit(task.Info(), dto.ActivityEvent{Worker: "system", Kind: "text",
 				Summary: "已排队：当前没有可运行的 LLM 配置，配置恢复后自动开始"})
 		}
 	}
@@ -256,7 +258,7 @@ func (s *TaskCoordinator) promoteQueuedTask(task taskruntime.Handle, limited boo
 	// Terminal writers do not take concMu. Never use a terminal status as
 	// the expected status for promotion. ApplyAdmission checks later races.
 	lifecycle := task.SnapshotLifecycle()
-	if !lifecycle.EligibleForPromotion() || (limited && !s.engine.ReadyForTask(task)) {
+	if !lifecycle.EligibleForPromotion() || (limited && !s.reader.ReadyForTask(task)) {
 		return false
 	}
 	mode := lifecycle.QueueMode
@@ -264,11 +266,12 @@ func (s *TaskCoordinator) promoteQueuedTask(task taskruntime.Handle, limited boo
 		mode = s.resumeAdmissionMode(task)
 	}
 	id := task.TaskID()
-	if !s.engine.BeginTaskOperation(id) {
+	release, ok := s.runner.BeginOperation(id)
+	if !ok {
 		return false
 	}
-	defer s.engine.EndTaskOperation(id)
-	if err := taskruntime.ApplyAdmission(s.taskRegistry(), s.taskStorage(), id, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
+	defer release()
+	if err := taskruntime.ApplyAdmission(s.taskRegistry(), s.taskStore, id, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
 		return false
 	}
 	s.startAdmittedTask(task, mode)
@@ -279,7 +282,7 @@ func (s *TaskCoordinator) promoteQueuedTask(task taskruntime.Handle, limited boo
 // 解除暂停,并(重)启动引擎循环 + 唤醒。已在 running 且未暂停的任务:只剩 Run 里的一次
 // Notify,近乎无副作用。用于「主 agent set_goals 新增目标」和「重跑 blocked 意图」两处。
 //
-// 为什么必须显式复活:planner/worker 循环的终态门(engine.go)会吞掉普通 notify——光改
+// 为什么必须显式复活:planner/worker 循环的终态门会吞掉普通 notify——光改
 // 图 + Notify 唤不醒已判完成的任务;重启后终态任务的 goroutine 也可能已不在,故还要 Run。
 func (s *TaskCoordinator) reviveTask(t taskruntime.Handle) {
 	if t == nil {

@@ -95,22 +95,18 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 		return nil, err
 	}
 
-	var reader taskruntime.EngineReader
-	var activities explorationruntime.Stream
-	if s.engine != nil {
-		reader = s.engine
-		activities = &s.engine.events
-	}
+	s.settings = settings.New(&cfg)
+	s.initTaskExecution()
 	// Bind the field by address so both chat bindings see the execution
 	// installed later by bindModelExecution.
-	if err := releases.add(explorationruntime.Bind(&cfg, ctx, activities, &s.agents.Execution)); err != nil {
+	if err := releases.add(explorationruntime.Bind(&cfg, ctx, &s.events, &s.agents.Execution)); err != nil {
 		return nil, err
 	}
 
 	if err := s.bindIntercept(&cfg, &releases); err != nil {
 		return nil, err
 	}
-	if err := releases.add(taskruntime.BindExecution(&cfg, s.taskRegistry(), reader, s.taskExecution(ctx))); err != nil {
+	if err := releases.add(taskruntime.BindExecution(&cfg, s.taskRegistry(), s.reader, s.taskExecution(ctx))); err != nil {
 		return nil, err
 	}
 
@@ -148,7 +144,6 @@ func (s *Server) registerRuntime() (_ *config.Config, err error) {
 	if err := releases.add(s.bindModelExecution(&cfg)); err != nil {
 		return nil, err
 	}
-	s.settings = settings.New(&cfg)
 	s.goals, err = tasks.NewGoals(&cfg)
 	if err != nil {
 		return nil, err

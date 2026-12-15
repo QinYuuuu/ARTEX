@@ -9,6 +9,8 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/db"
 )
 
 // GoalDecomposer runs the task-bound model and streams its execution activity.
@@ -19,7 +21,9 @@ type GoalDecomposer func(context.Context, dto.TaskInfo) []dto.GoalInput
 type Execution struct {
 	Context     context.Context
 	Runner      Runner
-	Storage     Storage
+	Tasks       db.TaskStore
+	Interceptor component.InterceptPolicy
+	Deletion    component.TaskDeletion
 	Admission   Admission
 	Engine      EngineControl
 	Scheduler   Scheduler
@@ -28,13 +32,6 @@ type Execution struct {
 	Drain       Drain
 	EvictAgents func(string)
 	Goals       GoalDecomposer
-}
-
-// Storage commits durable changes only. The caller publishes them to live tasks.
-type Storage interface {
-	PauseStore
-	Insert(dto.TaskCreate, string) (Handle, error)
-	Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 }
 
 type Runner interface {
@@ -124,10 +121,11 @@ func (r *Registry) CreateTask(in dto.TaskCreate, parent string) (CreatedTask, er
 	if len(in.CompanyIDs) > 0 {
 		defer r.LockCompanyChange()()
 	}
-	task, err := r.execution.Storage.Insert(in, parent)
+	row, err := r.execution.Tasks.CreateTaskWithOptions(in.Description, in.Goal, createOptions(in))
 	if err != nil {
 		return nil, err
 	}
+	task := handleFromRecord(row, parent, r.execution.Interceptor)
 	r.Write(func(w Writer) {
 		w.Put(task)
 		w.SetActive(task.TaskID())
@@ -186,7 +184,7 @@ func (r *Registry) DeleteTask(ctx context.Context, id string, opts dto.TaskDelet
 	if err := exec.Drain.Wait(ctx, id, "任务仍有运行中的 Agent，删除已取消"); err != nil {
 		return dto.TaskDeleteResult{}, apperrors.New(apperrors.Conflict, err.Error())
 	}
-	result, err := exec.Storage.Delete(id, opts)
+	result, err := exec.Deletion.Delete(id, opts)
 	if err != nil {
 		var cleanup *apperrors.TaskDeleteCommittedError
 		if !errors.As(err, &cleanup) {

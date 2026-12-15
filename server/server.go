@@ -66,7 +66,6 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 	s.skillDir = cfg.SkillDir
 	s.configPath = cfg.FilePath
 	s.sideRequestOutputTokens = cfg.SideRequestOutputTokens
-	s.engine = s.buildEngine()
 	// Keep application cancellation independent of request lifetimes, while
 	// allowing Lifetime.Shutdown to stop a Server constructed with a live parent.
 	ctx, releaseContext, ok := s.life.users.Begin(ctx)
@@ -101,19 +100,6 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 	// 之后由 component/llm 在每次保存策略成功后更新。
 	models := s.agents
 	models.ApplyRetryPolicy()
-	// Every task uses a stable task router. An empty explicit chain is resolved by
-	// that router through Agent bindings and then the global provider, so adding a
-	// first chain to a running task takes effect on its very next LLM call.
-	s.engine.SetAuthoritativeAgentResolver(func(t taskruntime.Handle) (*agent.Planner, *agent.Worker) {
-		if t == nil || !models.TaskAvailable(t.TaskLLMState(), "planner", "worker") {
-			return nil, nil
-		}
-		b := models.AgentsForTask(t.TaskID())
-		return b.Planner, b.Worker
-	})
-	// Global readiness (Ready()/llm_configured): a global active LLM provider is
-	// installed. Task-level runnability is separate (ReadyForTask → the resolver above).
-	s.engine.SetReadiness(models.Ready)
 	if s.pg != nil {
 		s.life.cron.StartSkillSync(s.ctx, s.skillSync)
 		startup.SeedBuiltinTools(db.NewToolSeedStoreWithDB(s.pg))
@@ -169,7 +155,7 @@ func (s *TaskCoordinator) restoreTaskRuntimes() {
 	nodes := db.NewExplorationNodeStoreWithDB(s.pg)
 	// reload tasks persisted on disk so the task list survives a restart, and
 	// restore persisted paused state (so a task paused before restart stays paused).
-	for _, t := range s.taskStorage().loadExisting(s.taskRegistry()) {
+	for _, t := range s.taskRegistry().LoadExisting(s.taskStore, s.interceptor) {
 		lifecycle := t.LifecycleState()
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
@@ -177,12 +163,12 @@ func (s *TaskCoordinator) restoreTaskRuntimes() {
 			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.TaskID(), n)
 		}
 		if lifecycle.Paused {
-			s.engine.Pause(t.TaskID(), agent.AbortPausedOnReload)
+			s.runs.Pause(t.TaskID(), agent.AbortPausedOnReload)
 		}
 		// 任务级超时:为每个未终态、带 timeout 的任务起 deadline 协调器,独立于 planner/worker
 		// loop——非活跃任务重启后也能在到点后被收尾(deadline 已过则立即走收尾时序)。
 		if !lifecycle.Terminal {
-			s.engine.startDeadlineCoordinator(s.ctx, t)
+			s.deadlines.Start(s.ctx, t, s.finalRound)
 		}
 	}
 	// Restore every task that had already been admitted before shutdown. Starting
@@ -192,7 +178,7 @@ func (s *TaskCoordinator) restoreTaskRuntimes() {
 	for _, t := range s.taskRegistry().Ordered() {
 		lifecycle := t.LifecycleState()
 		if !lifecycle.Queued && !lifecycle.Terminal {
-			s.engine.Run(s.ctx, t)
+			s.runner.Run(s.ctx, t)
 		}
 	}
 }

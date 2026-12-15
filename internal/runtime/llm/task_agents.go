@@ -33,6 +33,17 @@ type TaskAgents struct {
 	Main    *agent.MainAgent
 }
 
+// ResolveTaskAgents checks the current task chain before consulting the cache.
+// A task with no usable profile must not fall back to the global provider.
+// The pointer receiver lets startup bind this method before filling Execution.
+func (e *TaskExecution) ResolveTaskAgents(t taskruntime.Handle) (*agent.Planner, *agent.Worker) {
+	if t == nil || e.Runtime == nil || !e.TaskAvailable(t.TaskLLMState(), "planner", "worker") {
+		return nil, nil
+	}
+	agents := e.AgentsForTask(t.TaskID())
+	return agents.Planner, agents.Worker
+}
+
 // AgentsForTask serializes construction with eviction. Only the runtime owns
 // the cache, including when multiple callers borrow the same execution view.
 func (e TaskExecution) AgentsForTask(id string) *TaskAgents {

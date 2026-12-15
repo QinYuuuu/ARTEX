@@ -12,57 +12,8 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-func TestEngineDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
-	e := newEngine()
-	const taskID = "42"
-
-	if !e.BeginTaskOperation(taskID) {
-		t.Fatal("first task operation should be admitted")
-	}
-	if !e.BeginDelete(taskID) {
-		t.Fatal("first delete should install the barrier")
-	}
-	if !e.IsDeleting(taskID) {
-		t.Fatal("delete barrier should be visible")
-	}
-	if !e.IsPaused(taskID) {
-		t.Fatal("delete should temporarily pause task execution")
-	}
-	if e.BeginTaskOperation(taskID) {
-		t.Fatal("operation started after BeginDelete returned")
-	}
-	if got := e.InflightCount(taskID); got != 1 {
-		t.Fatalf("existing operation must remain drainable, inflight=%d", got)
-	}
-	e.EndTaskOperation(taskID)
-
-	if e.BeginDelete(taskID) {
-		t.Fatal("duplicate delete must not acquire the barrier")
-	}
-	e.AbortDelete(taskID, false)
-	if e.IsPaused(taskID) {
-		t.Fatal("aborted delete should restore a previously running task")
-	}
-	if !e.BeginTaskOperation(taskID) {
-		t.Fatal("aborting deletion should reopen operation admission")
-	}
-	e.EndTaskOperation(taskID)
-}
-
-func TestAbortDeletePreservesExistingPause(t *testing.T) {
-	e := newEngine()
-	e.Pause("42", agent.AbortPausedByUser)
-	if !e.BeginDelete("42") {
-		t.Fatal("delete barrier should be installed")
-	}
-	e.AbortDelete("42", true)
-	if !e.IsPaused("42") {
-		t.Fatal("aborted delete must preserve a pre-existing user pause")
-	}
-}
-
 func TestBeginTaskDeleteSerializesWithLifecycleLock(t *testing.T) {
-	s := testServer(&Runtime{engine: newEngine()})
+	s := testTaskServer(t, &Runtime{})
 	s.concMu.Lock()
 	done := make(chan bool, 1)
 	go func() { done <- s.beginTaskDelete("42") }()
@@ -72,7 +23,7 @@ func TestBeginTaskDeleteSerializesWithLifecycleLock(t *testing.T) {
 		t.Fatal("delete barrier bypassed the lifecycle lock")
 	case <-time.After(20 * time.Millisecond):
 	}
-	if s.engine.IsDeleting("42") {
+	if s.runs.IsDeleting("42") {
 		t.Fatal("delete barrier was installed before concMu was released")
 	}
 	s.concMu.Unlock()
@@ -84,25 +35,24 @@ func TestBeginTaskDeleteSerializesWithLifecycleLock(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for delete barrier")
 	}
-	s.engine.AbortDelete("42", false)
+	s.runs.AbortDelete("42", false)
 }
 
 func TestDeletingRunningTaskKeepsConcurrencySlotUntilCommit(t *testing.T) {
 	task := taskWithLifecycleForTest(dto.TaskInfo{ID: "42"}, taskruntime.LifecycleSnapshot{Status: "running"})
-	s := testServer(&Runtime{engine: newEngine()})
-	if !s.engine.BeginDelete(task.TaskID()) {
+	s := testTaskServer(t, &Runtime{})
+	if !s.runs.BeginDelete(task.TaskID()) {
 		t.Fatal("install delete barrier")
 	}
 	if !s.occupiesConcurrencySlot(task) {
 		t.Fatal("temporary delete pause released the running task's slot before commit")
 	}
-	s.engine.AbortDelete(task.TaskID(), false)
+	s.runs.AbortDelete(task.TaskID(), false)
 }
 
 func TestTaskAdmissionRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 	task := newTestHandle(dto.TaskInfo{ID: "42"})
-	s := testServer(&Runtime{life: &Lifetime{}, registry: registryForTest("", task)})
-	s.engine = s.buildEngine()
+	s := testTaskServer(t, &Runtime{life: &Lifetime{}, registry: registryForTest("", task)})
 
 	s.concMu.Lock()
 	started := make(chan struct{})
@@ -113,24 +63,24 @@ func TestTaskAdmissionRechecksDeleteBarrierAfterConcLock(t *testing.T) {
 		admitDone <- err
 	}()
 	<-started
-	if !s.engine.BeginDelete(task.TaskID()) {
+	if !s.runs.BeginDelete(task.TaskID()) {
 		t.Fatal("install delete barrier")
 	}
 	s.concMu.Unlock()
 	if err := <-admitDone; err == nil || !strings.Contains(err.Error(), "being deleted") {
 		t.Fatalf("admission passed a delete barrier installed while waiting for concMu: %v", err)
 	}
-	s.engine.AbortDelete(task.TaskID(), false)
+	s.runs.AbortDelete(task.TaskID(), false)
 }
 
 func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
-	e := newEngine()
 	const taskID = "42"
 	task := newTestHandle(dto.TaskInfo{ID: taskID, TimeoutSeconds: 60})
-	e.Registry = registryForTest(taskID, task)
-	e.events.Touch(taskID)
+	s := testTaskServer(t, &Runtime{registry: registryForTest(taskID, task)})
+	e := s.runs
+	s.events.Touch(taskID)
 	e.Pause(taskID, agent.AbortPausedByUser)
-	e.plannerRound.Store(taskID, 3)
+
 	done := make(chan struct{})
 	if !e.StartLoops(t.Context(), task, nil, func(ctx context.Context) {
 		<-ctx.Done()
@@ -138,11 +88,11 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 	}) {
 		t.Fatal("failed to start task")
 	}
-	e.startDeadlineCoordinator(t.Context(), task)
-	if !e.timeouts.Started(taskID) {
+	s.deadlines.Start(t.Context(), task, s.finalRound)
+	if !s.deadlines.Started(taskID) {
 		t.Fatal("failed to start coordinator")
 	}
-	e.StopTask(taskID)
+	s.runner.StopTask(taskID)
 
 	select {
 	case <-done:
@@ -153,24 +103,18 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 		t.Fatalf("task lifecycle maps were not cleared: started=%v paused=%v deleting=%v",
 			e.Started(taskID), e.IsPaused(taskID), e.IsDeleting(taskID))
 	}
-	if e.LastActivity(taskID) != 0 {
+	if s.reader.LastActivity(taskID) != 0 {
 		t.Fatal("last activity state was retained")
 	}
-	if _, ok := e.plannerRound.Load(taskID); ok {
-		t.Fatal("planner round state was retained")
-	}
-	if e.timeouts.Started(taskID) {
+	if s.deadlines.Started(taskID) {
 		t.Fatal("deadline coordinator state was retained")
 	}
-
 }
 
 func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
-	e := newEngine()
 	chatCtx, chatCancel := context.WithCancelCause(context.Background())
-	s := testServer(&Runtime{
-		engine: e,
-	})
+	s := testTaskServer(t, &Runtime{})
+	e := s.runs
 	startChatForTest(t, s, "7", chatCancel)
 	if !e.BeginTaskOperation("7") {
 		t.Fatal("task operation should be admitted")
@@ -212,9 +156,7 @@ func TestCancelChatThenWaitTaskQuiescent(t *testing.T) {
 }
 
 func TestWaitTaskQuiescentHonorsContext(t *testing.T) {
-	s := testServer(&Runtime{
-		engine: newEngine(),
-	})
+	s := testTaskServer(t, &Runtime{})
 	startChatForTest(t, s, "9", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()

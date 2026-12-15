@@ -8,12 +8,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
-func deadlineFixture(t *testing.T, deadline time.Time) (*Deadlines, Handle, *writesStore) {
+func deadlineFixture(t *testing.T, deadline time.Time) (*Deadlines, Handle, *mockdb.MockTaskStore) {
 	t.Helper()
 	task := NewHandle(dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, LifecycleSnapshot{
 		Status: "running", DeadlineAt: unixOrZeroTime(deadline),
@@ -21,7 +23,7 @@ func deadlineFixture(t *testing.T, deadline time.Time) (*Deadlines, Handle, *wri
 	runs := NewRuns()
 	runs.Registry = &Registry{}
 	runs.Registry.Write(func(w Writer) { w.Put(task) })
-	store := &writesStore{won: true}
+	store := mockdb.NewMockTaskStore(t)
 	t.Cleanup(func() { runs.StopTask(task.TaskID(), nil) })
 	return &Deadlines{Runs: runs, Store: store}, task, store
 }
@@ -30,6 +32,7 @@ func TestDeadlinePauseDuringDrainKeepsFinalRoundIndependent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		timers, task, store := deadlineFixture(t, time.Now())
 		id := task.TaskID()
+		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(true, nil).Once()
 		runs := timers.Runs
 		exec := runs.ExecContext(t.Context(), id)
 		require.True(t, runs.BeginTaskOperation(id))
@@ -53,7 +56,7 @@ func TestDeadlinePauseDuringDrainKeepsFinalRoundIndependent(t *testing.T) {
 		synctest.Wait()
 		require.NoError(t, finalErr)
 		require.Equal(t, 1, calls)
-		require.Equal(t, 1, store.guardedCalls)
+		store.AssertNumberOfCalls(t, "SetTerminalStatusGuarded", 1)
 		require.Equal(t, "done", task.LifecycleState().Status)
 		require.True(t, runs.IsPaused(id))
 		require.Zero(t, runs.InflightCount(id))
@@ -64,15 +67,17 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		timers, task, store := deadlineFixture(t, time.Time{})
 		id := task.TaskID()
-		store.stampErr = errors.New("clock write failed")
+		store.EXPECT().StampFirstRun(int64(7), 60).Return(nil, errors.New("clock write failed")).Once()
+		store.EXPECT().SetTerminalStatusGuarded(int64(7), "timeout").Return(true, nil).Twice()
+		store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "timeout").Return(db.TaskAdmissionState{}, nil).Once()
 		timers.Stamp(task.Info())
 		require.Zero(t, timers.Deadline(task))
-		store.stampErr = nil
+
 		first := time.Now()
-		store.deadline = &first
+		store.EXPECT().StampFirstRun(int64(7), 60).Return(&first, nil).Once()
 		timers.Stamp(task.Info())
 		timers.Stamp(task.Info())
-		require.Equal(t, 2, store.stampCalls)
+		store.AssertNumberOfCalls(t, "StampFirstRun", 2)
 		exec := timers.Runs.ExecContext(t.Context(), id)
 		require.True(t, timers.Runs.BeginTaskOperation(id))
 		final := func(context.Context, Handle) (bool, bool) { return false, true }
@@ -80,7 +85,7 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 		time.Sleep(settleDrainGrace + time.Second)
 		synctest.Wait()
 		require.ErrorIs(t, context.Cause(exec), apperrors.AbortSettleDrainTimeout)
-		require.Zero(t, store.guardedCalls)
+		store.AssertNumberOfCalls(t, "SetTerminalStatusGuarded", 0)
 		timers.Runs.EndTaskOperation(id)
 		time.Sleep(3 * time.Second)
 		synctest.Wait()
@@ -92,9 +97,9 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 		require.False(t, timers.Started(id))
 		require.Zero(t, timers.Deadline(task))
 		next := time.Now().Add(time.Minute)
-		store.deadline = &next
+		store.EXPECT().StampFirstRun(int64(7), 60).Return(&next, nil).Once()
 		timers.Stamp(task.Info())
-		require.Equal(t, 3, store.stampCalls)
+		store.AssertNumberOfCalls(t, "StampFirstRun", 3)
 		require.Equal(t, next.Unix(), timers.Deadline(task))
 		timers.Start(t.Context(), task, final)
 		time.Sleep(59 * time.Second)
@@ -102,7 +107,7 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 		require.Equal(t, "running", task.LifecycleState().Status)
 		time.Sleep(time.Second)
 		synctest.Wait()
-		require.Equal(t, 2, store.guardedCalls)
+		store.AssertNumberOfCalls(t, "SetTerminalStatusGuarded", 2)
 		require.Equal(t, "timeout", task.LifecycleState().Status)
 	})
 }
@@ -121,7 +126,7 @@ func TestDeadlineStopWhileDraining(t *testing.T) {
 		timers.Runs.StopTask(id, func() { timers.Reset(id) })
 		require.False(t, called)
 		require.False(t, timers.Started(id))
-		require.Zero(t, store.guardedCalls)
+		store.AssertNumberOfCalls(t, "SetTerminalStatusGuarded", 0)
 	})
 }
 
@@ -129,6 +134,7 @@ func TestDeadlineWaitsForDeleteRollbackWithoutRepeatingFinalRound(t *testing.T) 
 	synctest.Test(t, func(t *testing.T) {
 		timers, task, store := deadlineFixture(t, time.Now())
 		id := task.TaskID()
+		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(true, nil).Once()
 		var attempts atomic.Int32
 		timers.Start(t.Context(), task, func(context.Context, Handle) (bool, bool) {
 			if attempts.Add(1) == 1 {
@@ -143,13 +149,13 @@ func TestDeadlineWaitsForDeleteRollbackWithoutRepeatingFinalRound(t *testing.T) 
 		time.Sleep(deadlinePollInterval)
 		synctest.Wait()
 		require.True(t, timers.Runs.IsDeleting(id))
-		require.Zero(t, store.guardedCalls)
+		store.AssertNumberOfCalls(t, "SetTerminalStatusGuarded", 0)
 		require.Zero(t, timers.Runs.InflightCount(id))
 		timers.Runs.AbortDelete(id, false)
 		time.Sleep(time.Second)
 		synctest.Wait()
 		require.EqualValues(t, 2, attempts.Load())
-		require.Equal(t, 1, store.guardedCalls)
+		store.AssertNumberOfCalls(t, "SetTerminalStatusGuarded", 1)
 		require.Equal(t, "done", task.LifecycleState().Status)
 	})
 }

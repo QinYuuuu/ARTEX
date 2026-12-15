@@ -1,17 +1,17 @@
-package server
+package task
 
 import (
+	"errors"
 	"testing"
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
-func TestTaskFromPGOwnsRuntimeState(t *testing.T) {
+func TestRecordOwnsRuntimeState(t *testing.T) {
 	at := time.Unix(1_700_000_000, 123_456_789)
 	category, profile, active := int64(7), int64(8), int64(9)
 	row := &db.Task{
@@ -24,7 +24,7 @@ func TestTaskFromPGOwnsRuntimeState(t *testing.T) {
 		LLMProfileID: &profile, ActiveLLMProfileID: &active, LLMProfileIDs: []int64{8, 9},
 		LLMChainRevision: 10, LLMFailoverState: "ready", LLMFailoverReason: "reason",
 	}
-	task := taskFromPG(row, nil)
+	task := handleFromRecord(row, "", nil)
 	info := task.Info()
 	require.Equal(t, dto.TaskInfo{
 		ID: "1", ExplorationID: 2, Description: "description", Goal: "goal", CreatedAt: at.Unix(),
@@ -44,7 +44,7 @@ func TestTaskFromPGOwnsRuntimeState(t *testing.T) {
 	require.EqualValues(t, 7, *state.CategoryID)
 	require.Equal(t, []int64{3}, state.SourceTaskIDs)
 	require.Equal(t, []int64{4}, state.CompanyIDs)
-	require.Equal(t, taskruntime.LLMState{
+	require.Equal(t, LLMState{
 		ProfileID: &profile, ActiveID: &active, ProfileIDs: []int64{8, 9},
 		ChainRevision: 10, FailoverState: "ready", FailoverReason: "reason",
 	}, model)
@@ -58,22 +58,22 @@ func TestTaskFromPGOwnsRuntimeState(t *testing.T) {
 }
 
 func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
-	first := taskWithLifecycleForTest(dto.TaskInfo{ID: "1"}, taskruntime.LifecycleSnapshot{Name: "live"})
+	first := NewHandle(dto.TaskInfo{ID: "1"}, LifecycleSnapshot{Name: "live"}, LLMState{}, nil)
 	first.NotifyGoal([]string{"pending goal"})
 	wakeups := first.Wakeups()
-	registry := registryForTest("1", first)
+	registry := &Registry{}
+	registry.Write(func(w Writer) { w.Put(first); w.SetActive("1") })
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ListTasks().Return([]*db.Task{
 		{ID: 1, Name: "stale persisted value"},
 		{ID: 2, Name: "newer", CreatedAt: time.Unix(100, 0)},
 	}, nil).Twice()
-	storage := taskStorage{tasks: store}
-	loaded := storage.loadExisting(registry)
+	loaded := registry.LoadExisting(store, nil)
 	require.Len(t, loaded, 1)
 	require.Equal(t, "2", loaded[0].TaskID())
 	require.Same(t, first, registry.Resolve("active"))
 	require.Equal(t, "live", registry.Resolve("1").SnapshotLifecycle().Name)
-	require.Empty(t, storage.loadExisting(registry))
+	require.Empty(t, registry.LoadExisting(store, nil))
 	require.Same(t, loaded[0], registry.Resolve("2"))
 	require.Equal(t, wakeups, first.Wakeups())
 	require.Len(t, wakeups, 1)
@@ -84,33 +84,31 @@ func TestTaskInsertPreservesParentWithoutChangingStoredRow(t *testing.T) {
 	row := &db.Task{ID: 7, ExplorationID: 70}
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().CreateTaskWithOptions("child", "goal", db.TaskCreateOptions{}).Return(row, nil).Once()
-	storage := taskStorage{tasks: store}
+	registry := &Registry{execution: &Execution{Tasks: store}}
 
-	child, err := storage.Insert(dto.TaskCreate{Description: "child", Goal: "goal"}, "3")
+	child, err := registry.CreateTask(dto.TaskCreate{Description: "child", Goal: "goal"}, "3")
 	require.NoError(t, err)
 	require.Equal(t, "3", child.Info().ParentRef)
 	require.Empty(t, row.ParentRef)
 }
 
-func TestTaskRestoreRejectsStaleHandleAndIsolatesExecution(t *testing.T) {
+func TestTaskRestoreIsolatesExecution(t *testing.T) {
 	row := &db.Task{ID: 7, ExplorationID: 70, Status: "running", Paused: true}
-	old := taskFromPG(row, nil)
+	old := handleFromRecord(row, "", nil)
 	old.NotifyHint([]string{"old hint"})
 	old.Hooks().PreToolUse(t.Context(), "Read", nil)
-	registry := registryForTest("7", old)
+	registry := &Registry{}
+	registry.Write(func(w Writer) { w.Put(old); w.SetActive("7") })
 	registry.Forget("7", 7)
 
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ListTasks().Return([]*db.Task{row}, nil).Once()
-	s := testServer(&Runtime{taskStore: store, registry: registry, engine: newEngine()})
-	loaded := s.taskStorage().loadExisting(registry)
+	loaded := registry.LoadExisting(store, nil)
 	require.Len(t, loaded, 1)
 	current := loaded[0]
 	require.Same(t, current, registry.Resolve("active"))
 	require.Equal(t, old.Info(), current.Info())
 	require.NotSame(t, old, current)
-	_, err := s.admitTask(old, "resume")
-	require.ErrorContains(t, err, "being deleted")
 	require.Empty(t, current.Wakeups())
 	require.Empty(t, current.DrainTriggers())
 	audit, ok := registry.AuditSnapshot("7")
@@ -131,4 +129,40 @@ func TestTaskRestoreRejectsStaleHandleAndIsolatesExecution(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, oldAudit.Entries, 1)
 	require.Equal(t, "Read", oldAudit.Entries[0].Tool)
+}
+
+func TestCreateOptionsPreserveSelectionAndRuleOrder(t *testing.T) {
+	in := dto.TaskCreate{
+		Name: "child", CategoryID: new(int64(5)),
+		SourceTaskIDs: []string{"9", "invalid", "7"}, CompanyIDs: []int64{3, 1},
+		LLMProfileIDs: []int64{8, 4}, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600,
+		CoverageEnabled: new(false),
+		InterceptRules: []dto.TaskAssetInterceptRuleInput{
+			{Enabled: true, Action: "block", Kind: "domain", Pattern: "example.com", Note: "first"},
+			{Enabled: false, Action: "allow", Kind: "domain", Pattern: "example.org"},
+		},
+	}
+	require.Equal(t, db.TaskCreateOptions{
+		Name: "child", CategoryID: new(int64(5)), SourceTaskIDs: []int64{9, 7}, CompanyIDs: []int64{3, 1},
+		LLMProfileIDs: []int64{8, 4}, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: new(false),
+		InterceptRules: []db.TaskInterceptRuleInput{
+			{Enabled: true, Action: "block", Kind: "domain", Pattern: "example.com", Note: "first"},
+			{Enabled: false, Action: "allow", Kind: "domain", Pattern: "example.org"},
+		},
+	}, createOptions(in))
+	require.Equal(t, db.TaskCreateOptions{}, createOptions(dto.TaskCreate{}))
+}
+
+func TestLoadExistingPublishesOnlyAfterSuccessfulRead(t *testing.T) {
+	registry := &Registry{}
+	store := mockdb.NewMockTaskStore(t)
+	rows := []*db.Task{{ID: 1, CreatedAt: time.Unix(100, 0)}, {ID: 2, CreatedAt: time.Unix(200, 0)}}
+	store.EXPECT().ListTasks().Return(rows, errors.New("read failed")).Once()
+	require.Empty(t, registry.LoadExisting(store, nil))
+	require.Empty(t, registry.Ordered())
+	require.Empty(t, registry.ActiveID())
+
+	store.EXPECT().ListTasks().Return(rows, nil).Once()
+	require.Len(t, registry.LoadExisting(store, nil), 2)
+	require.Equal(t, "2", registry.ActiveID())
 }

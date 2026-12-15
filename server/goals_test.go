@@ -27,20 +27,20 @@ func TestResumeAdmissionMode(t *testing.T) {
 }
 
 func TestBootstrapSkipsMissingOrPausedTask(t *testing.T) {
-	s := testServer(&Runtime{engine: newEngine(), ctx: t.Context()})
-	s.startTaskEngine(nil)
-	s.engine.Pause("7", context.Canceled)
-	s.startTaskEngine(newTestHandle(dto.TaskInfo{ID: "7"}))
-	require.False(t, s.engine.Started("7"))
+	s := testTaskServer(t, &Runtime{ctx: t.Context()})
+	s.bootstrapTask(nil)
+	s.runs.Pause("7", context.Canceled)
+	s.bootstrapTask(newTestHandle(dto.TaskInfo{ID: "7"}))
+	require.False(t, s.runs.Started("7"))
 }
 
 func TestBootstrapStopsWhenDeletedDuringInitialization(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
-	s := testServer(&Runtime{engine: newEngine(), ctx: t.Context()})
+	s := testTaskServer(t, &Runtime{ctx: t.Context()})
 	goals := mockcomponent.NewMockTaskGoals(t)
 	s.goals = goals
 	activity := mockcomponent.NewMockActivityWriter(t)
-	s.engine.events.Writer = activity
+	s.events.Writer = activity
 	round := activity.EXPECT().Append(info, dto.ActivityEvent{
 		Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解",
 	}).Return(1, nil).Once()
@@ -52,20 +52,20 @@ func TestBootstrapStopsWhenDeletedDuringInitialization(t *testing.T) {
 		return []string{"discarded"}
 	}).Once().NotBefore(round)
 
-	s.startTaskEngine(newTestHandle(info))
-	require.False(t, s.engine.Started(info.ID))
+	s.bootstrapTask(newTestHandle(info))
+	require.False(t, s.runs.Started(info.ID))
 }
 
-func TestBootstrapPublishesSummariesBeforeWakingEngine(t *testing.T) {
+func TestBootstrapPublishesSummariesBeforeWakingPlanner(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	task := newTestHandle(info)
-	s := testServer(&Runtime{engine: newEngine(), ctx: t.Context()})
+	s := testTaskServer(t, &Runtime{ctx: t.Context()})
 	// Use the already-running path so Run only wakes the task.
-	startIdleTask(t, s.engine, task)
+	startIdleTask(t, s.runs, task)
 	goals := mockcomponent.NewMockTaskGoals(t)
 	s.goals = goals
 	activity := mockcomponent.NewMockActivityWriter(t)
-	s.engine.events.Writer = activity
+	s.events.Writer = activity
 	expect := func(kind, summary string) *mock.Call {
 		return activity.EXPECT().Append(info, dto.ActivityEvent{
 			Worker: "planner", Kind: kind, Summary: summary,
@@ -75,10 +75,10 @@ func TestBootstrapPublishesSummariesBeforeWakingEngine(t *testing.T) {
 	}
 	mock.InOrder(
 		expect("round", "第 0 轮目标拆解"),
-		goals.EXPECT().Initialize(s.engine.ExecContext(s.ctx, info.ID), info).Return([]string{"first", "[class] second"}).Once(),
+		goals.EXPECT().Initialize(s.runs.ExecContext(s.ctx, info.ID), info).Return([]string{"first", "[class] second"}).Once(),
 		expect("text", "first"),
 		expect("text", "[class] second"),
 	)
-	s.startTaskEngine(task)
+	s.bootstrapTask(task)
 	require.Len(t, task.Wakeups(), 1)
 }

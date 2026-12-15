@@ -61,3 +61,122 @@ func TestRunsStartOnceAndDrainBeforeCleanup(t *testing.T) {
 	require.Empty(t, runs.runtimes)
 	require.Empty(t, runs.executions)
 }
+
+func TestRunsActiveLLMCallsConcurrent(t *testing.T) {
+	e := NewRuns()
+	const taskID = "42"
+	const calls = 64
+
+	var started sync.WaitGroup
+	var release sync.WaitGroup
+	var finished sync.WaitGroup
+	started.Add(calls)
+	finished.Add(calls)
+	release.Add(1)
+	for range calls {
+		go func() {
+			defer finished.Done()
+			e.BeginLLMCall(taskID)
+			started.Done()
+			release.Wait()
+			e.EndLLMCall(taskID)
+		}()
+	}
+	started.Wait()
+	if got := e.ActiveLLMCalls(taskID); got != calls {
+		t.Fatalf("active calls = %d, want %d", got, calls)
+	}
+	release.Done()
+	finished.Wait()
+	if got := e.ActiveLLMCalls(taskID); got != 0 {
+		t.Fatalf("active calls after completion = %d, want 0", got)
+	}
+
+	// A defensive extra end must never expose a negative UI count.
+	e.EndLLMCall(taskID)
+	if got := e.ActiveLLMCalls(taskID); got != 0 {
+		t.Fatalf("active calls after extra end = %d, want 0", got)
+	}
+}
+
+func TestRunsDeleteBarrierRejectsNewTaskOperations(t *testing.T) {
+	e := NewRuns()
+	const taskID = "42"
+
+	if !e.BeginTaskOperation(taskID) {
+		t.Fatal("first task operation should be admitted")
+	}
+	if !e.BeginDelete(taskID) {
+		t.Fatal("first delete should install the barrier")
+	}
+	if !e.IsDeleting(taskID) {
+		t.Fatal("delete barrier should be visible")
+	}
+	if !e.IsPaused(taskID) {
+		t.Fatal("delete should temporarily pause task execution")
+	}
+	if e.BeginTaskOperation(taskID) {
+		t.Fatal("operation started after BeginDelete returned")
+	}
+	if got := e.InflightCount(taskID); got != 1 {
+		t.Fatalf("existing operation must remain drainable, inflight=%d", got)
+	}
+	e.EndTaskOperation(taskID)
+
+	if e.BeginDelete(taskID) {
+		t.Fatal("duplicate delete must not acquire the barrier")
+	}
+	e.AbortDelete(taskID, false)
+	if e.IsPaused(taskID) {
+		t.Fatal("aborted delete should restore a previously running task")
+	}
+	if !e.BeginTaskOperation(taskID) {
+		t.Fatal("aborting deletion should reopen operation admission")
+	}
+	e.EndTaskOperation(taskID)
+}
+
+func TestAbortDeletePreservesExistingPause(t *testing.T) {
+	e := NewRuns()
+	e.Pause("42", &apperrors.AbortCause{Code: "paused_by_user"})
+	if !e.BeginDelete("42") {
+		t.Fatal("delete barrier should be installed")
+	}
+	e.AbortDelete("42", true)
+	if !e.IsPaused("42") {
+		t.Fatal("aborted delete must preserve a pre-existing user pause")
+	}
+}
+
+func TestExecContextWhilePausedCarriesRaceGuardCause(t *testing.T) {
+	e := NewRuns()
+	e.Pause("t1", &apperrors.AbortCause{Code: "paused_by_user"})
+	ctx := e.ExecContext(context.Background(), "t1")
+	if ctx.Err() == nil {
+		t.Fatal("paused task received a live execution context")
+	}
+	require.ErrorIs(t, context.Cause(ctx), apperrors.AbortPausedRaceGuard)
+}
+
+func TestResumeYieldsFreshContext(t *testing.T) {
+	e := NewRuns()
+	old := e.ExecContext(context.Background(), "t1")
+	e.Pause("t1", &apperrors.AbortCause{Code: "paused_by_user"})
+	if old.Err() == nil {
+		t.Fatal("Pause did not cancel old context")
+	}
+	e.Resume(NewHandle(dto.TaskInfo{ID: "t1"}, LifecycleSnapshot{}, LLMState{}, nil))
+	if fresh := e.ExecContext(context.Background(), "t1"); fresh.Err() != nil {
+		t.Fatal("resume did not create a fresh execution context")
+	}
+}
+
+func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
+	e := NewRuns()
+	task := NewHandle(dto.TaskInfo{ID: "t1"}, LifecycleSnapshot{}, LLMState{}, nil)
+	e.BeginDelete(task.TaskID())
+	e.Resume(task)
+	if !e.IsPaused(task.TaskID()) {
+		t.Fatal("resume cleared the pause barrier owned by task deletion")
+	}
+}

@@ -287,3 +287,30 @@ func TestExecutionBindingSharesOwnerAndReleasesAccess(t *testing.T) {
 	require.Empty(t, r.tasks)
 	require.Empty(t, r.provByProfile)
 }
+
+func TestResolveTaskAgentsTracksBindingAndExhaustion(t *testing.T) {
+	var execution TaskExecution
+	resolve := execution.ResolveTaskAgents
+	state := taskruntime.LLMState{ProfileIDs: []int64{1}, ActiveID: new(int64(1))}
+	task := taskruntime.NewHandle(dto.TaskInfo{ID: "7"}, taskruntime.LifecycleSnapshot{}, state, nil)
+	p, w := resolve(task)
+	require.Nil(t, p)
+	require.Nil(t, w)
+
+	bound, env, _ := agentFixture(t)
+	execution = bound
+	require.False(t, execution.Ready())
+	p, w = resolve(task)
+	require.NotNil(t, p)
+	require.NotNil(t, w)
+
+	env.tasks.EXPECT().NotifyActive().Once()
+	execution.ReapplyActive()
+	require.True(t, execution.Ready())
+	state.ActiveID = nil
+	state.ChainRevision++
+	task.SetTaskLLMState(state)
+	p, w = resolve(task)
+	require.Nil(t, p)
+	require.Nil(t, w)
+}

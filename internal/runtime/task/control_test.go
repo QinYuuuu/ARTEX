@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
@@ -69,29 +71,15 @@ type controlScheduler struct {
 func (s *controlScheduler) WithLock(run func() error) error { return run() }
 func (s *controlScheduler) Reconcile()                      { s.reconciled++ }
 
-type controlStore struct {
-	pauseErr error
-	paused   int
-}
-
-func (s *controlStore) Insert(dto.TaskCreate, string) (Handle, error) { return nil, nil }
-func (s *controlStore) Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-	return dto.TaskDeleteResult{}, nil
-}
-func (s *controlStore) ApplyPause(string) (string, error) {
-	s.paused++
-	return "", s.pauseErr
-}
-
-func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngine, *controlScheduler, *controlStore) {
+func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngine, *controlScheduler, *mockdb.MockTaskStore) {
 	t.Helper()
 	engine := &controlEngine{}
 	scheduler := &controlScheduler{}
-	store := &controlStore{}
+	store := mockdb.NewMockTaskStore(t)
 	registry := &Registry{execution: &Execution{
 		Engine:    engine,
 		Scheduler: scheduler,
-		Storage:   store,
+		Tasks:     store,
 		Runner:    lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }},
 		Drain:     Drain{PauseChat: func(string) {}},
 		Admission: Admission{ResumePaused: func(Handle) (bool, error) { return false, nil }},
@@ -103,11 +91,12 @@ func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngi
 func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running", Queued: true}}
 	registry, engine, scheduler, store := controlRegistry(t, task)
+	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
 	out, err := registry.PauseTask("7")
 	require.NoError(t, err)
 	require.Equal(t, dto.TaskControlResult{ID: "7", Paused: true, Status: "paused"}, out)
 	require.Equal(t, []PauseCause{PauseByUser}, engine.pauses)
-	require.Equal(t, 1, store.paused)
+	store.AssertNumberOfCalls(t, "ApplyTaskPause", 1)
 	require.Equal(t, LifecycleState{Status: "running", Paused: true}, task.LifecycleState())
 	require.Equal(t, 1, scheduler.reconciled)
 }
@@ -116,7 +105,7 @@ func TestPauseTaskCompensatesWhenCommitFails(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
 	registry, engine, scheduler, store := controlRegistry(t, task)
 	failure := errors.New("pause failed")
-	store.pauseErr = failure
+	store.EXPECT().ApplyTaskPause(int64(7)).Return("", failure).Once()
 	_, err := registry.PauseTask("7")
 	require.ErrorIs(t, err, failure)
 	require.False(t, task.LifecycleState().Paused)
@@ -128,7 +117,7 @@ func TestPauseTaskKeepsExistingEnginePause(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
 	registry, engine, _, store := controlRegistry(t, task)
 	engine.paused = true
-	store.pauseErr = errors.New("pause failed")
+	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
 	_, err := registry.PauseTask("7")
 	require.Error(t, err)
 	require.Zero(t, engine.resumes, "an already paused engine must not be resumed by compensation")
@@ -208,9 +197,9 @@ func TestLLMStatePublicationAndActivity(t *testing.T) {
 func TestExecutionBindingRequiresControlResources(t *testing.T) {
 	control := func() Execution {
 		return Execution{
-			Context:     context.Background(),
-			Runner:      lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }, run: func(context.Context, Handle) {}, stop: func(string) {}},
-			Storage:     &controlStore{},
+			Context: context.Background(),
+			Runner:  lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }, run: func(context.Context, Handle) {}, stop: func(string) {}},
+			Tasks:   mockdb.NewMockTaskStore(t), Deletion: mockcomponent.NewMockTaskDeletion(t),
 			Admission:   Admission{Admit: func(Handle, string) (bool, error) { return false, nil }, ResumePaused: func(Handle) (bool, error) { return false, nil }},
 			Engine:      &controlEngine{},
 			Scheduler:   &controlScheduler{},
@@ -229,6 +218,8 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 		name string
 		edit func(*Execution)
 	}{
+		{"tasks", func(e *Execution) { e.Tasks = nil }},
+		{"deletion", func(e *Execution) { e.Deletion = nil }},
 		{"engine", func(e *Execution) { e.Engine = nil }},
 		{"scheduler", func(e *Execution) { e.Scheduler = nil }},
 		{"pause", func(e *Execution) { e.Drain.PauseChat = nil }},
