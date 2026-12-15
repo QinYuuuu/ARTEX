@@ -18,6 +18,7 @@ type ExecutionConfig struct {
 	Context          context.Context
 	Users            *lifecycle.Group
 	Tasks            db.TaskStore
+	Recovery         component.TaskRecovery
 	Settings         component.Settings
 	Intents          component.TaskIntents
 	Interceptor      component.Intercept
@@ -33,7 +34,7 @@ type ExecutionConfig struct {
 // BindExecution publishes a single scheduler and engine for this application.
 // Agent resolution is deferred until the model runtime is ready.
 func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (Scheduler, func(), error) {
-	if in.Users == nil || in.Events == nil || in.Settings == nil || in.RequestReconcile == nil ||
+	if in.Tasks == nil || in.Users == nil || in.Events == nil || in.Settings == nil || in.RequestReconcile == nil ||
 		in.Agents == nil || in.Models == nil || in.Side == nil {
 		return nil, nil, errors.New("task execution resources are incomplete")
 	}
@@ -46,7 +47,7 @@ func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (S
 	s.initEngine(in)
 	request := in.RequestReconcile
 	release, err := bindExecution(cfg, registry, execution{
-		Context: in.Context, Tasks: in.Tasks, Interceptor: in.Interceptor,
+		Context: in.Context, Recovery: in.Recovery, Intents: in.Intents, Interceptor: in.Interceptor,
 		Admission: s, Engine: s.engine, RequestReconcile: func() { request(s.Reconcile) },
 		Drain:       drain{Chat: in.Chat, Runs: runs, SideQuestions: in.DrainSide},
 		EvictAgents: in.Models.EvictTask, Goals: in.Agents.DecomposeGoals,

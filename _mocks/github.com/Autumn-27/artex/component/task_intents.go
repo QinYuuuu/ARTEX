@@ -349,6 +349,66 @@ func (_c *MockTaskIntents_HasOpenGoal_Call) RunAndReturn(run func(expID int64) (
 	return _c
 }
 
+// ResetRunningIntents provides a mock function for the type MockTaskIntents
+func (_mock *MockTaskIntents) ResetRunningIntents(expID int64) (int64, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ResetRunningIntents")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (int64, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) int64); ok {
+		r0 = returnFunc(expID)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) error); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskIntents_ResetRunningIntents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ResetRunningIntents'
+type MockTaskIntents_ResetRunningIntents_Call struct {
+	*mock.Call
+}
+
+// ResetRunningIntents is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockTaskIntents_Expecter) ResetRunningIntents(expID any) *MockTaskIntents_ResetRunningIntents_Call {
+	return &MockTaskIntents_ResetRunningIntents_Call{Call: _e.mock.On("ResetRunningIntents", expID)}
+}
+
+func (_c *MockTaskIntents_ResetRunningIntents_Call) Run(run func(expID int64)) *MockTaskIntents_ResetRunningIntents_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskIntents_ResetRunningIntents_Call) Return(n int64, err error) *MockTaskIntents_ResetRunningIntents_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockTaskIntents_ResetRunningIntents_Call) RunAndReturn(run func(expID int64) (int64, error)) *MockTaskIntents_ResetRunningIntents_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // TransitionRunning provides a mock function for the type MockTaskIntents
 func (_mock *MockTaskIntents) TransitionRunning(expID int64, id int64, next string) error {
 	ret := _mock.Called(expID, id, next)

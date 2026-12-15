@@ -5,10 +5,9 @@ import (
 	"sync"
 	"testing"
 
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -119,7 +118,8 @@ func TestExecutionBindingAndRun(t *testing.T) {
 				runs++
 			},
 		}},
-		Tasks:            mockdb.NewMockTaskStore(t),
+		Recovery:         mockcomponent.NewMockTaskRecovery(t),
+		Intents:          mockcomponent.NewMockTaskIntents(t),
 		Admission:        lifecycleAdmission{},
 		RequestReconcile: func() {},
 		EvictAgents:      func(string) {},
@@ -208,7 +208,9 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Equal(t, 1, inflight)
 	end()
 	require.Zero(t, inflight)
-	created, err := second.CommitCreation("", false, func() (*db.Task, error) { return &db.Task{ID: 8}, nil })
+	created, err := second.CommitCreation(false, func() (dto.TaskInitialState, error) {
+		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "8"}}, nil
+	})
 	require.NoError(t, err)
 	require.Zero(t, inflight)
 	require.Equal(t, []string{"7"}, started)
@@ -251,7 +253,7 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 	end, ok := r.BeginOperation("7")
 	require.False(t, ok)
 	require.Nil(t, end)
-	_, err = r.CommitCreation("", false, nil)
+	_, err = r.CommitCreation(false, nil)
 	require.ErrorIs(t, err, errExecutionUnavailable)
 	require.False(t, r.BeginDelete("7"))
 	r.AbortDelete("7")

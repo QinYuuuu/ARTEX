@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/db"
 )
 
 // GoalDecomposer runs the task-bound model and streams its execution activity.
@@ -18,7 +17,8 @@ type GoalDecomposer func(context.Context, dto.TaskInfo) []dto.GoalInput
 // The registry and engine are shared with queries for the same application.
 type execution struct {
 	Context     context.Context
-	Tasks       db.TaskStore
+	Recovery    component.TaskRecovery
+	Intents     component.TaskIntents
 	Interceptor component.Intercept
 	Admission   Admission
 	Engine      Engine
@@ -92,18 +92,18 @@ func (c createdTask) Snapshot() TaskSnapshot {
 }
 
 // CommitCreation publishes the committed handle and active selection together.
-func (r *taskRegistry) CommitCreation(parent string, withCompanies bool, commit func() (*db.Task, error)) (CreatedTask, error) {
+func (r *taskRegistry) CommitCreation(withCompanies bool, commit func() (dto.TaskInitialState, error)) (CreatedTask, error) {
 	if r.execution == nil {
 		return nil, errExecutionUnavailable
 	}
 	if withCompanies {
 		defer r.lockCompanyChange()()
 	}
-	row, err := commit()
+	initial, err := commit()
 	if err != nil {
 		return nil, err
 	}
-	task := handleFromRecord(row, parent, r.execution.Interceptor)
+	task := r.newHandle(initial)
 	r.Write(func(w Writer) {
 		w.Put(task)
 		w.SetActive(task.TaskID())

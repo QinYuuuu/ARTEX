@@ -31,14 +31,7 @@ type Activity struct {
 }
 
 // LLMState is the live provider-chain state attached to one task handle.
-type LLMState struct {
-	ProfileID      *int64
-	ProfileIDs     []int64
-	ActiveID       *int64
-	ChainRevision  int64
-	FailoverState  string
-	FailoverReason string
-}
+type LLMState = dto.TaskLLMState
 
 // LifecycleState is the live lifecycle snapshot task control needs. Terminal is
 // derived from the same status snapshot as the pause and queue flags.

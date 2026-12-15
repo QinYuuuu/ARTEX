@@ -3,104 +3,47 @@ package task
 import (
 	"errors"
 	"testing"
-	"time"
 
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
-func TestRecordOwnsRuntimeState(t *testing.T) {
-	at := time.Unix(1_700_000_000, 123_456_789)
-	category, profile, active := int64(7), int64(8), int64(9)
-	row := &db.Task{
-		ID: 1, ExplorationID: 2, Name: "task", Description: "description", Goal: "goal",
-		ParentRef: "parent", TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: true,
-		CreatedAt: at, PinnedAt: &at, CategoryID: &category, CategoryName: "category",
-		Status: "running", Paused: true, Queued: true, QueuedAt: &at, QueueMode: "resume",
-		CompletedAt: &at, FirstRunAt: &at, DeadlineAt: &at,
-		SourceTaskIDs: []int64{3}, CompanyIDs: []int64{4},
-		LLMProfileID: &profile, ActiveLLMProfileID: &active, LLMProfileIDs: []int64{8, 9},
-		LLMChainRevision: 10, LLMFailoverState: "ready", LLMFailoverReason: "reason",
-	}
-	task := handleFromRecord(row, "", nil)
-	info := task.Info()
-	require.Equal(t, dto.TaskInfo{
-		ID: "1", ExplorationID: 2, Description: "description", Goal: "goal", CreatedAt: at.Unix(),
-		ParentRef: "parent", TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: true,
-	}, info)
-	state, model := task.SnapshotLifecycle(), task.TaskLLMState()
-	require.Equal(t, "task", state.Name)
-	require.Equal(t, "running", state.Status)
-	require.True(t, state.Paused)
-	require.True(t, state.Queued)
-	require.Equal(t, "resume", state.QueueMode)
-	require.Equal(t, "category", state.CategoryName)
-	require.Equal(t, at.UnixNano(), state.QueuedAt)
-	for _, value := range []int64{task.Info().CreatedAt, state.PinnedAt, state.CompletedAt, state.FirstRunAt, state.DeadlineAt} {
-		require.Equal(t, at.Unix(), value)
-	}
-	require.EqualValues(t, 7, *state.CategoryID)
-	require.Equal(t, []int64{3}, state.SourceTaskIDs)
-	require.Equal(t, []int64{4}, state.CompanyIDs)
-	require.Equal(t, LLMState{
-		ProfileID: &profile, ActiveID: &active, ProfileIDs: []int64{8, 9},
-		ChainRevision: 10, FailoverState: "ready", FailoverReason: "reason",
-	}, model)
-	// Mutating the persistence record must not change the live owner.
-	row.Description, row.Goal, row.TimeoutSeconds = "edited", "edited", 1
-	require.Equal(t, info, task.Info())
-	category, profile, active = 99, 99, 99
-	row.SourceTaskIDs[0], row.CompanyIDs[0], row.LLMProfileIDs[0] = 99, 99, 99
-	require.Equal(t, state, task.SnapshotLifecycle())
-	require.Equal(t, model, task.TaskLLMState())
-}
-
 func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
+	recovery := mockcomponent.NewMockTaskRecovery(t)
+	registry := &taskRegistry{execution: &execution{Recovery: recovery}}
 	first := NewHandle(dto.TaskInfo{ID: "1"}, LifecycleSnapshot{Name: "live"}, LLMState{}, nil)
 	first.NotifyGoal([]string{"pending goal"})
 	wakeups := first.Wakeups()
-	registry := &taskRegistry{}
 	registry.Write(func(w Writer) { w.Put(first); w.SetActive("1") })
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().ListTasks().Return([]*db.Task{
-		{ID: 1, Name: "stale persisted value"},
-		{ID: 2, Name: "newer", CreatedAt: time.Unix(100, 0)},
+	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
+		{Info: dto.TaskInfo{ID: "1"}, Lifecycle: dto.TaskLifecycle{Name: "stale persisted value"}},
+		{Info: dto.TaskInfo{ID: "2", CreatedAt: 100}, Lifecycle: dto.TaskLifecycle{Name: "newer"}},
 	}, nil).Twice()
-	loaded := registry.LoadExisting(store, nil)
+	loaded := registry.loadExisting()
 	require.Len(t, loaded, 1)
 	require.Equal(t, "2", loaded[0].TaskID())
 	require.Same(t, first, registry.Resolve("active"))
 	require.Equal(t, "live", registry.Resolve("1").SnapshotLifecycle().Name)
-	require.Empty(t, registry.LoadExisting(store, nil))
+	require.Empty(t, registry.loadExisting())
 	require.Same(t, loaded[0], registry.Resolve("2"))
 	require.Equal(t, wakeups, first.Wakeups())
 	require.Len(t, wakeups, 1)
 	require.Equal(t, []dto.TaskTriggerEvent{{Kind: "goal", Goals: []string{"pending goal"}}}, first.DrainTriggers())
 }
 
-func TestTaskInsertPreservesParentWithoutChangingStoredRow(t *testing.T) {
-	row := &db.Task{ID: 7, ExplorationID: 70}
-	registry := &taskRegistry{execution: &execution{}}
-	child, err := registry.CommitCreation("3", false, func() (*db.Task, error) { return row, nil })
-	require.NoError(t, err)
-	require.Equal(t, "3", child.Info().ParentRef)
-	require.Empty(t, row.ParentRef)
-}
-
 func TestTaskRestoreIsolatesExecution(t *testing.T) {
-	row := &db.Task{ID: 7, ExplorationID: 70, Status: "running", Paused: true}
-	old := handleFromRecord(row, "", nil)
+	recovery := mockcomponent.NewMockTaskRecovery(t)
+	registry := &taskRegistry{execution: &execution{Recovery: recovery}}
+	initial := dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}, Lifecycle: dto.TaskLifecycle{Status: "running", Paused: true}}
+	old := registry.newHandle(initial)
 	old.NotifyHint([]string{"old hint"})
 	old.Hooks().PreToolUse(t.Context(), "Read", nil)
-	registry := &taskRegistry{}
 	registry.Write(func(w Writer) { w.Put(old); w.SetActive("7") })
 	registry.Forget("7", 7)
 
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().ListTasks().Return([]*db.Task{row}, nil).Once()
-	loaded := registry.LoadExisting(store, nil)
+	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{initial}, nil).Once()
+	loaded := registry.loadExisting()
 	require.Len(t, loaded, 1)
 	current := loaded[0]
 	require.Same(t, current, registry.Resolve("active"))
@@ -129,15 +72,21 @@ func TestTaskRestoreIsolatesExecution(t *testing.T) {
 }
 
 func TestLoadExistingPublishesOnlyAfterSuccessfulRead(t *testing.T) {
-	registry := &taskRegistry{}
-	store := mockdb.NewMockTaskStore(t)
-	rows := []*db.Task{{ID: 1, CreatedAt: time.Unix(100, 0)}, {ID: 2, CreatedAt: time.Unix(200, 0)}}
-	store.EXPECT().ListTasks().Return(rows, errors.New("read failed")).Once()
-	require.Empty(t, registry.LoadExisting(store, nil))
+	recovery := mockcomponent.NewMockTaskRecovery(t)
+	registry := &taskRegistry{execution: &execution{Recovery: recovery}}
+	rows := []dto.TaskInitialState{
+		{Info: dto.TaskInfo{ID: "1", CreatedAt: 100}},
+		{Info: dto.TaskInfo{ID: "2", CreatedAt: 200}},
+	}
+	recovery.EXPECT().ListTasks().Return(rows, errors.New("read failed")).Once()
+	require.Empty(t, registry.loadExisting())
 	require.Empty(t, registry.Ordered())
 	require.Empty(t, registry.ActiveID())
 
-	store.EXPECT().ListTasks().Return(rows, nil).Once()
-	require.Len(t, registry.LoadExisting(store, nil), 2)
+	recovery.EXPECT().ListTasks().Run(func() {
+		require.True(t, registry.state().mu.TryLock(), "task reads must run outside the membership lock")
+		registry.state().mu.Unlock()
+	}).Return(rows, nil).Once()
+	require.Len(t, registry.loadExisting(), 2)
 	require.Equal(t, "2", registry.ActiveID())
 }

@@ -30,22 +30,7 @@ type taskState struct {
 // inherited scope protected by the same lock. QueuedAt is Unix nanoseconds to
 // preserve FIFO order within a second; all other timestamps are Unix seconds.
 // A zero timestamp means unset.
-type LifecycleSnapshot struct {
-	Name          string
-	PinnedAt      int64
-	Status        string
-	Paused        bool
-	Queued        bool
-	QueuedAt      int64
-	QueueMode     string
-	CompletedAt   int64
-	FirstRunAt    int64
-	DeadlineAt    int64
-	SourceTaskIDs []int64
-	CompanyIDs    []int64
-	CategoryID    *int64
-	CategoryName  string
-}
+type LifecycleSnapshot dto.TaskLifecycle
 
 func cloneLifecycle(state LifecycleSnapshot) LifecycleSnapshot {
 	state.SourceTaskIDs = append([]int64(nil), state.SourceTaskIDs...)

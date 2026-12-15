@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"testing"
 
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,23 +22,23 @@ func (e recoveryEngine) Pause(id string, cause PauseCause) { e.pause(id, cause) 
 func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 	app, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	tasks := mockdb.NewMockTaskStore(t)
-	nodes := mockdb.NewMockExplorationNodeStore(t)
-	tasks.EXPECT().ListTasks().Return([]*db.Task{
-		{ID: 1, ExplorationID: 10, Status: "running"},
-		{ID: 2, ExplorationID: 20, Status: "running", Paused: true},
-		{ID: 3, ExplorationID: 30, Status: "running", Queued: true},
-		{ID: 4, ExplorationID: 40, Status: "timeout"},
-		{ID: 5, ExplorationID: 50, Status: "done"},
+	recovery := mockcomponent.NewMockTaskRecovery(t)
+	intents := mockcomponent.NewMockTaskIntents(t)
+	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
+		{Info: dto.TaskInfo{ID: "1", ExplorationID: 10}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
+		{Info: dto.TaskInfo{ID: "2", ExplorationID: 20}, Lifecycle: dto.TaskLifecycle{Status: "running", Paused: true}},
+		{Info: dto.TaskInfo{ID: "3", ExplorationID: 30}, Lifecycle: dto.TaskLifecycle{Status: "running", Queued: true}},
+		{Info: dto.TaskInfo{ID: "4", ExplorationID: 40}, Lifecycle: dto.TaskLifecycle{Status: "timeout"}},
+		{Info: dto.TaskInfo{ID: "5", ExplorationID: 50}, Lifecycle: dto.TaskLifecycle{Status: "done"}},
 	}, nil).Once()
 	var events []string
 	for id, exp := range []int64{10, 20, 30, 40} {
-		nodes.EXPECT().ResetRunningIntents(exp).Run(func(int64) {
+		intents.EXPECT().ResetRunningIntents(exp).Run(func(int64) {
 			events = append(events, "reset "+strconv.Itoa(id+1))
 		}).Return(1, nil).Once()
 	}
 	r := &taskRegistry{execution: &execution{
-		Context: app, Tasks: tasks,
+		Context: app, Recovery: recovery, Intents: intents,
 		Engine: &recoveryEngine{pause: func(id string, cause PauseCause) {
 			require.Equal(t, PauseOnReload, cause)
 			events = append(events, "pause "+id)
@@ -55,7 +55,7 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 	}}
 	existing := NewHandle(fixtureHandle("5").Info(), LifecycleSnapshot{Status: "running"}, LLMState{}, nil)
 	r.Write(func(w Writer) { w.Put(existing); w.SetActive("5") })
-	r.restoreOnStartup(nodes)
+	r.restoreOnStartup()
 	require.Equal(t, []string{
 		"reset 1", "clock 1", "reset 2", "pause 2", "clock 2", "reset 3", "clock 3", "reset 4",
 		"run 5", "run 2", "run 1",
@@ -64,16 +64,16 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 }
 
 func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
-	tasks := mockdb.NewMockTaskStore(t)
-	tasks.EXPECT().ListTasks().Return([]*db.Task{
-		{ID: 7, Paused: true, Status: "done", TimeoutSeconds: 60},
-		{ID: 8, Paused: true, Status: "running", TimeoutSeconds: 60},
+	recovery := mockcomponent.NewMockTaskRecovery(t)
+	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
+		{Info: dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Paused: true, Status: "done"}},
+		{Info: dto.TaskInfo{ID: "8", TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Paused: true, Status: "running"}},
 	}, nil).Twice()
-	tasks.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
+	recovery.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
 	var paused []string
 	var deadlines []Handle
 	r := &taskRegistry{execution: &execution{
-		Context: t.Context(), Tasks: tasks,
+		Context: t.Context(), Recovery: recovery,
 		Engine: &recoveryEngine{pause: func(id string, cause PauseCause) {
 			require.Equal(t, PauseOnReload, cause)
 			paused = append(paused, id)

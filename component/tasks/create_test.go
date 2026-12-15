@@ -15,12 +15,13 @@ import (
 
 func expectCreation(t *testing.T, registry *mockruntime.MockTaskRegistry, parent string, companies bool, created taskruntime.CreatedTask) *mock.Call {
 	t.Helper()
-	return registry.EXPECT().CommitCreation(parent, companies, mock.Anything).RunAndReturn(func(_ string, _ bool, commit func() (*db.Task, error)) (taskruntime.CreatedTask, error) {
-		row, err := commit()
+	return registry.EXPECT().CommitCreation(companies, mock.Anything).RunAndReturn(func(_ bool, commit func() (dto.TaskInitialState, error)) (taskruntime.CreatedTask, error) {
+		initial, err := commit()
 		if err != nil {
 			return nil, err
 		}
-		require.NotNil(t, row)
+		require.Equal(t, parent, initial.Info.ParentRef)
+		require.NotEmpty(t, initial.Info.ID)
 		return created, nil
 	}).Once()
 }
@@ -107,10 +108,11 @@ func TestSpawnPreservesProfilePrecedenceAndLaunchOrder(t *testing.T) {
 			want := db.TaskCreateOptions{SourceTaskIDs: []int64{2}, LLMProfileIDs: []int64{profile}, PlanHeartbeatSeconds: 15}
 			created.EXPECT().Info().Return(info)
 			released := false
+			row := &db.Task{ID: 7}
 			mock.InOrder(
 				registry.EXPECT().Exists("2").Return(true).Once(),
 				expectCreation(t, registry, "3", false, created),
-				tasks.EXPECT().CreateTaskWithOptions(info.Description, info.Goal, want).Return(&db.Task{ID: 7}, nil).Once(),
+				tasks.EXPECT().CreateTaskWithOptions(info.Description, info.Goal, want).Return(row, nil).Once(),
 				tasks.EXPECT().SetParentRef(int64(7), "3").Return(errors.New("parent write failed")).Once(),
 				created.EXPECT().BeginOperation().Return(func() { released = true }, true).Once(),
 				nodes.EXPECT().AddIntent(info.ExplorationID, mock.Anything, 8, []int64(nil), "seed").Return(1, nil).Once(),
@@ -120,6 +122,7 @@ func TestSpawnPreservesProfilePrecedenceAndLaunchOrder(t *testing.T) {
 			id, err := s.Spawn(t.Context(), spawn)
 			require.NoError(t, err)
 			require.Equal(t, "7", id)
+			require.Empty(t, row.ParentRef)
 		})
 	}
 }

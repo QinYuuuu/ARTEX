@@ -8,7 +8,6 @@ import (
 	"context"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/runtime/task"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -605,8 +604,8 @@ func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) RunAndReturn(run func(n i
 }
 
 // CommitCreation provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) CommitCreation(parent string, withCompanies bool, commit func() (*db.Task, error)) (task.CreatedTask, error) {
-	ret := _mock.Called(parent, withCompanies, commit)
+func (_mock *MockTaskRegistry) CommitCreation(withCompanies bool, commit func() (dto.TaskInitialState, error)) (task.CreatedTask, error) {
+	ret := _mock.Called(withCompanies, commit)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CommitCreation")
@@ -614,18 +613,18 @@ func (_mock *MockTaskRegistry) CommitCreation(parent string, withCompanies bool,
 
 	var r0 task.CreatedTask
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, bool, func() (*db.Task, error)) (task.CreatedTask, error)); ok {
-		return returnFunc(parent, withCompanies, commit)
+	if returnFunc, ok := ret.Get(0).(func(bool, func() (dto.TaskInitialState, error)) (task.CreatedTask, error)); ok {
+		return returnFunc(withCompanies, commit)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string, bool, func() (*db.Task, error)) task.CreatedTask); ok {
-		r0 = returnFunc(parent, withCompanies, commit)
+	if returnFunc, ok := ret.Get(0).(func(bool, func() (dto.TaskInitialState, error)) task.CreatedTask); ok {
+		r0 = returnFunc(withCompanies, commit)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(task.CreatedTask)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(string, bool, func() (*db.Task, error)) error); ok {
-		r1 = returnFunc(parent, withCompanies, commit)
+	if returnFunc, ok := ret.Get(1).(func(bool, func() (dto.TaskInitialState, error)) error); ok {
+		r1 = returnFunc(withCompanies, commit)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -638,31 +637,25 @@ type MockTaskRegistry_CommitCreation_Call struct {
 }
 
 // CommitCreation is a helper method to define mock.On call
-//   - parent string
 //   - withCompanies bool
-//   - commit func() (*db.Task, error)
-func (_e *MockTaskRegistry_Expecter) CommitCreation(parent any, withCompanies any, commit any) *MockTaskRegistry_CommitCreation_Call {
-	return &MockTaskRegistry_CommitCreation_Call{Call: _e.mock.On("CommitCreation", parent, withCompanies, commit)}
+//   - commit func() (dto.TaskInitialState, error)
+func (_e *MockTaskRegistry_Expecter) CommitCreation(withCompanies any, commit any) *MockTaskRegistry_CommitCreation_Call {
+	return &MockTaskRegistry_CommitCreation_Call{Call: _e.mock.On("CommitCreation", withCompanies, commit)}
 }
 
-func (_c *MockTaskRegistry_CommitCreation_Call) Run(run func(parent string, withCompanies bool, commit func() (*db.Task, error))) *MockTaskRegistry_CommitCreation_Call {
+func (_c *MockTaskRegistry_CommitCreation_Call) Run(run func(withCompanies bool, commit func() (dto.TaskInitialState, error))) *MockTaskRegistry_CommitCreation_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
+		var arg0 bool
 		if args[0] != nil {
-			arg0 = args[0].(string)
+			arg0 = args[0].(bool)
 		}
-		var arg1 bool
+		var arg1 func() (dto.TaskInitialState, error)
 		if args[1] != nil {
-			arg1 = args[1].(bool)
-		}
-		var arg2 func() (*db.Task, error)
-		if args[2] != nil {
-			arg2 = args[2].(func() (*db.Task, error))
+			arg1 = args[1].(func() (dto.TaskInitialState, error))
 		}
 		run(
 			arg0,
 			arg1,
-			arg2,
 		)
 	})
 	return _c
@@ -673,7 +666,7 @@ func (_c *MockTaskRegistry_CommitCreation_Call) Return(createdTask task.CreatedT
 	return _c
 }
 
-func (_c *MockTaskRegistry_CommitCreation_Call) RunAndReturn(run func(parent string, withCompanies bool, commit func() (*db.Task, error)) (task.CreatedTask, error)) *MockTaskRegistry_CommitCreation_Call {
+func (_c *MockTaskRegistry_CommitCreation_Call) RunAndReturn(run func(withCompanies bool, commit func() (dto.TaskInitialState, error)) (task.CreatedTask, error)) *MockTaskRegistry_CommitCreation_Call {
 	_c.Call.Return(run)
 	return _c
 }

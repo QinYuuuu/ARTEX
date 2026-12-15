@@ -4,7 +4,6 @@ import (
 	"log"
 
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
 )
 
 // RestoreOnStartup uses the bound application context, including its side
@@ -18,17 +17,17 @@ func RestoreOnStartup(cfg *config.Config) error {
 	if r.execution == nil {
 		return errExecutionUnavailable
 	}
-	r.restoreOnStartup(db.NewExplorationNodeStore())
+	r.restoreOnStartup()
 	return nil
 }
 
-func (r *taskRegistry) restoreOnStartup(nodes db.ExplorationNodeStore) {
+func (r *taskRegistry) restoreOnStartup() {
 	exec := r.execution
 	// A previous process may have stopped with claimed intents. Only newly
 	// loaded tasks need recovery. Existing handles may still have live owners.
-	for _, t := range r.LoadExisting(exec.Tasks, exec.Interceptor) {
+	for _, t := range r.loadExisting() {
 		state := t.LifecycleState()
-		if n, _ := nodes.ResetRunningIntents(t.Info().ExplorationID); n > 0 {
+		if n, _ := exec.Intents.ResetRunningIntents(t.Info().ExplorationID); n > 0 {
 			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.TaskID(), n)
 		}
 		exec.restoreState(t, state)

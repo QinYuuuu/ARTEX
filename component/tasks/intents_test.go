@@ -77,3 +77,12 @@ func TestRunningIntentWrites(t *testing.T) {
 	nodes.EXPECT().SetIntentBlockedReason(expID, id, db.IntentBlockedLLMQuota).Return(nil).Once()
 	require.NoError(t, s.BlockForQuota(expID, id))
 }
+
+func TestResetRunningIntents(t *testing.T) {
+	nodes := mockdb.NewMockExplorationNodeStore(t)
+	s := &intents{nodes: nodes}
+	nodes.EXPECT().ResetRunningIntents(int64(70)).Return(2, nil).Once()
+	count, err := s.ResetRunningIntents(70)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, count)
+}

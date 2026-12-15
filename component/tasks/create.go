@@ -123,8 +123,17 @@ func (s *service) createAndLaunch(in dto.TaskCreate, parent *string) (taskruntim
 		ref = *parent
 	}
 	options := createOptions(in)
-	created, err := s.registry.CommitCreation(ref, len(in.CompanyIDs) > 0, func() (*db.Task, error) {
-		return s.tasks.CreateTaskWithOptions(in.Description, in.Goal, options)
+	created, err := s.registry.CommitCreation(len(in.CompanyIDs) > 0, func() (dto.TaskInitialState, error) {
+		row, err := s.tasks.CreateTaskWithOptions(in.Description, in.Goal, options)
+		if err != nil {
+			return dto.TaskInitialState{}, err
+		}
+		initial := taskInitialState(row)
+		// Publish the parent before the best-effort reference write below.
+		if ref != "" {
+			initial.Info.ParentRef = ref
+		}
+		return initial, nil
 	})
 	if err != nil {
 		return nil, err
