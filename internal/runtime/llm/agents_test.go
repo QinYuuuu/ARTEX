@@ -314,3 +314,36 @@ func TestResolveTaskAgentsTracksBindingAndExhaustion(t *testing.T) {
 	require.Nil(t, p)
 	require.Nil(t, w)
 }
+
+func TestRestoreOnStartupProviderPrecedence(t *testing.T) {
+	t.Setenv("ARTEX_LLM_PROVIDER", "openai")
+	t.Setenv("OPENAI_API_KEY", "env-key")
+	t.Setenv("ARTEX_LLM_MODEL", "from-env")
+	t.Setenv("ARTEX_LLM_BASE_URL", "")
+	t.Setenv("ARTEX_LLM_PROXY", "")
+	t.Run("saved profile", func(t *testing.T) {
+		e, env, _ := agentFixture(t)
+		env.tasks.EXPECT().NotifyActive().Once()
+		e.RestoreOnStartup()
+		cfg, name, ready := e.Current()
+		require.True(t, ready)
+		require.Equal(t, "active", name)
+		require.Equal(t, "first", cfg.Model)
+	})
+	t.Run("environment fallback", func(t *testing.T) {
+		e, env, store := agentFixture(t)
+		delete(store.profiles, 1)
+		env.tasks.EXPECT().NotifyActive().Once()
+		e.RestoreOnStartup()
+		cfg, name, ready := e.Current()
+		require.True(t, ready)
+		require.Empty(t, name)
+		require.Equal(t, "from-env", cfg.Model)
+	})
+	t.Run("invalid saved provider stays idle", func(t *testing.T) {
+		e, _, store := agentFixture(t)
+		store.profiles[1].Proxy = "://invalid"
+		e.RestoreOnStartup()
+		require.False(t, e.Ready())
+	})
+}

@@ -2,69 +2,90 @@ package server
 
 import (
 	"context"
-	"sync"
+	"errors"
+	"os"
+	"path/filepath"
 
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/chatruntime"
-	"github.com/Autumn-27/artex/internal/explorationruntime"
-	interceptruntime "github.com/Autumn-27/artex/internal/interceptruntime"
-	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
+	"github.com/Autumn-27/artex/internal/interceptruntime"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
-	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/traffic"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
+	"github.com/Autumn-27/artex/server/startup"
+	"github.com/google/uuid"
 )
 
-// Runtime owns the process-wide resources and shared runtime state borrowed by
-// the application: the database pool, stores, model/settings/intercept state,
-// traffic recorder, skill sync and turn registries. It initializes those
-// resources and publishes the runtime bindings; it does not execute task
-// business or assemble tools.
-//
-// The zero value is not usable; construct it through New, which wires the
-// task scheduler and task loops to the same instance.
+// Runtime borrows the application's process resources. Each runtime module
+// owns its mutable state and publishes it under the same application ID.
 type Runtime struct {
-	runtimeOnce   sync.Once
+	life          *Lifetime
+	pg            *db.DB
+	taskStore     db.TaskStore
+	registry      *taskruntime.Registry
+	models        *llmruntime.Runtime
+	dir           string
 	runtimeConfig *config.Config
-	runtimeErr    error
+}
 
-	life   *Lifetime
-	events explorationruntime.Publisher
-	agents llmruntime.TaskExecution
-	ctx    context.Context
+// RuntimeConfig returns a detached snapshot without database credentials.
+func (s *Server) RuntimeConfig() config.Config {
+	return *s.runtimeConfig
+}
 
-	// Data plane. The application entry point owns the database pool; the
-	// stores and registry borrow it and live for the application's lifetime.
-	pg        *db.DB
-	taskStore db.TaskStore
-	dir       string
+func componentConfig(cfg *config.Config) *config.Config {
+	return &config.Config{
+		RuntimeID:               uuid.NewString(),
+		SkillDir:                cfg.SkillDir,
+		FilePath:                cfg.FilePath,
+		SideRequestOutputTokens: cfg.SideRequestOutputTokens,
+	}
+}
 
-	registry     *taskruntime.Registry
-	registryOnce sync.Once
+// Claim the lifetime and install cleanup atomically with respect to Shutdown.
+// Failed attempts release their registrations and may retry.
+func (r *Runtime) initRuntimeResources(cfg *config.Config, reviews *llmruntime.ReviewModels) (err error) {
+	life := r.life
+	life.mu.Lock()
+	defer life.mu.Unlock()
+	if life.closed || life.resources != nil {
+		return errors.New("application lifetime is closed or already in use")
+	}
 
-	models         *llmruntime.Runtime
-	modelsOnce     sync.Once
-	resourceConfig *config.Config
+	// Worker processes may change directories. Keep the recorder's CA path absolute.
+	dir := cfg.DataDir
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 
-	settingsState   settingsruntime.State
-	interceptor     component.InterceptPolicy
-	interceptState  *interceptruntime.State
-	interceptModels *llmruntime.ReviewModels
-	traffic         *traffic.Traffic
-
-	configPath              string
-	sideRequestOutputTokens int
-	skillDir                string // root directory for skill subdirectories
-	skillSync               component.SkillSync
-
-	// Task turns own their state separately from standalone conversations.
-	chatTurns         chatruntime.State
-	conversationTurns convruntime.State
-
-	side            *sideruntime.State
-	sideMaintenance component.SideRequestMaintenance
-	evidence        component.FindingEvidence
+	r.models.Initialize()
+	app := componentConfig(cfg)
+	var releases runtimeReleases
+	defer func() {
+		if err != nil {
+			releases.release()
+		}
+	}()
+	if err := releases.add(interceptruntime.Register(app)); err != nil {
+		return err
+	}
+	if err := releases.add(llmruntime.BindReviewModels(app, reviews)); err != nil {
+		return err
+	}
+	proxy, release, err := trafficruntime.Register(app, dir, cfg.ProxyAddr, r.taskStore)
+	if err != nil {
+		return err
+	}
+	releases = append(releases, release)
+	if proxy.Recorder != nil {
+		life.cron.StartTrafficProxy(context.Background(), cfg.ProxyAddr, proxy.Recorder)
+	}
+	startup.RestoreProxy(app, proxy)
+	r.dir, r.runtimeConfig = dir, app
+	life.resources = releases
+	life.closeModels = r.models.Close
+	return nil
 }

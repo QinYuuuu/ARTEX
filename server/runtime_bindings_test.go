@@ -6,7 +6,13 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/internal/chatruntime"
+	"github.com/Autumn-27/artex/internal/interceptruntime"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,11 +29,13 @@ func TestRuntimeReleasesUnwindSuccessfulBindings(t *testing.T) {
 }
 
 func TestConcurrentRuntimeBindingHasOneOwner(t *testing.T) {
-	s := testServer(&Runtime{life: &Lifetime{}, ctx: t.Context()})
+	s := testServer(&Runtime{life: &Lifetime{}})
 	t.Cleanup(s.shutdownForTest)
+	require.NoError(t, s.initForTest(&config.Config{DataDir: t.TempDir()}))
+	b := &runtimeBindings{ctx: t.Context()}
 	type result struct {
-		cfg *config.Config
-		err error
+		registry *taskruntime.Registry
+		err      error
 	}
 	const callers = 8
 	start := make(chan struct{})
@@ -35,8 +43,12 @@ func TestConcurrentRuntimeBindingHasOneOwner(t *testing.T) {
 	for range callers {
 		go func() {
 			<-start
-			cfg, err := s.bindRuntime()
-			results <- result{cfg, err}
+			if err := b.bind(s); err != nil {
+				results <- result{err: err}
+				return
+			}
+			registry, err := taskruntime.Lookup(s.runtimeConfig)
+			results <- result{registry, err}
 		}()
 	}
 	close(start)
@@ -45,13 +57,12 @@ func TestConcurrentRuntimeBindingHasOneOwner(t *testing.T) {
 	for i := 1; i < callers; i++ {
 		next := <-results
 		require.NoError(t, next.err)
-		require.Same(t, first.cfg, next.cfg)
+		require.Same(t, first.registry, next.registry)
 	}
-	require.Len(t, s.life.releases, 1)
-	_, err := taskruntime.Lookup(first.cfg)
-	require.NoError(t, err)
+	require.NotEmpty(t, s.life.bindings)
+	require.NotNil(t, first.registry)
 	s.shutdownForTest()
-	_, err = taskruntime.Lookup(first.cfg)
+	_, err := taskruntime.Lookup(s.runtimeConfig)
 	require.Error(t, err)
 }
 
@@ -61,41 +72,73 @@ func TestServersShareRegistryWithoutResettingSelection(t *testing.T) {
 	registry := registryForTest("1", first, second)
 	a := testServer(&Runtime{life: &Lifetime{}, registry: registry})
 	b := testServer(&Runtime{life: &Lifetime{}, registry: registry})
-	require.Same(t, first, b.taskRegistry().Resolve("active"))
-	require.True(t, b.taskRegistry().SelectActive("2"))
-	require.Same(t, second, a.taskRegistry().Resolve("active"))
-	require.False(t, a.taskRegistry().SelectActive("unknown"))
-	require.False(t, a.taskRegistry().SelectActive(""))
-	require.Same(t, second, b.taskRegistry().Resolve("active"))
-	a.taskRegistry().Forget("1", 1)
-	require.Equal(t, []taskruntime.Handle{second}, b.taskRegistry().Ordered())
+	require.Same(t, first, b.registry.Resolve("active"))
+	require.True(t, b.registry.SelectActive("2"))
+	require.Same(t, second, a.registry.Resolve("active"))
+	require.False(t, a.registry.SelectActive("unknown"))
+	require.False(t, a.registry.SelectActive(""))
+	require.Same(t, second, b.registry.Resolve("active"))
+	a.registry.Forget("1", 1)
+	require.Equal(t, []taskruntime.Handle{second}, b.registry.Ordered())
 	require.Empty(t, second.SnapshotLifecycle().SourceTaskIDs)
 	a.shutdownForTest()
-	require.Same(t, second, b.taskRegistry().Resolve("active"), "a borrower must not reset shared task state on close")
-	b.taskRegistry().Forget("2", 2)
-	require.Nil(t, a.taskRegistry().Resolve("active"))
-	require.NotNil(t, a.taskRegistry().Ordered(), "empty task lists remain an empty slice")
+	require.Same(t, second, b.registry.Resolve("active"), "a borrower must not reset shared task state on close")
+	b.registry.Forget("2", 2)
+	require.Nil(t, a.registry.Resolve("active"))
+	require.NotNil(t, a.registry.Ordered(), "empty task lists remain an empty slice")
 }
 
-func TestServerConcurrentRegistryInitialization(t *testing.T) {
-	var c, other = testServer(&Runtime{}), testServer(&Runtime{})
-	const readers = 16
-	start := make(chan struct{})
-	registries := make(chan *taskruntime.Registry, readers)
-	for range readers {
-		go func() {
-			<-start
-			registries <- c.taskRegistry()
-		}()
-	}
-	close(start)
-	first := <-registries
-	require.NotNil(t, first)
-	for i := 1; i < readers; i++ {
-		require.Same(t, first, <-registries)
-	}
-	require.NotSame(t, first, other.taskRegistry())
-	require.NotSame(t, first, taskruntime.Get())
-	require.NotNil(t, c.taskRegistry().Ordered())
-	require.Empty(t, c.taskRegistry().Ordered())
+func TestBindingFailureUnwindsOnlyItsOwnRegistrations(t *testing.T) {
+	s := testServer(&Runtime{life: &Lifetime{}})
+	t.Cleanup(s.shutdownForTest)
+	require.NoError(t, s.initForTest(&config.Config{DataDir: t.TempDir()}))
+	cfg := s.runtimeConfig
+	other := &llmruntime.Runtime{}
+	other.Initialize()
+	t.Cleanup(other.Close)
+	release, err := llmruntime.Bind(cfg, other)
+	require.NoError(t, err)
+	t.Cleanup(release)
+
+	b := &runtimeBindings{ctx: t.Context()}
+	require.ErrorContains(t, b.bind(s), "model runtime is already registered")
+	require.Empty(t, s.life.bindings)
+	require.Nil(t, b.agents.Runtime)
+	_, err = taskruntime.Lookup(cfg)
+	require.Error(t, err)
+	_, err = chatruntime.Lookup(cfg)
+	require.Error(t, err)
+	_, err = sideruntime.Lookup(cfg)
+	require.Error(t, err)
+	_, err = settingsruntime.Lookup(cfg)
+	require.Error(t, err)
+	owner, err := llmruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.Same(t, other, owner)
+	_, err = trafficruntime.Lookup(cfg)
+	require.NoError(t, err)
+	s.shutdownForTest()
+	_, err = trafficruntime.Lookup(cfg)
+	require.Error(t, err)
+	_, err = interceptruntime.Get(cfg)
+	require.Error(t, err)
+	_, err = llmruntime.NewReviewClient(cfg)
+	require.Error(t, err)
+}
+
+func TestBindingSharesStartupState(t *testing.T) {
+	s := testServer(&Runtime{life: &Lifetime{}})
+	cfg := s.bindForTest(t)
+	proxy, err := trafficruntime.Lookup(cfg)
+	require.NoError(t, err)
+	settings, err := settingsruntime.Lookup(cfg)
+	require.NoError(t, err)
+	models, err := llmruntime.LookupExecution(cfg)
+	require.NoError(t, err)
+	require.Same(t, settings, proxy.Settings)
+	require.Same(t, settings, models.Proxy.Settings)
+	registry, err := taskruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.Same(t, registry, models.Tasks)
+	require.NotSame(t, taskruntime.Get(), s.registry)
 }

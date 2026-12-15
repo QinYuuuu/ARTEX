@@ -1,11 +1,15 @@
 package startup
 
 import (
+	"log"
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
+	settingscomponent "github.com/Autumn-27/artex/component/settings"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+	"github.com/Autumn-27/artex/internal/trafficruntime"
 )
 
 // InitializeSettings loads persisted values once, before publishing runtime
@@ -39,4 +43,15 @@ func readSettings(store db.SettingsStore) (dto.SettingsState, dto.WebSearchState
 		runtime.GlobalProxy = strings.TrimSpace(proxy)
 	}
 	return runtime, search
+}
+
+// RestoreProxy runs after the listener is registered. Browser capture and
+// agents must see the same persisted settings on the first request.
+func RestoreProxy(cfg *config.Config, proxy trafficruntime.AgentProxy) {
+	InitializeSettings(proxy.Settings)
+	addr := proxy.Settings.RuntimeSnapshot().GlobalProxy
+	if err := proxy.SetUpstreamProxy(addr); err != nil {
+		log.Printf("[proxy] 全局代理 %q 无效，已忽略: %v", addr, err)
+	}
+	settingscomponent.SyncBrowserProxy(cfg)
 }

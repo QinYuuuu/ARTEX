@@ -7,7 +7,10 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/config"
+	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/stretchr/testify/require"
 )
 
 // testServer wires the composition owners around rt exactly as New does, so
@@ -15,6 +18,12 @@ import (
 func testServer(rt *Runtime) *Server {
 	if rt.taskStore == nil {
 		rt.taskStore = &mockdb.MockTaskStore{}
+	}
+	if rt.registry == nil {
+		rt.registry = &taskruntime.Registry{}
+	}
+	if rt.models == nil {
+		rt.models = &llmruntime.Runtime{}
 	}
 	return &Server{Runtime: rt}
 }
@@ -53,6 +62,19 @@ func testTaskServer(t *testing.T, rt *Runtime) *Server {
 	s := testServer(rt)
 	settings := mockcomponent.NewMockSettings(t)
 	settings.EXPECT().Workers().Return(1).Maybe()
-	s.initTaskExecution(t.Context(), settings)
+	s.initTaskExecution(t.Context(), settings, nil, &llmruntime.TaskExecution{})
 	return s
+}
+
+func (s *Server) initForTest(cfg *config.Config) error {
+	return s.initRuntimeResources(cfg, &llmruntime.ReviewModels{})
+}
+
+func (s *Server) bindForTest(t *testing.T) *config.Config {
+	t.Helper()
+	require.NoError(t, s.initForTest(&config.Config{DataDir: t.TempDir()}))
+	t.Cleanup(s.shutdownForTest)
+	b := &runtimeBindings{ctx: t.Context()}
+	require.NoError(t, b.bind(s))
+	return s.runtimeConfig
 }

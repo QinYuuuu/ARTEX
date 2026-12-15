@@ -1,45 +1,40 @@
 package server
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	"github.com/stretchr/testify/require"
 )
 
-func startChatForTest(t *testing.T, s *Server, id string, cancel context.CancelCauseFunc) {
-	t.Helper()
-	require.NoError(t, s.chatTurns.WithLock(func(turns *chatruntime.Locked) error {
-		turns.Start(id, cancel)
-		return nil
-	}))
-}
-
 func TestChatRuntimeBindingLifecycle(t *testing.T) {
 	require.Nil(t, db.GetDB())
 	s := testServer(&Runtime{life: &Lifetime{}})
-	t.Cleanup(s.shutdownForTest)
-	s.ctx = t.Context()
-	cfg, err := s.bindRuntime()
-	require.NoError(t, err)
-	startChatForTest(t, s, "7", nil)
+	cfg := s.bindForTest(t)
+
 	state, err := chatruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, &s.chatTurns, state)
+	require.NoError(t, state.WithLock(func(turns *chatruntime.Locked) error {
+		turns.Start("7", nil)
+		return nil
+	}))
+	again, err := chatruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.Same(t, state, again)
 	require.True(t, state.Busy("7"))
 	execution, err := chatruntime.LookupExecution(cfg)
 	require.NoError(t, err)
 	require.IsType(t, llmruntime.TaskChatExecution{}, execution)
 	chat := execution.(llmruntime.TaskChatExecution)
-	require.Same(t, &s.agents, chat.Models)
-	require.Same(t, &s.scheduler, chat.Admission)
+	require.Same(t, s.models, chat.Models.Runtime)
+	require.Same(t, s.scheduler, chat.Admission)
 	require.Same(t, s.scheduler.Runs, chat.Models.Runs)
 	require.Nil(t, db.GetDB())
-	require.Len(t, s.life.releases, 1)
+	require.NotEmpty(t, s.life.bindings)
 	s.shutdownForTest()
 	_, err = chatruntime.LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
@@ -52,22 +47,24 @@ func TestRuntimeConfigReturnsIndependentStartupSnapshot(t *testing.T) {
 	t.Setenv("ARTEX_SKILL_DIR", "changed-environment")
 	s := testServer(&Runtime{life: &Lifetime{}})
 	t.Cleanup(s.shutdownForTest)
-	s.ctx = t.Context()
-	s.skillDir = t.TempDir()
-	s.configPath = filepath.Join(t.TempDir(), "startup.json")
-	s.sideRequestOutputTokens = 2048
-	bound, err := s.bindRuntime()
-	require.NoError(t, err)
+	input := &config.Config{
+		DataDir: t.TempDir(), SkillDir: t.TempDir(), FilePath: filepath.Join(t.TempDir(), "startup.json"),
+		SideRequestOutputTokens: 2048,
+	}
+	input.Database.DSN = "private"
+	require.NoError(t, s.initForTest(input))
+	require.NoError(t, (&runtimeBindings{ctx: t.Context()}).bind(s))
+	bound := s.runtimeConfig
 	cfg := s.RuntimeConfig()
 	require.Equal(t, *bound, cfg)
-	require.Equal(t, s.skillDir, cfg.SkillDir)
-	require.Equal(t, s.configPath, cfg.FilePath)
+	require.Equal(t, input.SkillDir, cfg.SkillDir)
+	require.Equal(t, input.FilePath, cfg.FilePath)
 	require.Equal(t, 2048, cfg.SideRequestOutputTokens)
 	require.Empty(t, cfg.Database.DSN, "runtime bindings must not retain database credentials")
 	require.NotEmpty(t, cfg.RuntimeID)
 	cfg.RuntimeID = ""
 	cfg.SkillDir = ""
 	require.NotEmpty(t, s.RuntimeConfig().RuntimeID)
-	require.Equal(t, s.skillDir, s.RuntimeConfig().SkillDir)
-	require.Len(t, s.life.releases, 1)
+	require.Equal(t, input.SkillDir, s.RuntimeConfig().SkillDir)
+	require.NotEmpty(t, s.life.bindings)
 }

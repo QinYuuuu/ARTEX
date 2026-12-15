@@ -1,9 +1,11 @@
 package startup
 
 import (
+	"log"
 	"log/slog"
 
 	"github.com/Autumn-27/artex/agent"
+	toolcomponent "github.com/Autumn-27/artex/component/tool"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -22,4 +24,19 @@ func SeedPrompts(agents db.AgentStore) {
 			slog.Warn("seed prompt", "agent", key, "error", err)
 		}
 	}
+}
+
+// SeedBuiltins creates tool and agent rows before seeding their dependents.
+func SeedBuiltins(pg *db.DB) {
+	SeedBuiltinTools(db.NewToolSeedStoreWithDB(pg))
+	SeedPrompts(db.NewAgentStore())
+	SeedHostTools()
+	if err := SeedFindingRetester(); err != nil {
+		log.Printf("[retester] seed: %v", err)
+	}
+}
+
+// SeedInterpreter runs after evidence collection has been scheduled.
+func SeedInterpreter() {
+	toolcomponent.NewInterpreter().Seed()
 }

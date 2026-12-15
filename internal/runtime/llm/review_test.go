@@ -104,3 +104,19 @@ func TestReviewClientUnavailableAndCancellation(t *testing.T) {
 	require.ErrorIs(t, provider.ctx.Err(), context.Canceled)
 	require.Empty(t, text)
 }
+
+func TestReviewModelsConnectUsesSharedProvider(t *testing.T) {
+	e, _, _ := agentFixture(t)
+	m := &ReviewModels{}
+	require.Nil(t, m.resolver())
+	m.Connect(e.Runtime)
+	resolve := m.resolver()
+	require.NotNil(t, resolve)
+	shared, _, ok := e.ProviderForProfile(1)
+	require.True(t, ok)
+	got, ok := resolve(1)
+	require.True(t, ok)
+	require.Same(t, shared, got)
+	_, ok = resolve(999)
+	require.False(t, ok)
+}
