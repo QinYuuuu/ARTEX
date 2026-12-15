@@ -1,6 +1,6 @@
 # ARTEX 后端分层重构
 
-截至 2026 年 12 月 15 日，HTTP 入口已迁至 [api/](api/)，任务执行已切换到内部运行句柄和 [taskloop](internal/runtime/taskloop/)。`server.Manager`、`server.Orchestrator`、`server.Engine` 和 `internal/compat/` 已移除。剩余工作集中在存储边界和 CI。
+截至 2026 年 12 月 15 日，HTTP 入口已迁至 [api/](api/)，任务执行已切换到内部运行句柄和 [taskloop](internal/runtime/taskloop/)。`server.Server`、`server.Runtime`、`server.Manager`、`server.Orchestrator`、`server.Engine` 和 `internal/compat/` 已移除。剩余工作集中在存储边界和 CI。
 
 ## 当前架构
 
@@ -8,15 +8,15 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [cmd/artex](cmd/artex/main.go) | 解析命令行参数，处理更新引导和进程信号，管理数据库、维护任务及业务服务的生命周期，等待 HTTP 请求清理完成后返回退出码。 |
-| [server](server/server.go) | Server 协调启动顺序，[startup](server/startup/) 恢复配置并初始化内置数据，[cron](server/cron/) 管理后台任务。[任务绑定](server/task_bindings.go) 将调度器和执行循环连接到同一份运行状态。 |
+| [cmd/artex](cmd/artex/main.go) | 解析命令行参数，处理更新引导和进程信号，管理数据库。业务服务启动后，使用运行配置快照调用 `router.New` 初始化 HTTP，等待请求清理完成后再退出。 |
+| [server](server/server.go) | `server.go` 统一协调 [startup](server/startup/) 和 [cron](server/cron/) 的启动与关闭。两者互不导入。前者恢复配置、初始化内置数据并[绑定任务运行状态](server/startup/task_bindings.go)，后者管理后台任务。 |
 | [internal](internal/) | 运行模块持有各自的状态、锁和取消句柄。模型客户端、限流和健康状态按配置 ID 隔离。 |
 | [db](db/) · [builder](builder/) | 同属基础设施层。`db` 保留在根目录，管理 PostgreSQL 和 Store。`builder` 封装外部协议、文件和 SQLite。 |
 
 ## 运行时与一致性
 
-- **运行时绑定**　[Runtime](server/runtime.go) 为每次启动分配一个 ID，拦截、流量、任务和[模型执行](internal/runtime/llm/assembly/)共用该 ID。[业务绑定](server/runtime_bindings.go) 失败时按注册逆序撤销，正常退出时先等待使用者结束，再关闭模型、刷新旁路提问快照、解绑业务并释放底层资源。
-- **生命周期**　`InitDB`、`MigrateDB` 完成建表和初始化数据后才发布共享连接。`GetDB` 只读。重复构造组件不得重置状态或启动后台任务。退出时先停止接收请求，由 [Lifetime](server/lifetime.go) 取消并等待资源使用者退出，最后由入口关闭数据库。
+- **运行时绑定**　[启动模块](server/startup/runtime.go) 为每次启动分配一个 ID，拦截、流量、任务和[模型执行](internal/runtime/llm/assembly/)共用该 ID。[业务绑定](server/startup/runtime_bindings.go) 失败时按注册逆序撤销，正常退出时先等待使用者结束，再关闭模型、刷新旁路提问快照、解绑业务并释放底层资源。
+- **生命周期**　`InitDB`、`MigrateDB` 完成建表和初始化数据后才发布共享连接。`GetDB` 只读。[中断复测恢复](server/startup/recovery.go) 在 PostgreSQL 迁移后、SQLite 初始化前执行。重复构造组件不得重置状态或启动后台任务。退出时先停止接收请求，更新维护任务在 HTTP 请求排空后停止。[Lifetime](server/server.go) 取消资源使用者、等待后台任务停止，再[等待使用者退出并逆序释放绑定](server/startup/lifetime.go)，最后由入口关闭数据库。
 - **流量索引**　启用流量记录时，[SQLite](builder/store/database/sqlite/) 通过 Bun 执行[版本化迁移](builder/store/database/sqlite/migrations/)，成功后发布连接池。四张表各有一个 Store，跨表写入、导入和删除共用 SQLite 事务。[文件 Store](builder/store/file/traffic/) 管理 Blob、旧版正文、归档文件和删除暂存日志。[记录器](internal/runtime/traffic/recorder.go) 持有写锁，协调录制、删除、归档、证据读取和后台回收。启动时先恢复删除暂存，再发布记录器并启动监听。退出时先停止监听，等待使用者和回收任务结束后由入口关闭共享索引。
 - **流量代理与查询**　[代理适配器](builder/trafficproxy/) 管理监听、上游代理和透传状态，通过同步回调交给记录器写入。[管理接口](api/handler/traffic/) 和 [Agent 流量工具](internal/runtime/hosttool/traffic.go) 共用[流量组件](component/traffic/)查询索引、组装报文和读取正文。工具注册和运行使用同一份定义，运行时按当前采集开关决定是否启用。
 - **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](component/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[hosttool](internal/runtime/hosttool/) 提供依赖运行中任务的宿主工具。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
@@ -59,10 +59,13 @@ go test -short ./...
 go test -race -short ./...
 go test -race ./db
 
-# 两种构建下，server 不依赖 api，taskloop 不依赖 server 或 api
+# 两种构建下，server 与 api 互不依赖，startup 与 cron 互不依赖，taskloop 不依赖 server 或 api
 set -o pipefail
 for tags in '' embedui; do
   go list -tags "$tags" -deps ./internal/runtime/taskloop | awk '/\/artex\/(server|api)(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
   go list -tags "$tags" -deps ./server/... | awk '/\/artex\/api(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
+  go list -tags "$tags" -deps ./api/... | awk '/\/artex\/server(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
+  go list -tags "$tags" -deps ./server/startup | awk '/\/artex\/server\/cron(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
+  go list -tags "$tags" -deps ./server/cron | awk '/\/artex\/server\/startup(\/|$)/ {print; bad=1} END {exit bad}' || exit 1
 done
 ```

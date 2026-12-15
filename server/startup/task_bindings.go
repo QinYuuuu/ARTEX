@@ -1,4 +1,4 @@
-package server
+package startup
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"github.com/Autumn-27/artex/internal/runtime/taskloop"
 )
 
-func (b *runtimeBindings) bindTasks(s *Server, side *sideruntime.State, policy component.InterceptPolicy, releases *runtimeReleases) (taskruntime.EngineReader, error) {
+func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy component.InterceptPolicy, releases *runtimeReleases) (taskruntime.EngineReader, error) {
 	cfg, ctx := s.runtimeConfig, b.ctx
 	turns := &chatruntime.State{}
 	b.agents = &llmruntime.TaskExecution{}
@@ -35,7 +35,7 @@ func (b *runtimeBindings) bindTasks(s *Server, side *sideruntime.State, policy c
 
 // Bind loops and controls to one task lifetime before publishing execution.
 // The resolver reads the live agent slot installed later in registration.
-func (s *Server) initTaskExecution(ctx context.Context, settings component.Settings, side *sideruntime.State, agents *llmruntime.TaskExecution) (taskruntime.EngineReader, taskruntime.EngineControl) {
+func (s *Setup) initTaskExecution(ctx context.Context, settings component.Settings, side *sideruntime.State, agents *llmruntime.TaskExecution) (taskruntime.EngineReader, taskruntime.EngineControl) {
 	events := &explorationruntime.Publisher{}
 	runs := taskruntime.NewRuns()
 	runs.Registry = s.registry
@@ -62,9 +62,9 @@ func (s *Server) initTaskExecution(ctx context.Context, settings component.Setti
 	return reader, control
 }
 
-func (b *runtimeBindings) taskExecution(s *Server, control taskruntime.EngineControl, policy component.InterceptPolicy, turns *chatruntime.State) taskruntime.Execution {
+func (b *runtimeBindings) taskExecution(s *Setup, control taskruntime.EngineControl, policy component.InterceptPolicy, turns *chatruntime.State) taskruntime.Execution {
 	ctx := b.ctx
-	scheduler, workers := s.scheduler, &s.life.cron
+	scheduler, workers := s.scheduler, b.jobs
 	return taskruntime.Execution{
 		Context: ctx, Runner: scheduler.Runner, Tasks: s.taskStore, Interceptor: policy,
 		Deletion:  tasks.NewDeletion(s.runtimeConfig, s.dir),

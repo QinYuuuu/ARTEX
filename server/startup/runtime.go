@@ -1,4 +1,4 @@
-package server
+package startup
 
 import (
 	"context"
@@ -6,20 +6,26 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Autumn-27/artex/builder/trafficproxy"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
-	"github.com/Autumn-27/artex/server/startup"
 	"github.com/google/uuid"
 )
 
-// Runtime borrows the application's process resources. Each runtime module
+// Setup borrows the application's process resources. Each runtime module
 // owns its mutable state and publishes it under the same application ID.
-type Runtime struct {
-	life          *Lifetime
+type Setup struct {
+	scheduler     *taskruntime.Scheduler
+	ctx           context.Context
+	finish        func()
+	proxy         trafficruntime.AgentProxy
+	reviews       *llmruntime.ReviewModels
+	agents        *llmruntime.TaskExecution
+	life          *Resources
 	pg            *db.DB
 	taskStore     db.TaskStore
 	registry      *taskruntime.Registry
@@ -28,8 +34,10 @@ type Runtime struct {
 	runtimeConfig *config.Config
 }
 
+func (s *Setup) Listener() trafficproxy.Proxy { return s.proxy.Listener }
+
 // RuntimeConfig returns a detached snapshot without database credentials.
-func (s *Server) RuntimeConfig() config.Config {
+func (s *Setup) RuntimeConfig() config.Config {
 	return *s.runtimeConfig
 }
 
@@ -44,7 +52,7 @@ func componentConfig(cfg *config.Config) *config.Config {
 
 // Claim the lifetime and install cleanup atomically with respect to Shutdown.
 // Failed attempts release their registrations and may retry.
-func (r *Runtime) initRuntimeResources(cfg *config.Config, reviews *llmruntime.ReviewModels) (err error) {
+func (r *Setup) initRuntimeResources(cfg *config.Config) (err error) {
 	life := r.life
 	life.mu.Lock()
 	defer life.mu.Unlock()
@@ -62,6 +70,7 @@ func (r *Runtime) initRuntimeResources(cfg *config.Config, reviews *llmruntime.R
 	}
 
 	r.models.Initialize()
+	r.reviews = &llmruntime.ReviewModels{}
 	app := componentConfig(cfg)
 	var releases runtimeReleases
 	defer func() {
@@ -72,7 +81,7 @@ func (r *Runtime) initRuntimeResources(cfg *config.Config, reviews *llmruntime.R
 	if err := releases.add(interceptruntime.Register(app)); err != nil {
 		return err
 	}
-	if err := releases.add(llmruntime.BindReviewModels(app, reviews)); err != nil {
+	if err := releases.add(llmruntime.BindReviewModels(app, r.reviews)); err != nil {
 		return err
 	}
 	proxy, release, err := trafficruntime.Register(app, dir, cfg.ProxyAddr, r.taskStore)
@@ -80,10 +89,7 @@ func (r *Runtime) initRuntimeResources(cfg *config.Config, reviews *llmruntime.R
 		return err
 	}
 	releases = append(releases, release)
-	if proxy.Listener != nil {
-		life.cron.StartTrafficProxy(context.Background(), cfg.ProxyAddr, proxy.Listener)
-	}
-	startup.RestoreProxy(app, proxy)
+	r.proxy = proxy
 	r.dir, r.runtimeConfig = dir, app
 	life.resources = releases
 	life.closeModels = r.models.Close

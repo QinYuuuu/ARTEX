@@ -357,6 +357,11 @@ packages:
           pkgname: mock_db
           structname: MockLLMStore
           filename: llm_store.go
+      ToolSeedStore:
+        config:
+          pkgname: mock_db
+          structname: MockToolSeedStore
+          filename: tool_seed_store.go
       ToolStore:
         config:
           pkgname: mock_db

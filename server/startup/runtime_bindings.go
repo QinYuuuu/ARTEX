@@ -1,4 +1,4 @@
-package server
+package startup
 
 import (
 	"context"
@@ -28,8 +28,9 @@ import (
 )
 
 // runtimeBindings exists only during startup. Published callbacks retain
-// their own dependencies, never the whole assembly or Server.
+// their own dependencies, never the whole assembly.
 type runtimeBindings struct {
+	jobs        Reconciler
 	once        sync.Once
 	err         error
 	ctx         context.Context
@@ -39,7 +40,7 @@ type runtimeBindings struct {
 	agents      *llmruntime.TaskExecution
 }
 
-func (b *runtimeBindings) bind(s *Server) error {
+func (b *runtimeBindings) bind(s *Setup) error {
 	b.once.Do(func() {
 		life := s.life
 		life.mu.Lock()
@@ -60,7 +61,7 @@ func (b *runtimeBindings) bind(s *Server) error {
 	return b.err
 }
 
-func (b *runtimeBindings) register(s *Server, releases *runtimeReleases) error {
+func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	cfg, life := s.runtimeConfig, s.life
 	var side *sideruntime.State
 	if s.pg != nil {
@@ -127,7 +128,7 @@ func (b *runtimeBindings) register(s *Server, releases *runtimeReleases) error {
 	return err
 }
 
-func (b *runtimeBindings) bindChats(s *Server, turns *chatruntime.State, releases *runtimeReleases) error {
+func (b *runtimeBindings) bindChats(s *Setup, turns *chatruntime.State, releases *runtimeReleases) error {
 	if err := releases.add(chatruntime.Bind(s.runtimeConfig, turns, llmruntime.TaskChatExecution{
 		Context: b.ctx, Models: b.agents, Admission: s.scheduler, Sessions: db.NewMainSessionStoreWithDB(s.pg),
 	})); err != nil {

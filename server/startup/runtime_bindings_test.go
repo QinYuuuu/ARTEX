@@ -1,11 +1,10 @@
-package server
+package startup
 
 import (
-	"errors"
 	"testing"
 
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
@@ -13,25 +12,23 @@ import (
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
+	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
 	"github.com/stretchr/testify/require"
 )
 
-func TestRuntimeReleasesUnwindSuccessfulBindings(t *testing.T) {
-	var releases runtimeReleases
-	var order []string
-	require.NoError(t, releases.add(func() { order = append(order, "first") }, nil))
-	require.NoError(t, releases.add(func() { order = append(order, "second") }, nil))
-	failure := errors.New("registration failed")
-	require.ErrorIs(t, releases.add(nil, failure), failure)
-	require.Empty(t, order)
-	releases.release()
-	require.Equal(t, []string{"second", "first"}, order)
+func (s *Setup) bindForTest(t *testing.T) *config.Config {
+	t.Helper()
+	require.NoError(t, s.initRuntimeResources(&config.Config{DataDir: t.TempDir()}))
+	t.Cleanup(s.shutdownForTest)
+	b := &runtimeBindings{ctx: t.Context()}
+	require.NoError(t, b.bind(s))
+	return s.runtimeConfig
 }
 
 func TestConcurrentRuntimeBindingHasOneOwner(t *testing.T) {
-	s := testServer(&Runtime{life: &Lifetime{}})
+	s := testAssembly(&Setup{life: &Resources{}})
 	t.Cleanup(s.shutdownForTest)
-	require.NoError(t, s.initForTest(&config.Config{DataDir: t.TempDir()}))
+	require.NoError(t, s.initRuntimeResources(&config.Config{DataDir: t.TempDir()}))
 	b := &runtimeBindings{ctx: t.Context()}
 	type result struct {
 		registry *taskruntime.Registry
@@ -66,32 +63,10 @@ func TestConcurrentRuntimeBindingHasOneOwner(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestServersShareRegistryWithoutResettingSelection(t *testing.T) {
-	first := newTestHandle(dto.TaskInfo{ID: "1"})
-	second := taskWithLifecycleForTest(dto.TaskInfo{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}})
-	registry := registryForTest("1", first, second)
-	a := testServer(&Runtime{life: &Lifetime{}, registry: registry})
-	b := testServer(&Runtime{life: &Lifetime{}, registry: registry})
-	require.Same(t, first, b.registry.Resolve("active"))
-	require.True(t, b.registry.SelectActive("2"))
-	require.Same(t, second, a.registry.Resolve("active"))
-	require.False(t, a.registry.SelectActive("unknown"))
-	require.False(t, a.registry.SelectActive(""))
-	require.Same(t, second, b.registry.Resolve("active"))
-	a.registry.Forget("1", 1)
-	require.Equal(t, []taskruntime.Handle{second}, b.registry.Ordered())
-	require.Empty(t, second.SnapshotLifecycle().SourceTaskIDs)
-	a.shutdownForTest()
-	require.Same(t, second, b.registry.Resolve("active"), "a borrower must not reset shared task state on close")
-	b.registry.Forget("2", 2)
-	require.Nil(t, a.registry.Resolve("active"))
-	require.NotNil(t, a.registry.Ordered(), "empty task lists remain an empty slice")
-}
-
 func TestBindingFailureUnwindsOnlyItsOwnRegistrations(t *testing.T) {
-	s := testServer(&Runtime{life: &Lifetime{}})
+	s := testAssembly(&Setup{life: &Resources{}})
 	t.Cleanup(s.shutdownForTest)
-	require.NoError(t, s.initForTest(&config.Config{DataDir: t.TempDir()}))
+	require.NoError(t, s.initRuntimeResources(&config.Config{DataDir: t.TempDir()}))
 	cfg := s.runtimeConfig
 	other := &llmruntime.Runtime{}
 	other.Initialize()
@@ -127,7 +102,7 @@ func TestBindingFailureUnwindsOnlyItsOwnRegistrations(t *testing.T) {
 }
 
 func TestBindingSharesStartupState(t *testing.T) {
-	s := testServer(&Runtime{life: &Lifetime{}})
+	s := testAssembly(&Setup{life: &Resources{}})
 	cfg := s.bindForTest(t)
 	proxy, err := trafficruntime.Lookup(cfg)
 	require.NoError(t, err)
@@ -141,4 +116,61 @@ func TestBindingSharesStartupState(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, registry, models.Tasks)
 	require.NotSame(t, taskruntime.Get(), s.registry)
+}
+
+func TestModelRuntimeBindingLifecycle(t *testing.T) {
+	require.Nil(t, db.GetDB())
+	s := testAssembly(&Setup{life: &Resources{}})
+	cfg := s.bindForTest(t)
+	models, err := llmruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.Same(t, s.models, models)
+	require.Nil(t, db.GetDB(), "runtime binding must not initialize the database")
+	s.shutdownForTest()
+	_, err = llmruntime.Lookup(cfg)
+	require.ErrorContains(t, err, "not initialized")
+}
+
+func TestTriggerRuntimeBindingLifecycle(t *testing.T) {
+	require.Nil(t, db.GetDB())
+	s := testAssembly(&Setup{life: &Resources{}})
+	cfg := s.bindForTest(t)
+	queue, err := triggerruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.NotNil(t, queue)
+	require.Nil(t, db.GetDB())
+	s.shutdownForTest()
+	_, err = triggerruntime.Lookup(cfg)
+	require.ErrorContains(t, err, "not initialized")
+}
+
+func TestChatRuntimeBindingLifecycle(t *testing.T) {
+	require.Nil(t, db.GetDB())
+	s := testAssembly(&Setup{life: &Resources{}})
+	cfg := s.bindForTest(t)
+
+	state, err := chatruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.NoError(t, state.WithLock(func(turns *chatruntime.Locked) error {
+		turns.Start("7", nil)
+		return nil
+	}))
+	again, err := chatruntime.Lookup(cfg)
+	require.NoError(t, err)
+	require.Same(t, state, again)
+	require.True(t, state.Busy("7"))
+	execution, err := chatruntime.LookupExecution(cfg)
+	require.NoError(t, err)
+	require.IsType(t, llmruntime.TaskChatExecution{}, execution)
+	chat := execution.(llmruntime.TaskChatExecution)
+	require.Same(t, s.models, chat.Models.Runtime)
+	require.Same(t, s.scheduler, chat.Admission)
+	require.Same(t, s.scheduler.Runs, chat.Models.Runs)
+	require.Nil(t, db.GetDB())
+	require.NotEmpty(t, s.life.bindings)
+	s.shutdownForTest()
+	_, err = chatruntime.LookupExecution(cfg)
+	require.ErrorContains(t, err, "not initialized")
+	_, err = chatruntime.Lookup(cfg)
+	require.ErrorContains(t, err, "not initialized")
 }
