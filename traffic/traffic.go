@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,61 +29,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Autumn-27/artex/builder/store/database/sqlite"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
-	_ "modernc.org/sqlite"
 )
-
-const indexSchema = `
-CREATE TABLE IF NOT EXISTS exchanges (
-  id           TEXT PRIMARY KEY,
-  ts           INTEGER,
-  host         TEXT,
-  method       TEXT,
-  url_template TEXT,
-  url          TEXT,
-  status       INTEGER,
-  content_type TEXT,
-  req_len      INTEGER,
-  resp_len     INTEGER,
-  path         TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_ex_host ON exchanges(host);
-CREATE INDEX IF NOT EXISTS idx_ex_tmpl ON exchanges(host, url_template);
-CREATE INDEX IF NOT EXISTS idx_ex_ts   ON exchanges(ts);
-CREATE INDEX IF NOT EXISTS idx_ex_status ON exchanges(status);
-CREATE INDEX IF NOT EXISTS idx_ex_resp   ON exchanges(resp_len);
-
-CREATE TABLE IF NOT EXISTS exchange_bodies (
-  id        TEXT PRIMARY KEY,
-  req_head  TEXT NOT NULL DEFAULT '',
-  req_body  BLOB,
-  req_blob  TEXT,
-  resp_head TEXT NOT NULL DEFAULT '',
-  resp_body BLOB,
-  resp_blob TEXT
-);
-
-CREATE TABLE IF NOT EXISTS blob_refs (
-  hash        TEXT NOT NULL,
-  exchange_id TEXT NOT NULL,
-  PRIMARY KEY (hash, exchange_id)
-);
-CREATE INDEX IF NOT EXISTS idx_blob_refs_ex ON blob_refs(exchange_id);
-`
-
-// ftsSchema is applied separately from indexSchema: a driver build without FTS5
-// must degrade to "no full-text search" rather than take the whole recorder down.
-// trigram (not the default unicode61) is required for two reasons this subsystem
-// depends on: it matches arbitrary substrings — "ssw0r" finds "P@ssw0rd" — and it
-// handles CJK, which unicode61 does not tokenize. Contentless (content=”) keeps
-// only the index, since the text itself lives in exchange_bodies; contentless_delete
-// lets rows be deleted without replaying the original text back in.
-const ftsSchema = `CREATE VIRTUAL TABLE IF NOT EXISTS ex_fts USING fts5(
-  content, tokenize='trigram', content='', contentless_delete=1
-);`
 
 const (
 	// maxInlineBody is the cutoff between a body stored inline (SQLite column) and
@@ -96,29 +47,9 @@ const (
 	// maxIndexBody caps a single body's contribution to the full-text index. Text
 	// is indexed in full below this; binary never reaches the index at all.
 	maxIndexBody = 4 * 1024 * 1024
-	// minTrigram is the shortest term the trigram tokenizer can match; shorter
-	// queries fall back to metadata LIKE.
-	minTrigram = 3
 	// maxBlobRead caps one traffic_blob read so paging through a large body never
 	// floods the agent's context.
 	maxBlobRead = 8 * 1024
-	// autoVacuumIncremental is SQLite's numeric value for auto_vacuum=incremental.
-	autoVacuumIncremental = 2
-	// reclaimChunkPages bounds how much index space one locked step returns to the
-	// filesystem (pages are 4KiB, so ~32MB). Reclamation holds the write lock, and
-	// record() runs before go-mitmproxy replies to the client, so an unbounded
-	// pass would stall the very requests being recorded.
-	reclaimChunkPages = 8192
-	// reclaimMergePages bounds the full-text merge done alongside each chunk.
-	// Deleting from a contentless_delete index only writes tombstones; merging is
-	// what discards them, and left undone the index grows on every deletion.
-	reclaimMergePages = 256
-	// reclaimMergeSteps bounds how many merges one reclamation performs. fts5
-	// offers no way to ask whether an index has settled — its special INSERT
-	// registers a row change of its own, so change counting cannot tell a real
-	// merge from a no-op — so the budget is simply spent down, and whatever is
-	// left over falls to the next deletion.
-	reclaimMergeSteps = 16
 	// reclaimMaxSteps backstops the loop. Both merging and incremental_vacuum are
 	// documented to stop making progress eventually, but a reclamation that cannot
 	// converge must give up rather than spin holding the write lock.
@@ -133,26 +64,21 @@ const (
 // and the catalog migration cannot drift apart.
 const TrafficSearchDescription = "查询记录代理已抓取的目标流量（必须指定 host；支持裸主机、主机:端口或完整 URL，可再按 URL 子串或正文关键词过滤）。指定端口时只返回该服务的流量，避免同一 IP 的不同端口串包。body_contains 会在已抓取的请求/响应头与正文中做全文搜索，支持任意子串和中文（至少 3 个字符）。仅返回极轻量索引(id/method/url/status/resp_len)，不含响应内容；结果非空后必须用 traffic_get 逐条核实请求/响应，再把确实支持当前漏洞的 ID 交给 bind_finding_traffic。默认只返回 3 条、每页最多 10 条；结果多时用 page 翻页。"
 
-// Traffic runs the recording proxy and owns the file tree + index.
+// Traffic owns the recorder and its file tree and borrows the index in production.
 type Traffic struct {
-	dir   string
-	addr  string
-	db    *sql.DB
-	wmu   sync.Mutex // serializes record() vs DeleteHost (incl. blob GC)
-	seq   atomic.Int64
-	proxy *mproxy.Proxy
-	// fts reports whether the full-text index is available. False on a driver
-	// build without FTS5: recording and metadata search still work, body search
-	// degrades to unsupported rather than erroring.
-	fts bool
+	dir       string
+	addr      string
+	db        *sqlite.DB
+	ownsDB    bool
+	exchanges sqlite.ExchangeStore
+	bodies    sqlite.ExchangeBodyStore
+	refs      sqlite.BlobRefStore
+	wmu       sync.Mutex // serializes record() vs DeleteHost (incl. blob GC)
+	seq       atomic.Int64
+	proxy     *mproxy.Proxy
 	// reaping tracks background reclamation of legacy trees and index space, so
 	// shutdown and tests can wait for it instead of racing it.
 	reaping sync.WaitGroup
-	// incrementalVacuum reports whether the index can return freed pages to the
-	// filesystem on its own. False on a database created before this was the
-	// default: PRAGMA incremental_vacuum is a silent no-op there, so deletions
-	// reclaim nothing until an explicit full compaction converts the file.
-	incrementalVacuum bool
 	// reclaiming keeps a single background reclamation in flight. Concurrent ones
 	// would only contend for wmu, never finish sooner.
 	reclaiming atomic.Bool
@@ -172,33 +98,39 @@ type Traffic struct {
 	upstream atomic.Pointer[url.URL]
 }
 
-// Open initializes the traffic tree, blob store and SQLite index under dir.
+// Open owns a standalone index for the given directory.
 func Open(dir, addr string) (*Traffic, error) {
-	for _, d := range []string{dir, filepath.Join(dir, "_index"), filepath.Join(dir, "_blobs"), filepath.Join(dir, "_ca")} {
+	index, err := sqlite.Open(context.Background(), config.SQLite{Path: filepath.Join(dir, "_index", "index.sqlite")})
+	if err != nil {
+		return nil, err
+	}
+	t, err := openRecorder(dir, addr, index)
+	if err != nil {
+		_ = index.Close()
+		return nil, err
+	}
+	t.ownsDB = true
+	return t, nil
+}
+
+// OpenShared borrows the process index. The application closes it after shutdown.
+func OpenShared(dir, addr string) (*Traffic, error) {
+	index := sqlite.GetDB()
+	if index == nil {
+		return nil, errors.New("SQLite index is not initialized")
+	}
+	return openRecorder(dir, addr, index)
+}
+
+func openRecorder(dir, addr string, index *sqlite.DB) (*Traffic, error) {
+	for _, d := range []string{filepath.Join(dir, "_blobs"), filepath.Join(dir, "_ca")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return nil, err
 		}
 	}
-	// busy_timeout is a per-connection setting, so it belongs in the DSN rather
-	// than in a one-off Exec: the pool opens connections on demand, and an Exec
-	// only configures whichever one happened to serve it — leaving every other
-	// connection to fail instantly the moment a writer holds the database.
-	// The driver splits the DSN at the first '?', so a data directory containing
-	// one would silently name a different file; that path falls back to a bare
-	// DSN, where initIndex still applies the pragmas to its own connection.
-	index := filepath.Join(dir, "_index", "index.sqlite")
-	dsn := index
-	if !strings.ContainsRune(index, '?') {
-		dsn = "file:" + index + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
-	}
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, err
-	}
-	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{})}
-	if err := t.initIndex(); err != nil {
-		db.Close()
-		return nil, err
+	t := &Traffic{dir: dir, addr: addr, db: index, closed: make(chan struct{}),
+		exchanges: sqlite.NewExchangeStore(index), bodies: sqlite.NewExchangeBodyStore(index),
+		refs: sqlite.NewBlobRefStore(index),
 	}
 
 	p, err := mproxy.NewProxy(&mproxy.Options{
@@ -207,7 +139,6 @@ func Open(dir, addr string) (*Traffic, error) {
 		CaRootPath:  filepath.Join(dir, "_ca"),
 	})
 	if err != nil {
-		db.Close()
 		return nil, err
 	}
 	// Upstream selection. By default (no global egress proxy set) targets are
@@ -229,66 +160,6 @@ func Open(dir, addr string) (*Traffic, error) {
 	p.AddAddon(&sink{t: t})
 	t.proxy = p
 	return t, nil
-}
-
-// initIndex applies the schema on a single pinned connection. Pinning is what
-// makes auto_vacuum reliable: it can only be set while the database still holds
-// no tables, and only the VACUUM that follows writes it into the file header —
-// two steps a pooled *sql.DB is free to route to different connections, which
-// would silently drop the setting.
-//
-// auto_vacuum=incremental is what lets a deletion hand freed pages back to the
-// filesystem. Without it SQLite merely chains them onto its freelist, so the
-// index file never shrinks no matter how much traffic is deleted — and since
-// every body below maxInlineBody lives in that file, plus a trigram index
-// roughly twice the size of the text it covers, a capture-heavy install ends up
-// holding gigabytes for traffic it no longer has. On a database that already has
-// tables the pragma is a documented no-op, so installs created before this keep
-// auto_vacuum=0 until a full compaction converts the file; incrementalVacuum
-// records that so reclaim can say so instead of pretending to reclaim.
-func (t *Traffic) initIndex() error {
-	ctx := context.Background()
-	conn, err := t.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	// Re-applied rather than left to the DSN so the bare-DSN fallback in Open is
-	// still correct: journal_mode persists in the file header, which is what every
-	// later connection reads.
-	for _, p := range []string{`PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout=5000`} {
-		if _, err := conn.ExecContext(ctx, p); err != nil {
-			return err
-		}
-	}
-	var tables int
-	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table'`).Scan(&tables); err != nil {
-		return err
-	}
-	if tables == 0 {
-		for _, p := range []string{`PRAGMA auto_vacuum=incremental`, `VACUUM`} {
-			if _, err := conn.ExecContext(ctx, p); err != nil {
-				return err
-			}
-		}
-	}
-	var mode int
-	if err := conn.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
-		return err
-	}
-	t.incrementalVacuum = mode == autoVacuumIncremental
-	if !t.incrementalVacuum {
-		log.Printf("[traffic] 索引库未启用增量回收（auto_vacuum=%d）：删除流量不会缩小 index.sqlite，需要执行一次存储压缩来转换", mode)
-	}
-	if _, err := conn.ExecContext(ctx, indexSchema); err != nil {
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, ftsSchema); err != nil {
-		log.Printf("[traffic] 全文索引不可用，正文搜索将被禁用（元数据搜索不受影响）：%v", err)
-		return nil
-	}
-	t.fts = true
-	return nil
 }
 
 // hostOnly strips an optional :port, so passthrough keys match whether the host
@@ -372,7 +243,10 @@ func (t *Traffic) Close() error {
 		t.closeOnce.Do(func() { close(t.closed) })
 	}
 	t.reaping.Wait()
-	return t.db.Close()
+	if t.ownsDB {
+		return t.db.Close()
+	}
+	return nil
 }
 
 // stopping reports whether Close has been called. A nil channel (the zero value)
@@ -385,7 +259,6 @@ func (t *Traffic) stopping() bool {
 		return false
 	}
 }
-func (t *Traffic) DB() *sql.DB { return t.db }
 
 // sink is the go-mitmproxy addon that records completed exchanges.
 type sink struct {
@@ -458,58 +331,16 @@ func (t *Traffic) record(f *mproxy.Flow) {
 	reqB := t.spill(f.Request.Body, f.Request.Header.Get("Content-Type"))
 	respB := t.spill(f.Response.Body, ct)
 
-	tx, err := t.db.Begin()
-	if err != nil {
-		log.Printf("[traffic] 记录 %s 失败（开启事务）：%v", url, err)
-		return
+	item := sqlite.Exchange{
+		ID: id, TS: now.Unix(), Host: host, Method: method, URLTemplate: tmpl, URL: url,
+		Status: f.Response.StatusCode, ContentType: ct, ReqLen: len(f.Request.Body), RespLen: len(f.Response.Body),
+		ReqHead: reqHead, ReqBody: reqB.inline, ReqBlob: reqB.hash,
+		RespHead: respHead, RespBody: respB.inline, RespBlob: respB.hash,
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op once committed
-
-	// path stays empty for db-resident exchanges; a non-empty path marks a legacy
-	// row whose bodies still live in the old on-disk tree (see Get).
-	res, err := tx.Exec(`INSERT OR REPLACE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
-VALUES(?,?,?,?,?,?,?,?,?,?,'')`,
-		id, now.Unix(), host, method, tmpl, url, f.Response.StatusCode, ct,
-		len(f.Request.Body), len(f.Response.Body))
-	if err != nil {
-		log.Printf("[traffic] 记录 %s 失败（写索引）：%v", url, err)
-		return
-	}
-	rowid, err := res.LastInsertId()
-	if err != nil {
-		log.Printf("[traffic] 记录 %s 失败（取 rowid）：%v", url, err)
-		return
-	}
-
-	if _, err := tx.Exec(`INSERT OR REPLACE INTO exchange_bodies(id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob)
-VALUES(?,?,?,?,?,?,?)`,
-		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
-		log.Printf("[traffic] 记录 %s 失败（写正文）：%v", url, err)
-		return
-	}
-
-	for _, h := range []string{reqB.hash, respB.hash} {
-		if h == "" {
-			continue
-		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO blob_refs(hash,exchange_id) VALUES(?,?)`, h, id); err != nil {
-			log.Printf("[traffic] 记录 %s 失败（登记 blob 引用）：%v", url, err)
-			return
-		}
-	}
-
-	if t.fts {
-		// The index is fed from memory, so a body that spilled to _blobs is still
-		// fully searchable even though only its preview is stored inline.
-		idx := strings.Join([]string{url, reqHead, reqB.index, respHead, respB.index}, "\n")
-		if _, err := tx.Exec(`INSERT INTO ex_fts(rowid,content) VALUES(?,?)`, rowid, idx); err != nil {
-			log.Printf("[traffic] 记录 %s 失败（写全文索引）：%v", url, err)
-			return
-		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		log.Printf("[traffic] 记录 %s 失败（提交）：%v", url, err)
+	// Index the original text even when the stored body is a preview.
+	content := strings.Join([]string{url, reqHead, reqB.index, respHead, respB.index}, "\n")
+	if err := t.exchanges.Record(item, content); err != nil {
+		log.Printf("[traffic] 记录 %s 失败：%v", url, err)
 	}
 }
 
@@ -631,13 +462,6 @@ func truncateUTF8(b []byte, n int) string {
 	return string(b)
 }
 
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
 func headerLines(h map[string][]string) string {
 	var b strings.Builder
 	for k, vs := range h {
@@ -752,199 +576,16 @@ func (t *Traffic) BlobRange(hash string, offset, length int64) (data []byte, tot
 	return buf[:n], size, nil
 }
 
-// ExchangeMeta is one row of the index (returned by Search).
-type ExchangeMeta struct {
-	ID          string `json:"id"`
-	TS          int64  `json:"ts"`
-	Host        string `json:"host"`
-	Method      string `json:"method"`
-	URLTemplate string `json:"url_template"`
-	URL         string `json:"url"`
-	Status      int    `json:"status"`
-	ContentType string `json:"content_type"`
-	RespLen     int    `json:"resp_len"`
-	Path        string `json:"path"`
-}
+type ExchangeMeta = sqlite.ExchangeMeta
+type PageQuery = sqlite.PageQuery
+type HostCount = sqlite.HostCount
 
-// Search returns paged exchange metadata (never bodies).
 func (t *Traffic) Search(host string, page, size int) ([]ExchangeMeta, error) {
-	if size <= 0 || size > 500 {
-		size = 100
-	}
-	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges`
-	args := []any{}
-	if host != "" {
-		q += ` WHERE host=?`
-		args = append(args, host)
-	}
-	q += ` ORDER BY ts DESC LIMIT ? OFFSET ?`
-	args = append(args, size, page*size)
-	rows, err := t.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ExchangeMeta
-	for rows.Next() {
-		var m ExchangeMeta
-		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+	return t.exchanges.Search(host, page, size)
 }
 
-// ftsFilter builds the SQL condition restricting rows to those whose indexed
-// text matches term. ok is false when full-text search cannot serve the term —
-// no FTS index on this build, or fewer than three characters, which the trigram
-// tokenizer cannot match — leaving callers to fall back to metadata matching.
-func (t *Traffic) ftsFilter(term string) (cond string, arg any, ok bool) {
-	term = strings.TrimSpace(term)
-	if !t.fts || utf8.RuneCountInString(term) < minTrigram {
-		return "", nil, false
-	}
-	return `rowid IN (SELECT rowid FROM ex_fts WHERE ex_fts MATCH ?)`, ftsQuote(term), true
-}
-
-// ftsQuote wraps a term as an FTS5 string literal so that punctuation and query
-// operators inside it (quotes, AND/OR/NEAR, *, ^) are matched literally instead
-// of being parsed as query syntax.
-func ftsQuote(s string) string {
-	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
-}
-
-// PageQuery bundles the optional filters and sort order for Page. Every filter
-// is combined with AND; an empty string skips that filter, and RespMin/RespMax
-// of -1 skip the response-size bounds. An empty Sort/Order defaults to
-// newest-first by timestamp.
-type PageQuery struct {
-	Host    string // host substring
-	Method  string // exact method (case-insensitive)
-	Query   string // broad search box: metadata columns OR captured text
-	Body    string // content box: captured request/response text only (full-text)
-	Path    string // url_template substring — the vulnerability's path
-	Status  string // exact code ("404") or class bucket ("4xx")
-	RespMin int64  // minimum resp_len, or -1 when unset
-	RespMax int64  // maximum resp_len, or -1 when unset
-	Sort    string // ts | status | resp_len (default ts)
-	Order   string // asc | desc (default desc)
-}
-
-// sortColumns whitelists the columns Page may order by, so the caller-supplied
-// Sort can never reach the SQL as anything but one of these fixed names.
-var sortColumns = map[string]string{"ts": "ts", "status": "status", "resp_len": "resp_len"}
-
-// statusFilter turns a status token into a SQL condition: an exact code ("404")
-// matches that status, an "Nxx" class ("4xx") matches the whole hundreds band.
-// ok is false for an empty or unrecognized token.
-func statusFilter(s string) (cond string, args []any, ok bool) {
-	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "" {
-		return "", nil, false
-	}
-	if len(s) == 3 && s[0] >= '1' && s[0] <= '5' && s[1] == 'x' && s[2] == 'x' {
-		base := int(s[0]-'0') * 100
-		return "status>=? AND status<?", []any{base, base + 100}, true
-	}
-	if n, err := strconv.Atoi(s); err == nil {
-		return "status=?", []any{n}, true
-	}
-	return "", nil, false
-}
-
-// Page returns one page of exchange metadata for the traffic list, filtered by
-// the criteria in f (all optional, combined with AND) and ordered by the
-// requested column. Query is the broad search box (metadata columns OR, when the
-// term is long enough for the trigram index, captured request/response text);
-// Body narrows to exchanges whose captured text matches, via that same index.
-// Also returns the total number of rows matching the filter (for the UI's
-// pagination). Bodies are never included in the rows.
-func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total int, err error) {
-	if size <= 0 || size > 500 {
-		size = 100
-	}
-	if page < 0 {
-		page = 0
-	}
-	where := ""
-	var args []any
-	add := func(cond string, vs ...any) {
-		if where == "" {
-			where = " WHERE "
-		} else {
-			where += " AND "
-		}
-		where += cond
-		args = append(args, vs...)
-	}
-	if h := strings.TrimSpace(f.Host); h != "" {
-		add("host LIKE ?", "%"+h+"%")
-	}
-	if m := strings.TrimSpace(f.Method); m != "" {
-		add("method=?", strings.ToUpper(m))
-	}
-	if p := strings.TrimSpace(f.Path); p != "" {
-		add("url_template LIKE ?", "%"+p+"%")
-	}
-	if cond, sargs, ok := statusFilter(f.Status); ok {
-		add(cond, sargs...)
-	}
-	if f.RespMin >= 0 {
-		add("resp_len>=?", f.RespMin)
-	}
-	if f.RespMax >= 0 {
-		add("resp_len<=?", f.RespMax)
-	}
-	if s := strings.TrimSpace(f.Query); s != "" {
-		like := "%" + s + "%"
-		const meta = "host LIKE ? OR url LIKE ? OR url_template LIKE ? OR method LIKE ? OR content_type LIKE ? OR CAST(status AS TEXT) LIKE ?"
-		// Metadata match OR full-text match: one search box, widest recall. Terms
-		// too short for trigram silently fall back to metadata only.
-		if cond, arg, ok := t.ftsFilter(s); ok {
-			add("(("+meta+") OR "+cond+")", like, like, like, like, like, like, arg)
-		} else {
-			add("("+meta+")", like, like, like, like, like, like)
-		}
-	}
-	// Body is the dedicated content box: it only searches captured request/response
-	// text, so it goes straight to the full-text index with no metadata fallback. A
-	// term too short for the trigram tokenizer cannot be served and is skipped
-	// rather than guessed at — the UI hints at the three-character minimum.
-	if b := strings.TrimSpace(f.Body); b != "" {
-		if cond, arg, ok := t.ftsFilter(b); ok {
-			add(cond, arg)
-		}
-	}
-	if err = t.db.QueryRow(`SELECT COUNT(*) FROM exchanges`+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	col := sortColumns[strings.ToLower(strings.TrimSpace(f.Sort))]
-	if col == "" {
-		col = "ts"
-	}
-	dir := "DESC"
-	if strings.EqualFold(strings.TrimSpace(f.Order), "asc") {
-		dir = "ASC"
-	}
-	// id embeds capture timestamp + sequence, so a trailing id DESC makes the order
-	// total and pagination stable even when the sort column has many ties.
-	sel := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges` +
-		where + ` ORDER BY ` + col + ` ` + dir + `, id DESC LIMIT ? OFFSET ?`
-	qargs := append(append([]any{}, args...), size, page*size)
-	rs, err := t.db.Query(sel, qargs...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rs.Close()
-	for rs.Next() {
-		var m ExchangeMeta
-		if err := rs.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
-			return nil, 0, err
-		}
-		rows = append(rows, m)
-	}
-	return rows, total, rs.Err()
+func (t *Traffic) Page(q PageQuery, page, size int) ([]ExchangeMeta, int, error) {
+	return t.exchanges.Page(q, page, size)
 }
 
 // Get returns the full request/response text of one exchange. Bodies come from
@@ -952,24 +593,15 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 // path and are read from the legacy on-disk tree instead, so history stays
 // readable without being migrated.
 func (t *Traffic) Get(id string) (req, resp string, err error) {
-	var reqHead, respHead string
-	var reqBody, respBody []byte
-	var reqBlob, respBlob sql.NullString
-	var reqLen, respLen int
-	err = t.db.QueryRow(`SELECT b.req_head,b.req_body,b.req_blob,b.resp_head,b.resp_body,b.resp_blob,e.req_len,e.resp_len
-FROM exchange_bodies b JOIN exchanges e ON e.id=b.id WHERE b.id=?`, id).
-		Scan(&reqHead, &reqBody, &reqBlob, &respHead, &respBody, &respBlob, &reqLen, &respLen)
-	if err == nil {
-		return assembleRaw(reqHead, reqBody, reqBlob, reqLen), assembleRaw(respHead, respBody, respBlob, respLen), nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	item, err := t.bodies.Get(context.Background(), id)
+	if err != nil {
 		return "", "", err
 	}
-
-	var rel string
-	if err = t.db.QueryRow(`SELECT path FROM exchanges WHERE id=?`, id).Scan(&rel); err != nil {
-		return "", "", err
+	if item.HasBody {
+		return assembleRaw(item.ReqHead, item.ReqBody, item.ReqBlob, item.ReqLen),
+			assembleRaw(item.RespHead, item.RespBody, item.RespBlob, item.RespLen), nil
 	}
+	rel := item.Path
 	if strings.TrimSpace(rel) == "" {
 		return "", "", fmt.Errorf("exchange %s 无正文记录", id)
 	}
@@ -981,49 +613,19 @@ FROM exchange_bodies b JOIN exchanges e ON e.id=b.id WHERE b.id=?`, id).
 // assembleRaw rebuilds one side's raw HTTP text: head, blank line, body. A body
 // that spilled to the blob store shows its inline preview followed by the blob
 // pointer, so the reader can see what it is and fetch the rest by hash.
-func assembleRaw(head string, body []byte, blob sql.NullString, total int) string {
+func assembleRaw(head string, body []byte, blob string, total int) string {
 	var b strings.Builder
 	b.WriteString(head)
 	b.WriteByte('\n')
 	b.Write(body)
-	if blob.Valid && blob.String != "" {
-		fmt.Fprintf(&b, "\n…[truncated] @blob sha256:%s (len=%d)", blob.String, total)
+	if blob != "" {
+		fmt.Fprintf(&b, "\n…[truncated] @blob sha256:%s (len=%d)", blob, total)
 	}
 	return b.String()
 }
 
-// HostCount is one distinct recorded host plus its exchange count.
-type HostCount struct {
-	Host  string `json:"host"`
-	Count int    `json:"count"`
-}
-
-// Hosts returns distinct recorded hosts with exchange counts, most recent
-// activity first — powers the page's target picker.
-func (t *Traffic) Hosts() ([]HostCount, error) {
-	rows, err := t.db.Query(`SELECT host, COUNT(*) AS n, MAX(ts) AS last FROM exchanges GROUP BY host ORDER BY last DESC`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []HostCount
-	for rows.Next() {
-		var h HostCount
-		var last int64
-		if err := rows.Scan(&h.Host, &h.Count, &last); err != nil {
-			return nil, err
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
-}
-
-// Count returns total recorded exchanges.
-func (t *Traffic) Count() (int, error) {
-	var n int
-	err := t.db.QueryRow(`SELECT COUNT(*) FROM exchanges`).Scan(&n)
-	return n, err
-}
+func (t *Traffic) Hosts() ([]HostCount, error) { return t.exchanges.Hosts() }
+func (t *Traffic) Count() (int, error)         { return t.exchanges.Count() }
 
 // DeleteHost removes every recorded exchange whose host contains the given
 // substring — mirroring the UI's host filter, so what you filtered is what gets
@@ -1032,24 +634,24 @@ func (t *Traffic) Count() (int, error) {
 // blobs are shared across hosts and so are garbage-collected afterwards rather
 // than deleted by host. Returns rows deleted.
 func (t *Traffic) DeleteHost(host string) (int64, error) {
-	like := "%" + host + "%"
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
 	// Resolved before the rows go away: with a substring match, the index is the
 	// only record of which host directories the filter actually hit.
-	legacy, err := t.hostTrees(`host LIKE ?`, like)
+	hosts, err := t.exchanges.MatchingHosts(host)
 	if err != nil {
 		return 0, err
 	}
-	tx, err := t.db.Begin()
+	legacy := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		legacy = append(legacy, filepath.Join(t.dir, sanitize(h)))
+	}
+	tx, err := t.exchanges.StageDeleteHost(host)
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op once committed
-	n, err := t.deleteWhere(tx, `host LIKE ?`, like)
-	if err != nil {
-		return 0, err
-	}
+	defer tx.Rollback()
+	n := tx.Deleted()
 	// Staged before the commit so a filesystem failure can still abort the whole
 	// deletion, and before gcBlobs so reference collection sees the correct live
 	// set — a staged tree is invisible to it.
@@ -1092,14 +694,12 @@ func (t *Traffic) DeleteAll() (deleted int64, reclaimed int64, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	tx, err := t.db.Begin()
+	tx, err := t.exchanges.StageDeleteAll()
 	if err != nil {
 		return 0, 0, err
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op once committed
-	if deleted, err = t.deleteWhere(tx, `1=1`); err != nil {
-		return 0, 0, err
-	}
+	defer tx.Rollback()
+	deleted = tx.Deleted()
 	// Staged before the commit so a filesystem failure can still abort the whole
 	// deletion, exactly as in DeleteHost.
 	stageDir, moves, err := t.stageTrees(trees)
@@ -1113,7 +713,7 @@ func (t *Traffic) DeleteAll() (deleted int64, reclaimed int64, err error) {
 	if err := t.gcBlobs(); err != nil {
 		return deleted, 0, err
 	}
-	if err := t.compactIndex(); err != nil {
+	if err := t.db.CompactIndex(context.Background()); err != nil {
 		// The deletion is already durable; compaction is disk space, not
 		// correctness, so it must not turn a completed purge into a failed one.
 		log.Printf("[traffic] 压实索引失败：%v", err)
@@ -1138,93 +738,6 @@ func (t *Traffic) allHostTrees() ([]string, error) {
 		}
 	}
 	return dirs, nil
-}
-
-// compactIndex rewrites the index into a fresh file, which is what actually
-// returns its pages to the filesystem. VACUUM's runtime and temporary space
-// scale with the content it keeps, so this is only reached right after DeleteAll
-// has emptied the index — never as a routine step. It doubles as the conversion
-// path for a database created before auto_vacuum=incremental: that pragma only
-// takes effect through the VACUUM that follows it, and both must run on the same
-// connection. Callers must hold wmu.
-func (t *Traffic) compactIndex() error {
-	ctx := context.Background()
-	conn, err := t.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if t.fts {
-		// A full merge, not the bounded one reclaim uses: with the index emptied
-		// there is nothing left to merge, so this only discards the tombstones.
-		if _, err := conn.ExecContext(ctx, `INSERT INTO ex_fts(ex_fts) VALUES('optimize')`); err != nil {
-			return fmt.Errorf("合并全文索引: %w", err)
-		}
-	}
-	if _, err := conn.ExecContext(ctx, `PRAGMA auto_vacuum=incremental`); err != nil {
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, `VACUUM`); err != nil {
-		return fmt.Errorf("压实索引: %w", err)
-	}
-	var mode int
-	if err := conn.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
-		return err
-	}
-	// A legacy database has just been converted, so later deletions can reclaim
-	// space on their own instead of waiting for another purge.
-	t.incrementalVacuum = mode == autoVacuumIncremental
-	if _, err := conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return fmt.Errorf("截断 WAL: %w", err)
-	}
-	return nil
-}
-
-// deleteWhere removes every trace of the exchanges matching the condition:
-// full-text index rows, bodies, blob references, and finally the index rows.
-// Order matters — each sub-select reads exchanges, so that table is emptied last.
-func (t *Traffic) deleteWhere(tx *sql.Tx, where string, args ...any) (int64, error) {
-	if t.fts {
-		// ex_fts is contentless and addressed by rowid, hence the rowid sub-select.
-		if _, err := tx.Exec(`DELETE FROM ex_fts WHERE rowid IN (SELECT rowid FROM exchanges WHERE `+where+`)`, args...); err != nil {
-			return 0, fmt.Errorf("删除全文索引: %w", err)
-		}
-	}
-	if _, err := tx.Exec(`DELETE FROM exchange_bodies WHERE id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
-		return 0, fmt.Errorf("删除正文: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM blob_refs WHERE exchange_id IN (SELECT id FROM exchanges WHERE `+where+`)`, args...); err != nil {
-		return 0, fmt.Errorf("删除 blob 引用: %w", err)
-	}
-	res, err := tx.Exec(`DELETE FROM exchanges WHERE `+where, args...)
-	if err != nil {
-		return 0, fmt.Errorf("删除索引行: %w", err)
-	}
-	n, _ := res.RowsAffected()
-	return n, nil
-}
-
-// hostTrees returns the on-disk directory of every host matching the condition.
-// Exchanges recorded since bodies moved into SQLite have no directory at all, so
-// most of these paths simply will not exist — staging skips those. The lookup is
-// deliberately not restricted to rows with a path: a host whose index rows are
-// already gone can still have an orphaned directory, and deleting the host should
-// take that with it.
-func (t *Traffic) hostTrees(where string, args ...any) ([]string, error) {
-	rows, err := t.db.Query(`SELECT DISTINCT host FROM exchanges WHERE `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var dirs []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			return nil, err
-		}
-		dirs = append(dirs, filepath.Join(t.dir, sanitize(h)))
-	}
-	return dirs, rows.Err()
 }
 
 type stagedTrafficPath struct {
@@ -1390,11 +903,11 @@ func (t *Traffic) DeleteHostsExact(hosts []string) (int64, error) {
 // can be coordinated with PostgreSQL: the traffic side is staged here and only
 // committed once the caller's own transaction has succeeded. The Traffic write
 // lock is held until Commit or Rollback, so no recorder can add rows or a blob
-// reference for a host that is mid-deletion. Rolling back is just a transaction
-// rollback now that nothing is moved on disk.
+// reference for a host that is mid-deletion. Rollback also restores any legacy
+// host directories moved into staging.
 type HostDeleteStage struct {
 	traffic  *Traffic
-	tx       *sql.Tx
+	tx       sqlite.DeleteStage
 	stageDir string
 	moves    []stagedTrafficPath
 	deleted  int64
@@ -1458,19 +971,12 @@ func (t *Traffic) stageDeleteHostsExact(hosts []string, archiveID, taskID int64)
 		legacy = append(legacy, filepath.Join(t.dir, sanitize(h)))
 	}
 
-	tx, err := t.db.Begin()
+	tx, err := t.exchanges.StageDeleteExact(unique)
 	if err != nil {
 		return abort(err)
 	}
 	stage.tx = tx
-	for _, h := range unique {
-		n, err := t.deleteWhere(tx, `host=?`, h)
-		if err != nil {
-			return fail(err)
-		}
-		stage.deleted += n
-	}
-
+	stage.deleted = tx.Deleted()
 	stage.stageDir, stage.moves, err = t.stageTreesForArchive(legacy, unique, archiveID, taskID)
 	if err != nil {
 		return fail(err)
@@ -1551,7 +1057,7 @@ func (t *Traffic) RecoverHostDeleteStages(archiveCommitted func(int64, int64) (b
 				continue
 			}
 		} else if len(journal.Hosts) > 0 {
-			committed, err = t.hostsHaveNoExchanges(journal.Hosts)
+			committed, err = t.exchanges.HostsEmpty(journal.Hosts)
 			if err != nil {
 				errs = append(errs, err)
 				continue
@@ -1582,31 +1088,12 @@ func (t *Traffic) RecoverHostDeleteStages(archiveCommitted func(int64, int64) (b
 	return errors.Join(errs...)
 }
 
-func (t *Traffic) hostsHaveNoExchanges(hosts []string) (bool, error) {
-	for _, host := range hosts {
-		var count int
-		if err := t.db.QueryRow(`SELECT count(*) FROM exchanges WHERE host=?`, host).Scan(&count); err != nil {
-			return false, err
-		}
-		if count > 0 {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 func (t *Traffic) deleteArchivedHosts(hosts []string) error {
-	tx, err := t.db.Begin()
+	stage, err := t.exchanges.StageDeleteExact(hosts)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback() //nolint:errcheck
-	for _, host := range hosts {
-		if _, err := t.deleteWhere(tx, `host=?`, host); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return stage.Commit()
 }
 
 func pathWithin(root, candidate string) bool {
@@ -1636,7 +1123,7 @@ func (s *HostDeleteStage) rollbackLocked() error {
 	}
 	var errs []error
 	if s.tx != nil {
-		if err := s.tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		if err := s.tx.Rollback(); err != nil {
 			errs = append(errs, fmt.Errorf("回滚流量索引: %w", err))
 		}
 	}
@@ -1716,17 +1203,16 @@ func (t *Traffic) reclaim() {
 		// connection would both churn connections and split the freelist readings
 		// that decide when to stop away from the vacuum they measure.
 		ctx := context.Background()
-		conn, err := t.db.Conn(ctx)
+		pass, err := t.db.BeginReclamation(ctx)
 		if err != nil {
 			log.Printf("[traffic] 回收索引空间失败（获取连接）：%v", err)
 			return
 		}
-		defer conn.Close()
+		defer pass.Close()
 		deadline := time.Now().Add(reclaimBudget)
-		merges := reclaimMergeSteps
 		for step := 0; ; step++ {
 			t.wmu.Lock()
-			progressed, err := t.reclaimChunk(ctx, conn, &merges)
+			progressed, err := pass.Step(ctx)
 			t.wmu.Unlock()
 			if err != nil {
 				log.Printf("[traffic] 回收索引空间失败：%v", err)
@@ -1752,49 +1238,10 @@ func (t *Traffic) reclaim() {
 		// would leave the log itself sitting at its high-water mark.
 		t.wmu.Lock()
 		defer t.wmu.Unlock()
-		if _, err := conn.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		if err := pass.Checkpoint(ctx); err != nil {
 			log.Printf("[traffic] 截断 WAL 失败：%v", err)
 		}
 	})
-}
-
-// reclaimChunk does one bounded step and reports whether it made progress, which
-// is what the caller loops on. merges carries the remaining full-text merge
-// budget and is spent down here. Callers must hold wmu.
-func (t *Traffic) reclaimChunk(ctx context.Context, conn *sql.Conn, merges *int) (bool, error) {
-	progressed := false
-	if t.fts && *merges > 0 {
-		// A negative rank is fts5's page budget for one incremental merge.
-		if _, err := conn.ExecContext(ctx, `INSERT INTO ex_fts(ex_fts, rank) VALUES('merge', ?)`, -reclaimMergePages); err != nil {
-			return false, fmt.Errorf("合并全文索引: %w", err)
-		}
-		*merges--
-		progressed = true
-	}
-	if !t.incrementalVacuum {
-		// incremental_vacuum is a silent no-op on a database created with
-		// auto_vacuum=0; only a full compaction can convert one. Merging the
-		// full-text index above still pays off, so stop here rather than earlier.
-		return progressed, nil
-	}
-	var before, after int
-	if err := conn.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&before); err != nil {
-		return false, err
-	}
-	if before == 0 {
-		return progressed, nil
-	}
-	// The budget is a constant and PRAGMA arguments cannot be bound as parameters.
-	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, reclaimChunkPages)); err != nil {
-		return false, fmt.Errorf("回收索引空闲页: %w", err)
-	}
-	if err := conn.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&after); err != nil {
-		return false, err
-	}
-	// Progress, not an empty freelist, is the right stopping condition:
-	// incremental_vacuum can only release pages it manages to move to the end of
-	// the file, so a residual freelist it cannot shrink is a normal outcome.
-	return progressed || after < before, nil
 }
 
 // gcBlobs removes blobs that no remaining exchange references. Live references
@@ -1805,21 +1252,8 @@ func (t *Traffic) reclaimChunk(ctx context.Context, conn *sql.Conn, merges *int)
 // affected entries. Callers must hold wmu so this never races a concurrent
 // record() writing a fresh blob + reference.
 func (t *Traffic) gcBlobs() error {
-	refs := make(map[string]struct{})
-	rows, err := t.db.Query(`SELECT DISTINCT hash FROM blob_refs`)
+	refs, err := t.refs.Hashes()
 	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			rows.Close()
-			return err
-		}
-		refs[h] = struct{}{}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	if err := t.legacyBlobRefs(refs); err != nil {
@@ -1862,12 +1296,9 @@ func (t *Traffic) gcBlobs() error {
 // points at. Skipped entirely once no legacy rows remain — the steady state — so
 // the tree walk is transitional rather than a permanent cost.
 func (t *Traffic) legacyBlobRefs(refs map[string]struct{}) error {
-	var n int
-	if err := t.db.QueryRow(`SELECT COUNT(*) FROM exchanges WHERE path<>''`).Scan(&n); err != nil {
+	hasLegacy, err := t.exchanges.HasLegacy()
+	if err != nil || !hasLegacy {
 		return err
-	}
-	if n == 0 {
-		return nil
 	}
 	blobRe := regexp.MustCompile(`@blob sha256:([0-9a-f]{64})`)
 	return filepath.WalkDir(t.dir, func(p string, d fs.DirEntry, err error) error {
@@ -1908,59 +1339,15 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	if page < 0 {
 		page = 0
 	}
-	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges WHERE 1=1`
-	args := []any{}
+	var name, port string
 	if host != "" {
-		hostName, port, err := normalizeSearchHost(host)
+		var err error
+		name, port, err = normalizeSearchHost(host)
 		if err != nil {
 			return nil, err
 		}
-		q += ` AND host=?`
-		args = append(args, hostName)
-		if port != "" {
-			// Recorded rows historically store URL.Hostname() (without the port),
-			// so constrain the original URL authority as a compatibility fallback.
-			// New and old captures therefore share the same search contract.
-			authority := net.JoinHostPort(hostName, port)
-			q += ` AND (url LIKE ? OR url LIKE ? OR url LIKE ?)`
-			args = append(args,
-				"%://"+authority+"/%",
-				"%://"+authority+"?%",
-				"%://"+authority,
-			)
-		}
 	}
-	if contains != "" {
-		q += ` AND (url LIKE ? OR url_template LIKE ?)`
-		args = append(args, "%"+contains+"%", "%"+contains+"%")
-	}
-	if b := strings.TrimSpace(bodyContains); b != "" {
-		cond, arg, ok := t.ftsFilter(b)
-		if !ok {
-			if !t.fts {
-				return nil, fmt.Errorf("当前实例未启用全文索引，无法按正文搜索")
-			}
-			return nil, fmt.Errorf("正文搜索关键词至少需要 %d 个字符（当前 %d 个）", minTrigram, utf8.RuneCountInString(b))
-		}
-		q += ` AND ` + cond
-		args = append(args, arg)
-	}
-	q += ` ORDER BY ts DESC LIMIT ? OFFSET ?`
-	args = append(args, limit, page*limit)
-	rows, err := t.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ExchangeMeta
-	for rows.Next() {
-		var m ExchangeMeta
-		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
+	return t.exchanges.Query(name, port, contains, bodyContains, page, limit)
 }
 
 // normalizeSearchHost accepts the forms agents commonly have at hand while

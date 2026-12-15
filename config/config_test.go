@@ -56,6 +56,7 @@ func TestLoadConfigResolvesPathsAndDoesNotCreateResources(t *testing.T) {
 	require.Equal(t, filepath.Join(root, "config.json"), cfg.FilePath)
 	require.Equal(t, filepath.Join(root, "file-skills"), cfg.SkillDir)
 	require.Equal(t, filepath.Join(cfg.BaseDir, "data"), cfg.DataDir)
+	require.Equal(t, filepath.Join(cfg.DataDir, "traffic", "_index", "index.sqlite"), cfg.SQLite.Path)
 	require.Equal(t, ":8787", cfg.ListenAddr)
 	require.Equal(t, "127.0.0.1:8788", cfg.ProxyAddr)
 	require.Equal(t, "postgres://u:p%40ss@127.0.0.1:5432/test?sslmode=disable", cfg.Database.DSN)
@@ -68,6 +69,8 @@ func TestLoadConfigResolvesPathsAndDoesNotCreateResources(t *testing.T) {
 	overridden, err := LoadConfig(Options{DataDir: &data, ListenAddr: &addr, ProxyAddr: &proxy})
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(root, "work"), overridden.DataDir)
+	require.Equal(t, filepath.Join(root, "work", "traffic", "_index", "index.sqlite"), overridden.SQLite.Path)
+	require.NoDirExists(t, overridden.DataDir)
 	require.Equal(t, filepath.Join(root, "env-skills"), overridden.SkillDir)
 	require.Equal(t, addr, overridden.ListenAddr)
 	require.Empty(t, overridden.ProxyAddr, "an explicit empty proxy must disable the listener")
@@ -81,6 +84,7 @@ func TestLoadConfigResolvesPathsAndDoesNotCreateResources(t *testing.T) {
 	explicitEmpty, err := LoadConfig(Options{DataDir: &empty})
 	require.NoError(t, err)
 	require.Equal(t, root, explicitEmpty.DataDir)
+	require.Equal(t, filepath.Join(root, "traffic", "_index", "index.sqlite"), explicitEmpty.SQLite.Path)
 }
 
 func TestConfigPathPrecedence(t *testing.T) {

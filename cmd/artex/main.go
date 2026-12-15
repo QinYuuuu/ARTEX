@@ -17,6 +17,7 @@ import (
 	"github.com/Autumn-27/artex/api/httpbase"
 	"github.com/Autumn-27/artex/api/router"
 	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
+	"github.com/Autumn-27/artex/builder/store/database/sqlite"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
@@ -132,6 +133,19 @@ func runApplication(sigCtx context.Context, cfg *config.Config, boot dto.UpdateB
 		return 1
 	}
 
+	// Recording is optional. Keep SQLite alive until the recorder and all
+	// background reclamation have drained, then close it before PostgreSQL.
+	if cfg.ProxyAddr != "" {
+		if err := sqlite.InitDB(cfg.SQLite); err != nil {
+			slog.Warn("disable traffic recording", "error", err)
+		} else {
+			defer func() {
+				if err := sqlite.CloseDB(); err != nil {
+					slog.Error("close SQLite index", "error", err)
+				}
+			}()
+		}
+	}
 	return runServices(sigCtx, cfg, boot)
 }
 

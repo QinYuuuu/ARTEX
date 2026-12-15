@@ -4,13 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Autumn-27/artex/builder/store/database/sqlite"
 )
 
 // EvidenceExchange exposes complete captured bodies only during the callback.
@@ -36,25 +37,26 @@ func (t *Traffic) ReadEvidence(ctx context.Context, ids []string, consume func(E
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := t.readEvidence(id, consume); err != nil {
+		if err := t.readEvidence(ctx, id, consume); err != nil {
 			return fmt.Errorf("流量 %s: %w", id, err)
 		}
 	}
 	return nil
 }
 
-func (t *Traffic) readEvidence(id string, consume func(EvidenceExchange) error) error {
-	e := EvidenceExchange{ID: id}
-	var legacy string
-	if err := t.db.QueryRow(`SELECT ts,url,method,status,content_type,req_len,resp_len,path FROM exchanges WHERE id=?`, id).
-		Scan(&e.TS, &e.URL, &e.Method, &e.Status, &e.ContentType, &e.ReqLen, &e.RespLen, &legacy); err != nil {
+func (t *Traffic) readEvidence(ctx context.Context, id string, consume func(EvidenceExchange) error) error {
+	item, err := t.bodies.Get(ctx, id)
+	if err != nil {
 		return err
 	}
-	var req, resp []byte
-	var reqBlob, respBlob sql.NullString
-	err := t.db.QueryRow(`SELECT req_head,req_body,req_blob,resp_head,resp_body,resp_blob FROM exchange_bodies WHERE id=?`, id).
-		Scan(&e.ReqHead, &req, &reqBlob, &e.RespHead, &resp, &respBlob)
-	if errors.Is(err, sql.ErrNoRows) && legacy != "" {
+	e := EvidenceExchange{ID: id, TS: item.TS, URL: item.URL, Method: item.Method, Status: item.Status,
+		ContentType: item.ContentType, ReqLen: int64(item.ReqLen), RespLen: int64(item.RespLen),
+		ReqHead: item.ReqHead, RespHead: item.RespHead}
+	if !item.HasBody {
+		legacy := item.Path
+		if legacy == "" {
+			return sqlite.ErrNoBody
+		}
 		if !filepath.IsLocal(legacy) {
 			return errors.New("旧流量路径无效")
 		}
@@ -78,28 +80,25 @@ func (t *Traffic) readEvidence(id string, consume func(EvidenceExchange) error) 
 		}
 		return consume(e)
 	}
-	if err != nil {
-		return err
-	}
-	e.Request = bytes.NewReader(req)
-	e.Response = bytes.NewReader(resp)
-	if reqBlob.Valid && reqBlob.String != "" {
-		f, _, err := t.Blob(reqBlob.String)
+	e.Request = bytes.NewReader(item.ReqBody)
+	e.Response = bytes.NewReader(item.RespBody)
+	if item.ReqBlob != "" {
+		f, _, err := t.Blob(item.ReqBlob)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
 		e.Request = f
-		e.ReqHash = reqBlob.String
+		e.ReqHash = item.ReqBlob
 	}
-	if respBlob.Valid && respBlob.String != "" {
-		f, _, err := t.Blob(respBlob.String)
+	if item.RespBlob != "" {
+		f, _, err := t.Blob(item.RespBlob)
 		if err != nil {
 			return err
 		}
 		defer f.Close()
 		e.Response = f
-		e.RespHash = respBlob.String
+		e.RespHash = item.RespBlob
 	}
 	return consume(e)
 }
