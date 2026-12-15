@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/common/tests"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
-	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -21,7 +21,7 @@ func TestServiceNoToolsAndUsageOnFailure(t *testing.T) {
 	for _, streaming := range []bool{false, true} {
 		t.Run(map[bool]string{true: "stream", false: "atomic"}[streaming], func(t *testing.T) {
 			calls := 0
-			p := &testutil.LLMProvider{CompleteFunc: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+			p := &tests.LLMProvider{CompleteFunc: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 				calls++
 				return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{{Type: llm.BlockToolUse, ID: "new", Name: "run_shell", Input: json.RawMessage(`{"command":"touch forbidden"}`)}}}, "tool_use", llm.Usage{InputTokens: 11}, nil
 			}, StreamFunc: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
@@ -32,8 +32,8 @@ func TestServiceNoToolsAndUsageOnFailure(t *testing.T) {
 					y(llm.StreamEvent{Type: llm.SEMessageStop}, nil)
 				}
 			}}
-			before := testutil.SideRequestFixture()
-			req := testutil.SideRequestFixture()
+			before := tests.SideRequestFixture()
+			req := tests.SideRequestFixture()
 			out, err := (responder{provider: p}).answer(t.Context(), req, streaming, nil)
 			if err != nil || calls != 1 || !out.ToolUse || !strings.Contains(out.Text, "不能执行工具") || out.Usage.InputTokens != 11 {
 				t.Fatalf("answer %+v calls=%d err=%v", out, calls, err)
@@ -43,14 +43,14 @@ func TestServiceNoToolsAndUsageOnFailure(t *testing.T) {
 			}
 		})
 	}
-	p := &testutil.LLMProvider{StreamFunc: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	p := &tests.LLMProvider{StreamFunc: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 		return func(y func(llm.StreamEvent, error) bool) {
 			y(llm.StreamEvent{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 12}}, nil)
 			y(llm.StreamEvent{Type: llm.SETextDelta, Text: "partial"}, nil)
 			y(llm.StreamEvent{}, errors.New("broken"))
 		}
 	}}
-	out, err := (responder{provider: p}).answer(t.Context(), testutil.SideRequestFixture(), true, nil)
+	out, err := (responder{provider: p}).answer(t.Context(), tests.SideRequestFixture(), true, nil)
 	if err == nil || out.Text != "partial" || out.Usage.InputTokens != 12 {
 		t.Fatalf("lost failure usage/partial: %+v %v", out, err)
 	}
@@ -60,7 +60,7 @@ func TestMainSideConcurrencyAndIndependentCancellation(t *testing.T) {
 	for _, cancelMain := range []bool{false, true} {
 		t.Run(map[bool]string{true: "stop-main", false: "stop-side"}[cancelMain], func(t *testing.T) {
 			started := make(chan struct{}, 2)
-			p := &testutil.LLMProvider{StreamFunc: func(ctx context.Context, _ llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+			p := &tests.LLMProvider{StreamFunc: func(ctx context.Context, _ llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 				return func(y func(llm.StreamEvent, error) bool) {
 					started <- struct{}{}
 					y(llm.StreamEvent{Type: llm.SEMessageStart, Usage: llm.Usage{InputTokens: 7}}, nil)
@@ -78,11 +78,11 @@ func TestMainSideConcurrencyAndIndependentCancellation(t *testing.T) {
 			mainDone, sideDone := make(chan struct{}), make(chan modelAnswer, 1)
 			go func() {
 				defer close(mainDone)
-				for range deps.CallModel(mainCtx, testutil.SideRequestFixture()) {
+				for range deps.CallModel(mainCtx, tests.SideRequestFixture()) {
 				}
 			}()
 			go func() {
-				a, _ := (responder{provider: bound}).answer(sideCtx, testutil.SideRequestFixture(), true, nil)
+				a, _ := (responder{provider: bound}).answer(sideCtx, tests.SideRequestFixture(), true, nil)
 				sideDone <- a
 			}()
 			for i := 0; i < 2; i++ {

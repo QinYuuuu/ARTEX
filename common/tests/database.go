@@ -1,4 +1,4 @@
-// Package tests provides isolated database fixtures for store integration tests.
+// Package tests provides shared database and model fixtures.
 // Production packages must not import it.
 package tests
 
