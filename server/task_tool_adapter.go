@@ -3,19 +3,13 @@ package server
 import (
 	"strconv"
 
-	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 // taskToolActions is the boundary between task tools and live execution handles.
-type taskToolActions struct{ tasks *TaskCoordinator }
-
-func (a taskToolActions) ToolSet(t taskruntime.Handle) *agent.ToolSet {
-	tools := agent.NewToolSet(agent.NewBlackboard(t.Info().ExplorationID), "orchestrator")
-	tools.SetNotify(t.Notify)
-	tools.SetNotifyHint(t.NotifyHint)
-	return tools
+type taskToolActions struct {
+	tasks *TaskCoordinator
 }
 
 func (a taskToolActions) ProfileAvailable(id int64) bool {

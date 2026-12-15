@@ -111,7 +111,7 @@ type GoalProvider interface {
 }
 
 type GoalAgent struct {
-	promptSource
+	agentConfig
 	GoalProvider
 }
 
@@ -146,7 +146,7 @@ func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, go
 	// worker="goals" tags the goal nodes' provenance; ts/taskID let set_goals link
 	// each goal under the task root. This is the catalog's real set_goals tool, so a
 	// web-edited description/schema on it applies here too.
-	tsx := NewToolSet(ts, "goals")
+	tsx := g.newToolSet(ts, "goals")
 	tsx.SetTaskID(taskID)
 	// Description rides in the user message (same channel as the goal), NOT via the
 	// {{.EngagementDescription}} template var — else a prompt that references the var

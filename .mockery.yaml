@@ -3,6 +3,12 @@ dir: '{{.ConfigDir}}/_mocks/{{.SrcPackagePath}}'
 packages:
   github.com/Autumn-27/artex/agent:
     interfaces:
+      ToolAssembler:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/{{.SrcPackagePath}}/assembly"
+          pkgname: mock_assembly
+          structname: MockToolAssembler
+          filename: tool_assembler.go
       FindingRecorder:
         config:
           pkgname: mock_agent

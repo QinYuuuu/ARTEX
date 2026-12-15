@@ -22,7 +22,7 @@ import (
 // assets, judges whether the task goal is met, and emits 0..N exploration intents
 // into the frontier. It is the sole intent generator.
 type Planner struct {
-	promptSource
+	agentConfig
 	findingRecorder   FindingRecorder
 	prov              llm.Provider
 	model             string
@@ -337,7 +337,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, ts *Blackboard, goal s
 	// compaction. Synchronous part is cheap (a few queries); the LLM compaction
 	// runs in a detached goroutine so it never adds latency to this round.
 	p.compactor.OnPlannerRound(ctx, ts)
-	tsx := NewToolSet(ts, "planner")
+	tsx := p.newToolSet(ts, "planner")
 	tsx.SetFindingRecorder(p.findingRecorder)
 	tsx.bindTask(taskID)
 	tsx.killWork = p.killWork   // enable kill_work tool (nil = unavailable)
@@ -349,7 +349,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, ts *Blackboard, goal s
 	// 资产覆盖度功能关闭时剔除 add_task_scope/list_untested_assets（不入 prompt）。
 	base := append(tsx.DropCoverageTools(tsx.PlannerTools()), actool.DefaultTools()...)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
-	tools, def, cleanup := AugmentTools(ctx, "planner", base)
+	tools, def, cleanup := p.AugmentTools(ctx, "planner", base)
 	defer cleanup()
 	// 关键态势（刚完成的意图 + 预取的完整图）改放【本轮 user 输入】(见下方 input)，system
 	// 只留静态规划正文。move-out 让 system 每轮稳定、更利于缓存；代价是若单轮变长，态势可能

@@ -10,7 +10,7 @@ import (
 // 本文件把「内置工具」从纯代码变成可枚举、可被 DB 覆盖的目录：
 //   - BuiltinToolSeeds()：把三个执行 agent 的内置工具集展开成 seed 记录（key +
 //     描述 + 参数 schema + 默认绑定的 agent），供服务端开机幂等播种进 tools 表。
-//   - ToolResolve 钩子：运行时按 DB 里的 tools 行对已装配的工具做「按 agent 过滤 +
+//   - ToolAssembler.Resolve：运行时按 DB 里的 tools 行对已装配的工具做「按 agent 过滤 +
 //     覆盖描述/schema + 注入参数默认值」。key/handler 仍在代码层，DB 只改「散文与默认值」。
 // handler（Call 行为）永远来自代码——DB 改不了它，只能改模型看到的说明与缺省入参。
 
@@ -29,7 +29,7 @@ type ToolSeed struct {
 //
 // 刻意【不含】SDK 通用工具 actool.DefaultTools()（Read/Write/Edit/MultiEdit/LS/Glob/
 // Grep/Bash）：它们每个 agent 都固定拥有、没有「绑定到谁」的取舍，且说明大多在 Prompt()
-// 里（本表只覆盖 Description()，会造成半覆盖误导）。不 seed → 无 DB 行 → ToolResolve
+// 里（本表只覆盖 Description()，会造成半覆盖误导）。不 seed → 无 DB 行 → ToolAssembler.Resolve
 // 原样放行、不覆盖，行为与从前一致。只有 artex 自己的领域工具入表可管。
 func builtinToolsByAgent() map[string][]actool.CoreTool {
 	ts := &ToolSet{}
@@ -50,9 +50,9 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 }
 
 // defaultUnbound：这些 system 工具会照常入目录（web 端可见、可手动按 agent 勾选），但
-// 默认【不绑任何 agent】——ToolResolve 对空绑定的工具对所有 agent 一律丢弃,须显式 opt-in。
+// 默认【不绑任何 agent】——ToolAssembler.Resolve 对空绑定的工具对所有 agent 一律丢弃,须显式 opt-in。
 // 之所以仍留在某个 agent 的 base 工具集里(如 goal_met 在 PlannerTools):一是让 seed 能
-// 构造它拿到 desc/schema,二是用户手动绑回后运行时 base 里有它、ToolResolve 才留得住。
+// 构造它拿到 desc/schema,二是用户手动绑回后运行时 base 里有它、ToolAssembler.Resolve 才留得住。
 //
 // goal_met：绕过逐个 prove_goal、直接从全局宣布【整个任务完成】,权重大且有误判风险,又与
 // 「prove_goal 标记最后一个目标 → 自动收官」重复,故默认不给任何 agent,需要时再手动绑。
@@ -98,13 +98,6 @@ func BuiltinToolSeeds() []ToolSeed {
 	}
 	return out
 }
-
-// ToolResolve, if set, post-processes an agent's fully-assembled tool list against
-// the DB tools table: it drops tools not bound to this agent (or globally disabled)
-// and wraps the rest so the model sees the DB-overridden description/schema and
-// 缺省入参 get injected. Tools with no matching DB row (MCP/skill/host tools like
-// traffic) pass through untouched. nil = tools unchanged. Wired in server/assembly.go.
-var ToolResolve func(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool
 
 // DecorateTool wraps t so Description()/InputSchema() report the DB overrides and
 // Call() injects scalar parameter defaults (from schema's "default" props) whenever

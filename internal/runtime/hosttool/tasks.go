@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	actool "github.com/Autumn-27/norma/tool"
@@ -16,13 +17,13 @@ import (
 
 // TaskActions adapts the execution resources that are private to the application.
 type TaskActions interface {
-	ToolSet(taskruntime.Handle) *agent.ToolSet
 	Launch(description, goal, parent string, options db.TaskCreateOptions, first bool) (string, error)
 	Pause(string) error
 	ProfileAvailable(int64) bool
 }
 
 type Tasks struct {
+	Options    component.AgentOptions
 	Registry   *taskruntime.Registry
 	Engine     taskruntime.EngineReader
 	Actions    TaskActions
@@ -46,6 +47,14 @@ func (s Tasks) Tools() []actool.CoreTool {
 	}
 }
 
+func (s Tasks) toolSet(t taskruntime.Handle) *agent.ToolSet {
+	tools := agent.NewToolSet(agent.NewBlackboard(t.Info().ExplorationID), "orchestrator")
+	tools.SetAgentOptions(s.Options)
+	tools.SetNotify(t.Notify)
+	tools.SetNotifyHint(t.NotifyHint)
+	return tools
+}
+
 // delegateToTask resolves the `task_id` in the input, builds a ToolSet bound to
 // that task's store, strips task_id, and calls the chosen per-task tool — so the
 // cross-task read reuses the exact in-task logic against another task.
@@ -65,7 +74,7 @@ func (s Tasks) delegateToTask(ctx context.Context, in json.RawMessage, pick func
 	_ = json.Unmarshal(in, &m)
 	delete(m, "task_id")
 	inner, _ := json.Marshal(m)
-	return pick(s.Actions.ToolSet(t)).Call(ctx, inner, nil)
+	return pick(s.toolSet(t)).Call(ctx, inner, nil)
 }
 
 func (s Tasks) toolListTasks() actool.CoreTool {

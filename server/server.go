@@ -122,10 +122,8 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config) error {
 	// installed. Task-level runnability is separate (ReadyForTask → the resolver above).
 	s.engine.SetReadiness(models.Ready)
 	if s.pg != nil {
-		wireAgentAugment(s.pg, s.skillDir, hostTools(s.TaskCoordinator), s.skillRoot) // capture a skill snapshot for each run
 		s.life.cron.StartSkillSync(s.ctx, s.skillSync)
-		domainReg := buildDomainReg()
-		wireTools(s.pg, domainReg)              // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
+		startup.SeedBuiltinTools(db.NewToolSeedStoreWithDB(s.pg))
 		startup.SeedPrompts(db.NewAgentStore()) // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
 		startup.SeedHostTools()                 // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
 		if err := startup.SeedFindingRetester(); err != nil {

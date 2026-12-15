@@ -17,7 +17,6 @@ import (
 	"github.com/Autumn-27/artex/internal/trafficruntime"
 	"github.com/Autumn-27/artex/server/startup"
 	"github.com/Autumn-27/artex/traffic"
-	actool "github.com/Autumn-27/norma/tool"
 	"github.com/google/uuid"
 )
 
@@ -151,23 +150,6 @@ func (s *Runtime) agentProxy() trafficruntime.AgentProxy {
 func (s *Runtime) ProxyAddr() string {
 	addr, _ := s.agentProxy().Snapshot()
 	return addr
-}
-
-// TrafficEnabled reports whether traffic capture is on (default off). When off,
-// no proxy/traffic tools/prompt are injected into agents (nothing is recorded).
-func (s *Runtime) TrafficEnabled() bool {
-	return s.settingsState.RuntimeSnapshot().TrafficCapture
-}
-
-// HostTools are runtime host-provided tools added to EVERY agent's base list (via
-// ToolAugment); the tools table then filters them per-agent binding. Currently the
-// traffic tools, gated by the global capture switch: empty when capture is off, so
-// no agent gets traffic_search/traffic_get regardless of binding.
-func (s *Runtime) HostTools() []actool.CoreTool {
-	if s.traffic == nil || !s.TrafficEnabled() {
-		return nil
-	}
-	return s.traffic.Tools()
 }
 
 // modelRuntime returns the process-level model runtime. Construction is lazy so

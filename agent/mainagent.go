@@ -18,7 +18,7 @@ import (
 // (→planner) or direct high-priority intents (→frontier). It does NOT run the
 // autonomous intent-generation loop (that is the planner's job).
 type MainAgent struct {
-	promptSource
+	agentConfig
 	findingRecorder FindingRecorder
 	prov            llm.Provider
 	model           string
@@ -111,7 +111,7 @@ func (prompts runPrompts) mainAgentSystem(goal, dataDir, workDir string) string 
 // text / result) so the main-agent session shows its work — exactly like the
 // worker/planner sessions — not just the final answer.
 func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, ts *Blackboard, goal, message string, emit func(db.Activity), notify, resume func(), notifyGoal, notifyHint func([]string)) (string, error) {
-	tsx := NewToolSet(ts, "human")
+	tsx := m.newToolSet(ts, "human")
 	tsx.SetFindingRecorder(m.findingRecorder)
 	tsx.bindTask(taskID)
 	tsx.SetNotify(notify)         // 通用唤醒（无专用回调的写操作走它，debounced）
@@ -123,7 +123,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, ts *Bla
 	// 资产覆盖度功能关闭时剔除 add_task_scope/list_untested_assets（不入 prompt）。
 	base := append(tsx.DropCoverageTools(tsx.MainAgentTools()), actool.DefaultTools()...)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts)})
-	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)
+	tools, def, cleanup := m.AugmentTools(ctx, "mainagent", base)
 	defer cleanup()
 	// 本任务的工作目录 <workDir>/tasks/<taskID>，先建好。
 	mainDir := ensureRunDir(m.workDir, taskID, 0)

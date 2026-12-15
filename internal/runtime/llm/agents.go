@@ -15,6 +15,7 @@ func (e Execution) newChat(p llm.Provider, cfg dto.ModelConfig) *agent.ChatAgent
 	tx := transcript.NewStore(filepath.Join(e.Dir, "transcripts"))
 	chat := agent.NewChatAgent(p, cfg.Model, e.Dir, tx, cfg.CompactionWindow())
 	chat.SetAgentOptions(e.Options)
+	chat.SetToolAssembler(e.Assembler)
 	chat.SetProxy(e.Proxy.Snapshot())
 	chat.SetWebSearch(agent.WebSearchOpts(e.Options.CurrentWebSearch()))
 	chat.SetGuard(guard.NewWithInterceptor(e.Interceptor))

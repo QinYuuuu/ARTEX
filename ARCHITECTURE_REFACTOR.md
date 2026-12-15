@@ -16,6 +16,7 @@
 ## 运行时与一致性
 
 - **生命周期**　`InitDB`、`MigrateDB` 完成建表和初始化数据后才发布共享连接。`GetDB` 只读。重复构造组件不得重置状态或启动后台任务。退出时先停止接收请求，由 [Lifetime](server/lifetime.go) 取消并等待资源使用者退出，最后由入口关闭数据库。
+- **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](component/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[hosttool](internal/runtime/hosttool/) 提供依赖运行中任务的宿主工具。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
 - **任务状态**　[存储适配](server/task_storage.go) 将数据库记录转换为[运行句柄](internal/runtime/task/handle.go)，创建和恢复共用构造逻辑。[注册表](internal/runtime/task/registry.go) 管理索引、选中项和锁，不保存 Store。单次请求固定首次选择，执行时从句柄读取 `ExplorationID`。
 - **写入与恢复**　跨 Store 事务由 `db` 协调，复用当前事务执行器并保持锁顺序。[生命周期写入](internal/runtime/task/writes.go) 提交后才发布内存状态。文件单独暂存，失败时逆序恢复，提交后清理。
 - **删除与归档**　共用[准入屏障](internal/runtime/task/lifecycle.go)，等待可取消，上限 10 秒。提交前失败恢复屏障。删除提交后先移除句柄和引用，再停止执行并清缓存。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。

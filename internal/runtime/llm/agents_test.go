@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	mockassembly "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent/assembly"
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
@@ -250,6 +251,7 @@ func TestIncompleteExecutionDoesNotPublishOwner(t *testing.T) {
 
 func TestExecutionBindingSharesOwnerAndReleasesAccess(t *testing.T) {
 	e, env, _ := agentFixture(t)
+	e.Assembler = mockassembly.NewMockToolAssembler(t)
 	cfg := &config.Config{RuntimeID: t.Name()}
 	release, err := BindExecution(cfg, e.Execution)
 	require.NoError(t, err)
@@ -263,6 +265,7 @@ func TestExecutionBindingSharesOwnerAndReleasesAccess(t *testing.T) {
 	r, err := Lookup(cfg)
 	require.NoError(t, err)
 	require.Same(t, r, second.Runtime)
+	require.Same(t, e.Assembler, first.Assembler)
 	require.Same(t, first.ResolveChat("bound", nil), second.ResolveChat("bound", nil))
 	release()
 	_, err = LookupExecution(cfg)

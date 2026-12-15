@@ -1,5 +1,5 @@
-// Package mcpruntime owns MCP connections for one agent run.
-package mcpruntime
+// Package mcp owns MCP connections for one agent run.
+package mcp
 
 import (
 	"context"

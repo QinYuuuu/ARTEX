@@ -16,13 +16,11 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-const TrafficBindingSetting = "agent_traffic_binding"
-
 type Findings struct {
 	Registry *taskruntime.Registry
 	Records  db.FindingStore
 	Bindings db.FindingTrafficBindingStore
-	Settings db.SettingsStore
+	Options  component.AgentOptions
 	Evidence component.FindingEvidence
 }
 
@@ -153,7 +151,7 @@ func (s Findings) toolBindFindingTraffic() actool.CoreTool {
 	return wrTool("bind_finding_traffic", "为已登记漏洞补绑经核实的真实 HTTP 流量。finding_id 使用独立漏洞记录 ID；不要传探索节点 ID。同批引用全部成功或全部失败，重复引用不覆盖已有说明。补绑会使已有报告标记待更新；不要为补包重新探测或重复创建漏洞。",
 		objSchema(map[string]any{"finding_id": strParam("独立漏洞记录 ID，从 list_task_findings / get_task_node_detail 的 finding_id 字段读取"), "traffic_refs": agent.HintTrafficSchema()}, "finding_id", "traffic_refs"),
 		func(ctx context.Context, raw json.RawMessage) (actool.Result, error) {
-			if !s.Settings.GetBool(TrafficBindingSetting, false) {
+			if s.Options == nil || !s.Options.FindingTrafficBindingEnabled() {
 				return actool.Errorf("Agent 自动绑定流量已关闭；请在系统设置开启，或使用页面人工绑定。"), nil
 			}
 			var args struct {
