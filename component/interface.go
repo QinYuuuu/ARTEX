@@ -485,9 +485,9 @@ type AssetIntercept interface {
 	CheckAssetInputs(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget) map[int]string
 }
 
-// Intercept manages approval rules, records and live configuration.
+// Intercept checks tool calls and manages approval rules, records and live configuration.
 type Intercept interface {
-	InterceptPolicy
+	Check(context.Context, string, []byte) dto.InterceptCheck
 	Ready(context.Context) error
 	ListRules(ctx context.Context) ([]dto.InterceptRule, error)
 	CreateRule(ctx context.Context, in dto.InterceptRuleInput) (dto.InterceptRule, error)
@@ -507,16 +507,8 @@ type Intercept interface {
 	JudgeUsage(_ context.Context, days int) (dto.JudgeUsage, error)
 }
 
-// InterceptPolicy is the tool hook's sole business dependency.
-type InterceptPolicy interface {
-	Check(context.Context, string, []byte) dto.InterceptCheck
-}
-
-// Exploration queries stored exploration history and observes the existing event
-// stream. Stream invokes emit serially; nil marks a heartbeat/initial flush.
+// Exploration manages exploration history, sessions, findings and follow-up work.
 type Exploration interface {
-	ExplorationFindings
-	ExplorationFindingActions
 	Frontier(context.Context, string, int) ([]dto.ExplorationNode, error)
 	Intents(context.Context, dto.ExplorationIntentQuery) (dto.ExplorationIntentPage, error)
 	Graph(context.Context, string) (dto.ExplorationGraph, error)
@@ -528,12 +520,10 @@ type Exploration interface {
 	MainSessions(context.Context, string) (dto.ExplorationMainSessions, error)
 	NewMainSession(context.Context, string) (dto.ExplorationNewMainSession, error)
 	PrepareStream(context.Context, string) (dto.ExplorationTask, error)
+	// Stream invokes emit serially. A nil activity marks an initial flush or heartbeat.
 	Stream(context.Context, dto.ExplorationTask, dto.ExplorationActivityQuery, func(*dto.Activity) error) error
-}
 
-// ExplorationFindings manages stored finding records and evidence, including
-// reads of retest history.
-type ExplorationFindings interface {
+	// Finding records and retest history.
 	FindingsReady(context.Context) error
 	Findings(context.Context, dto.FindingQuery) (dto.FindingPage, error)
 	FindingGroups(context.Context, dto.FindingQuery) (dto.FindingGroupPage, error)
@@ -545,6 +535,8 @@ type ExplorationFindings interface {
 	DeleteFinding(context.Context, int64) error
 	FindingRetests(context.Context, int64) ([]dto.FindingRetest, error)
 	ActiveFindingRetests(context.Context) ([]dto.ActiveFindingRetest, error)
+
+	// Exports and traffic evidence.
 	ExportFindings(context.Context, dto.FindingExportQuery) (dto.FindingDownload, error)
 	ReadFindingDownload(context.Context, uint64, int) ([]byte, error)
 	SeekFindingDownload(context.Context, uint64, int64, int) (int64, error)
@@ -557,12 +549,8 @@ type ExplorationFindings interface {
 	FindingTrafficBinding(context.Context, int64, int64) (dto.FindingTrafficBinding, error)
 	FindingTrafficPreview(context.Context, dto.TrafficEvidenceSnapshot, string, int64, int64) (dto.FindingEvidencePreview, error)
 	FindingTrafficDownload(context.Context, dto.FindingTrafficBinding, string) (dto.FindingDownload, error)
-}
 
-// ExplorationFindingActions starts follow-up work from a stored finding. This
-// contract owns validation and orchestration; graph writes, admission, live
-// activity and conversation launch use the shared runtime primitives directly.
-type ExplorationFindingActions interface {
+	// Follow-up work on stored findings.
 	DeepenFinding(context.Context, dto.FindingDeepen) (dto.FindingDeepenResult, error)
 	StartFindingRetest(context.Context, dto.FindingRetestStart) (dto.FindingRetestStartResult, error)
 }

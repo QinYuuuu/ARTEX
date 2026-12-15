@@ -21,7 +21,7 @@ type Execution struct {
 	Context     context.Context
 	Runner      Runner
 	Tasks       db.TaskStore
-	Interceptor component.InterceptPolicy
+	Interceptor component.Intercept
 	Deletion    component.TaskDeletion
 	Admission   Admission
 	Engine      EngineControl

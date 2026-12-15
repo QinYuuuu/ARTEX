@@ -60,7 +60,7 @@ type Execution struct {
 	Proxy       trafficruntime.AgentProxy
 	Options     component.AgentOptions
 	Assembler   agent.ToolAssembler
-	Interceptor component.InterceptPolicy
+	Interceptor component.Intercept
 	Tasks       ModelTasks
 }
 

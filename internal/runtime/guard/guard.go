@@ -28,7 +28,7 @@ type Guard struct {
 	audit       []AuditEntry
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
-	interceptor component.InterceptPolicy // optional; nil disables user-configured rules
+	interceptor component.Intercept // optional; nil disables user-configured rules
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -36,9 +36,9 @@ type Guard struct {
 func New() *Guard { return newGuard(nil) }
 
 // NewWithInterceptor creates a Guard with user-configured intercept rules.
-func NewWithInterceptor(ic component.InterceptPolicy) *Guard { return newGuard(ic) }
+func NewWithInterceptor(ic component.Intercept) *Guard { return newGuard(ic) }
 
-func newGuard(ic component.InterceptPolicy) *Guard {
+func newGuard(ic component.Intercept) *Guard {
 	g := &Guard{attrib: map[string]int{}, interceptor: ic}
 	g.reg = hook.NewRegistry().
 		On(hook.PreToolUse, g.preToolUse).
