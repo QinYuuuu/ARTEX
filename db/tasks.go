@@ -26,11 +26,9 @@ type TaskStore interface {
 	ListTasks() ([]*Task, error)
 	UpdateTask(id int64, patch TaskPatch) (*Task, error)
 	GetTask(id int64) (*Task, error)
-	SetPaused(id int64, paused bool) error
-	Dequeue(id int64, clearMode bool) error
-	SetStatus(id int64, status string) error
-	SetTerminalStatusGuarded(id int64, status string) (won bool, err error)
-	StampFirstRun(id int64, timeoutSeconds int) (*time.Time, error)
+	SetStatus(id int64, status string) (completedAt *time.Time, err error)
+	SetTerminalStatusGuarded(id int64, status string) (won bool, completedAt time.Time, err error)
+	StampFirstRun(id int64, timeoutSeconds int) (firstRunAt time.Time, deadlineAt *time.Time, err error)
 	DeleteTaskCascadePrepared(
 		id int64,
 		deleteAssets, deleteFindings, deleteLLMRecords bool,
@@ -545,85 +543,50 @@ func (d *taskStoreImpl) GetTask(id int64) (*Task, error) {
 	return t, nil
 }
 
-// SetPaused persists a task's paused flag.
-func (d *taskStoreImpl) SetPaused(id int64, paused bool) error {
-	core, err := d.core()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	_, err = core.NewUpdate().Table("tasks").Set("paused = ?", paused).Where("id = ?", id).Exec(ctx)
-	return err
-}
-
-// Dequeue removes the concurrency hold. clearMode is false when a user pauses a
-// queued task, preserving whether its next admission must bootstrap or resume.
-func (d *taskStoreImpl) Dequeue(id int64, clearMode bool) error {
-	core, err := d.core()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	_, err = core.NewUpdate().Table("tasks").Set("queued = false").Set("queued_at = NULL").
-		Set("queue_mode = CASE WHEN ? THEN '' ELSE queue_mode END", clearMode).
-		Where("id = ?", id).Exec(ctx)
-	return err
-}
-
-// SetStatus updates a task's lifecycle status. Entering a terminal state
-// (done/failed/timeout) stamps completed_at once (COALESCE keeps the first stamp
-// stable); moving back to a non-terminal state clears it, so a re-run has no stale
-// finish time.
-func (d *taskStoreImpl) SetStatus(id int64, status string) error {
-	core, err := d.core()
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-	_, err = core.NewUpdate().Table("tasks").Set("status = ?", status).
-		Set("completed_at = CASE WHEN ? IN ('done','failed','timeout') THEN COALESCE(completed_at, now()) ELSE NULL END", status).
-		Where("id = ?", id).Exec(ctx)
-	return err
-}
-
-// SetTerminalStatusGuarded sets a terminal status only when the task is NOT already
-// terminal, so a completed↔timeout race resolves to the first writer (won=true).
-// Returns won=false (no error) when another terminal status already stuck — the
-// caller then leaves it alone. Non-terminal transitions / re-run still use SetStatus.
-func (d *taskStoreImpl) SetTerminalStatusGuarded(id int64, status string) (won bool, err error) {
-	core, err := d.core()
-	if err != nil {
-		return false, err
-	}
-	ctx := context.Background()
-	res, err := core.NewUpdate().Table("tasks").Set("status = ?", status).
-		Set("completed_at = COALESCE(completed_at, now())").
-		Where("id = ?", id).Where("status NOT IN ('done','failed','timeout')").Exec(ctx)
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
-}
-
-// StampFirstRun records a task's first-real-run moment and computes its absolute
-// deadline (= now + timeoutSeconds). Idempotent: only stamps when first_run_at is
-// still NULL, so restarts / re-entries keep the original clock. timeoutSeconds<=0
-// leaves deadline_at NULL (不限时). Returns the resulting deadline (nil = 不限/未变).
-func (d *taskStoreImpl) StampFirstRun(id int64, timeoutSeconds int) (*time.Time, error) {
+// SetStatus returns the persisted completion time. Terminal transitions retain
+// the original stamp and a non-terminal transition clears it.
+func (d *taskStoreImpl) SetStatus(id int64, status string) (completedAt *time.Time, err error) {
 	core, err := d.core()
 	if err != nil {
 		return nil, err
 	}
-	ctx := context.Background()
-	var deadline *time.Time
+	err = core.NewUpdate().Table("tasks").Set("status = ?", status).
+		Set("completed_at = CASE WHEN ? IN ('done','failed','timeout') THEN COALESCE(completed_at, now()) ELSE NULL END", status).
+		Where("id = ?", id).Returning("completed_at").Scan(context.Background(), &completedAt)
+	return completedAt, err
+}
+
+// SetTerminalStatusGuarded returns the completion time only to the first
+// terminal writer. A losing writer leaves the task and its timestamp alone.
+func (d *taskStoreImpl) SetTerminalStatusGuarded(id int64, status string) (won bool, completedAt time.Time, err error) {
+	core, err := d.core()
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	err = core.NewUpdate().Table("tasks").Set("status = ?", status).
+		Set("completed_at = COALESCE(completed_at, now())").
+		Where("id = ?", id).Where("status NOT IN ('done','failed','timeout')").
+		Returning("completed_at").Scan(context.Background(), &completedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, time.Time{}, nil
+	}
+	return err == nil, completedAt, err
+}
+
+// StampFirstRun returns both timestamps from the same write. Repeated calls
+// retain the original first run and deadline, including a NULL deadline.
+func (d *taskStoreImpl) StampFirstRun(id int64, timeoutSeconds int) (firstRunAt time.Time, deadlineAt *time.Time, err error) {
+	core, err := d.core()
+	if err != nil {
+		return time.Time{}, nil, err
+	}
 	err = core.NewUpdate().Table("tasks").Set("first_run_at = COALESCE(first_run_at, now())").
 		Set(`deadline_at = CASE
 			WHEN first_run_at IS NOT NULL THEN deadline_at
 			WHEN ? > 0 THEN now() + make_interval(secs => ?)
 			ELSE NULL END`, timeoutSeconds, timeoutSeconds).
-		Where("id = ?", id).Returning("deadline_at").Scan(ctx, &deadline)
-	return deadline, err
+		Where("id = ?", id).Returning("first_run_at, deadline_at").Scan(context.Background(), &firstRunAt, &deadlineAt)
+	return firstRunAt, deadlineAt, err
 }
 
 // TaskAdmissionState contains the values committed by an admission transition.

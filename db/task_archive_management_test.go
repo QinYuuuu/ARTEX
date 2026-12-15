@@ -110,7 +110,8 @@ func TestTaskArchiveManagementList(t *testing.T) {
 	for _, in := range [][2]string{{"alpha", "other"}, {"beta", "ALPHA target"}, {"alpha", "excluded"}} {
 		task, err := tasks.CreateTaskWithOptions(in[1], "goal", TaskCreateOptions{Name: in[0]})
 		require.NoError(t, err)
-		require.NoError(t, tasks.SetStatus(task.ID, "done"))
+		_, err = tasks.SetStatus(task.ID, "done")
+		require.NoError(t, err)
 		job, err := store.QueueTaskArchive(task.ID)
 		require.NoError(t, err)
 		jobs = append(jobs, job)
@@ -156,7 +157,8 @@ func TestTaskArchiveManagementDependenciesAndRecovery(t *testing.T) {
 		t.Helper()
 		task, err := tasks.CreateTaskWithOptions("desc", "goal", TaskCreateOptions{SourceTaskIDs: sources})
 		require.NoError(t, err)
-		require.NoError(t, tasks.SetPaused(task.ID, true))
+		_, err = tasks.ApplyTaskPause(task.ID)
+		require.NoError(t, err)
 		return task
 	}
 	a, b := create(), create()
@@ -231,7 +233,8 @@ func TestTaskArchiveManagementConcurrentClaims(t *testing.T) {
 	for range 5 {
 		task, err := tasks.CreateTaskWithOptions("desc", "goal", TaskCreateOptions{})
 		require.NoError(t, err)
-		require.NoError(t, tasks.SetPaused(task.ID, true))
+		_, err = tasks.ApplyTaskPause(task.ID)
+		require.NoError(t, err)
 		job, err := store.QueueTaskArchive(task.ID)
 		require.NoError(t, err)
 		ids = append(ids, job.ID)
@@ -295,7 +298,8 @@ func TestTaskArchiveManagementOuterRollback(t *testing.T) {
 	require.NoError(t, llmStore.EnsureLLMRecordsTable())
 	task, err := tasks.CreateTaskWithOptions("nested archive", "goal", TaskCreateOptions{})
 	require.NoError(t, err)
-	require.NoError(t, tasks.SetPaused(task.ID, true))
+	_, err = tasks.ApplyTaskPause(task.ID)
+	require.NoError(t, err)
 	tx, err := d.Core.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	require.NoError(t, err)
 	defer tx.Rollback()

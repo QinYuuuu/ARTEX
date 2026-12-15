@@ -23,7 +23,7 @@
 - **任务恢复**　[启动恢复](internal/runtime/task/recovery.go) 仅重置新加载任务的残留运行中意图。恢复暂停状态和超时计时后，为所有已准入且未终态的任务启动循环，暂停的循环保持空闲。[归档恢复](internal/runtime/task/archive.go) 只为指定任务恢复暂停和超时状态。
 - **任务启动**　[第 0 轮](internal/runtime/task/bootstrap.go) 在任务操作和应用生命周期内执行，沿用任务的取消上下文和[模型链](internal/runtime/llm/goals.go)。[目标组件](component/tasks/goals.go) 检查已有目标、整理拆解结果，仅在没有有效结果时补写非空的原始目标。
 - **执行存储**　[意图组件](component/tasks/intents.go) 封装领取和条件状态更新。[活动组件](component/activity/writer.go) 处理写入重试和失败诊断，提交成功后由活动发布器广播。[模型运行时](internal/runtime/llm/runtime.go) 提供当前重试配置。任务创建、恢复、准入、暂停、排队、规划和超时收尾直接使用 [db.TaskStore](db/tasks.go)。Store 接口统一定义在 db 包。
-- **写入与恢复**　跨 Store 事务由 `db` 协调，复用当前事务执行器并保持锁顺序。[生命周期写入](internal/runtime/task/writes.go) 提交后才发布内存状态。文件单独暂存，失败时逆序恢复，提交后清理。
+- **写入与恢复**　跨 Store 事务由 `db` 协调，复用当前事务执行器并保持锁顺序。[生命周期写入](internal/runtime/task/writes.go) 提交后才发布内存状态。首次运行时间、截止时间和完成时间均取自 PostgreSQL 同一次写入的 `RETURNING` 结果。文件单独暂存，失败时逆序恢复，提交后清理。
 - **删除与归档**　共用[准入屏障](internal/runtime/task/admission.go)，[等待任务、聊天和旁路提问结束](internal/runtime/task/drain.go)的总时限为 10 秒，支持取消。提交前失败恢复屏障。[删除组件](component/tasks/deletion.go) 协调文件、流量和数据库操作。删除提交后先移除句柄和引用，再停止执行并清缓存。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。
 
 ## 任务执行循环

@@ -355,63 +355,6 @@ func (_c *MockTaskStore_DeleteTaskCascadePrepared_Call) RunAndReturn(run func(id
 	return _c
 }
 
-// Dequeue provides a mock function for the type MockTaskStore
-func (_mock *MockTaskStore) Dequeue(id int64, clearMode bool) error {
-	ret := _mock.Called(id, clearMode)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Dequeue")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, bool) error); ok {
-		r0 = returnFunc(id, clearMode)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockTaskStore_Dequeue_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Dequeue'
-type MockTaskStore_Dequeue_Call struct {
-	*mock.Call
-}
-
-// Dequeue is a helper method to define mock.On call
-//   - id int64
-//   - clearMode bool
-func (_e *MockTaskStore_Expecter) Dequeue(id any, clearMode any) *MockTaskStore_Dequeue_Call {
-	return &MockTaskStore_Dequeue_Call{Call: _e.mock.On("Dequeue", id, clearMode)}
-}
-
-func (_c *MockTaskStore_Dequeue_Call) Run(run func(id int64, clearMode bool)) *MockTaskStore_Dequeue_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 bool
-		if args[1] != nil {
-			arg1 = args[1].(bool)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskStore_Dequeue_Call) Return(err error) *MockTaskStore_Dequeue_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockTaskStore_Dequeue_Call) RunAndReturn(run func(id int64, clearMode bool) error) *MockTaskStore_Dequeue_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // EnqueueTask provides a mock function for the type MockTaskStore
 func (_mock *MockTaskStore) EnqueueTask(id int64, mode string) (time.Time, string, error) {
 	ret := _mock.Called(id, mode)
@@ -799,78 +742,32 @@ func (_c *MockTaskStore_SetParentRef_Call) RunAndReturn(run func(id int64, paren
 	return _c
 }
 
-// SetPaused provides a mock function for the type MockTaskStore
-func (_mock *MockTaskStore) SetPaused(id int64, paused bool) error {
-	ret := _mock.Called(id, paused)
-
-	if len(ret) == 0 {
-		panic("no return value specified for SetPaused")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, bool) error); ok {
-		r0 = returnFunc(id, paused)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockTaskStore_SetPaused_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetPaused'
-type MockTaskStore_SetPaused_Call struct {
-	*mock.Call
-}
-
-// SetPaused is a helper method to define mock.On call
-//   - id int64
-//   - paused bool
-func (_e *MockTaskStore_Expecter) SetPaused(id any, paused any) *MockTaskStore_SetPaused_Call {
-	return &MockTaskStore_SetPaused_Call{Call: _e.mock.On("SetPaused", id, paused)}
-}
-
-func (_c *MockTaskStore_SetPaused_Call) Run(run func(id int64, paused bool)) *MockTaskStore_SetPaused_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 bool
-		if args[1] != nil {
-			arg1 = args[1].(bool)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskStore_SetPaused_Call) Return(err error) *MockTaskStore_SetPaused_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockTaskStore_SetPaused_Call) RunAndReturn(run func(id int64, paused bool) error) *MockTaskStore_SetPaused_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // SetStatus provides a mock function for the type MockTaskStore
-func (_mock *MockTaskStore) SetStatus(id int64, status string) error {
+func (_mock *MockTaskStore) SetStatus(id int64, status string) (*time.Time, error) {
 	ret := _mock.Called(id, status)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SetStatus")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string) error); ok {
+	var r0 *time.Time
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string) (*time.Time, error)); ok {
+		return returnFunc(id, status)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64, string) *time.Time); ok {
 		r0 = returnFunc(id, status)
 	} else {
-		r0 = ret.Error(0)
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*time.Time)
+		}
 	}
-	return r0
+	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
+		r1 = returnFunc(id, status)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
 // MockTaskStore_SetStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetStatus'
@@ -903,18 +800,18 @@ func (_c *MockTaskStore_SetStatus_Call) Run(run func(id int64, status string)) *
 	return _c
 }
 
-func (_c *MockTaskStore_SetStatus_Call) Return(err error) *MockTaskStore_SetStatus_Call {
-	_c.Call.Return(err)
+func (_c *MockTaskStore_SetStatus_Call) Return(completedAt *time.Time, err error) *MockTaskStore_SetStatus_Call {
+	_c.Call.Return(completedAt, err)
 	return _c
 }
 
-func (_c *MockTaskStore_SetStatus_Call) RunAndReturn(run func(id int64, status string) error) *MockTaskStore_SetStatus_Call {
+func (_c *MockTaskStore_SetStatus_Call) RunAndReturn(run func(id int64, status string) (*time.Time, error)) *MockTaskStore_SetStatus_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // SetTerminalStatusGuarded provides a mock function for the type MockTaskStore
-func (_mock *MockTaskStore) SetTerminalStatusGuarded(id int64, status string) (bool, error) {
+func (_mock *MockTaskStore) SetTerminalStatusGuarded(id int64, status string) (bool, time.Time, error) {
 	ret := _mock.Called(id, status)
 
 	if len(ret) == 0 {
@@ -922,8 +819,9 @@ func (_mock *MockTaskStore) SetTerminalStatusGuarded(id int64, status string) (b
 	}
 
 	var r0 bool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, string) (bool, error)); ok {
+	var r1 time.Time
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(int64, string) (bool, time.Time, error)); ok {
 		return returnFunc(id, status)
 	}
 	if returnFunc, ok := ret.Get(0).(func(int64, string) bool); ok {
@@ -931,12 +829,17 @@ func (_mock *MockTaskStore) SetTerminalStatusGuarded(id int64, status string) (b
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, string) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(int64, string) time.Time); ok {
 		r1 = returnFunc(id, status)
 	} else {
-		r1 = ret.Error(1)
+		r1 = ret.Get(1).(time.Time)
 	}
-	return r0, r1
+	if returnFunc, ok := ret.Get(2).(func(int64, string) error); ok {
+		r2 = returnFunc(id, status)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
 }
 
 // MockTaskStore_SetTerminalStatusGuarded_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetTerminalStatusGuarded'
@@ -969,42 +872,48 @@ func (_c *MockTaskStore_SetTerminalStatusGuarded_Call) Run(run func(id int64, st
 	return _c
 }
 
-func (_c *MockTaskStore_SetTerminalStatusGuarded_Call) Return(won bool, err error) *MockTaskStore_SetTerminalStatusGuarded_Call {
-	_c.Call.Return(won, err)
+func (_c *MockTaskStore_SetTerminalStatusGuarded_Call) Return(won bool, completedAt time.Time, err error) *MockTaskStore_SetTerminalStatusGuarded_Call {
+	_c.Call.Return(won, completedAt, err)
 	return _c
 }
 
-func (_c *MockTaskStore_SetTerminalStatusGuarded_Call) RunAndReturn(run func(id int64, status string) (bool, error)) *MockTaskStore_SetTerminalStatusGuarded_Call {
+func (_c *MockTaskStore_SetTerminalStatusGuarded_Call) RunAndReturn(run func(id int64, status string) (bool, time.Time, error)) *MockTaskStore_SetTerminalStatusGuarded_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // StampFirstRun provides a mock function for the type MockTaskStore
-func (_mock *MockTaskStore) StampFirstRun(id int64, timeoutSeconds int) (*time.Time, error) {
+func (_mock *MockTaskStore) StampFirstRun(id int64, timeoutSeconds int) (time.Time, *time.Time, error) {
 	ret := _mock.Called(id, timeoutSeconds)
 
 	if len(ret) == 0 {
 		panic("no return value specified for StampFirstRun")
 	}
 
-	var r0 *time.Time
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, int) (*time.Time, error)); ok {
+	var r0 time.Time
+	var r1 *time.Time
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(int64, int) (time.Time, *time.Time, error)); ok {
 		return returnFunc(id, timeoutSeconds)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, int) *time.Time); ok {
+	if returnFunc, ok := ret.Get(0).(func(int64, int) time.Time); ok {
 		r0 = returnFunc(id, timeoutSeconds)
 	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*time.Time)
-		}
+		r0 = ret.Get(0).(time.Time)
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, int) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(int64, int) *time.Time); ok {
 		r1 = returnFunc(id, timeoutSeconds)
 	} else {
-		r1 = ret.Error(1)
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(*time.Time)
+		}
 	}
-	return r0, r1
+	if returnFunc, ok := ret.Get(2).(func(int64, int) error); ok {
+		r2 = returnFunc(id, timeoutSeconds)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
 }
 
 // MockTaskStore_StampFirstRun_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StampFirstRun'
@@ -1037,12 +946,12 @@ func (_c *MockTaskStore_StampFirstRun_Call) Run(run func(id int64, timeoutSecond
 	return _c
 }
 
-func (_c *MockTaskStore_StampFirstRun_Call) Return(time1 *time.Time, err error) *MockTaskStore_StampFirstRun_Call {
-	_c.Call.Return(time1, err)
+func (_c *MockTaskStore_StampFirstRun_Call) Return(firstRunAt time.Time, deadlineAt *time.Time, err error) *MockTaskStore_StampFirstRun_Call {
+	_c.Call.Return(firstRunAt, deadlineAt, err)
 	return _c
 }
 
-func (_c *MockTaskStore_StampFirstRun_Call) RunAndReturn(run func(id int64, timeoutSeconds int) (*time.Time, error)) *MockTaskStore_StampFirstRun_Call {
+func (_c *MockTaskStore_StampFirstRun_Call) RunAndReturn(run func(id int64, timeoutSeconds int) (time.Time, *time.Time, error)) *MockTaskStore_StampFirstRun_Call {
 	_c.Call.Return(run)
 	return _c
 }

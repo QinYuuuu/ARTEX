@@ -91,7 +91,7 @@ func TestTaskArchiveBlockersIgnoreQueuedDependents(t *testing.T) {
 	if blockers[source.ID] != dependent.ID {
 		t.Fatalf("source blocker=%d, want dependent %d", blockers[source.ID], dependent.ID)
 	}
-	if err := NewTaskStoreWithDB(d).SetPaused(dependent.ID, true); err != nil {
+	if _, err := NewTaskStoreWithDB(d).ApplyTaskPause(dependent.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchive(dependent.ID); err != nil {
@@ -112,7 +112,7 @@ func TestRecoverInterruptedArchiveRequiresManualRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewTaskStoreWithDB(d).SetPaused(task.ID, true); err != nil {
+	if _, err := NewTaskStoreWithDB(d).ApplyTaskPause(task.ID); err != nil {
 		t.Fatal(err)
 	}
 	queued, err := NewTaskArchiveStoreWithDB(d).QueueTaskArchive(task.ID)

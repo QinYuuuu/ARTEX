@@ -330,7 +330,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 		}
 		return nil
 	}
-	if err := NewTaskStoreWithDB(d).SetPaused(taskA.ID, true); err != nil {
+	if _, err := NewTaskStoreWithDB(d).ApplyTaskPause(taskA.ID); err != nil {
 		t.Fatal(err)
 	}
 	groups, _, _, err = findingStore.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
@@ -340,10 +340,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	if group := groupForTask(groups, taskA.ID); group == nil || group.TaskStatus != "paused" {
 		t.Fatalf("paused task group status mismatch: %+v", groups)
 	}
-	if err := NewTaskStoreWithDB(d).SetPaused(taskA.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := NewTaskStoreWithDB(d).EnqueueTask(taskA.ID, "resume"); err != nil {
+	if _, err := NewTaskStoreWithDB(d).ApplyTaskAdmission(taskA.ID, "running", true, "resume", false, taskA.Status); err != nil {
 		t.Fatal(err)
 	}
 	groups, _, _, err = findingStore.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
@@ -353,7 +350,7 @@ func TestFindingGroupsAndUnassignedPaging(t *testing.T) {
 	if group := groupForTask(groups, taskA.ID); group == nil || group.TaskStatus != "queued" {
 		t.Fatalf("queued task group status mismatch: %+v", groups)
 	}
-	if err := NewTaskStoreWithDB(d).SetStatus(taskA.ID, "done"); err != nil {
+	if _, err := NewTaskStoreWithDB(d).SetStatus(taskA.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	groups, _, _, err = findingStore.ListFindingGroups(FindingFilter{VulnClass: vc}, 1, 10)
