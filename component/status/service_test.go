@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	mocktraffic "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/store/traffic"
+	mocksqlite "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/store/database/sqlite"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -39,7 +39,7 @@ func TestStatsWithoutTask(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			assets := mockdb.NewMockAssetStore(t)
 			assets.EXPECT().CountsByType().Return(map[string]int{"ip": 2, "app": 3}, nil).Once()
-			traffic := mocktraffic.NewMockStore(t)
+			traffic := mocksqlite.NewMockExchangeStore(t)
 			traffic.EXPECT().Count().Return(0, errors.New("best effort")).Once()
 			reader := mockruntime.NewMockTaskReader(t)
 			reader.EXPECT().Ready().Return(true).Once()

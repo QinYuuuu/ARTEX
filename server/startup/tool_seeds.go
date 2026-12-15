@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
-	"github.com/Autumn-27/artex/traffic"
 )
 
 // toolSeeds borrows the existing pool for the duration of startup. The
@@ -36,11 +35,10 @@ func SeedBuiltinTools(store db.ToolSeedStore) {
 	// Seed the traffic host tools so they're bindable per-agent like built-ins.
 	// Default binding = worker (preserves prior behavior). Their runtime availability
 	// is still gated by the global capture switch.
-	trafficAgents, _ := json.Marshal([]string{"worker"})
-	for _, t := range traffic.SeedToolMetas() {
-		schema, _ := json.Marshal(t.InputSchema())
-		if err := store.SeedTool(t.Name(), t.Description(), schema, trafficAgents); err != nil {
-			log.Printf("[tools] seed %s 失败: %v", t.Name(), err)
+	for _, t := range hosttool.TrafficDefaults() {
+		agents, _ := json.Marshal(t.Agents)
+		if err := store.SeedTool(t.Key, t.Description, t.Schema, agents); err != nil {
+			log.Printf("[tools] seed %s 失败: %v", t.Key, err)
 		}
 	}
 }

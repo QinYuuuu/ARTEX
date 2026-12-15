@@ -12,7 +12,7 @@ import (
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/stretchr/testify/require"
 )
 

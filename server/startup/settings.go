@@ -9,7 +9,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 // InitializeSettings loads persisted values once, before publishing runtime

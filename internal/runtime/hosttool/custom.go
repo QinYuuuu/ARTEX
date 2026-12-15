@@ -19,7 +19,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	toolcomponent "github.com/Autumn-27/artex/component/tool"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Autumn-27/artex/builder/trafficproxy"
 	"github.com/Autumn-27/artex/builder/websearch"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -17,8 +18,7 @@ import (
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
-	"github.com/Autumn-27/artex/traffic"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 type service struct {
@@ -274,7 +274,7 @@ func (s *service) setTrafficEnabled(on bool) error {
 func (s *service) setGlobalProxy(raw string) error {
 	raw = strings.TrimSpace(raw)
 	if raw != "" {
-		if _, err := traffic.ValidateProxyURL(raw); err != nil {
+		if _, err := trafficproxy.ValidateProxyURL(raw); err != nil {
 			return err
 		}
 	}

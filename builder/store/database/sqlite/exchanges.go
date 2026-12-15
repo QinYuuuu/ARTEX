@@ -9,15 +9,19 @@ import (
 	"unicode/utf8"
 )
 
-// ExchangeStore owns exchanges and coordinates atomic writes to dependent tables.
-type ExchangeStore interface {
-	Record(Exchange, string) error
-	Import([]Exchange) (int64, error)
-	Search(host string, page, size int) ([]ExchangeMeta, error)
+// ExchangeReader provides the index queries used by the management API and agent tools.
+type ExchangeReader interface {
 	Query(host, port, contains, bodyContains string, page, limit int) ([]ExchangeMeta, error)
 	Page(PageQuery, int, int) ([]ExchangeMeta, int, error)
 	Hosts() ([]HostCount, error)
 	Count() (int, error)
+}
+
+// ExchangeStore owns exchanges and coordinates atomic writes to dependent tables.
+type ExchangeStore interface {
+	ExchangeReader
+	Record(Exchange, string) error
+	Import([]Exchange) (int64, error)
 	MatchingHosts(string) ([]string, error)
 	HasLegacy() (bool, error)
 	HostsEmpty([]string) (bool, error)
@@ -108,22 +112,6 @@ func (s *exchangeStore) metadata(q string, args ...any) ([]ExchangeMeta, error) 
 		out = append(out, m)
 	}
 	return out, rows.Err()
-}
-
-// Search returns paged exchange metadata (never bodies).
-func (s *exchangeStore) Search(host string, page, size int) ([]ExchangeMeta, error) {
-	if size <= 0 || size > 500 {
-		size = 100
-	}
-	q := selectMetadata
-	args := []any{}
-	if host != "" {
-		q += ` WHERE host=?`
-		args = append(args, host)
-	}
-	q += ` ORDER BY ts DESC LIMIT ? OFFSET ?`
-	args = append(args, size, page*size)
-	return s.metadata(q, args...)
 }
 
 func (s *exchangeStore) Query(hostName, port, contains, bodyContains string, page, limit int) ([]ExchangeMeta, error) {

@@ -480,13 +480,58 @@ packages:
           pkgname: mock_logruntime
           structname: MockReader
           filename: reader.go
-  github.com/Autumn-27/artex/builder/store/traffic:
+  github.com/Autumn-27/artex/builder/store/database/sqlite:
+    interfaces:
+      ExchangeBodyStore:
+        config:
+          pkgname: mock_sqlite
+          structname: MockExchangeBodyStore
+          filename: exchange_body_store.go
+      BlobRefStore:
+        config:
+          pkgname: mock_sqlite
+          structname: MockBlobRefStore
+          filename: blob_ref_store.go
+      IndexMaintenance:
+        config:
+          pkgname: mock_sqlite
+          structname: MockIndexMaintenance
+          filename: index_maintenance.go
+      Reclamation:
+        config:
+          pkgname: mock_sqlite
+          structname: MockReclamation
+          filename: reclamation.go
+      ExchangeStore:
+        config:
+          pkgname: mock_sqlite
+          structname: MockExchangeStore
+          filename: exchange_store.go
+      DeleteStage:
+        config:
+          pkgname: mock_sqlite
+          structname: MockDeleteStage
+          filename: delete_stage.go
+  github.com/Autumn-27/artex/builder/store/file/traffic:
     interfaces:
       Store:
         config:
-          pkgname: mock_traffic
+          pkgname: mock_trafficfile
           structname: MockStore
           filename: store.go
+      DeleteStage:
+        config:
+          pkgname: mock_trafficfile
+          structname: MockDeleteStage
+          filename: delete_stage.go
+  github.com/Autumn-27/artex/internal/runtime/traffic:
+    interfaces:
+      Recording:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockRecording
+          filename: recording.go
   github.com/Autumn-27/artex/internal/runtime/llm:
     interfaces:
       ModelTasks:

@@ -6,16 +6,20 @@ import (
 	"strings"
 	"time"
 
-	trafficstore "github.com/Autumn-27/artex/builder/store/traffic"
+	"github.com/Autumn-27/artex/builder/store/database/sqlite"
+	trafficfile "github.com/Autumn-27/artex/builder/store/file/traffic"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/trafficruntime"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 type service struct {
-	store     trafficstore.Store
+	exchanges sqlite.ExchangeReader
+	files     trafficfile.Reader
+	bodies    sqlite.ExchangeBodyStore
+	recorder  trafficruntime.Recording
 	runtime   trafficruntime.AgentProxy
 	downloads trafficruntime.Downloads
 }
@@ -27,11 +31,18 @@ func New(cfg *config.Config) (component.Traffic, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: trafficstore.New(runtime.Recorder), runtime: runtime, downloads: trafficruntime.Get()}, nil
+	s := &service{runtime: runtime, downloads: trafficruntime.Get()}
+	if recorder := runtime.Recorder; recorder != nil {
+		s.exchanges = recorder.Exchanges()
+		s.files = recorder.Files()
+		s.bodies = recorder.Bodies()
+		s.recorder = recorder
+	}
+	return s, nil
 }
 
 func (s *service) Ready(context.Context) error {
-	if s.store == nil {
+	if s.exchanges == nil {
 		return apperrors.New(apperrors.NotFound, "traffic disabled")
 	}
 	return nil
@@ -39,11 +50,11 @@ func (s *service) Ready(context.Context) error {
 
 func (s *service) List(_ context.Context, q dto.TrafficQuery) dto.TrafficPage {
 	out := dto.TrafficPage{Exchanges: []dto.TrafficExchange{}}
-	if s.store == nil {
+	if s.exchanges == nil {
 		return out
 	}
-	rows, matched, _ := s.store.Page(trafficstore.PageQuery{Host: q.Host, Method: q.Method, Query: q.Query, Body: q.Body, Path: q.Path, Status: q.Status, RespMin: q.RespMin, RespMax: q.RespMax, Sort: q.Sort, Order: q.Order}, q.Page, q.Size)
-	count, _ := s.store.Count()
+	rows, matched, _ := s.exchanges.Page(sqlite.PageQuery{Host: q.Host, Method: q.Method, Query: q.Query, Body: q.Body, Path: q.Path, Status: q.Status, RespMin: q.RespMin, RespMax: q.RespMax, Sort: q.Sort, Order: q.Order}, q.Page, q.Size)
+	count, _ := s.exchanges.Count()
 	state := s.runtime.State()
 	out.Available = true
 	out.Enabled = state.Enabled
@@ -59,10 +70,10 @@ func (s *service) List(_ context.Context, q dto.TrafficQuery) dto.TrafficPage {
 }
 
 func (s *service) Hosts(context.Context) ([]dto.TrafficHost, error) {
-	if s.store == nil {
+	if s.exchanges == nil {
 		return []dto.TrafficHost{}, nil
 	}
-	rows, err := s.store.Hosts()
+	rows, err := s.exchanges.Hosts()
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +95,7 @@ func (s *service) DeleteHost(ctx context.Context, host string) (int64, error) {
 	if host == "" {
 		return 0, apperrors.New(apperrors.Invalid, "missing host")
 	}
-	return s.store.DeleteHost(host)
+	return s.recorder.DeleteHost(host)
 }
 
 func (s *service) DeleteHosts(ctx context.Context, hosts []string) (int64, error) {
@@ -100,29 +111,15 @@ func (s *service) DeleteHosts(ctx context.Context, hosts []string) (int64, error
 	if len(cleaned) == 0 {
 		return 0, apperrors.New(apperrors.Invalid, "missing hosts")
 	}
-	return s.store.DeleteHostsExact(cleaned)
+	return s.recorder.DeleteHostsExact(cleaned)
 }
 
 func (s *service) DeleteAll(ctx context.Context) (dto.TrafficPurge, error) {
 	if err := s.Ready(ctx); err != nil {
 		return dto.TrafficPurge{}, err
 	}
-	n, reclaimed, err := s.store.DeleteAll()
+	n, reclaimed, err := s.recorder.DeleteAll()
 	return dto.TrafficPurge{Deleted: n, Reclaimed: reclaimed}, err
-}
-
-func (s *service) Exchange(ctx context.Context, id string) (dto.TrafficDetail, error) {
-	if err := s.Ready(ctx); err != nil {
-		return dto.TrafficDetail{}, err
-	}
-	if id == "" {
-		return dto.TrafficDetail{}, apperrors.New(apperrors.Invalid, "missing id")
-	}
-	req, resp, err := s.store.Get(id)
-	if err != nil {
-		return dto.TrafficDetail{}, apperrors.New(apperrors.NotFound, err.Error())
-	}
-	return dto.TrafficDetail{Request: req, Response: resp}, nil
 }
 
 func (s *service) OpenBlob(ctx context.Context, hash string) (dto.TrafficBlob, error) {
@@ -133,7 +130,7 @@ func (s *service) OpenBlob(ctx context.Context, hash string) (dto.TrafficBlob, e
 	if hash == "" {
 		return dto.TrafficBlob{}, apperrors.New(apperrors.Invalid, "missing hash")
 	}
-	file, size, err := s.store.Blob(hash)
+	file, size, err := s.files.OpenBlob(hash)
 	if err != nil {
 		return dto.TrafficBlob{}, apperrors.New(apperrors.NotFound, err.Error())
 	}

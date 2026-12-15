@@ -78,28 +78,39 @@ func (d *DB) CompactIndex(ctx context.Context) error {
 
 // Reclamation pins a single connection across bounded steps. The recorder
 // owns the write lock, scheduling and cancellation between steps.
-type Reclamation struct {
+type Reclamation interface {
+	Step(context.Context) (bool, error)
+	Checkpoint(context.Context) error
+	Close() error
+}
+
+type IndexMaintenance interface {
+	BeginReclamation(context.Context) (Reclamation, error)
+	CompactIndex(context.Context) error
+}
+
+type reclamation struct {
 	db     *DB
 	conn   *sql.Conn
 	merges int
 }
 
-func (d *DB) BeginReclamation(ctx context.Context) (*Reclamation, error) {
+func (d *DB) BeginReclamation(ctx context.Context) (Reclamation, error) {
 	conn, err := d.BunDB.DB.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &Reclamation{db: d, conn: conn, merges: reclaimMergeSteps}, nil
+	return &reclamation{db: d, conn: conn, merges: reclaimMergeSteps}, nil
 }
 
-func (r *Reclamation) Close() error { return r.conn.Close() }
+func (r *reclamation) Close() error { return r.conn.Close() }
 
-func (r *Reclamation) Checkpoint(ctx context.Context) error {
+func (r *reclamation) Checkpoint(ctx context.Context) error {
 	_, err := r.conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 	return err
 }
 
-func (r *Reclamation) Step(ctx context.Context) (bool, error) {
+func (r *reclamation) Step(ctx context.Context) (bool, error) {
 	conn := r.conn
 	progressed := false
 	if r.merges > 0 {
