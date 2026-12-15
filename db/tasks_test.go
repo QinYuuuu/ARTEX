@@ -42,8 +42,21 @@ func TestTaskStoreUninitialized(t *testing.T) {
 					_, err := store.CreateTaskWithOptions("fixture", "fixture", TaskCreateOptions{})
 					return err
 				},
-				"update": func() error {
-					return store.SetPaused(1, true)
+				"pause": func() error {
+					_, err := store.ApplyTaskPause(1)
+					return err
+				},
+				"status": func() error {
+					_, err := store.SetStatus(1, "running")
+					return err
+				},
+				"terminal": func() error {
+					_, _, err := store.SetTerminalStatusGuarded(1, "done")
+					return err
+				},
+				"first run": func() error {
+					_, _, err := store.StampFirstRun(1, 60)
+					return err
 				},
 				"admission": func() error {
 					_, err := store.ApplyTaskAdmission(1, "running", false, "", false, "pending")
@@ -82,7 +95,7 @@ func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
 	}
 
 	// pause + status
-	if err := NewTaskStoreWithDB(d).SetPaused(tk.ID, true); err != nil {
+	if _, err := NewTaskStoreWithDB(d).ApplyTaskPause(tk.ID); err != nil {
 		t.Fatal(err)
 	}
 	got, err := NewTaskStoreWithDB(d).GetTask(tk.ID)
@@ -100,10 +113,10 @@ func TestTaskLifecycleAndDeleteCascade(t *testing.T) {
 	if g, _ := NewTaskStoreWithDB(d).GetTask(tk.ID); g == nil || !g.Queued {
 		t.Fatalf("queued not persisted: %+v", g)
 	}
-	if err := NewTaskStoreWithDB(d).Dequeue(tk.ID, true); err != nil {
+	if _, err := NewTaskStoreWithDB(d).ApplyTaskAdmission(tk.ID, "running", false, "", false, tk.Status); err != nil {
 		t.Fatal(err)
 	}
-	if g, _ := NewTaskStoreWithDB(d).GetTask(tk.ID); g == nil || g.Queued {
+	if g, _ := NewTaskStoreWithDB(d).GetTask(tk.ID); g == nil || g.Queued || g.Paused || g.QueuedAt != nil || g.QueueMode != "" {
 		t.Fatalf("queued not cleared: %+v", g)
 	}
 
@@ -547,7 +560,7 @@ func TestTaskContextRejectsDuplicatesAndAllowsTerminalLLMEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewTaskStoreWithDB(d).SetStatus(task.ID, "done"); err != nil {
+	if _, err := NewTaskStoreWithDB(d).SetStatus(task.ID, "done"); err != nil {
 		t.Fatal(err)
 	}
 	if err := NewTaskStoreWithDB(d).ReplaceTaskLLMProfiles(task.ID, []int64{profileID}, profileID); err != nil {
@@ -932,16 +945,18 @@ func TestTaskBunQueries(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, writes.SetParentRef(task.ID, "parent"))
-	require.NoError(t, writes.SetPaused(task.ID, true))
+	_, err = writes.ApplyTaskPause(task.ID)
+	require.NoError(t, err)
 	_, _, err = writes.EnqueueTask(task.ID, "resume")
 	require.NoError(t, err)
-	deadline, err := writes.StampFirstRun(task.ID, 120)
+	firstRun, deadline, err := writes.StampFirstRun(task.ID, 120)
 	require.NoError(t, err)
 	require.NotNil(t, deadline)
 	pinned := true
 	_, err = writes.UpdateTask(task.ID, TaskPatch{Pinned: &pinned})
 	require.NoError(t, err)
-	require.NoError(t, writes.SetStatus(task.ID, "done"))
+	completion, err := writes.SetStatus(task.ID, "done")
+	require.NoError(t, err)
 
 	counter.count = 0
 	got, err := reads.GetTask(task.ID)
@@ -963,6 +978,7 @@ func TestTaskBunQueries(t *testing.T) {
 	require.Equal(t, "resume", got.QueueMode)
 	require.Equal(t, "done", got.Status)
 	require.NotNil(t, got.CompletedAt)
+	require.Equal(t, got.CompletedAt, completion)
 	require.Equal(t, task.CreatedAt, got.CreatedAt)
 	require.Equal(t, "parent", got.ParentRef)
 	require.Equal(t, 120, got.TimeoutSeconds)
@@ -970,6 +986,7 @@ func TestTaskBunQueries(t *testing.T) {
 	require.False(t, got.CoverageEnabled)
 	require.Equal(t, deadline, got.DeadlineAt)
 	require.NotNil(t, got.FirstRunAt)
+	require.Equal(t, *got.FirstRunAt, firstRun)
 	require.Equal(t, 120*time.Second, got.DeadlineAt.Sub(*got.FirstRunAt))
 	require.Equal(t, profileIDs, got.LLMProfileIDs)
 	require.Equal(t, &profileIDs[0], got.LLMProfileID)
@@ -1120,18 +1137,24 @@ func TestTaskBunMetadataAndLifecycle(t *testing.T) {
 	require.True(t, got.Paused)
 	require.False(t, got.Queued)
 	require.Nil(t, got.QueuedAt)
-	deadline, err := store.StampFirstRun(task.ID, 60)
+	firstRun, deadline, err := store.StampFirstRun(task.ID, 60)
 	require.NoError(t, err)
 	require.NotNil(t, deadline)
-	sameDeadline, err := store.StampFirstRun(task.ID, 600)
+	sameFirstRun, sameDeadline, err := store.StampFirstRun(task.ID, 600)
 	require.NoError(t, err)
+	require.Equal(t, firstRun, sameFirstRun)
 	require.Equal(t, deadline, sameDeadline)
-	won, err := store.SetTerminalStatusGuarded(task.ID, "timeout")
+	won, completed, err := store.SetTerminalStatusGuarded(task.ID, "timeout")
 	require.NoError(t, err)
 	require.True(t, won)
-	won, err = store.SetTerminalStatusGuarded(task.ID, "done")
+	won, lostStamp, err := store.SetTerminalStatusGuarded(task.ID, "done")
 	require.NoError(t, err)
 	require.False(t, won)
+	require.Zero(t, lostStamp)
+	got, err = store.GetTask(task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "timeout", got.Status)
+	require.Equal(t, &completed, got.CompletedAt)
 	_, err = store.ApplyTaskAdmission(task.ID, "running", false, "resume", false, "created")
 	require.ErrorIs(t, err, sql.ErrNoRows)
 	state, err = store.ApplyTaskAdmission(task.ID, "running", false, "resume", false, "timeout")
@@ -1167,6 +1190,71 @@ func TestTaskBunMetadataAndLifecycle(t *testing.T) {
 	got, err = store.GetTask(task.ID)
 	require.NoError(t, err)
 	require.Nil(t, got)
+	// A missing row must not look like a successful write with NULL completed_at.
+	_, err = store.SetStatus(task.ID, "done")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	won, _, err = store.SetTerminalStatusGuarded(task.ID, "timeout")
+	require.NoError(t, err)
+	require.False(t, won)
+}
+
+func TestTaskLifecycleTimestamps(t *testing.T) {
+	d, _ := initTestDB(t)
+	store := NewTaskStoreWithDB(d)
+	task, err := store.CreateTaskWithOptions("timestamps", "goal", TaskCreateOptions{})
+	require.NoError(t, err)
+
+	first, deadline, err := store.StampFirstRun(task.ID, 0)
+	require.NoError(t, err)
+	require.NotZero(t, first)
+	require.Nil(t, deadline)
+	again, deadline, err := store.StampFirstRun(task.ID, 60)
+	require.NoError(t, err)
+	require.Equal(t, first, again)
+	require.Nil(t, deadline)
+
+	// Concurrent terminal transitions share one winner and one persisted stamp.
+	type result struct {
+		status    string
+		won       bool
+		completed time.Time
+		err       error
+	}
+	var wg sync.WaitGroup
+	results := []result{{status: "timeout"}, {status: "done"}}
+	for i := range results {
+		wg.Go(func() {
+			r := &results[i]
+			r.won, r.completed, r.err = store.SetTerminalStatusGuarded(task.ID, r.status)
+		})
+	}
+	wg.Wait()
+	got, err := store.GetTask(task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.NotNil(t, got.CompletedAt)
+	require.NotEqual(t, results[0].won, results[1].won)
+	for _, r := range results {
+		require.NoError(t, r.err)
+		if r.won {
+			require.Equal(t, got.Status, r.status)
+			require.Equal(t, *got.CompletedAt, r.completed)
+		} else {
+			require.Zero(t, r.completed)
+		}
+	}
+
+	completed, err := store.SetStatus(task.ID, "failed")
+	require.NoError(t, err)
+	require.Equal(t, got.CompletedAt, completed)
+	completed, err = store.SetStatus(task.ID, "running")
+	require.NoError(t, err)
+	require.Nil(t, completed)
+	got, err = store.GetTask(task.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.CompletedAt)
+	require.Equal(t, &first, got.FirstRunAt)
+	require.Nil(t, got.DeadlineAt)
 }
 
 func TestTaskBunLegacyNullDefaults(t *testing.T) {
@@ -1244,11 +1332,11 @@ func TestTaskQueuePreservesBootstrapAndFIFOPosition(t *testing.T) {
 
 	// Pausing a queued task removes it from the queue but keeps its required
 	// startup mode. A later requeue receives a new tail position.
-	if err := NewTaskStoreWithDB(d).Dequeue(task.ID, false); err != nil {
+	if _, err := NewTaskStoreWithDB(d).ApplyTaskPause(task.ID); err != nil {
 		t.Fatal(err)
 	}
 	paused, err := NewTaskStoreWithDB(d).GetTask(task.ID)
-	if err != nil || paused == nil || paused.Queued || paused.QueueMode != "bootstrap" {
+	if err != nil || paused == nil || !paused.Paused || paused.Queued || paused.QueuedAt != nil || paused.QueueMode != "bootstrap" {
 		t.Fatalf("paused queue metadata: task=%+v err=%v", paused, err)
 	}
 	time.Sleep(time.Millisecond)

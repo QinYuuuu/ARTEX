@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -157,22 +156,15 @@ func StampFirstRun(r *Registry, store db.TaskStore, id string, timeoutSeconds in
 		return 0, err
 	}
 	defer r.LockStateChange()()
-	deadline, err := store.StampFirstRun(n, timeoutSeconds)
+	firstRunAt, deadlineAt, err := store.StampFirstRun(n, timeoutSeconds)
 	if err != nil {
 		return 0, err
 	}
-	var deadlineUnix int64
-	if deadline != nil {
-		deadlineUnix = deadline.Unix()
-	}
-	now := time.Now()
 	publishLifecycle(r, id, func(state *Lifecycle) {
-		if state.FirstRunAt.IsZero() {
-			state.FirstRunAt = now
-		}
-		state.DeadlineAt = timeOrZero(deadline)
+		state.FirstRunAt = firstRunAt
+		state.DeadlineAt = timeOrZero(deadlineAt)
 	})
-	return deadlineUnix, nil
+	return unixOrZero(deadlineAt), nil
 }
 
 // SetStatusGuarded commits a terminal status only when no other terminal
@@ -186,22 +178,18 @@ func SetStatusGuarded(r *Registry, store db.TaskStore, id, status string) (won b
 		return false, err
 	}
 	defer r.LockStateChange()()
-	won, err = store.SetTerminalStatusGuarded(n, status)
+	won, completedAt, err := store.SetTerminalStatusGuarded(n, status)
 	if err != nil || !won {
 		return won, err
 	}
-	now := time.Now()
 	publishLifecycle(r, id, func(state *Lifecycle) {
 		state.Status = status
-		if state.CompletedAt.IsZero() {
-			state.CompletedAt = now
-		}
+		state.CompletedAt = completedAt
 	})
 	return true, nil
 }
 
-// SetStatus persists a lifecycle status and mirrors the database's
-// completed_at rule on the live handle without a reload.
+// SetStatus publishes the completion time returned by the status write.
 func SetStatus(r *Registry, store db.TaskStore, id, status string) error {
 	if r == nil || store == nil {
 		return errExecutionUnavailable
@@ -211,20 +199,13 @@ func SetStatus(r *Registry, store db.TaskStore, id, status string) error {
 		return err
 	}
 	defer r.LockStateChange()()
-	err = store.SetStatus(n, status)
+	completedAt, err := store.SetStatus(n, status)
 	if err != nil {
 		return err
 	}
-	now := time.Now()
 	publishLifecycle(r, id, func(state *Lifecycle) {
 		state.Status = status
-		if dto.IsTaskTerminal(status) {
-			if state.CompletedAt.IsZero() {
-				state.CompletedAt = now
-			}
-		} else {
-			state.CompletedAt = time.Time{}
-		}
+		state.CompletedAt = timeOrZero(completedAt)
 	})
 	return nil
 }

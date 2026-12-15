@@ -111,59 +111,69 @@ func TestEnqueuePublishesCommittedPosition(t *testing.T) {
 	require.Equal(t, "resume", handle.state.QueueMode)
 }
 
-func TestStampFirstRunPublishesOnlyOnce(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
+func TestStampFirstRunPublishesStoredTimes(t *testing.T) {
+	first := time.Unix(940, 123000)
+	deadline := first.Add(time.Minute)
+	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{FirstRunAt: time.Unix(1, 0)}}
 	registry := writesRegistry(t, handle)
-	deadline := time.Unix(1_000, 0)
 	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().StampFirstRun(int64(7), 60).Return(&deadline, nil).Twice()
-	got, err := StampFirstRun(registry, store, "7", 60)
-	require.NoError(t, err)
-	require.Equal(t, deadline.Unix(), got)
-	require.False(t, handle.state.FirstRunAt.IsZero())
-	require.Equal(t, deadline, handle.state.DeadlineAt)
+	store.EXPECT().StampFirstRun(int64(7), 60).Return(first, &deadline, nil).Twice()
+	for range 2 {
+		got, err := StampFirstRun(registry, store, "7", 60)
+		require.NoError(t, err)
+		require.Equal(t, deadline.Unix(), got)
+		require.Equal(t, first, handle.state.FirstRunAt)
+		require.Equal(t, deadline, handle.state.DeadlineAt)
+	}
+}
 
-	first := handle.state.FirstRunAt
-	require.NoError(t, func() error {
-		_, err := StampFirstRun(registry, store, "7", 60)
-		return err
-	}())
-	require.Equal(t, first, handle.state.FirstRunAt, "first run stamp must not move")
+func TestStampFirstRunWithoutDeadline(t *testing.T) {
+	first := time.Unix(940, 0)
+	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{DeadlineAt: time.Unix(1, 0)}}
+	registry := writesRegistry(t, handle)
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().StampFirstRun(int64(7), 0).Return(first, nil, nil).Once()
+	got, err := StampFirstRun(registry, store, "7", 0)
+	require.NoError(t, err)
+	require.Zero(t, got)
+	require.Equal(t, first, handle.state.FirstRunAt)
+	require.Zero(t, handle.state.DeadlineAt)
 }
 
 func TestSetStatusGuardedPublishesOnlyForWinner(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
+	completed := time.Unix(500, 321000)
+	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{CompletedAt: time.Unix(1, 0)}}
 	registry := writesRegistry(t, handle)
 	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().SetTerminalStatusGuarded(int64(7), "timeout").Return(true, nil).Once()
+	store.EXPECT().SetTerminalStatusGuarded(int64(7), "timeout").Return(true, completed, nil).Once()
 	won, err := SetStatusGuarded(registry, store, "7", "timeout")
 	require.NoError(t, err)
 	require.True(t, won)
 	require.Equal(t, "timeout", handle.state.Status)
-	require.False(t, handle.state.CompletedAt.IsZero())
+	require.Equal(t, completed, handle.state.CompletedAt)
 
-	handle2 := &writesHandle{fixtureHandle: "8"}
-	registry2 := writesRegistry(t, handle2)
-	store.EXPECT().SetTerminalStatusGuarded(int64(8), "done").Return(false, nil).Once()
-	won, err = SetStatusGuarded(registry2, store, "8", "done")
+	before := handle.state
+	store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(false, time.Time{}, nil).Once()
+	won, err = SetStatusGuarded(registry, store, "7", "done")
 	require.NoError(t, err)
 	require.False(t, won)
-	require.Equal(t, Lifecycle{}, handle2.state)
+	require.Equal(t, before, handle.state)
 }
 
-func TestSetStatusMirrorsCompletionRule(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
+func TestSetStatusPublishesStoredCompletionTime(t *testing.T) {
+	completed := time.Unix(600, 123000)
+	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{CompletedAt: time.Unix(1, 0)}}
 	registry := writesRegistry(t, handle)
 	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().SetStatus(int64(7), "done").Return(nil).Once()
-	store.EXPECT().SetStatus(int64(7), "running").Return(nil).Once()
+	store.EXPECT().SetStatus(int64(7), "done").Return(&completed, nil).Once()
+	store.EXPECT().SetStatus(int64(7), "running").Return(nil, nil).Once()
 	require.NoError(t, SetStatus(registry, store, "7", "done"))
 	require.Equal(t, "done", handle.state.Status)
-	require.False(t, handle.state.CompletedAt.IsZero())
+	require.Equal(t, completed, handle.state.CompletedAt)
 
 	require.NoError(t, SetStatus(registry, store, "7", "running"))
 	require.Equal(t, "running", handle.state.Status)
-	require.True(t, handle.state.CompletedAt.IsZero())
+	require.Zero(t, handle.state.CompletedAt)
 }
 
 func TestLifecycleWritesRequireStore(t *testing.T) {
@@ -201,9 +211,9 @@ func TestExecutionWriteFailuresKeepPublishedState(t *testing.T) {
 	registry := writesRegistry(t, handle)
 	store := mockdb.NewMockTaskStore(t)
 	failure := errors.New("commit failed")
-	store.EXPECT().StampFirstRun(int64(7), 60).Return(nil, failure).Once()
-	store.EXPECT().SetTerminalStatusGuarded(int64(7), "timeout").Return(false, failure).Once()
-	store.EXPECT().SetStatus(int64(7), "done").Return(failure).Once()
+	store.EXPECT().StampFirstRun(int64(7), 60).Return(time.Time{}, nil, failure).Once()
+	store.EXPECT().SetTerminalStatusGuarded(int64(7), "timeout").Return(false, time.Time{}, failure).Once()
+	store.EXPECT().SetStatus(int64(7), "done").Return(nil, failure).Once()
 	_, err := StampFirstRun(registry, store, "7", 60)
 	require.ErrorIs(t, err, failure)
 	won, err := SetStatusGuarded(registry, store, "7", "timeout")

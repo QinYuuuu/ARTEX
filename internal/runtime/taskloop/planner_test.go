@@ -80,12 +80,15 @@ func TestPlannerCompletesOnlyAfterLastIntentAndGuardedCommit(t *testing.T) {
 		}}
 		commits := 0
 		store := mockdb.NewMockTaskStore(t)
-		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").RunAndReturn(func(id int64, status string) (bool, error) {
+		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").RunAndReturn(func(id int64, status string) (bool, time.Time, error) {
 			if task.LifecycleState().Terminal {
 				t.Error("unexpected status before commit")
 			}
 			commits++
-			return commits == 2, nil
+			if commits == 1 {
+				return false, time.Time{}, nil
+			}
+			return true, time.Now(), nil
 		}).Twice()
 		planner.Store = store
 		intents.EXPECT().HasOpenGoal(int64(70)).Return(false, nil).Times(3)

@@ -32,7 +32,7 @@ func TestDeadlinePauseDuringDrainKeepsFinalRoundIndependent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		timers, task, store := deadlineFixture(t, time.Now())
 		id := task.TaskID()
-		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(true, nil).Once()
+		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(true, time.Now(), nil).Once()
 		runs := timers.Runs
 		exec := runs.ExecContext(t.Context(), id)
 		require.True(t, runs.BeginTaskOperation(id))
@@ -67,14 +67,16 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		timers, task, store := deadlineFixture(t, time.Time{})
 		id := task.TaskID()
-		store.EXPECT().StampFirstRun(int64(7), 60).Return(nil, errors.New("clock write failed")).Once()
-		store.EXPECT().SetTerminalStatusGuarded(int64(7), "timeout").Return(true, nil).Twice()
+		store.EXPECT().StampFirstRun(int64(7), 60).Return(time.Time{}, nil, errors.New("clock write failed")).Once()
+		store.EXPECT().SetTerminalStatusGuarded(int64(7), "timeout").RunAndReturn(func(int64, string) (bool, time.Time, error) {
+			return true, time.Now(), nil
+		}).Twice()
 		store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "timeout").Return(db.TaskAdmissionState{}, nil).Once()
 		timers.Stamp(task.Info())
 		require.Zero(t, timers.Deadline(task))
 
 		first := time.Now()
-		store.EXPECT().StampFirstRun(int64(7), 60).Return(&first, nil).Once()
+		store.EXPECT().StampFirstRun(int64(7), 60).Return(first.Add(-time.Minute), &first, nil).Once()
 		timers.Stamp(task.Info())
 		timers.Stamp(task.Info())
 		store.AssertNumberOfCalls(t, "StampFirstRun", 2)
@@ -97,7 +99,7 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 		require.False(t, timers.Started(id))
 		require.Zero(t, timers.Deadline(task))
 		next := time.Now().Add(time.Minute)
-		store.EXPECT().StampFirstRun(int64(7), 60).Return(&next, nil).Once()
+		store.EXPECT().StampFirstRun(int64(7), 60).Return(next.Add(-time.Minute), &next, nil).Once()
 		timers.Stamp(task.Info())
 		store.AssertNumberOfCalls(t, "StampFirstRun", 3)
 		require.Equal(t, next.Unix(), timers.Deadline(task))
@@ -134,7 +136,7 @@ func TestDeadlineWaitsForDeleteRollbackWithoutRepeatingFinalRound(t *testing.T) 
 	synctest.Test(t, func(t *testing.T) {
 		timers, task, store := deadlineFixture(t, time.Now())
 		id := task.TaskID()
-		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(true, nil).Once()
+		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(true, time.Now(), nil).Once()
 		var attempts atomic.Int32
 		timers.Start(t.Context(), task, func(context.Context, Handle) (bool, bool) {
 			if attempts.Add(1) == 1 {

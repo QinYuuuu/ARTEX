@@ -29,7 +29,8 @@ func TestTaskArchiveWriteDependencyRechecks(t *testing.T) {
 	child, err := tasks.CreateTaskWithOptions("child", "goal", TaskCreateOptions{SourceTaskIDs: []int64{source.ID}})
 	require.NoError(t, err)
 	for _, task := range []*Task{child, source} {
-		require.NoError(t, tasks.SetPaused(task.ID, true))
+		_, err = tasks.ApplyTaskPause(task.ID)
+		require.NoError(t, err)
 		_, err = store.QueueTaskArchive(task.ID)
 		require.NoError(t, err)
 	}
@@ -94,7 +95,8 @@ func TestTaskArchiveRestoreAssetOwnershipAndRollback(t *testing.T) {
 	require.NoError(t, llmStore.EnsureLLMRecordsTable())
 	task, err := tasks.CreateTaskWithOptions("original", "goal", TaskCreateOptions{Name: "O'Brien"})
 	require.NoError(t, err)
-	require.NoError(t, tasks.SetPaused(task.ID, true))
+	_, err = tasks.ApplyTaskPause(task.ID)
+	require.NoError(t, err)
 	other, err := tasks.CreateTaskWithOptions("other", "goal", TaskCreateOptions{})
 	require.NoError(t, err)
 	add := func(domain string, taskID int64) int64 {
