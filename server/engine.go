@@ -91,10 +91,6 @@ func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
 	return reason == harness.ReasonModelError && !llmruntime.IsTaskError(err)
 }
 
-type engineQueries interface {
-	ExplorationDiag(expID int64) (exists bool, taskRefs int, maxID int64, err error)
-}
-
 type engineTaskStore interface {
 	taskruntime.LifecycleStore
 	loadExisting(*taskruntime.Registry) []taskruntime.Handle
@@ -110,7 +106,7 @@ type engineTaskStore interface {
 type Engine struct {
 	assets         agent.AssetStores
 	enrich         *enrich.Engine
-	pg             engineQueries
+	explorations   db.ExplorationStore
 	llmStore       db.LLMStore
 	nodes          db.ExplorationNodeStore
 	activity       db.ExplorationActivityStore
@@ -697,8 +693,8 @@ func (e *Engine) emitActivity(t dto.TaskInfo, r db.Activity) db.Activity {
 		diag := ""
 		// On the FK-parent failure (23503) probe the live DB so the log records WHY the
 		// exploration is unreachable (row gone / wrong expID) instead of just that it is.
-		if isFKViolation(err) {
-			if exists, refs, maxID, dErr := e.pg.ExplorationDiag(t.ExplorationID); dErr != nil {
+		if isFKViolation(err) && e.explorations != nil {
+			if exists, refs, maxID, dErr := e.explorations.ExplorationDiag(t.ExplorationID); dErr != nil {
 				diag = fmt.Sprintf(" | FK诊断查询失败(task.ExplorationID=%d): %v", t.ExplorationID, dErr)
 			} else {
 				diag = fmt.Sprintf(" | FK诊断: task.ExplorationID=%d exploration存在=%v 引用它的task数=%d MAX(exploration.id)=%d",

@@ -37,6 +37,7 @@ type ExplorationActivityStore interface {
 	ActivityByIDsForTerminalIntents(expID int64, ids []int64) ([]Activity, error)
 
 	TokenTotal(expID int64) (TokenUsage, error)
+	TokenTotalsAll() (map[int64]TokenUsage, error)
 	TokenStatsByWorker(expID int64) ([]TokenUsage, error)
 	TokenStatsBySession(expID int64) ([]SessionTokenUsage, error)
 }
@@ -406,12 +407,12 @@ func (s *explorationActivityStore) TokenTotal(expID int64) (TokenUsage, error) {
 // TokenTotalsAll returns the whole-task token total for every exploration in one
 // query (exploration_id → total), so the task list can show per-task consumption
 // without a query per row.
-func (d *DB) TokenTotalsAll() (map[int64]TokenUsage, error) {
+func (s *explorationActivityStore) TokenTotalsAll() (map[int64]TokenUsage, error) {
 	var rows []struct {
 		ExplorationID int64
 		TokenUsage
 	}
-	err := d.Core.NewSelect().Apply(resultTokens).Column("a.exploration_id").Group("a.exploration_id").Scan(context.Background(), &rows)
+	err := s.db.Core.NewSelect().Apply(resultTokens).Column("a.exploration_id").Group("a.exploration_id").Scan(context.Background(), &rows)
 	if err != nil {
 		return nil, err
 	}

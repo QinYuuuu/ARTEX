@@ -10,6 +10,7 @@ import (
 type ExplorationStore interface {
 	Create(description, goal string) (int64, error)
 	Root(expID int64) (description, goal string, err error)
+	ExplorationDiag(expID int64) (expExists bool, taskRefs int, maxExpID int64, err error)
 	BumpRound(expID int64) (int64, error)
 	RoundNo(expID int64) (int64, error)
 	DirectSources(expID int64) ([]TaskSource, error)
@@ -83,10 +84,10 @@ func (s *explorationStore) RoundNo(expID int64) (int64, error) {
 //   - expExists=false, taskRefs=0 → the whole row set is gone (DB reset / wrong DB).
 //   - expExists=false, taskRefs=1 → impossible under RESTRICT; would mean a broken FK.
 //   - expExists=true              → check which foreign key failed and whether the row was recreated.
-func (d *DB) ExplorationDiag(expID int64) (expExists bool, taskRefs int, maxExpID int64, err error) {
-	root := d.Core.NewSelect().Table("explorations").ColumnExpr("1").Where("id = ?", expID)
-	refs := d.Core.NewSelect().Table("tasks").ColumnExpr("count(*)").Where("exploration_id = ?", expID)
-	err = d.Core.NewSelect().Table("explorations").ColumnExpr("EXISTS (?)", root).
+func (s *explorationStore) ExplorationDiag(expID int64) (expExists bool, taskRefs int, maxExpID int64, err error) {
+	root := s.db.Core.NewSelect().Table("explorations").ColumnExpr("1").Where("id = ?", expID)
+	refs := s.db.Core.NewSelect().Table("tasks").ColumnExpr("count(*)").Where("exploration_id = ?", expID)
+	err = s.db.Core.NewSelect().Table("explorations").ColumnExpr("EXISTS (?)", root).
 		ColumnExpr("(?)", refs).ColumnExpr("COALESCE(MAX(id),0)").Scan(context.Background(), &expExists, &taskRefs, &maxExpID)
 	return
 }

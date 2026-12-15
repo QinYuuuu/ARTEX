@@ -133,7 +133,7 @@ func (s *Runtime) buildEngine() *Engine {
 	e.assets = agent.NewAssetStores(s.pg)
 	e.enrich = s.enrich
 	if s.pg != nil {
-		e.pg = s.pg
+		e.explorations = db.NewExplorationStoreWithDB(s.pg)
 		e.llmStore = db.NewLLMStoreWithDB(s.pg)
 		e.nodes = db.NewExplorationNodeStoreWithDB(s.pg)
 		e.activity = db.NewExplorationActivityStoreWithDB(s.pg)

@@ -12,6 +12,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,6 +56,20 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	require.Equal(t, result.Seq, (<-events).ID)
 	require.NotZero(t, engine.LastActivity("7"))
 	require.Zero(t, engine.LastActivity("8"))
+}
+
+func TestEngineActivityDiagnosesMissingExploration(t *testing.T) {
+	engine := newEngine()
+	activity := mockdb.NewMockExplorationActivityStore(t)
+	explorations := mockdb.NewMockExplorationStore(t)
+	engine.activity, engine.explorations = activity, explorations
+	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
+	event := db.Activity{Kind: "text", Summary: "event"}
+	activity.EXPECT().AppendActivity(info.ExplorationID, event).Return(0, &pgconn.PgError{Code: "23503"}).Times(3)
+	explorations.EXPECT().ExplorationDiag(info.ExplorationID).Return(false, 0, 71, nil).Once()
+
+	require.Equal(t, event, engine.emitActivity(info, event))
+	require.NotZero(t, engine.LastActivity(info.ID))
 }
 
 func TestEngineActiveLLMCallsConcurrent(t *testing.T) {

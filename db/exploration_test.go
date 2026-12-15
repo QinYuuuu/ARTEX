@@ -262,7 +262,7 @@ func TestExplorationBunScopedWrites(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, nodeStore.SetNodeState(expID, goal, "met"))
 	require.EqualError(t, nodeStore.DeleteGoal(otherID, goal), "目标不存在")
-	counts, err := d.GoalCountsAll()
+	counts, err := nodeStore.GoalCountsAll()
 	require.NoError(t, err)
 	require.Equal(t, map[int64]GoalCounts{expID: {Total: 1, Met: 1}}, counts)
 

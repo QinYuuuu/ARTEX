@@ -132,9 +132,12 @@ type SkillCall struct {
 
 // SkillCallsByTask counts a task's skill loads, most-used first. Powers a per-task
 // view of which procedures its agents actually reached for.
-func (d *DB) SkillCallsByTask(taskID int64) ([]SkillStat, error) {
+func (s *statisticsStoreImpl) SkillCallsByTask(taskID int64) ([]SkillStat, error) {
+	if err := s.initialized(); err != nil {
+		return nil, err
+	}
 	out := []SkillStat{}
-	err := skillUsageByName(d.Core, true).Where("task_id = ?", taskID).
+	err := skillUsageByName(s.db.Core, true).Where("task_id = ?", taskID).
 		ColumnExpr("'[]'::jsonb AS agents").Scan(context.Background(), &out)
 	if err != nil {
 		return nil, err

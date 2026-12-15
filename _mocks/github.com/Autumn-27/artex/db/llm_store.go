@@ -219,6 +219,94 @@ func (_c *MockLLMStore_DeleteProfileContext_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
+// EnsureLLMRecordsTable provides a mock function for the type MockLLMStore
+func (_mock *MockLLMStore) EnsureLLMRecordsTable() error {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for EnsureLLMRecordsTable")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func() error); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockLLMStore_EnsureLLMRecordsTable_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'EnsureLLMRecordsTable'
+type MockLLMStore_EnsureLLMRecordsTable_Call struct {
+	*mock.Call
+}
+
+// EnsureLLMRecordsTable is a helper method to define mock.On call
+func (_e *MockLLMStore_Expecter) EnsureLLMRecordsTable() *MockLLMStore_EnsureLLMRecordsTable_Call {
+	return &MockLLMStore_EnsureLLMRecordsTable_Call{Call: _e.mock.On("EnsureLLMRecordsTable")}
+}
+
+func (_c *MockLLMStore_EnsureLLMRecordsTable_Call) Run(run func()) *MockLLMStore_EnsureLLMRecordsTable_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockLLMStore_EnsureLLMRecordsTable_Call) Return(err error) *MockLLMStore_EnsureLLMRecordsTable_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockLLMStore_EnsureLLMRecordsTable_Call) RunAndReturn(run func() error) *MockLLMStore_EnsureLLMRecordsTable_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// EnsureLLMUsageTable provides a mock function for the type MockLLMStore
+func (_mock *MockLLMStore) EnsureLLMUsageTable() error {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for EnsureLLMUsageTable")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func() error); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockLLMStore_EnsureLLMUsageTable_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'EnsureLLMUsageTable'
+type MockLLMStore_EnsureLLMUsageTable_Call struct {
+	*mock.Call
+}
+
+// EnsureLLMUsageTable is a helper method to define mock.On call
+func (_e *MockLLMStore_Expecter) EnsureLLMUsageTable() *MockLLMStore_EnsureLLMUsageTable_Call {
+	return &MockLLMStore_EnsureLLMUsageTable_Call{Call: _e.mock.On("EnsureLLMUsageTable")}
+}
+
+func (_c *MockLLMStore_EnsureLLMUsageTable_Call) Run(run func()) *MockLLMStore_EnsureLLMUsageTable_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockLLMStore_EnsureLLMUsageTable_Call) Return(err error) *MockLLMStore_EnsureLLMUsageTable_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockLLMStore_EnsureLLMUsageTable_Call) RunAndReturn(run func() error) *MockLLMStore_EnsureLLMUsageTable_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetLLMRecord provides a mock function for the type MockLLMStore
 func (_mock *MockLLMStore) GetLLMRecord(id int64) (*db.LLMRecord, error) {
 	ret := _mock.Called(id)

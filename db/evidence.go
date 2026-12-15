@@ -258,7 +258,8 @@ func withEvidenceTx(ctx context.Context, db *DB, fn func(bun.IDB) error) error {
 
 func WithEvidenceTx(ctx context.Context, pool *sql.DB, fn func(*sql.Tx) error) error {
 	d := &DB{Operator: Operator{Core: bun.NewDB(pool, pgdialect.New())}}
-	return d.WithEvidenceTx(ctx, fn)
+	store := &evidenceStore{db: d}
+	return store.withSQLTx(ctx, fn)
 }
 
 // LockTaskEvidenceTx serializes writes with archive queueing (which locks the
@@ -347,8 +348,9 @@ func bumpEvidenceVersionTx(ctx context.Context, tx evidenceTx, findingID int64) 
 	return err
 }
 
-func (d *DB) WithEvidenceTx(ctx context.Context, fn func(*sql.Tx) error) error {
-	return withEvidenceTx(ctx, d, func(core bun.IDB) error {
+// withSQLTx adapts the locked Bun transaction for legacy SQL callbacks.
+func (s *evidenceStore) withSQLTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	return withEvidenceTx(ctx, s.db, func(core bun.IDB) error {
 		switch tx := core.(type) {
 		case bun.Tx:
 			return fn(tx.Tx)

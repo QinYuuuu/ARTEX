@@ -325,6 +325,78 @@ func (_c *MockExplorationStore_DirectSources_Call) RunAndReturn(run func(expID i
 	return _c
 }
 
+// ExplorationDiag provides a mock function for the type MockExplorationStore
+func (_mock *MockExplorationStore) ExplorationDiag(expID int64) (bool, int, int64, error) {
+	ret := _mock.Called(expID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ExplorationDiag")
+	}
+
+	var r0 bool
+	var r1 int
+	var r2 int64
+	var r3 error
+	if returnFunc, ok := ret.Get(0).(func(int64) (bool, int, int64, error)); ok {
+		return returnFunc(expID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(int64) bool); ok {
+		r0 = returnFunc(expID)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(int64) int); ok {
+		r1 = returnFunc(expID)
+	} else {
+		r1 = ret.Get(1).(int)
+	}
+	if returnFunc, ok := ret.Get(2).(func(int64) int64); ok {
+		r2 = returnFunc(expID)
+	} else {
+		r2 = ret.Get(2).(int64)
+	}
+	if returnFunc, ok := ret.Get(3).(func(int64) error); ok {
+		r3 = returnFunc(expID)
+	} else {
+		r3 = ret.Error(3)
+	}
+	return r0, r1, r2, r3
+}
+
+// MockExplorationStore_ExplorationDiag_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ExplorationDiag'
+type MockExplorationStore_ExplorationDiag_Call struct {
+	*mock.Call
+}
+
+// ExplorationDiag is a helper method to define mock.On call
+//   - expID int64
+func (_e *MockExplorationStore_Expecter) ExplorationDiag(expID any) *MockExplorationStore_ExplorationDiag_Call {
+	return &MockExplorationStore_ExplorationDiag_Call{Call: _e.mock.On("ExplorationDiag", expID)}
+}
+
+func (_c *MockExplorationStore_ExplorationDiag_Call) Run(run func(expID int64)) *MockExplorationStore_ExplorationDiag_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 int64
+		if args[0] != nil {
+			arg0 = args[0].(int64)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockExplorationStore_ExplorationDiag_Call) Return(expExists bool, taskRefs int, maxExpID int64, err error) *MockExplorationStore_ExplorationDiag_Call {
+	_c.Call.Return(expExists, taskRefs, maxExpID, err)
+	return _c
+}
+
+func (_c *MockExplorationStore_ExplorationDiag_Call) RunAndReturn(run func(expID int64) (bool, int, int64, error)) *MockExplorationStore_ExplorationDiag_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // PopulateFindingTrafficIDs provides a mock function for the type MockExplorationStore
 func (_mock *MockExplorationStore) PopulateFindingTrafficIDs(nodes []*db.Node) error {
 	ret := _mock.Called(nodes)

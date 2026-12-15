@@ -71,7 +71,7 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 		// A separate legacy connection must observe the same advisory lock.
 		short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer cancel()
-		returnErr := pg.WithEvidenceTx(short, func(*sql.Tx) error {
+		returnErr := db.WithEvidenceTx(short, pg.DB, func(*sql.Tx) error {
 			t.Fatal("legacy writer entered during export")
 			return nil
 		})
@@ -83,7 +83,7 @@ func TestEvidenceStoreTransactions(t *testing.T) {
 	orphan.SourceTrafficID = "orphan"
 	orphan.ReqHash, orphan.RespHash = strings.Repeat("c", 64), strings.Repeat("d", 64)
 	orphan.ID = db.TrafficSnapshotID(orphan)
-	require.NoError(t, pg.WithEvidenceTx(ctx, func(tx *sql.Tx) error { return db.InsertEvidenceSnapshotTx(tx, orphan) }))
+	require.NoError(t, db.WithEvidenceTx(ctx, pg.DB, func(tx *sql.Tx) error { return db.InsertEvidenceSnapshotTx(tx, orphan) }))
 	now := time.Now()
 	require.NoError(t, store.Collect(ctx, now, func(refs map[string]bool) error {
 		require.True(t, refs[orphan.ReqHash], "new orphan must receive a grace period")

@@ -6,6 +6,7 @@ type StatisticsStore interface {
 	UsageByProfile() ([]ProfileUsage, error)
 	UsageDaily(days int) ([]ProfileDayUsage, error)
 	SkillStats() ([]SkillStat, error)
+	SkillCallsByTask(taskID int64) ([]SkillStat, error)
 	MissingSkillStats() ([]SkillStat, error)
 	ToolUsageCounts() (map[string]int, error)
 	FindingStats() (*FindingStats, error)

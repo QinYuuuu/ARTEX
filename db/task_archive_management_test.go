@@ -290,8 +290,9 @@ func TestTaskArchiveManagementConcurrentClaims(t *testing.T) {
 
 func TestTaskArchiveManagementOuterRollback(t *testing.T) {
 	d, tasks, store := archiveManagementFixture(t)
-	require.NoError(t, d.EnsureLLMUsageTable())
-	require.NoError(t, d.EnsureLLMRecordsTable())
+	llmStore := NewLLMStoreWithDB(d)
+	require.NoError(t, llmStore.EnsureLLMUsageTable())
+	require.NoError(t, llmStore.EnsureLLMRecordsTable())
 	task, err := tasks.CreateTaskWithOptions("nested archive", "goal", TaskCreateOptions{})
 	require.NoError(t, err)
 	require.NoError(t, tasks.SetPaused(task.ID, true))

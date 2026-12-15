@@ -10,6 +10,8 @@ import (
 // LLMStore owns model management persistence. Profile deletion retains the
 // existing reference locks and transaction; all operations use the owner's pool.
 type LLMStore interface {
+	EnsureLLMRecordsTable() error
+	EnsureLLMUsageTable() error
 	ListProfiles() ([]*LLMProfile, error)
 	ProfileByID(id int64) (*LLMProfile, error)
 	ActiveProfile() (*LLMProfile, error)
@@ -101,14 +103,14 @@ ALTER TABLE llm_records ADD COLUMN IF NOT EXISTS raw_response TEXT;
 `
 
 // EnsureLLMRecordsTable creates the llm_records table if it does not exist.
-func (d *DB) EnsureLLMRecordsTable() error {
-	return d.ensureLLMTables(llmRecordsSchema, llmRecordsMigrate)
+func (s *llmStore) EnsureLLMRecordsTable() error {
+	return s.ensureLLMTables(llmRecordsSchema, llmRecordsMigrate)
 }
 
 // Serialize optional LLM schema upgrades with startup and archive operations.
 // Keep the lock, DDL and any migration on the same connection until commit.
-func (d *DB) ensureLLMTables(statements ...string) error {
-	return d.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
+func (s *llmStore) ensureLLMTables(statements ...string) error {
+	return s.db.RunInTx(context.Background(), func(ctx context.Context, tx Operator) error {
 		if err := coordinateWithSchemaMigration(ctx, tx.Core); err != nil {
 			return err
 		}
