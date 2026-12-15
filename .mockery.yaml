@@ -489,6 +489,12 @@ packages:
           pkgname: mock_runtime
           structname: MockTaskReader
           filename: task_reader.go
+      CreatedTask:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/runtime"
+          pkgname: mock_runtime
+          structname: MockCreatedTask
+          filename: created_task.go
       TaskRegistry:
         config:
           dir: "{{.ConfigDir}}/_mocks/runtime"

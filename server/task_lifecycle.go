@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -42,13 +41,6 @@ func (s *TaskCoordinator) taskDrain() taskruntime.Drain {
 
 func (s *TaskCoordinator) taskAdmission() taskruntime.Admission {
 	return taskruntime.Admission{
-		Prepare: func(h taskruntime.Handle, text string, first bool) {
-			info := h.Info()
-			s.seed(info, text)
-			if first {
-				s.seedFirstIntent(info)
-			}
-		},
 		Admit:        s.admitTask,
 		ResumePaused: s.admitPausedTask,
 	}
@@ -60,14 +52,6 @@ func (e *Engine) BeginOperation(id string) (func(), bool) {
 		return nil, false
 	}
 	return func() { e.decInflight(id) }, true
-}
-
-// createTaskWithParent commits one task and publishes its handle atomically
-// with the active selection. Company association uses the shared company lock.
-func (s *TaskCoordinator) createTaskWithParent(description, goal, parent string, opts db.TaskCreateOptions) (taskruntime.Handle, error) {
-	return s.taskRegistry().CommitCreation(len(opts.CompanyIDs) > 0, func() (taskruntime.Handle, error) {
-		return s.taskStorage().insert(description, goal, parent, opts)
-	})
 }
 
 // beginTaskDelete serializes the delete barrier with pause, resume, admission,

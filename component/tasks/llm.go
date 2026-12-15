@@ -14,6 +14,7 @@ import (
 )
 
 type profileProvider interface {
+	LoadProfileConfig(int64) (dto.ModelConfig, bool)
 	ProfileAvailable(int64) bool
 	Current() (dto.ModelConfig, string, bool)
 }

@@ -116,7 +116,6 @@ func TestExecutionBindingAndRun(t *testing.T) {
 		},
 		Storage: lifecycleStore{},
 		Admission: Admission{
-			Prepare:      func(Handle, string, bool) {},
 			Admit:        func(Handle, string) (bool, error) { return false, nil },
 			ResumePaused: func(Handle) (bool, error) { return false, nil },
 		},
@@ -183,7 +182,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 			otherRuns++
 		},
 	}
-	other.Storage = lifecycleStore{insert: func(dto.TaskCreate) (Handle, error) {
+	other.Storage = lifecycleStore{insert: func(dto.TaskCreate, string) (Handle, error) {
 		return fixtureHandle("8"), nil
 	}}
 	engine := queryEngine{started: true, readyFor: func(h Handle) bool { return h.TaskID() == "8" }}
@@ -201,11 +200,11 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Equal(t, 1, inflight)
 	end()
 	require.Zero(t, inflight)
-	created, err := second.CreateTask(dto.TaskCreate{})
+	created, err := second.CreateTask(dto.TaskCreate{}, "")
 	require.NoError(t, err)
 	require.Zero(t, inflight)
-	require.Equal(t, []string{"7", "8"}, started)
-	require.Equal(t, "running", created.Status)
+	require.Equal(t, []string{"7"}, started)
+	require.Equal(t, "running", created.Snapshot().Status)
 	require.Equal(t, "running", otherReader.Get("8").Status)
 	require.Equal(t, "created", reader.Get("8").Status)
 	require.Equal(t, "8", ops.ActiveID())
@@ -244,7 +243,7 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 	end, ok := r.BeginOperation("7")
 	require.False(t, ok)
 	require.Nil(t, end)
-	_, err = r.CreateTask(dto.TaskCreate{})
+	_, err = r.CreateTask(dto.TaskCreate{}, "")
 	require.ErrorIs(t, err, errExecutionUnavailable)
 	_, err = r.DeleteTask(t.Context(), "7", dto.TaskDeleteOptions{})
 	require.ErrorIs(t, err, errExecutionUnavailable)

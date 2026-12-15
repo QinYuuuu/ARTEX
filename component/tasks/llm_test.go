@@ -24,6 +24,10 @@ func (p readyProvider) Current() (dto.ModelConfig, string, bool) {
 	return p.current, p.name, p.current.Model != ""
 }
 
+func (p readyProvider) LoadProfileConfig(int64) (dto.ModelConfig, bool) {
+	return p.current, p.available
+}
+
 func (p readyProvider) ProfileAvailable(int64) bool { return p.available }
 
 func TestUpdateLLMValidationAndMapping(t *testing.T) {

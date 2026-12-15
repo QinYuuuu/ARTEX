@@ -123,6 +123,7 @@ type Tasks interface {
 	CheckExists(context.Context, string) error
 	UpdateMetadata(context.Context, string, dto.TaskMetadataPatch) (*dto.Task, error)
 	Create(context.Context, dto.TaskCreate) (*dto.Task, error)
+	Spawn(context.Context, dto.TaskSpawn) (string, error)
 	PrepareDelete(context.Context, string) (string, error)
 	Delete(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 	UpdateCategory(context.Context, string, dto.TaskCategoryPatch) (*dto.Task, error)

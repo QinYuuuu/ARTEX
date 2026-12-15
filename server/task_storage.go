@@ -153,8 +153,8 @@ func parseTaskID(id string) (int64, error) {
 	return strconv.ParseInt(id, 10, 64)
 }
 
-func (store taskStorage) Insert(in dto.TaskCreate) (taskruntime.Handle, error) {
-	return store.insert(in.Description, in.Goal, "", db.TaskCreateOptions{
+func (store taskStorage) Insert(in dto.TaskCreate, parent string) (taskruntime.Handle, error) {
+	row, err := store.tasks.CreateTaskWithOptions(in.Description, in.Goal, db.TaskCreateOptions{
 		Name:                 in.Name,
 		CategoryID:           in.CategoryID,
 		SourceTaskIDs:        parseTaskIDStrings(in.SourceTaskIDs),
@@ -165,10 +165,6 @@ func (store taskStorage) Insert(in dto.TaskCreate) (taskruntime.Handle, error) {
 		CoverageEnabled:      in.CoverageEnabled,
 		InterceptRules:       taskInterceptRuleInputs(in.InterceptRules),
 	})
-}
-
-func (store taskStorage) insert(description, goal, parent string, opts db.TaskCreateOptions) (taskruntime.Handle, error) {
-	row, err := store.tasks.CreateTaskWithOptions(description, goal, opts)
 	if err != nil {
 		return nil, err
 	}

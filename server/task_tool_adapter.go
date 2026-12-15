@@ -1,36 +1,26 @@
 package server
 
 import (
-	"strconv"
+	"context"
 
-	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
+	taskscomponent "github.com/Autumn-27/artex/component/tasks"
+	"github.com/Autumn-27/artex/config"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 // taskToolActions is the boundary between task tools and live execution handles.
 type taskToolActions struct {
 	tasks *TaskCoordinator
+	cfg   *config.Config
 }
 
-func (a taskToolActions) ProfileAvailable(id int64) bool {
-	_, ok := a.tasks.modelRuntime().LoadProfileConfig(id)
-	return ok
-}
-
-func (a taskToolActions) Launch(description, goal, parent string, opts db.TaskCreateOptions, first bool) (string, error) {
-	s := a.tasks
-	t, err := s.createTaskWithParent(description, goal, parent, opts)
+func (a taskToolActions) Launch(ctx context.Context, in dto.TaskSpawn) (string, error) {
+	tasks, err := taskscomponent.New(a.cfg)
 	if err != nil {
 		return "", err
 	}
-	if parent != "" {
-		// Parent persistence remains best effort after task creation.
-		if id, err := strconv.ParseInt(t.TaskID(), 10, 64); err == nil {
-			_ = s.taskStore.SetParentRef(id, parent)
-		}
-	}
-	s.taskAdmission().Launch(s.engine, t, description+" "+goal, first)
-	return t.TaskID(), nil
+	return tasks.Spawn(ctx, in)
 }
 
 func (a taskToolActions) Pause(id string) error {

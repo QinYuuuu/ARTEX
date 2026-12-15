@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	"github.com/Autumn-27/artex/internal/interceptruntime"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -21,6 +22,8 @@ import (
 
 type service struct {
 	files     chatfile.Store
+	nodes     db.ExplorationNodeStore
+	assets    db.AssetStore
 	tasks     taskruntime.TaskReader
 	registry  taskruntime.TaskRegistry
 	state     *chatruntime.State
@@ -31,7 +34,7 @@ type service struct {
 
 var _ component.Chat = (*service)(nil)
 
-// New constructs file storage and borrows the shared chat/task runtimes.
+// New constructs chat stores and borrows the shared chat/task runtimes.
 func New(cfg *config.Config, workDir string) (component.Chat, error) {
 	tasks, err := taskruntime.LookupQueries(cfg)
 	if err != nil {
@@ -51,6 +54,8 @@ func New(cfg *config.Config, workDir string) (component.Chat, error) {
 	}
 	return &service{
 		files:     chatfile.New(),
+		nodes:     db.NewExplorationNodeStore(),
+		assets:    db.NewAssetStore(),
 		tasks:     tasks,
 		registry:  tasks.Registry(),
 		state:     state,
@@ -201,10 +206,11 @@ func (s *service) Send(ctx context.Context, taskID string, in dto.ChatInput) (dt
 		}()
 		return dto.ChatResult{Accepted: true, Mode: "llm"}, nil
 	}
-	reply, err := s.execution.Fallback(taskID, in.Message)
-	if err != nil {
-		return dto.ChatResult{}, err
+	expID, ok := s.registry.ExplorationID(taskID)
+	if !ok {
+		return dto.ChatResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法发送新消息")
 	}
+	reply := s.fallbackChat(expID, in.Message)
 	s.execution.EmitActivity(taskID, chatruntime.Activity{Worker: "mainagent", Kind: "text", Summary: reply, MainSeg: seg})
 	return dto.ChatResult{Reply: reply, Mode: "rule"}, nil
 }

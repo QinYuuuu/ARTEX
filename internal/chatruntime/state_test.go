@@ -125,7 +125,6 @@ type stubExecution struct{}
 func (stubExecution) BeginTurn() (context.Context, func(), bool) {
 	return context.Background(), func() {}, true
 }
-func (stubExecution) MainSegment(string) int                  { return 0 }
-func (stubExecution) EmitActivity(string, Activity)           {}
-func (stubExecution) MainAgent(string) (Sender, bool)         { return nil, false }
-func (stubExecution) Fallback(string, string) (string, error) { return "", nil }
+func (stubExecution) MainSegment(string) int          { return 0 }
+func (stubExecution) EmitActivity(string, Activity)   {}
+func (stubExecution) MainAgent(string) (Sender, bool) { return nil, false }

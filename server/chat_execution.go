@@ -7,7 +7,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -60,14 +59,6 @@ func (e chatExecution) MainAgent(taskID string) (chatruntime.Sender, bool) {
 		return nil, false
 	}
 	return chatMainAgent{r: e.r, tasks: e.tasks, task: t, main: e.r.agents.AgentsForTask(t.TaskID()).Main}, true
-}
-
-func (e chatExecution) Fallback(taskID, message string) (string, error) {
-	t, ok := e.r.taskRegistry().LookupExact(taskID)
-	if !ok {
-		return "", apperrors.New(apperrors.Conflict, "任务正在删除，无法发送新消息")
-	}
-	return e.tasks.fallbackChat(t.Info(), message), nil
 }
 
 // chatMainAgent runs one detached main-agent turn on the live task handle.

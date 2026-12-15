@@ -35,6 +35,4 @@ type Execution interface {
 	EmitActivity(taskID string, activity Activity)
 	// MainAgent returns a sender when the task can resolve a main-agent model.
 	MainAgent(taskID string) (Sender, bool)
-	// Fallback handles a no-LLM human-steering command.
-	Fallback(taskID, message string) (string, error)
 }

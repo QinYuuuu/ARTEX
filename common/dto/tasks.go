@@ -86,6 +86,18 @@ type TaskCreate struct {
 	InterceptRules       []TaskAssetInterceptRuleInput `json:"intercept_rules,omitempty"`
 }
 
+// TaskSpawn contains only the creation options available to the task tool.
+type TaskSpawn struct {
+	Description          string   `json:"description"`
+	Goal                 string   `json:"goal"`
+	ParentRef            string   `json:"parent_ref"`
+	SourceTaskIDs        []string `json:"source_task_ids"`
+	LLMProfileID         int64    `json:"llm_profile_id"`
+	TimeoutSeconds       int      `json:"timeout_seconds"`
+	PlanHeartbeatSeconds int      `json:"plan_heartbeat_seconds"`
+	SeedFirstIntent      bool     `json:"seed_first_intent"`
+}
+
 // TaskDeleteOptions controls cleanup of data stored outside the task graph.
 type TaskDeleteOptions struct {
 	DeleteAssets     bool `json:"delete_assets"`

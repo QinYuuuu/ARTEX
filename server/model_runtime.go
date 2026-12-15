@@ -22,7 +22,7 @@ func (s *Server) bindModelExecution(cfg *config.Config) (func(), error) {
 	if s.pg != nil {
 		execution.Assembler = agenttool.New(cfg, hosttool.Resources{
 			Context: s.ctx, Registry: registry, Engine: s.engine,
-			Actions: taskToolActions{tasks: s.TaskCoordinator},
+			Actions: taskToolActions{tasks: s.TaskCoordinator, cfg: cfg},
 			Options: options, Evidence: s.evidence, Sync: s.skillSync,
 			Runner: s.customToolRunner(),
 		})
