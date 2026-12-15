@@ -55,7 +55,7 @@ func TestTaskDisplayStatusPrecedence(t *testing.T) {
 		{"ready and started", LifecycleState{}, false, false, true, true, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			registry := &Registry{}
+			registry := &taskRegistry{}
 			task := queryHandle{fixtureHandle: "7", state: tc.state}
 			if tc.exhausted {
 				task.llm.FailoverState = "chain_exhausted"
@@ -80,7 +80,7 @@ func TestTaskDisplayStatusPrecedence(t *testing.T) {
 }
 
 func TestTaskQueriesOrderingAndExactIDs(t *testing.T) {
-	r := &Registry{}
+	r := &taskRegistry{}
 	q := &Queries{registry: r}
 	require.Equal(t, []TaskSnapshot{}, q.List())
 	r.Write(func(w Writer) {
@@ -106,7 +106,7 @@ func TestTaskQueriesOrderingAndExactIDs(t *testing.T) {
 }
 
 func TestRegistryOrderedReturnsFreshList(t *testing.T) {
-	var r Registry
+	var r taskRegistry
 	pinned := queryHandle{fixtureHandle: "1", pin: 42}
 	older, newer := fixtureHandle("9"), fixtureHandle("10")
 	r.Write(func(w Writer) {
@@ -123,7 +123,7 @@ func TestRegistryOrderedReturnsFreshList(t *testing.T) {
 }
 
 func TestTaskQueriesReadEngineAfterRemoval(t *testing.T) {
-	r := &Registry{}
+	r := &taskRegistry{}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
 	q := &Queries{registry: r}
 	require.False(t, q.IsDeleting("7"))
@@ -137,7 +137,7 @@ func TestTaskQueriesReadEngineAfterRemoval(t *testing.T) {
 }
 
 func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
-	r := &Registry{}
+	r := &taskRegistry{}
 	r.Write(func(w Writer) {
 		w.Put(fixtureHandle("7"))
 		w.Put(fixtureHandle("8"))
@@ -164,7 +164,7 @@ func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 }
 
 func TestObservationWithoutEngine(t *testing.T) {
-	r := &Registry{}
+	r := &taskRegistry{}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
 	q := &Queries{registry: r}
 	require.False(t, q.Ready())

@@ -21,7 +21,7 @@ func newTestHandle(info dto.TaskInfo) taskruntime.Handle {
 
 func testWorkers() *Workers {
 	runs := taskruntime.NewRuns()
-	runs.Registry = &taskruntime.Registry{}
+	runs.Registry = taskruntime.NewRegistry()
 	return &Workers{Resources: &Resources{Runs: runs, Deadlines: &taskruntime.Deadlines{Runs: runs}}, Control: &taskruntime.WorkControl{}}
 }
 

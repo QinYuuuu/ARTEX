@@ -13,7 +13,7 @@ import (
 
 // LoadExisting reads outside the membership lock. Publish only missing tasks
 // so archive restoration never replaces a live handle or its pending work.
-func (r *Registry) LoadExisting(store db.TaskStore, interceptor component.Intercept) []Handle {
+func (r *taskRegistry) LoadExisting(store db.TaskStore, interceptor component.Intercept) []Handle {
 	if store == nil {
 		return nil
 	}

@@ -4,7 +4,7 @@ import "github.com/Autumn-27/artex/common/dto"
 
 // Resolve selects one handle under a single read lock. Only callers supporting
 // the active-task alias use this lookup. Exact-ID operations still use View.Get.
-func (r *Registry) Resolve(id string) Handle {
+func (r *taskRegistry) Resolve(id string) Handle {
 	var task Handle
 	r.Read(func(tasks View) {
 		if id == "" || id == "active" {
@@ -17,7 +17,7 @@ func (r *Registry) Resolve(id string) Handle {
 }
 
 // NotifyActive releases the registry lock before waking the selected task.
-func (r *Registry) NotifyActive() {
+func (r *taskRegistry) NotifyActive() {
 	if task := r.Resolve("active"); task != nil {
 		task.Notify()
 	}
@@ -25,7 +25,7 @@ func (r *Registry) NotifyActive() {
 
 // ReportSource keeps the original selection if the active task changes while
 // the report is being built. No registry lock is held while reading the handle.
-func (r *Registry) ReportSource(id string) (dto.TaskReportSource, bool) {
+func (r *taskRegistry) ReportSource(id string) (dto.TaskReportSource, bool) {
 	task := r.Resolve(id)
 	if task == nil {
 		return dto.TaskReportSource{}, false
@@ -36,7 +36,7 @@ func (r *Registry) ReportSource(id string) (dto.TaskReportSource, bool) {
 
 // ResolveExplorationTask selects once and releases the registry lock before
 // taking the selected task's lifecycle snapshot.
-func (r *Registry) ResolveExplorationTask(id string) (dto.ExplorationTask, bool) {
+func (r *taskRegistry) ResolveExplorationTask(id string) (dto.ExplorationTask, bool) {
 	task := r.Resolve(id)
 	if task == nil {
 		return dto.ExplorationTask{}, false
@@ -50,7 +50,7 @@ func (r *Registry) ResolveExplorationTask(id string) (dto.ExplorationTask, bool)
 
 // AuditSnapshot selects the task once and releases the registry lock before
 // the handle copies its audit entries and attribution counts.
-func (r *Registry) AuditSnapshot(id string) (dto.TaskAudit, bool) {
+func (r *taskRegistry) AuditSnapshot(id string) (dto.TaskAudit, bool) {
 	task := r.Resolve(id)
 	if task == nil {
 		return dto.TaskAudit{}, false
@@ -60,7 +60,7 @@ func (r *Registry) AuditSnapshot(id string) (dto.TaskAudit, bool) {
 
 // SelectActive only selects an existing task. Clearing the selection is
 // reserved for registry writers managing removal and restoration.
-func (r *Registry) SelectActive(id string) bool {
+func (r *taskRegistry) SelectActive(id string) bool {
 	if id == "" {
 		return false
 	}
@@ -70,7 +70,7 @@ func (r *Registry) SelectActive(id string) bool {
 }
 
 // ActiveID returns an empty ID when the selected handle is no longer present.
-func (r *Registry) ActiveID() string {
+func (r *taskRegistry) ActiveID() string {
 	var id string
 	r.Read(func(tasks View) {
 		if task := tasks.Active(); task != nil {
@@ -82,7 +82,7 @@ func (r *Registry) ActiveID() string {
 
 // TaskQueued looks up the handle again after selection. Release the registry
 // lock before taking the handle's lifecycle lock.
-func (r *Registry) TaskQueued(id string) (queued, exists bool) {
+func (r *taskRegistry) TaskQueued(id string) (queued, exists bool) {
 	task := r.exact(id)
 	if task == nil {
 		return false, false

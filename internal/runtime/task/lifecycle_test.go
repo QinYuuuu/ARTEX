@@ -39,7 +39,7 @@ func (r lifecycleRunner) StopTask(id string)                          { r.stop(i
 func (r lifecycleRunner) StartDeadline(ctx context.Context, h Handle) { r.deadline(ctx, h) }
 
 func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
-	r := &Registry{}
+	r := &taskRegistry{}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("1")); w.SetActive("1") })
 	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}}
 	failure := errors.New("insert failed")
@@ -74,7 +74,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7, ExplorationID: 70}, nil).Once()
 	restored := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
-	r := &Registry{}
+	r := &taskRegistry{}
 	deleting := true
 	releases := 0
 	r.execution = &Execution{
@@ -127,7 +127,7 @@ func TestDeleteLifecycle(t *testing.T) {
 		{"cleanup warning", warning, nil, "begin cancel wait side delete stop evict"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := &Registry{}
+			r := &taskRegistry{}
 			r.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.Put(fixtureHandle("8")); w.SetActive("7") })
 			events := ""
 			record := func(event, id string) {

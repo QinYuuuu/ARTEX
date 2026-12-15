@@ -81,7 +81,7 @@ func (l LifecycleSnapshot) EligibleForPromotion() bool {
 
 // PromotionCandidates sorts detached keys so concurrent status changes cannot
 // change the comparison during the sort. Older rows have only creation seconds.
-func (r *Registry) PromotionCandidates() []Handle {
+func (r *taskRegistry) PromotionCandidates() []Handle {
 	// Capture membership under the registry lock and release it before
 	// reading individual lifecycles. Display order and pinning are irrelevant.
 	var tasks []Handle

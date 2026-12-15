@@ -35,7 +35,7 @@ type service struct {
 	agents      db.AgentStore
 	providers   llmruntime.ModelRuntime
 	mentions    component.ChatMentions
-	registry    taskruntime.TaskRegistry
+	registry    taskruntime.Registry
 	queries     taskruntime.TaskReader
 }
 

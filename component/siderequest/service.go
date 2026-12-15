@@ -23,7 +23,7 @@ type service struct {
 	store         db.SideRequestStore
 	conversations db.ConversationStore
 	tasks         db.TaskStore
-	registry      taskruntime.TaskRegistry
+	registry      taskruntime.Registry
 	queries       taskruntime.TaskReader
 	nodes         db.ExplorationNodeStore
 }

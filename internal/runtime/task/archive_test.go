@@ -12,7 +12,7 @@ import (
 
 func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	r := &Registry{}
+	r := &taskRegistry{}
 	release, err := Bind(cfg, r, nil)
 	require.NoError(t, err)
 	t.Cleanup(release)

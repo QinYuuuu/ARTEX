@@ -20,9 +20,9 @@ type writesHandle struct {
 func (h *writesHandle) Lifecycle() Lifecycle       { return h.state }
 func (h *writesHandle) ApplyLifecycle(s Lifecycle) { h.state = s }
 
-func writesRegistry(t *testing.T, handle *writesHandle) *Registry {
+func writesRegistry(t *testing.T, handle *writesHandle) *taskRegistry {
 	t.Helper()
-	registry := &Registry{}
+	registry := &taskRegistry{}
 	registry.Write(func(w Writer) { w.Put(handle); w.SetActive(handle.TaskID()) })
 	return registry
 }

@@ -37,7 +37,7 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 			events = append(events, "reset "+strconv.Itoa(id+1))
 		}).Return(1, nil).Once()
 	}
-	r := &Registry{execution: &Execution{
+	r := &taskRegistry{execution: &Execution{
 		Context: app, Tasks: tasks,
 		Engine: &recoveryEngine{pause: func(id string, cause PauseCause) {
 			require.Equal(t, PauseOnReload, cause)
@@ -73,7 +73,7 @@ func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
 	tasks.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
 	var paused []string
 	var deadlines []Handle
-	r := &Registry{execution: &Execution{
+	r := &taskRegistry{execution: &Execution{
 		Context: t.Context(), Tasks: tasks,
 		Engine: &recoveryEngine{pause: func(id string, cause PauseCause) {
 			require.Equal(t, PauseOnReload, cause)
@@ -103,7 +103,7 @@ func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
 func TestRestoreOnStartupRequiresExecutionBinding(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	require.ErrorContains(t, RestoreOnStartup(cfg), "not initialized")
-	release, err := Bind(cfg, &Registry{}, nil)
+	release, err := Bind(cfg, &taskRegistry{}, nil)
 	require.NoError(t, err)
 	defer release()
 	require.ErrorIs(t, RestoreOnStartup(cfg), errExecutionUnavailable)

@@ -6,9 +6,9 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// TaskRegistry exposes live task operations without granting components
-// access to task handles or registry locks.
-type TaskRegistry interface {
+// Registry manages task membership, live handles and state publication.
+// Use TaskReader for detached task snapshots.
+type Registry interface {
 	BeginOperation(string) (release func(), ok bool)
 	Admit(string, string) (queued bool, err error)
 	RunTask(string)
@@ -52,10 +52,32 @@ type TaskRegistry interface {
 	Notify(string)
 	SelectActive(string) bool
 	CommitMetadata(string, func() (*dto.TaskMetadata, error)) (published bool, err error)
+	// CommitCategoryChange publishes a rename or deletion (nil) only after commit succeeds.
+	CommitCategoryChange(id int64, commit func() (*dto.TaskCategory, error)) error
 	CommitCategoryAssignment(*int64, func() ([]string, string, error)) error
+	CommitCompanyDeletion(int64, func() (int64, error)) (int64, error)
+
+	// Live handles and scheduling.
+	LookupExact(string) (Handle, bool)
+	Resolve(string) Handle
+	Ordered() []Handle
+	OrderedIDs() []string
+	LifecycleStatus(string) string
+	LLMRecoveryTarget(string) (int64, LLMState, bool)
+	NotifyActive()
+	PauseTaskWithCause(string, PauseCause) (dto.TaskControlResult, error)
+	Forget(string, int64)
+	PromotionCandidates() []Handle
+	Read(func(View))
+	Write(func(Writer))
+
+	// The callbacks run synchronously under the registry's shared locks.
+	// Acquire admission before state changes, then membership via Read or Write.
+	WithAdmission(func())
+	WithStateChange(func() error) error
 }
 
-var _ TaskRegistry = (*Registry)(nil)
+var _ Registry = (*taskRegistry)(nil)
 
 // TaskReader provides detached runtime snapshots and live engine observations.
 // Task response DTOs are assembled by component/tasks.

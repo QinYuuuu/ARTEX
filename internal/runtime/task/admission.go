@@ -96,10 +96,16 @@ func (s *Scheduler) admit(t Handle, mode string, requirePaused bool) (queued boo
 	if mode != "bootstrap" {
 		mode = "resume"
 	}
-	defer s.Runs.Registry.lockAdmission()()
+	s.Runs.Registry.WithAdmission(func() {
+		queued, err = s.admitLocked(t, id, mode, requirePaused)
+	})
+	return queued, err
+}
+
+func (s *Scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (bool, error) {
 	// A deletion may have completed while waiting for admission. Even if the ID
 	// is back in the registry after restore, the captured handle is stale.
-	if s.Runs.Registry.exact(id) != t || s.Runs.IsDeleting(id) {
+	if current, _ := s.Runs.Registry.LookupExact(id); current != t || s.Runs.IsDeleting(id) {
 		return false, errors.New("task is being deleted")
 	}
 	release, ok := s.Runner.BeginOperation(id)
@@ -202,8 +208,9 @@ func (s *Scheduler) hasReadyQueuedTask(excludeID string) bool {
 // and FIFO reconciliation. Every lifecycle path rechecks deleting after taking
 // the admission lock, so none can commit a contradictory state once this returns.
 func (s *Scheduler) BeginDelete(taskID string) bool {
-	defer s.Runs.Registry.lockAdmission()()
-	return s.Runs.BeginDelete(taskID)
+	var started bool
+	s.Runs.Registry.WithAdmission(func() { started = s.Runs.BeginDelete(taskID) })
+	return started
 }
 
 // AbortDelete restores the execution barrier from the committed task row,
@@ -211,7 +218,10 @@ func (s *Scheduler) BeginDelete(taskID string) bool {
 // paused on an unreadable row is conservative: a later explicit resume can
 // safely recover it without allowing work to escape an uncertain delete.
 func (s *Scheduler) AbortDelete(taskID string) {
-	defer s.Runs.Registry.lockAdmission()()
+	s.Runs.Registry.WithAdmission(func() { s.abortDeleteLocked(taskID) })
+}
+
+func (s *Scheduler) abortDeleteLocked(taskID string) {
 	keepPaused := true
 	if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && s.Store != nil {
 		if persisted, getErr := s.Store.GetTask(id); getErr == nil && persisted != nil {

@@ -68,8 +68,8 @@ func TestMutationsCommitThroughRuntime(t *testing.T) {
 	store := mockdb.NewMockTaskCategoryStore(t)
 	locked := false
 	var published []*dto.TaskCategory
-	runtime := mockruntime.NewMockCategoryRuntime(t)
-	runtime.EXPECT().CommitCategoryChange(int64(7), mock.Anything).RunAndReturn(func(_ int64, commit func() (*dto.TaskCategory, error)) error {
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().CommitCategoryChange(int64(7), mock.Anything).RunAndReturn(func(_ int64, commit func() (*dto.TaskCategory, error)) error {
 		locked = true
 		defer func() { locked = false }()
 		row, err := commit()
@@ -78,7 +78,7 @@ func TestMutationsCommitThroughRuntime(t *testing.T) {
 		}
 		return err
 	}).Times(3)
-	s := &service{store: store, runtime: runtime}
+	s := &service{store: store, registry: registry}
 	store.EXPECT().Rename(mock.Anything, int64(7), "new name").Run(func(context.Context, int64, string) { require.True(t, locked) }).Return(&db.TaskCategory{ID: 7, Name: "new name"}, nil).Once()
 	out, err := s.Rename(t.Context(), 7, " new\tname ")
 	require.NoError(t, err)
@@ -103,13 +103,13 @@ func TestStoreErrorClassification(t *testing.T) {
 	} {
 		t.Run(tc.message, func(t *testing.T) {
 			store := mockdb.NewMockTaskCategoryStore(t)
-			runtime := mockruntime.NewMockCategoryRuntime(t)
-			runtime.EXPECT().CommitCategoryChange(int64(7), mock.Anything).RunAndReturn(
+			registry := mockruntime.NewMockTaskRegistry(t)
+			registry.EXPECT().CommitCategoryChange(int64(7), mock.Anything).RunAndReturn(
 				func(_ int64, commit func() (*dto.TaskCategory, error)) error {
 					_, err := commit()
 					return err
 				}).Twice()
-			s := &service{store: store, runtime: runtime}
+			s := &service{store: store, registry: registry}
 			store.EXPECT().Create(mock.Anything, "x").Return(nil, tc.err).Once()
 			store.EXPECT().Rename(mock.Anything, int64(7), "x").Return(nil, tc.err).Once()
 			store.EXPECT().Delete(mock.Anything, int64(7)).Return(false, tc.err).Once()

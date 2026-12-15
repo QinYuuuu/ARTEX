@@ -12,7 +12,7 @@ import (
 // Runs owns execution state shared by task loops, deadlines and request handlers.
 // The scheduler serializes admission separately from these per-operation barriers.
 type Runs struct {
-	Registry *Registry
+	Registry Registry
 	Users    *lifecycle.Group
 
 	inflight sync.Map // task ID -> *atomic.Int64

@@ -34,7 +34,7 @@ func TestNewBorrowsExistingTaskRegistryAndSnapshotState(t *testing.T) {
 	t.Cleanup(release)
 	_, err = New(cfg)
 	require.ErrorContains(t, err, "task runtime is not initialized")
-	registry := &taskruntime.Registry{}
+	registry := taskruntime.NewRegistry()
 	releaseTasks, err := taskruntime.Bind(cfg, registry, nil)
 	require.NoError(t, err)
 	t.Cleanup(releaseTasks)

@@ -50,7 +50,7 @@ func (r *chatResponder) Chat(_ context.Context, id int64, seg int, _ *agent.Blac
 func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	models, _, _ := agentFixture(t)
 	models.Runs = taskruntime.NewRuns()
-	models.Runs.Registry = &taskruntime.Registry{}
+	models.Runs.Registry = taskruntime.NewRegistry()
 	models.Runs.Users = &lifecycle.Group{}
 	writer := mockcomponent.NewMockActivityWriter(t)
 	models.Events = &explorationruntime.Publisher{Writer: writer}

@@ -17,7 +17,7 @@ import (
 )
 
 type Findings struct {
-	Registry *taskruntime.Registry
+	Registry taskruntime.Registry
 	Records  db.FindingStore
 	Bindings db.FindingTrafficBindingStore
 	Options  component.AgentOptions

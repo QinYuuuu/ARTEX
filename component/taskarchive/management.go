@@ -16,7 +16,7 @@ import (
 
 type management struct {
 	store        db.TaskArchiveStore
-	registry     taskruntime.TaskRegistry
+	registry     taskruntime.Registry
 	notifyWorker func()
 }
 

@@ -15,7 +15,7 @@ type queueHandle struct {
 func (h queueHandle) LifecycleState() LifecycleState { return LifecycleState{Queued: h.queued()} }
 
 func TestActiveSelectionAndQueueLookup(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	require.Empty(t, registry.ActiveID())
 	registry.Write(func(tasks Writer) {
 		tasks.Put(queueHandle{fixtureHandle: "7", queued: func() bool {
@@ -51,7 +51,7 @@ func (h explorationHandle) Snapshot() TaskSnapshot {
 }
 
 func TestResolveExplorationTaskKeepsSelectedHandle(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	first := dto.ExplorationTask{ID: "7", ExplorationID: 17, Description: "first", SourceTaskIDs: []int64{3}}
 	registry.Write(func(tasks Writer) {
 		tasks.Put(explorationHandle{fixtureHandle: "7", snapshot: func() dto.ExplorationTask {
@@ -86,7 +86,7 @@ func TestResolveExplorationTaskKeepsSelectedHandle(t *testing.T) {
 }
 
 func TestReportSourceSelection(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	registry.Write(func(tasks Writer) {
 		tasks.Put(fixtureHandle("7"))
 		tasks.Put(fixtureHandle("8"))
@@ -123,7 +123,7 @@ func (h reportHandle) Info() dto.TaskInfo {
 }
 
 func TestReportSourceRetainsSelectedHandleDuringSwitch(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	first := dto.TaskReportSource{Description: "first", Goal: "original", ExplorationID: 17}
 	reading, resume := make(chan struct{}), make(chan struct{})
 	registry.Write(func(tasks Writer) {
@@ -163,7 +163,7 @@ type auditHandle struct {
 func (h auditHandle) AuditSnapshot() (dto.TaskAudit, bool) { return h.snapshot() }
 
 func TestAuditSnapshotKeepsSelectionAndReleasesRegistryLock(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	want := dto.TaskAudit{Entries: []dto.TaskAuditEntry{{TS: 1}}, Attributions: map[string]int{"ok": 1}}
 	registry.Write(func(tasks Writer) {
 		tasks.Put(auditHandle{fixtureHandle: "7", snapshot: func() (dto.TaskAudit, bool) {
@@ -187,7 +187,7 @@ func TestAuditSnapshotKeepsSelectionAndReleasesRegistryLock(t *testing.T) {
 }
 
 func TestNotifyActiveReleasesLockAndFollowsSelection(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	var notified []string
 	registry.NotifyActive()
 	registry.Write(func(tasks Writer) {

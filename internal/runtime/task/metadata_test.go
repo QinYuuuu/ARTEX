@@ -24,7 +24,7 @@ func (h *metadataHandle) SetMetadata(metadata dto.TaskMetadata) {
 }
 
 func TestMetadataPublicationOrder(t *testing.T) {
-	var r Registry
+	var r taskRegistry
 	before := dto.TaskMetadata{Name: "before"}
 	after := dto.TaskMetadata{Name: "after", PinnedAt: 100}
 	task := &metadataHandle{fixtureHandle: "7", metadata: before}
@@ -72,7 +72,7 @@ func TestMetadataSkipsFailedOrMissingTasks(t *testing.T) {
 		{"exact id", "007", after, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var r Registry
+			var r taskRegistry
 			before := dto.TaskMetadata{Name: "before", PinnedAt: 100}
 			task := &metadataHandle{fixtureHandle: "7", metadata: before}
 			r.Write(func(tasks Writer) { tasks.Put(task); tasks.SetActive("7") })
@@ -117,7 +117,7 @@ func TestCategoryCommitBeforePublication(t *testing.T) {
 			task := &categoryHandle{fixtureHandle: "7", id: &id, name: "before"}
 			other := &categoryHandle{fixtureHandle: "8", id: &otherID, name: "other"}
 			empty := &categoryHandle{fixtureHandle: "9"}
-			r := &Registry{}
+			r := &taskRegistry{}
 			r.Write(func(tasks Writer) { tasks.Put(task); tasks.Put(other); tasks.Put(empty) })
 			err := r.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
 				require.Equal(t, "before", task.name)
@@ -139,7 +139,7 @@ func TestCategoryCommitBeforePublication(t *testing.T) {
 			}
 			require.Equal(t, "other", other.name)
 			require.Nil(t, empty.id)
-			r.LockStateChange()()
+			r.lockStateChange()()
 		})
 	}
 }
@@ -147,11 +147,11 @@ func TestCategoryCommitBeforePublication(t *testing.T) {
 // Classification uses the same ordering lock as metadata writes. The task can
 // change categories while the rename is waiting; publication must use its new ID.
 func TestCategoryChangeWaitsForStatePublication(t *testing.T) {
-	r := &Registry{}
+	r := &taskRegistry{}
 	id, nextID := int64(3), int64(4)
 	task := &categoryHandle{fixtureHandle: "task", id: &id, name: "before"}
 	r.Write(func(tasks Writer) { tasks.Put(task) })
-	unlock := r.LockStateChange()
+	unlock := r.lockStateChange()
 	var once sync.Once
 	release := func() { once.Do(unlock) }
 	t.Cleanup(release)
@@ -179,7 +179,7 @@ func TestCategoryChangeWaitsForStatePublication(t *testing.T) {
 func TestCategoryRenameOrderedWithAssignment(t *testing.T) {
 	id, nextID := int64(3), int64(4)
 	task := &categoryHandle{fixtureHandle: "7", id: &id, name: "before"}
-	r := &Registry{}
+	r := &taskRegistry{}
 	r.Write(func(tasks Writer) { tasks.Put(task) })
 	entered, finish := make(chan struct{}), make(chan struct{})
 	renamed := make(chan error, 1)
@@ -219,7 +219,7 @@ func TestCategoryAssignmentPublishesCommittedTasks(t *testing.T) {
 			first := &categoryHandle{fixtureHandle: "7", id: &previous, name: "before"}
 			second := &categoryHandle{fixtureHandle: "8", id: &previous, name: "before"}
 			unchanged := &categoryHandle{fixtureHandle: "9", id: &previous, name: "before"}
-			r := &Registry{}
+			r := &taskRegistry{}
 			r.Write(func(tasks Writer) { tasks.Put(first); tasks.Put(second); tasks.Put(unchanged) })
 			target, name := &next, "next"
 			if mode == "clear" {
@@ -253,7 +253,7 @@ func TestCategoryAssignmentPublishesCommittedTasks(t *testing.T) {
 			}
 			require.Equal(t, &previous, unchanged.id)
 			require.Equal(t, "before", unchanged.name)
-			r.LockStateChange()()
+			r.lockStateChange()()
 		})
 	}
 }
@@ -266,7 +266,7 @@ type companyHandle struct {
 func (h *companyHandle) UpdateCompanyIDs(update func([]int64) []int64) { h.ids = update(h.ids) }
 
 func TestCompanyDeletionPublishesOnlyAfterCommit(t *testing.T) {
-	r := &Registry{}
+	r := &taskRegistry{}
 	linked := &companyHandle{fixtureHandle: "linked", ids: []int64{7, 8, 7}}
 	empty := &companyHandle{fixtureHandle: "empty"}
 	r.Write(func(tasks Writer) { tasks.Put(linked); tasks.Put(empty) })
@@ -287,8 +287,8 @@ func TestCompanyDeletionPublishesOnlyAfterCommit(t *testing.T) {
 }
 
 func TestCompanyDeletionWaitsForTaskCreationPublication(t *testing.T) {
-	r := &Registry{}
-	unlock := r.LockCompanyChange()
+	r := &taskRegistry{}
+	unlock := r.lockCompanyChange()
 	var once sync.Once
 	release := func() { once.Do(unlock) }
 	t.Cleanup(release)
@@ -316,7 +316,7 @@ func TestCompanyDeletionWaitsForTaskCreationPublication(t *testing.T) {
 
 func TestCompanyDeletionsPublishInCommitOrder(t *testing.T) {
 	task := &companyHandle{fixtureHandle: "1", ids: []int64{7, 8}}
-	registry := &Registry{}
+	registry := &taskRegistry{}
 	registry.Write(func(tasks Writer) { tasks.Put(task) })
 	entered, finish, starting := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var finishOnce sync.Once

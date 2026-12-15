@@ -35,7 +35,7 @@ type service struct {
 	evidence        evidenceStore
 	bindingEvidence func() (evidenceBinder, error)
 	downloads       explorationruntime.Downloads
-	registry        taskruntime.TaskRegistry
+	registry        taskruntime.Registry
 	queries         taskruntime.TaskReader
 	activities      explorationruntime.Stream
 	ctx             context.Context

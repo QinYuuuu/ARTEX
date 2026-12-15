@@ -19,7 +19,7 @@ type ArchiveLifecycle interface {
 
 // archiveWorker is available only from a binding with execution resources.
 // Read-only registries cannot use archive operations.
-type archiveWorker struct{ registry *Registry }
+type archiveWorker struct{ registry *taskRegistry }
 
 func LookupArchiveWorker(cfg *config.Config) (ArchiveLifecycle, *ArchiveSignal, error) {
 	b, err := lookupBinding(cfg)

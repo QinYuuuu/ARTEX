@@ -21,7 +21,7 @@ import (
 
 func TestManagementUsesTaskBindingWithoutLegacyWorker(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := taskruntime.Bind(cfg, &taskruntime.Registry{}, nil)
+	release, err := taskruntime.Bind(cfg, taskruntime.NewRegistry(), nil)
 	require.NoError(t, err)
 	t.Cleanup(release)
 	_, signal, err := taskruntime.LookupArchives(cfg)

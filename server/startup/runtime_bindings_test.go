@@ -32,7 +32,7 @@ func TestConcurrentRuntimeBindingHasOneOwner(t *testing.T) {
 	require.NoError(t, s.initRuntimeResources(&config.Config{DataDir: t.TempDir()}))
 	b := &runtimeBindings{ctx: t.Context()}
 	type result struct {
-		registry *taskruntime.Registry
+		registry taskruntime.Registry
 		err      error
 	}
 	const callers = 8

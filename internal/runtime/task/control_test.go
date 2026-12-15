@@ -70,12 +70,12 @@ type controlScheduler struct {
 
 func (s *controlScheduler) Reconcile() { s.reconciled++ }
 
-func controlRegistry(t *testing.T, task *controlHandle) (*Registry, *controlEngine, *controlScheduler, *mockdb.MockTaskStore) {
+func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *controlEngine, *controlScheduler, *mockdb.MockTaskStore) {
 	t.Helper()
 	engine := &controlEngine{}
 	scheduler := &controlScheduler{}
 	store := mockdb.NewMockTaskStore(t)
-	registry := &Registry{execution: &Execution{
+	registry := &taskRegistry{execution: &Execution{
 		Engine:           engine,
 		RequestReconcile: scheduler.Reconcile,
 		Tasks:            store,
@@ -224,7 +224,7 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			exec := control()
 			tc.edit(&exec)
-			_, err := BindExecution(&config.Config{RuntimeID: t.Name()}, &Registry{}, nil, exec)
+			_, err := BindExecution(&config.Config{RuntimeID: t.Name()}, &taskRegistry{}, nil, exec)
 			require.ErrorContains(t, err, "task execution resources are incomplete")
 		})
 	}
