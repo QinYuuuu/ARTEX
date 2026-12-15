@@ -1,10 +1,9 @@
-// Command artex runs the ARTEX backend: the dual SQLite graph stores,
-// the event-driven exploration engine, and the JSON HTTP API consumed by the
-// shadcn/ui frontend.
+// Command artex starts the ARTEX backend.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -13,14 +12,12 @@ import (
 	"os/signal"
 	"runtime"
 	"syscall"
-	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/api/httpbase"
 	"github.com/Autumn-27/artex/api/router"
 	jwtbuilder "github.com/Autumn-27/artex/builder/jwt"
 	"github.com/Autumn-27/artex/common/dto"
-	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/logruntime"
@@ -31,57 +28,58 @@ import (
 	"github.com/Autumn-27/artex/server/startup"
 )
 
-// version is the build version, injected at release time via
-// -ldflags "-X main.version=<tag>". Defaults to "dev" for local builds.
+// Release builds set this with -ldflags "-X main.version=<tag>".
 var version = "dev"
 
-const banner = `
-    _    ____ _____ _______  __
-   / \  |  _ \_   _| ____\ \/ /
-  / _ \ | |_) || | |  _|  \  /
- / ___ \|  _ < | | | |___ /  \
-/_/   \_\_| \_\|_| |_____/_/\_\
-`
-
-// printBanner writes the startup banner + version/runtime info to stdout.
-func printBanner(addr string) {
-	fmt.Print(banner)
-	fmt.Println("  AI 自主渗透测试系统")
-	fmt.Printf("  版本 %s  ·  %s/%s  ·  %s  ·  监听 %s\n\n",
-		version, runtime.GOOS, runtime.GOARCH, runtime.Version(), addr)
-}
-
-// main only maps run's result onto the process exit code. The exit code is part
-// of the update protocol — the supervising start script reads it to decide
-// whether to relaunch us (see selfupdate.ExitRestart) — so the body has to live
-// in a function that can *return* rather than os.Exit past its own defers.
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:]))
 }
 
-func run() int {
-	var (
-		addr    = flag.String("addr", "", "HTTP listen address (default :8787)")
-		dataDir = flag.String("data", "", "data directory for SQLite stores (default: data/ next to the executable)")
-		proxy   = flag.String("proxy", "", "traffic recording proxy address (default 127.0.0.1:8788; empty to disable)")
-	)
-	flag.Parse()
+func run(args []string) int {
+	flags := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	overrides, err := parseOptions(flags, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		return 2
+	}
 
-	// capture backend logs into the in-memory sink (still to stderr) so the /logs
-	// page can show a live log stream. Do this first, to catch startup logs too.
+	// A staged update can request a restart before configuration, database
+	// initialization or socket binding. The supervisor consumes the exit code.
 	logruntime.StartCapture()
-
-	// Self-update bootstrap: swap in a staged binary, or count a post-swap boot
-	// attempt and roll back if the new build keeps dying. Must run before we open
-	// the stores or bind a port — this may end with "exit and let the start script
-	// relaunch me", and there is no point paying for either first.
-	action, upState := selfupdate.Bootstrap()
+	action, state := selfupdate.Bootstrap()
 	if action == selfupdate.Restart {
 		return selfupdate.ExitRestart
 	}
+	cfg, err := config.LoadConfig(overrides)
+	if err != nil {
+		slog.Error("load configuration", "error", err)
+		return 1
+	}
+	printStartup(&cfg)
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runApplication(sigCtx, &cfg, dto.UpdateBootState{
+		Detail: state.Detail, RolledBack: state.RolledBack,
+	})
+}
+
+// Only visited flags override configuration. In particular, -proxy= disables
+// the recorder while an omitted flag keeps the configured default.
+func parseOptions(flags *flag.FlagSet, args []string) (config.Options, error) {
+	var (
+		addr    = flags.String("addr", "", "HTTP listen address (default :8787)")
+		dataDir = flags.String("data", "", "data directory for SQLite stores (default: data/ next to the executable)")
+		proxy   = flags.String("proxy", "", "traffic recording proxy address (default 127.0.0.1:8788; empty to disable)")
+	)
+	if err := flags.Parse(args); err != nil {
+		return config.Options{}, err
+	}
 
 	var overrides config.Options
-	flag.Visit(func(f *flag.Flag) {
+	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "data":
 			overrides.DataDir = dataDir
@@ -91,22 +89,32 @@ func run() int {
 			overrides.ProxyAddr = proxy
 		}
 	})
-	cfg, err := config.LoadConfig(overrides)
-	if err != nil {
-		slog.Error("load configuration", "error", err)
-		return 1
-	}
-	printBanner(cfg.ListenAddr)
+	return overrides, nil
+}
+
+const banner = `
+    _    ____ _____ _______  __
+   / \  |  _ \_   _| ____\ \/ /
+  / _ \ | |_) || | |  _|  \  /
+ / ___ \|  _ < | | | |___ /  \
+/_/   \_\_| \_\|_| |_____/_/\_\
+`
+
+func printStartup(cfg *config.Config) {
+	fmt.Print(banner)
+	fmt.Println("  AI 自主渗透测试系统")
+	fmt.Printf("  版本 %s  ·  %s/%s  ·  %s  ·  监听 %s\n\n",
+		version, runtime.GOOS, runtime.GOARCH, runtime.Version(), cfg.ListenAddr)
 	if _, err := os.Stat(cfg.FilePath); err == nil {
 		log.Printf("[config] 配置文件: %s", cfg.FilePath)
 	} else {
 		log.Printf("[config] 配置文件: %s (不存在 — 使用环境配置)", cfg.FilePath)
 	}
+}
 
-	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	if err := db.InitDB(&cfg); err != nil {
+// The database outlives every service, including on partial startup failure.
+func runApplication(sigCtx context.Context, cfg *config.Config, boot dto.UpdateBootState) int {
+	if err := db.InitDB(cfg); err != nil {
 		slog.Error("initialize database", "error", err)
 		return 1
 	}
@@ -124,46 +132,47 @@ func run() int {
 		return 1
 	}
 
-	// On every exit, stop maintenance, cancel the application context,
-	// join workers and release bindings before the database pool closes.
-	var app server.Lifetime
-	defer app.Shutdown(agent.AbortShutdown)
-	ctx, shutdown := context.WithCancelCause(context.Background())
-	defer shutdown(agent.AbortShutdown)
+	return runServices(sigCtx, cfg, boot)
+}
 
-	// Maintenance stops after HTTP shutdown and before shared stores close.
-	stopMaintenance := cron.StartMaintenance(context.Background(), dto.UpdateBootState{
-		Detail: upState.Detail, RolledBack: upState.RolledBack,
-	})
+func runServices(sigCtx context.Context, cfg *config.Config, boot dto.UpdateBootState) int {
+	var life server.Lifetime
+	defer life.Shutdown(agent.AbortShutdown)
+
+	ctx, stopApp := applicationContext()
+	defer stopApp() // Covers startup and listen errors before the HTTP shutdown hook.
+
+	// Maintenance has its own lifetime and must survive HTTP draining.
+	stopMaintenance := cron.StartMaintenance(context.Background(), boot)
 	defer stopMaintenance()
 
-	// Preserve best-effort directory creation at startup, outside config loading.
 	_ = os.MkdirAll(cfg.SkillDir, 0o755)
 	log.Printf("[config] skill 目录: %s", cfg.SkillDir)
-	key, err := loadJWTKey(&cfg)
+	key, err := loadJWTKey(cfg)
 	if err != nil {
 		slog.Error("load JWT key", "error", err)
 		return 1
 	}
-	srv, err := server.New(ctx, &app, &cfg)
+	srv, err := server.New(ctx, &life, cfg)
 	if err != nil {
 		slog.Error("initialize server", "error", err)
 		return 1
 	}
-	runtimeConfig := srv.RuntimeConfig()
-	handler, err := router.New(&runtimeConfig, cfg.DataDir, version, key)
+	httpSrv, err := newHTTPServer(srv.RuntimeConfig(), cfg.ListenAddr, cfg.DataDir, key)
 	if err != nil {
 		slog.Error("initialize router", "error", err)
 		return 1
 	}
-	httpSrv := httpbase.NewGracefulServer(httpbase.GraceServerOpt{
-		Addr:              cfg.ListenAddr,
-		ReadHeaderTimeout: 10 * time.Second,
-		ShutdownTimeout:   5 * time.Second,
-	}, handler)
-	httpSrv.RegisterOnShutdown(func() { shutdown(agent.AbortShutdown) })
-	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, cfg.ListenAddr, cfg.DataDir, settingscomponent.New(&cfg).Workers())
-	return runHTTP(sigCtx, updateruntime.RestartRequested(), httpSrv)
+	httpSrv.RegisterOnShutdown(stopApp)
+	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, cfg.ListenAddr, cfg.DataDir, srv.WorkerCount())
+	return runHTTP(sigCtx, updateruntime.RestartRequested(), httpSrv.Run)
+}
+
+// Signals stop HTTP admission first. Cancelling the application directly on
+// a signal would interrupt handlers before the listener has closed.
+func applicationContext() (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	return ctx, func() { cancel(agent.AbortShutdown) }
 }
 
 func loadJWTKey(cfg *config.Config) ([]byte, error) {
@@ -177,35 +186,41 @@ func loadJWTKey(cfg *config.Config) ([]byte, error) {
 	return key, nil
 }
 
-// runHTTP maps application stop requests onto the HTTP lifetime while preserving
-// the supervisor's normal-stop, failure and update-restart exit codes.
-func runHTTP(signalCtx context.Context, restart <-chan struct{}, srv *httpbase.GracefulServer) int {
+// The router receives the published runtime snapshot without startup credentials.
+func newHTTPServer(runtimeConfig config.Config, addr, dataDir string, key []byte) (*httpbase.GracefulServer, error) {
+	handler, err := router.New(&runtimeConfig, dataDir, version, key)
+	if err != nil {
+		return nil, err
+	}
+	return httpbase.NewGracefulServer(httpbase.GraceServerOpt{Addr: addr}, handler), nil
+}
+
+// runHTTP always joins the HTTP server before the caller releases resources.
+// A requested update must still restart if draining reports an error.
+func runHTTP(signalCtx context.Context, restart <-chan struct{}, serve func(context.Context) error) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	served := make(chan error, 1)
-	go func() { served <- srv.Run(ctx) }()
+	go func() { served <- serve(ctx) }()
 
 	code := 0
-	serveReturned := false
 	select {
 	case <-signalCtx.Done():
 	case <-restart:
 		code = selfupdate.ExitRestart
 	case err := <-served:
-		serveReturned = true
 		if err != nil {
 			slog.Error("serve HTTP", "error", err)
-			code = 1
+			return 1
 		}
+		return 0
 	}
 
 	cancel()
-	if !serveReturned {
-		if err := <-served; err != nil {
-			slog.Error("stop HTTP", "error", err)
-			if code == 0 {
-				code = 1
-			}
+	if err := <-served; err != nil {
+		slog.Error("stop HTTP", "error", err)
+		if code == 0 {
+			return 1
 		}
 	}
 	return code

@@ -2,17 +2,49 @@ package main
 
 import (
 	"context"
-	"net"
-	"net/http"
+	"errors"
+	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/api/httpbase"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/selfupdate"
+	"github.com/stretchr/testify/require"
 )
+
+func TestParseOptionsPreservesExplicitOverrides(t *testing.T) {
+	parse := func(args ...string) config.Options {
+		t.Helper()
+		flags := flag.NewFlagSet("artex", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		options, err := parseOptions(flags, args)
+		require.NoError(t, err)
+		return options
+	}
+
+	require.Equal(t, config.Options{}, parse())
+	opts := parse("-proxy=")
+	require.NotNil(t, opts.ProxyAddr)
+	require.Empty(t, *opts.ProxyAddr)
+	require.Nil(t, opts.DataDir)
+	require.Nil(t, opts.ListenAddr)
+
+	opts = parse("-data", "work", "-addr=:8123", "-proxy=", "-proxy", "localhost:8080")
+	require.Equal(t, "work", *opts.DataDir)
+	require.Equal(t, ":8123", *opts.ListenAddr)
+	require.Equal(t, "localhost:8080", *opts.ProxyAddr)
+	require.Equal(t, config.Options{}, parse(), "parsing again must not retain prior overrides")
+}
+
+func TestCommandLineExitCodes(t *testing.T) {
+	require.Equal(t, 0, run([]string{"-h"}))
+	require.Equal(t, 2, run([]string{"-unknown"}))
+	require.Equal(t, 2, run([]string{"-data"}))
+}
 
 func TestLoadJWTKeyChecksStartupKeyLength(t *testing.T) {
 	cfg := &config.Config{BaseDir: t.TempDir(), DataDir: t.TempDir()}
@@ -29,41 +61,55 @@ func TestLoadJWTKeyChecksStartupKeyLength(t *testing.T) {
 	}
 }
 
-func TestRunHTTPStopAndRestartPreserveCauseAndExitCode(t *testing.T) {
-	for _, restart := range []bool{false, true} {
-		t.Run(map[bool]string{false: "signal", true: "restart"}[restart], func(t *testing.T) {
-			signalCtx, stop := context.WithCancel(context.Background())
-			defer stop()
-			appCtx, shutdown := context.WithCancelCause(context.Background())
-			defer shutdown(nil)
-			restarts := make(chan struct{}, 1)
-			want := 0
-			if restart {
-				restarts <- struct{}{}
-				want = selfupdate.ExitRestart
-			} else {
-				stop()
-			}
-			srv := httpbase.NewGracefulServer(httpbase.GraceServerOpt{Addr: "127.0.0.1:0"}, http.NotFoundHandler())
-			srv.RegisterOnShutdown(func() { shutdown(agent.AbortShutdown) })
-			if got := runHTTP(signalCtx, restarts, srv); got != want {
-				t.Fatalf("exit code = %d, want %d", got, want)
-			}
-			if code, _, _, ok := agent.AbortReason(appCtx); !ok || code != "shutdown" {
-				t.Fatalf("code=%q ok=%v, want shutdown", code, ok)
-			}
+func TestRunHTTPWaitsForDrainAndPreservesExitCode(t *testing.T) {
+	failure := errors.New("drain failed")
+	for _, tc := range []struct {
+		name     string
+		restart  bool
+		drainErr error
+		want     int
+	}{
+		{"signal", false, nil, 0},
+		{"signal with drain error", false, failure, 1},
+		{"restart", true, nil, selfupdate.ExitRestart},
+		{"restart with drain error", true, failure, selfupdate.ExitRestart},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				signalCtx, signal := context.WithCancel(t.Context())
+				defer signal()
+				appCtx, stopApp := applicationContext()
+				defer stopApp()
+				restart := make(chan struct{})
+				drained := make(chan struct{})
+				result := make(chan int, 1)
+				serve := func(ctx context.Context) error {
+					<-ctx.Done()
+					stopApp() // The HTTP shutdown hook runs before draining.
+					<-drained
+					return tc.drainErr
+				}
+				go func() { result <- runHTTP(signalCtx, restart, serve) }()
+				synctest.Wait()
+				require.NoError(t, appCtx.Err())
+				if tc.restart {
+					close(restart)
+				} else {
+					signal()
+				}
+				synctest.Wait()
+				require.ErrorIs(t, context.Cause(appCtx), agent.AbortShutdown)
+				require.Empty(t, result, "application cleanup must wait for HTTP draining")
+				close(drained)
+				require.Equal(t, tc.want, <-result)
+			})
 		})
 	}
 }
 
-func TestRunHTTPReturnsFailureForOccupiedAddress(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	srv := httpbase.NewGracefulServer(httpbase.GraceServerOpt{Addr: listener.Addr().String()}, http.NotFoundHandler())
-	if code := runHTTP(t.Context(), nil, srv); code != 1 {
-		t.Fatalf("exit code = %d, want 1", code)
-	}
+func TestRunHTTPHandlesEarlyServerReturn(t *testing.T) {
+	require.Equal(t, 1, runHTTP(t.Context(), nil, func(context.Context) error {
+		return errors.New("listen failed")
+	}))
+	require.Zero(t, runHTTP(t.Context(), nil, func(context.Context) error { return nil }))
 }

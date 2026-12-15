@@ -196,3 +196,15 @@ func awaitShutdownEvent(t *testing.T, event <-chan struct{}) {
 		t.Fatal("timed out waiting for lifecycle event")
 	}
 }
+
+func TestGracefulServerReturnsListenErrorForOccupiedAddress(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	srv := NewGracefulServer(GraceServerOpt{Addr: listener.Addr().String()}, http.NotFoundHandler())
+	if err := srv.Run(t.Context()); err == nil {
+		t.Fatal("expected a listen error for an occupied address")
+	}
+}
