@@ -11,9 +11,9 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/chatruntime"
-	"github.com/Autumn-27/artex/internal/explorationruntime"
 	"github.com/Autumn-27/artex/internal/lifecycle"
+	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )

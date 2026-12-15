@@ -8,7 +8,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/notifyruntime"
+	notifyruntime "github.com/Autumn-27/artex/internal/runtime/notify"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )

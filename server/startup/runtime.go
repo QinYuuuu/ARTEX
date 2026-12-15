@@ -9,7 +9,7 @@ import (
 	"github.com/Autumn-27/artex/builder/trafficproxy"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"

@@ -10,7 +10,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	"github.com/stretchr/testify/require"
 )
 

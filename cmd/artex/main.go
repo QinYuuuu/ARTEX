@@ -21,8 +21,8 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/logruntime"
-	"github.com/Autumn-27/artex/internal/updateruntime"
+	logruntime "github.com/Autumn-27/artex/internal/runtime/log"
+	updateruntime "github.com/Autumn-27/artex/internal/runtime/update"
 	"github.com/Autumn-27/artex/selfupdate"
 	"github.com/Autumn-27/artex/server"
 )

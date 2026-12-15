@@ -12,7 +12,7 @@ import (
 	"github.com/Autumn-27/artex/component/activity"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 )
 

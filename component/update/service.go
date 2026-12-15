@@ -14,7 +14,7 @@ import (
 	"github.com/Autumn-27/artex/component/release"
 	"github.com/Autumn-27/artex/config"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
-	"github.com/Autumn-27/artex/internal/updateruntime"
+	updateruntime "github.com/Autumn-27/artex/internal/runtime/update"
 )
 
 type settingsReader interface{ RuntimeSnapshot() dto.SettingsState }

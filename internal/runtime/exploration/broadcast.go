@@ -1,0 +1,69 @@
+package exploration
+
+import (
+	"sync"
+
+	"github.com/Autumn-27/artex/db"
+)
+
+// Stream is the live activity fan-out. Subscribers receive rows appended by the
+// publisher, and Publish re-fans an already-committed row without persisting it.
+type Stream interface {
+	Subscribe(string) (<-chan db.Activity, func())
+	Publish(string, db.Activity)
+}
+
+// Broadcaster fans out committed rows by task. Its zero value is ready to use.
+type Broadcaster struct {
+	mu   sync.Mutex
+	subs map[string]map[chan db.Activity]struct{} // task id -> set of subscriber channels
+}
+
+func NewBroadcaster() *Broadcaster {
+	return &Broadcaster{}
+}
+
+// Subscribe returns a buffered channel of activities for a task plus an
+// unsubscribe func the caller must invoke (defer) to release it.
+func (b *Broadcaster) Subscribe(task string) (<-chan db.Activity, func()) {
+	ch := make(chan db.Activity, 256)
+	b.mu.Lock()
+	if b.subs == nil {
+		b.subs = make(map[string]map[chan db.Activity]struct{})
+	}
+	if b.subs[task] == nil {
+		b.subs[task] = map[chan db.Activity]struct{}{}
+	}
+	b.subs[task][ch] = struct{}{}
+	b.mu.Unlock()
+
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			b.mu.Lock()
+			if m := b.subs[task]; m != nil {
+				delete(m, ch)
+				if len(m) == 0 {
+					delete(b.subs, task)
+				}
+			}
+			b.mu.Unlock()
+			close(ch)
+		})
+	}
+}
+
+// Publish fans an activity out to all subscribers of a task. Non-blocking: if a
+// subscriber's buffer is full the event is dropped — the client reconnects with
+// its last seq cursor and catches up the gap from the DB, so liveness never
+// stalls the engine.
+func (b *Broadcaster) Publish(task string, a db.Activity) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for ch := range b.subs[task] {
+		select {
+		case ch <- a:
+		default:
+		}
+	}
+}

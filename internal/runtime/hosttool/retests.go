@@ -6,7 +6,7 @@ import (
 	"strconv"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	actool "github.com/Autumn-27/norma/tool"
 )

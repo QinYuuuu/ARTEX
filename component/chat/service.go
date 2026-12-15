@@ -15,8 +15,8 @@ import (
 	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/chatruntime"
-	"github.com/Autumn-27/artex/internal/interceptruntime"
+	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
+	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
