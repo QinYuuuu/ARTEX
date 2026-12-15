@@ -17,8 +17,7 @@ func assetTools(t *testing.T) (*ToolSet, *mockdb.MockAssetStore) {
 	assets := mockdb.NewMockAssetStore(t)
 	rules := mockdb.NewMockAssetInterceptStore(t)
 	rules.EXPECT().List(mock.Anything).Return(nil, nil).Once()
-	tools := NewToolSet(nil, "")
-	tools.AssetStores = AssetStores{assets: assets, rules: rules}
+	tools := &ToolSet{assets: assets, rules: rules}
 	return tools, assets
 }
 
@@ -117,4 +116,16 @@ func TestInsertAssetsRejectsHostnameIPPerItem(t *testing.T) {
 	]}`, `{"results":[{"index":0,"id":11,"type":"root_domain"},{"index":2,"id":22,"type":"ip"}],
 		"errors":[{"index":1,"error":"cdn.example.org 请使用 type=subdomain 和 A/AAAA"}]}`)
 	require.EqualValues(t, 2, tools.writes.Assets)
+}
+
+func TestListCompaniesUsesCompanyStoreAlone(t *testing.T) {
+	companies := mockdb.NewMockCompanyStore(t)
+	companies.EXPECT().ListCompanies().Return([]*db.CompanyWithScope{
+		{Company: db.Company{ID: 17, Name: "Example"}, AssetCount: 2, Scope: []db.ScopeRule{{Raw: "example.org"}}},
+		{Company: db.Company{ID: 18, Name: "Other"}},
+	}, nil).Once()
+	tools := &ToolSet{companies: companies}
+	result, err := tools.listCompanies().Call(t.Context(), json.RawMessage(`{"search":"example"}`), nil)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"count":1,"companies":[{"id":17,"name":"Example","asset_count":2,"scope":["example.org"]}]}`, result.Flatten())
 }

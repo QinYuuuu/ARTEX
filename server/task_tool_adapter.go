@@ -13,7 +13,6 @@ type taskToolActions struct{ tasks *TaskCoordinator }
 
 func (a taskToolActions) ToolSet(t taskruntime.Handle) *agent.ToolSet {
 	tools := agent.NewToolSet(agent.NewBlackboard(t.Info().ExplorationID), "orchestrator")
-	tools.AssetStores = agent.NewAssetStores(a.tasks.pg)
 	tools.SetNotify(t.Notify)
 	tools.SetNotifyHint(t.NotifyHint)
 	return tools

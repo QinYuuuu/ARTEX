@@ -96,11 +96,11 @@ type GoalSpec struct {
 // straight into it (the same managed tool the main agent uses to add goals at
 // runtime). The returned specs are read back from the store so callers can emit
 // per-goal activity and detect the "LLM produced nothing" case for their fallback.
-func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, stores AssetStores, ts *Blackboard, taskID int64, emit func(db.Activity)) []GoalSpec {
+func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, ts *Blackboard, taskID int64, emit func(db.Activity)) []GoalSpec {
 	if prov == nil {
 		return nil
 	}
-	return DecomposeGoalsWithProvider(ctx, prov, dataDir, goalText, desc, stores, ts, taskID, false, 0, emit)
+	return DecomposeGoalsWithProvider(ctx, prov, dataDir, goalText, desc, ts, taskID, false, 0, emit)
 }
 
 // GoalProvider resolves the live model settings for a single invocation.
@@ -115,22 +115,22 @@ type GoalAgent struct {
 	GoalProvider
 }
 
-func (g GoalAgent) Decompose(ctx context.Context, dataDir, goalText, desc string, stores AssetStores, ts *Blackboard, taskID int64, emit func(db.Activity)) []GoalSpec {
+func (g GoalAgent) Decompose(ctx context.Context, dataDir, goalText, desc string, ts *Blackboard, taskID int64, emit func(db.Activity)) []GoalSpec {
 	if g.GoalProvider == nil {
 		return nil
 	}
-	return g.decompose(ctx, g.GoalProvider, dataDir, goalText, desc, stores, ts, taskID, g.NonStreaming(), g.MaxTokens(), emit)
+	return g.decompose(ctx, g.GoalProvider, dataDir, goalText, desc, ts, taskID, g.NonStreaming(), g.MaxTokens(), emit)
 }
 
 // DecomposeGoalsWithProvider is the task-runtime variant used when a task has an
 // ordered provider chain. It preserves the same tools and write behavior while
 // letting the caller own provider selection/failover. maxTokens is the profile's
 // per-reply output cap (0 = send none).
-func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, stores AssetStores, ts *Blackboard, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
-	return (GoalAgent{}).decompose(ctx, prov, dataDir, goalText, desc, stores, ts, taskID, nonStreaming, maxTokens, emit)
+func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, ts *Blackboard, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+	return (GoalAgent{}).decompose(ctx, prov, dataDir, goalText, desc, ts, taskID, nonStreaming, maxTokens, emit)
 }
 
-func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, stores AssetStores, ts *Blackboard, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, ts *Blackboard, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
 	if prov == nil {
 		return nil
 	}
@@ -146,7 +146,8 @@ func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, go
 	// worker="goals" tags the goal nodes' provenance; ts/taskID let set_goals link
 	// each goal under the task root. This is the catalog's real set_goals tool, so a
 	// web-edited description/schema on it applies here too.
-	tsx := &ToolSet{AssetStores: stores, ts: ts, taskID: taskID, worker: "goals"}
+	tsx := NewToolSet(ts, "goals")
+	tsx.SetTaskID(taskID)
 	// Description rides in the user message (same channel as the goal), NOT via the
 	// {{.EngagementDescription}} template var — else a prompt that references the var
 	// would inject the description twice. System prompt stays pure static instructions.
@@ -154,10 +155,10 @@ func (g GoalAgent) decompose(ctx context.Context, prov llm.Provider, dataDir, go
 	// set_constraints 始终可用(不依赖 asset store):正文已含「先抽操作约束再拆目标」这步
 	// (可在 agent 编辑页改措辞),这里只需接上工具。
 	tools := []actool.CoreTool{tsx.setGoals(), tsx.setConstraints()}
-	// Wire add_task_scope only when we have a real asset store + task to write to.
+	// The goal tool needs both company lookup and task scope writes.
 	// The scope-extraction tail is appended in lockstep so the prompt never asks for
 	// a tool that isn't present.
-	if stores.assets != nil && taskID > 0 {
+	if tsx.scopes != nil && tsx.companies != nil && taskID > 0 {
 		tools = append(tools, tsx.addTaskScope())
 		sys += goalsScopeTail
 	}

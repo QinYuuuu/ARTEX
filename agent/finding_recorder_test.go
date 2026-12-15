@@ -36,7 +36,7 @@ func requireRecordedFinding(t *testing.T, result string, want *dto.RecordedFindi
 }
 
 func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
-	tools := NewToolSet(&Blackboard{id: 23, explorations: mockdb.NewMockExplorationStore(t)}, "fixture")
+	tools := &ToolSet{ts: &Blackboard{id: 23, explorations: mockdb.NewMockExplorationStore(t)}, worker: "fixture"}
 	tools.SetTaskID(17)
 	recorder := mockagent.NewMockFindingRecorder(t)
 	tools.SetFindingRecorder(recorder)
@@ -62,7 +62,7 @@ func TestReportFindingAtomicContract(t *testing.T) {
 	t.Cleanup(func() { FindingTrafficBindingEnabled = old })
 
 	store := mockdb.NewMockExplorationStore(t)
-	tools := NewToolSet(&Blackboard{id: 23, explorations: store}, "fixture")
+	tools := &ToolSet{ts: &Blackboard{id: 23, explorations: store}, worker: "fixture"}
 	tools.SetTaskID(17)
 	var notices []string
 	tools.notifyFinding = func(_ int64, summary string) { notices = append(notices, summary) }

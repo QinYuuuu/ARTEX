@@ -5,20 +5,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
-	"github.com/Autumn-27/artex/builder/file/skills"
-	"github.com/Autumn-27/artex/config"
+	mockfiles "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/file/skills"
 )
 
-// TestSkillTools functionally exercises create_skill + update_skill_file against a
-// temp skill dir (no DB needed — these tools only touch the filesystem).
 func TestSkillTools(t *testing.T) {
-	dir := t.TempDir()
-	s := Skills{Files: skills.New(&config.Config{SkillDir: dir})}
-
-	// create_skill writes a spec-compliant SKILL.md.
+	files := mockfiles.NewMockStore(t)
+	s := Skills{Files: files}
+	files.EXPECT().Stat("my-skill").Return(os.ErrNotExist).Once()
+	files.EXPECT().Create("my-skill", []byte("---\nname: my-skill\ndescription: does X\n---\n## do\n1. a")).Return(nil).Once()
 	in, _ := json.Marshal(map[string]any{
 		"name": "my-skill", "description": "does X", "instructions": "## do\n1. a",
 	})
@@ -26,15 +22,7 @@ func TestSkillTools(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("create_skill: err=%v result=%+v", err, res)
 	}
-	md, err := os.ReadFile(filepath.Join(dir, "my-skill", "SKILL.md"))
-	if err != nil {
-		t.Fatalf("SKILL.md not written: %v", err)
-	}
-	if !strings.Contains(string(md), "name: my-skill") || !strings.Contains(string(md), "description: does X") || !strings.Contains(string(md), "1. a") {
-		t.Fatalf("SKILL.md content:\n%s", md)
-	}
-
-	// creating the same skill again fails.
+	files.EXPECT().Stat("my-skill").Return(nil).Once()
 	if r, _ := s.toolCreateSkill().Call(context.Background(), in, nil); !r.IsError {
 		t.Fatal("duplicate create should error")
 	}
@@ -45,14 +33,12 @@ func TestSkillTools(t *testing.T) {
 		t.Fatal("invalid skill name should error")
 	}
 
-	// update_skill_file writes a nested script; path traversal is rejected.
+	files.EXPECT().Stat("my-skill").Return(nil).Twice()
+	files.EXPECT().Mkdir(filepath.Join("my-skill", "scripts")).Return(nil).Once()
+	files.EXPECT().Write(filepath.Join("my-skill", "scripts", "run.py"), []byte("print(1)")).Return(nil).Once()
 	up, _ := json.Marshal(map[string]any{"name": "my-skill", "file": "scripts/run.py", "content": "print(1)"})
 	if r, err := s.toolUpdateSkillFile().Call(context.Background(), up, nil); err != nil || r.IsError {
 		t.Fatalf("update_skill_file: err=%v result=%+v", err, r)
-	}
-	got, err := os.ReadFile(filepath.Join(dir, "my-skill", "scripts", "run.py"))
-	if err != nil || string(got) != "print(1)" {
-		t.Fatalf("nested file not written: %v %q", err, got)
 	}
 	evil, _ := json.Marshal(map[string]any{"name": "my-skill", "file": "../escape.txt", "content": "x"})
 	if r, _ := s.toolUpdateSkillFile().Call(context.Background(), evil, nil); !r.IsError {

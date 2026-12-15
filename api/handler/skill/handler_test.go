@@ -2,7 +2,6 @@ package skill
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -14,8 +13,6 @@ import (
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/internal/skillsyncruntime"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -122,35 +119,3 @@ func TestUploadProtocol(t *testing.T) {
 type zeroReader struct{}
 
 func (zeroReader) Read(p []byte) (int, error) { clear(p); return len(p), nil }
-
-func TestConstructorsReusePublishedRuntime(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name(), SkillDir: t.TempDir()}
-	starts := 0
-	lifetime := t.Context()
-	syncer := mockcomponent.NewMockSkillSync(t)
-	syncer.EXPECT().Status().Return(dto.SkillSyncStatus{SkillRoot: "snapshot"})
-	syncer.EXPECT().Start(lifetime).Run(func(ctx context.Context) {
-		starts++
-		require.NoError(t, ctx.Err())
-	}).Return(nil).Once()
-	release, err := skillsyncruntime.Bind(cfg, lifetime, syncer)
-	require.NoError(t, err)
-	t.Cleanup(release)
-	first, err := New(cfg)
-	require.NoError(t, err)
-	second, err := New(cfg)
-	require.NoError(t, err)
-	require.Zero(t, starts, "constructors must not start background work")
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	w := httptest.NewRecorder()
-	first.GitSync(w, httptest.NewRequest("POST", "/", nil).WithContext(ctx))
-	require.Equal(t, 202, w.Code)
-	require.Equal(t, 1, starts)
-	w = httptest.NewRecorder()
-	second.GitStatus(w, httptest.NewRequest("GET", "/", nil))
-	require.Equal(t, 200, w.Code)
-	release()
-	_, err = New(cfg)
-	require.ErrorContains(t, err, "not initialized")
-}

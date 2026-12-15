@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Autumn-27/artex/agent"
 	settingscomponent "github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
@@ -130,7 +129,6 @@ func (s *Runtime) initRuntimeResources(cfg *config.Config) error {
 // pool-free tests.
 func (s *Runtime) buildEngine() *Engine {
 	e := newEngine()
-	e.assets = agent.NewAssetStores(s.pg)
 	e.enrich = s.enrich
 	if s.pg != nil {
 		e.explorations = db.NewExplorationStoreWithDB(s.pg)

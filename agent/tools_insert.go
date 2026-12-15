@@ -70,26 +70,6 @@ func assetInputLabel(item assetInputItem) string {
 // Unified asset insertion tools
 // =====================================================================
 
-// AssetStores binds the tools for one run to the same database.
-type AssetStores struct {
-	assets    db.AssetStore
-	companies db.CompanyStore
-	scopes    db.TaskScopeStore
-	rules     db.AssetInterceptStore
-}
-
-func NewAssetStores(pg *db.DB) AssetStores {
-	if pg == nil {
-		return AssetStores{}
-	}
-	return AssetStores{
-		assets:    db.NewAssetStoreWithDB(pg),
-		companies: db.NewCompanyStoreWithDB(pg),
-		scopes:    db.NewTaskScopeStoreWithDB(pg),
-		rules:     db.NewAssetInterceptStoreWithDB(pg),
-	}
-}
-
 // assetInputItem is one element of the insert_assets "assets" array.
 type assetInputItem struct {
 	Type string `json:"type"` // root_domain|ip|subdomain|app|service|endpoint

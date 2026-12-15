@@ -104,7 +104,6 @@ type engineTaskStore interface {
 // (re)installed at runtime (LLM configured from the UI); the loops always run
 // but idle until an LLM is set.
 type Engine struct {
-	assets         agent.AssetStores
 	enrich         *enrich.Engine
 	explorations   db.ExplorationStore
 	llmStore       db.LLMStore
@@ -914,7 +913,7 @@ func (e *Engine) plannerLoop(ctx context.Context, t taskruntime.Handle) {
 		triggers := t.DrainTriggers()
 		taskIDInt, _ := strconv.ParseInt(info.ID, 10, 64)
 		e.BeginLLMCall(info.ID)
-		met, reason, err := planner.Plan(ectx, taskIDInt, e.assets, agent.NewBlackboard(info.ExplorationID), info.Goal, triggers, emit)
+		met, reason, err := planner.Plan(ectx, taskIDInt, agent.NewBlackboard(info.ExplorationID), info.Goal, triggers, emit)
 		e.EndLLMCall(info.ID)
 		switch {
 		case err != nil && ectx.Err() == nil:
@@ -1061,9 +1060,9 @@ func (e *Engine) runIntent(ctx context.Context, t taskruntime.Handle, name strin
 	var wrote agent.WriteCounts
 	var err error
 	if hasChatMessage {
-		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, board, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
+		reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, board, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
 	} else {
-		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, board, intent, hooks, emit, e.enrich, t.NotifyFinding)
+		reason, wrote, err = worker.Execute(workCtx, name, wTaskID, board, intent, hooks, emit, e.enrich, t.NotifyFinding)
 	}
 	e.EndLLMCall(info.ID)
 	// model_error 收场 → 额外重跑几次（退避后再试）。仅在意图仍属本 work、任务
@@ -1080,9 +1079,9 @@ func (e *Engine) runIntent(ctx context.Context, t taskruntime.Handle, name strin
 		}
 		e.BeginLLMCall(info.ID)
 		if hasChatMessage {
-			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, e.assets, board, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
+			reason, wrote, err = worker.ExecuteWithMessage(workCtx, name, wTaskID, board, intent, hooks, emit, e.enrich, t.NotifyFinding, requestID, message)
 		} else {
-			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.assets, board, intent, hooks, emit, e.enrich, t.NotifyFinding)
+			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, board, intent, hooks, emit, e.enrich, t.NotifyFinding)
 		}
 		e.EndLLMCall(info.ID)
 	}

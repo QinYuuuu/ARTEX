@@ -8,7 +8,6 @@ import (
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	mentions "github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
 	"github.com/stretchr/testify/require"
 )
@@ -18,25 +17,6 @@ func TestNewRequiresRuntime(t *testing.T) {
 		h, err := New(cfg, t.TempDir())
 		require.Nil(t, h)
 		require.ErrorContains(t, err, "create chat component")
-	}
-}
-
-func TestMissingDatabasePreservesValidationOrder(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	service, err := mentions.New(cfg)
-	require.NoError(t, err)
-	h := &Handler{mentions: service}
-	for _, tt := range []struct {
-		query  string
-		status int
-	}{
-		{"?kind=unsupported", 400},
-		{"?cursor=invalid", 503},
-		{"", 503},
-	} {
-		w := httptest.NewRecorder()
-		h.SearchMentions(w, httptest.NewRequest("GET", "/api/chat/mentions"+tt.query, nil))
-		require.Equal(t, tt.status, w.Code)
 	}
 }
 

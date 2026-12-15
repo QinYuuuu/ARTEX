@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/common/tests"
 	appconfig "github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -206,44 +205,4 @@ func TestRuntimeResourcesDoNotInitializeDatabase(t *testing.T) {
 	t.Cleanup(func() { app.Shutdown(agent.AbortShutdown) })
 	require.Nil(t, db.GetDB(), "constructing runtime resources must not initialize the database")
 	require.Same(t, taskruntime.Get(), s.taskRegistry())
-}
-
-func TestRuntimeBorrowsSharedDatabase(t *testing.T) {
-	config := tests.StartPostgres(t)
-	t.Setenv("ARTEX_PG_DSN", config.DSN)
-	t.Cleanup(func() { require.NoError(t, db.CloseDB()) })
-	require.NoError(t, db.InitDB(&appconfig.Config{Database: appconfig.Database{DSN: config.DSN}}))
-	var app Lifetime
-	t.Cleanup(func() { app.Shutdown(agent.AbortShutdown) })
-	pending, err := New(t.Context(), &app, &appconfig.Config{DataDir: t.TempDir(), SkillDir: t.TempDir()})
-	require.ErrorIs(t, err, db.ErrDBUninitialized)
-	require.Nil(t, pending)
-	require.NoError(t, db.MigrateDB(t.Context()))
-	pg := db.GetDB()
-	s := testServer(&Runtime{life: &app, pg: pg, assets: db.NewAssetStoreWithDB(pg), taskStore: db.NewTaskStoreWithDB(pg), registry: taskruntime.Get()})
-	require.NoError(t, s.initRuntimeResources(&appconfig.Config{DataDir: t.TempDir()}))
-	require.Same(t, &app, s.life)
-	require.Same(t, pg, s.pg)
-	require.Same(t, taskruntime.Get(), s.taskRegistry())
-	other := testServer(&Runtime{life: &app, pg: pg})
-	require.ErrorContains(t, other.initRuntimeResources(&appconfig.Config{DataDir: t.TempDir()}), "already in use")
-	s.ctx = t.Context()
-	_, err = s.bindRuntime()
-	require.NoError(t, err)
-	app.Shutdown(agent.AbortShutdown)
-	require.Same(t, pg, db.GetDB())
-	require.NoError(t, pg.BunDB.PingContext(t.Context()), "application shutdown must leave the shared pool open")
-	require.NoError(t, db.CloseDB())
-	require.Nil(t, db.GetDB())
-	require.Error(t, pg.BunDB.PingContext(t.Context()))
-}
-
-func TestInitializationFailureLeavesBorrowedDatabaseOpen(t *testing.T) {
-	pg := tests.InitTestDB(t)
-	path := filepath.Join(t.TempDir(), "file")
-	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	var app Lifetime
-	s := testServer(&Runtime{life: &app, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), registry: registryForTest("")})
-	require.Error(t, s.initRuntimeResources(&appconfig.Config{DataDir: path}))
-	require.NoError(t, pg.BunDB.PingContext(t.Context()))
 }

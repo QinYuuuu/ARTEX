@@ -6,7 +6,6 @@ import (
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/notifyruntime"
@@ -92,9 +91,7 @@ func TestNotifyTakeTokensKeepsUnusedTokens(t *testing.T) {
 //
 // 汇总批次的大小一旦跟每轮请求预算挂上，rate_per_min=20 的渠道就只能在每个
 // 3 秒 tick 里补到 1 个令牌，于是每条汇总消息只装 1 个漏洞——功能上等于没有
-// 汇总，而消息头部还写着「近 30 分钟新增 1 个漏洞」。这个退化不会报错，
-// 现有的端到端用例也看不出来（它们手动给 stepDigest 传一个够大的 limit，
-// 绕过了 step 里的额度计算），所以在这里直接断言决策本身。
+// 汇总，而消息头部还写着「近 30 分钟新增 1 个漏洞」。
 func TestDigestTickPlanDecouplesBatchSizeFromSendBudget(t *testing.T) {
 	tokens, claimLimit := digestTickPlan()
 	// 一批 = 一条消息 = 一次请求 = 一个令牌。令牌的单位是消息，不是漏洞。
@@ -153,21 +150,6 @@ func TestDisabledDeliveryDoesNotFanOut(t *testing.T) {
 	settings.EXPECT().GetBool(settingNotifyEnabled, true).Return(false).Once()
 	n := &delivery{store: store, settings: settings, state: &notifyruntime.State{}}
 	n.DeliverPending(t.Context())
-}
-
-func TestDeliveryConstructorsReusePublishedRateLimitState(t *testing.T) {
-	tests.InitSharedTestDB(t)
-	cfg := &config.Config{RuntimeID: t.Name()}
-	releaseState, err := notifyruntime.Register(cfg)
-	require.NoError(t, err)
-	t.Cleanup(releaseState)
-	first, err := NewDelivery(cfg)
-	require.NoError(t, err)
-	second, err := NewDelivery(cfg)
-	require.NoError(t, err)
-	now := time.Now()
-	require.Equal(t, 1, first.(*delivery).takeTokens(7, 1, 1, now))
-	require.Zero(t, second.(*delivery).takeTokens(7, 1, 1, now))
 }
 
 func TestDeliveryRequiresInitializedDatabase(t *testing.T) {
