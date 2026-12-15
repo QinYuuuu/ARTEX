@@ -165,9 +165,15 @@ type ActivityWriter interface {
 	Append(dto.TaskInfo, dto.ActivityEvent) (int64, error)
 }
 
+// TaskRecovery loads committed task values for startup and archive restoration.
+type TaskRecovery interface {
+	ListTasks() ([]dto.TaskInitialState, error)
+}
+
 // TaskIntents owns exploration checks and conditional intent transitions
 // used by the task engine. The engine owns execution and cancellation.
 type TaskIntents interface {
+	ResetRunningIntents(expID int64) (int64, error)
 	HasOpenGoal(expID int64) (bool, error)
 	HasActiveIntent(expID int64) (bool, error)
 	ClaimNext(expID int64, worker string) *dto.WorkerIntent

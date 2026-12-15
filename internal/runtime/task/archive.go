@@ -48,7 +48,7 @@ func (w archiveWorker) LoadRestoredTask(id int64) {
 	// ID, including when a previous refresh already published its handle.
 	key := strconv.FormatInt(id, 10)
 	var restored Handle
-	for _, t := range w.registry.LoadExisting(exec.Tasks, exec.Interceptor) {
+	for _, t := range w.registry.loadExisting() {
 		if t.TaskID() == key {
 			restored = t
 			break

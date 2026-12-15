@@ -168,7 +168,9 @@ func stampFirstRun(r Registry, store db.TaskStore, id string, timeoutSeconds int
 			state.FirstRunAt = firstRunAt
 			state.DeadlineAt = timeOrZero(deadlineAt)
 		})
-		deadline = unixOrZero(deadlineAt)
+		if deadlineAt != nil {
+			deadline = deadlineAt.Unix()
+		}
 		return nil
 	})
 	return deadline, err

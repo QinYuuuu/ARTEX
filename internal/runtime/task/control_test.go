@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -79,7 +80,6 @@ func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *control
 	registry := &taskRegistry{execution: &execution{
 		Engine:           engine,
 		RequestReconcile: scheduler.Reconcile,
-		Tasks:            store,
 		Drain:            drain{Chat: drainChat{}},
 		Admission:        lifecycleAdmission{},
 	}}
@@ -190,7 +190,8 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 	control := func() execution {
 		return execution{
 			Context:          context.Background(),
-			Tasks:            mockdb.NewMockTaskStore(t),
+			Recovery:         mockcomponent.NewMockTaskRecovery(t),
+			Intents:          mockcomponent.NewMockTaskIntents(t),
 			Admission:        lifecycleAdmission{},
 			Engine:           &controlEngine{},
 			RequestReconcile: func() {},
@@ -205,7 +206,8 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 		name string
 		edit func(*execution)
 	}{
-		{"tasks", func(e *execution) { e.Tasks = nil }},
+		{"recovery", func(e *execution) { e.Recovery = nil }},
+		{"intents", func(e *execution) { e.Intents = nil }},
 		{"engine", func(e *execution) { e.Engine = nil }},
 		{"scheduler", func(e *execution) { e.RequestReconcile = nil }},
 		{"chat", func(e *execution) { e.Drain.Chat = nil }},

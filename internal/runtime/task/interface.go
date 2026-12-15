@@ -6,7 +6,6 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/hook"
 )
 
@@ -19,7 +18,7 @@ type Registry interface {
 
 	// CommitCreation holds the company lock through insertion and publication
 	// when the new task has company associations.
-	CommitCreation(parent string, withCompanies bool, commit func() (*db.Task, error)) (CreatedTask, error)
+	CommitCreation(withCompanies bool, commit func() (dto.TaskInitialState, error)) (CreatedTask, error)
 
 	// After BeginDelete succeeds, drain before commit. Abort on failure or
 	// stop execution after commit. Archiving and deletion order Forget differently.

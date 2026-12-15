@@ -8,7 +8,6 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,20 +43,20 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}}
 	failure := errors.New("insert failed")
 	insertErr := failure
-	commit := func() (*db.Task, error) {
+	commit := func() (dto.TaskInitialState, error) {
 		require.False(t, r.state().companyMu.TryLock())
 		require.Equal(t, "1", r.ActiveID())
 		require.False(t, r.Exists("7"))
-		return &db.Task{ID: 7, Description: in.Description, Goal: in.Goal}, insertErr
+		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", Description: in.Description, Goal: in.Goal, ParentRef: "1"}}, insertErr
 	}
 	r.execution = &execution{}
-	_, err := r.CommitCreation("1", true, commit)
+	_, err := r.CommitCreation(true, commit)
 	require.ErrorIs(t, err, failure)
 	require.False(t, r.Exists("7"))
 	require.True(t, r.state().companyMu.TryLock())
 	r.state().companyMu.Unlock()
 	insertErr = nil
-	created, err := r.CommitCreation("1", true, commit)
+	created, err := r.CommitCreation(true, commit)
 	require.NoError(t, err)
 	require.Equal(t, "7", r.ActiveID())
 	require.True(t, r.Exists("7"))
@@ -88,7 +87,9 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 			return false, errors.New("stale task")
 		}},
 	}
-	created, err := r.CommitCreation("", false, func() (*db.Task, error) { return &db.Task{ID: 7, ExplorationID: 70}, nil })
+	created, err := r.CommitCreation(false, func() (dto.TaskInitialState, error) {
+		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}}, nil
+	})
 	require.NoError(t, err)
 	original = r.Resolve("7")
 	_, ok := created.BeginOperation()

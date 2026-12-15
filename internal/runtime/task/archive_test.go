@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,11 +31,13 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 		}
 	}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.SetActive("7") })
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().ListTasks().Return([]*db.Task{{ID: 7, Status: "running"}}, nil).Once()
+	recovery := mockcomponent.NewMockTaskRecovery(t)
+	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
+		{Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
+	}, nil).Once()
 	exec := execution{
-		Tasks:   store,
-		Context: app,
+		Recovery: recovery,
+		Context:  app,
 		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{stop: step("stop"), deadline: func(ctx context.Context, h Handle) {
 			require.Same(t, app, ctx)
 			require.Equal(t, "7", h.TaskID())

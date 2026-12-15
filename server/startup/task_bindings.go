@@ -17,9 +17,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy co
 	turns := &chatruntime.State{}
 	events := &explorationruntime.Publisher{}
 	b.agents = &llmruntime.TaskExecution{Events: events}
-	var intents component.TaskIntents
 	if s.pg != nil {
-		intents = tasks.NewIntents()
 		events.Writer = activity.NewWriter()
 	}
 	if err := releases.add(explorationruntime.Bind(cfg, ctx, events, &b.agents.Execution)); err != nil {
@@ -28,7 +26,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy co
 	jobs := b.jobs
 	scheduler, release, err := taskruntime.BindExecution(cfg, s.registry, taskruntime.ExecutionConfig{
 		Context: ctx, Users: &s.life.users, Tasks: s.taskStore, Settings: settings.New(cfg),
-		Intents: intents, Interceptor: policy,
+		Recovery: tasks.NewRecovery(), Intents: tasks.NewIntents(), Interceptor: policy,
 		Events: events, Chat: turns, Side: side, DrainSide: b.maintenance.DrainTask,
 		Models: s.models, Agents: b.agents,
 		RequestReconcile: func(reconcile func()) { jobs.Reconcile(ctx, reconcile) },

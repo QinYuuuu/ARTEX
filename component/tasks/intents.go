@@ -17,6 +17,10 @@ func NewIntents() component.TaskIntents {
 	return &intents{nodes: db.NewExplorationNodeStore()}
 }
 
+func (s *intents) ResetRunningIntents(expID int64) (int64, error) {
+	return s.nodes.ResetRunningIntents(expID)
+}
+
 func (s *intents) HasOpenGoal(expID int64) (bool, error) {
 	return s.nodes.HasOpenGoal(expID)
 }
