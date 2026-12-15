@@ -6,6 +6,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/hook"
 )
 
@@ -15,13 +16,22 @@ type Registry interface {
 	BeginOperation(string) (release func(), ok bool)
 	Admit(string, string) (queued bool, err error)
 	RunTask(string)
-	CreateTask(in dto.TaskCreate, parent string) (CreatedTask, error)
-	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 
-	// execution control keeps live lifecycle, engine state, the deletion
-	// barrier and scheduling side effects with the runtime owner.
-	PauseTask(string) (dto.TaskControlResult, error)
-	ResumeTask(string) (dto.TaskControlResult, error)
+	// CommitCreation holds the company lock through insertion and publication
+	// when the new task has company associations.
+	CommitCreation(parent string, withCompanies bool, commit func() (*db.Task, error)) (CreatedTask, error)
+
+	// After BeginDelete succeeds, drain before commit. Abort on failure or
+	// stop execution after commit. Archiving and deletion order Forget differently.
+	BeginDelete(string) bool
+	AbortDelete(string)
+	DrainTask(ctx context.Context, id, busyMessage string) error
+	StopExecution(string)
+
+	// Validation runs under the admission lock against the current handle.
+	CommitPause(id string, cause PauseCause, validate func(LifecycleState) error, commit func(int64) (string, error)) error
+	ResumePaused(id string, validate func(LifecycleState) error) (queued bool, err error)
+
 	WorkerGate(string) error
 	RunDetachedIntent(context.Context, string, int64, string, string, string) error
 	ControlWork(context.Context, int64, string) error
@@ -68,7 +78,6 @@ type Registry interface {
 	LifecycleStatus(string) string
 	LLMRecoveryTarget(string) (int64, LLMState, bool)
 	NotifyActive()
-	PauseTaskWithCause(string, PauseCause) (dto.TaskControlResult, error)
 	Forget(string, int64)
 	PromotionCandidates() []Handle
 	Read(func(View))
@@ -234,7 +243,7 @@ type Observation interface {
 // Admission serializes all ways to start a task with deletion and archiving.
 type Admission interface {
 	Admit(Handle, string) (queued bool, err error)
-	ResumePaused(Handle) (queued bool, err error)
+	ResumePaused(Handle, func(LifecycleState) error) (queued bool, err error)
 	BeginDelete(string) bool
 	AbortDelete(string)
 }

@@ -91,8 +91,8 @@ func applyAdmission(r Registry, store db.TaskStore, id, expectedStatus, status s
 // applyPause persists a user pause and publishes it to the live handle. The
 // queue mode is retained so resuming a never-run bootstrap task still performs
 // goal decomposition, while a later enqueue receives a fresh FIFO position.
-func applyPause(r Registry, store db.TaskStore, id string) error {
-	if r == nil || store == nil {
+func applyPause(r Registry, commit func(int64) (string, error), id string) error {
+	if r == nil || commit == nil {
 		return errExecutionUnavailable
 	}
 	n, err := strconv.ParseInt(id, 10, 64)
@@ -100,7 +100,7 @@ func applyPause(r Registry, store db.TaskStore, id string) error {
 		return err
 	}
 	return r.WithStateChange(func() error {
-		mode, err := store.ApplyTaskPause(n)
+		mode, err := commit(n)
 		if errors.Is(err, sql.ErrNoRows) {
 			return &lifecycleConflictError{message: fmt.Sprintf("task %s is unavailable for pause", id)}
 		}

@@ -77,17 +77,20 @@ func (s *scheduler) runningTaskCount(excludeID string) int {
 // work. It atomically either starts the task or appends it to the persistent FIFO
 // queue. mode is bootstrap for a freshly-created task and resume otherwise.
 func (s *scheduler) Admit(t Handle, mode string) (queued bool, err error) {
-	return s.admit(t, mode, false)
+	return s.admit(t, mode, nil)
 }
 
 // ResumePaused is the task-control resume path. The paused precondition is
 // checked under the same scheduler lock as admission so a concurrent pause,
 // dequeue or FIFO promotion cannot leave database and runtime state divergent.
-func (s *scheduler) ResumePaused(t Handle) (queued bool, err error) {
-	return s.admit(t, "resume", true)
+func (s *scheduler) ResumePaused(t Handle, validate func(LifecycleState) error) (queued bool, err error) {
+	if validate == nil {
+		return false, errExecutionUnavailable
+	}
+	return s.admit(t, "resume", validate)
 }
 
-func (s *scheduler) admit(t Handle, mode string, requirePaused bool) (queued bool, err error) {
+func (s *scheduler) admit(t Handle, mode string, validate func(LifecycleState) error) (queued bool, err error) {
 	if t == nil {
 		return false, errors.New("task not found")
 	}
@@ -96,12 +99,12 @@ func (s *scheduler) admit(t Handle, mode string, requirePaused bool) (queued boo
 		mode = "resume"
 	}
 	s.Runs.Registry.WithAdmission(func() {
-		queued, err = s.admitLocked(t, id, mode, requirePaused)
+		queued, err = s.admitLocked(t, id, mode, validate)
 	})
 	return queued, err
 }
 
-func (s *scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (bool, error) {
+func (s *scheduler) admitLocked(t Handle, id, mode string, validate func(LifecycleState) error) (bool, error) {
 	// A deletion may have completed while waiting for admission. Even if the ID
 	// is back in the registry after restore, the captured handle is stale.
 	if current, _ := s.Runs.Registry.LookupExact(id); current != t || s.Runs.IsDeleting(id) {
@@ -113,12 +116,9 @@ func (s *scheduler) admitLocked(t Handle, id, mode string, requirePaused bool) (
 	}
 	defer release()
 	lifecycle := t.SnapshotLifecycle()
-	if requirePaused {
-		if dto.IsTaskTerminal(lifecycle.Status) {
-			return false, errors.New("终态任务不能执行继续")
-		}
-		if !lifecycle.Paused {
-			return false, errors.New("仅已暂停的任务可以继续")
+	if validate != nil {
+		if err := validate(lifecycle.controlState()); err != nil {
+			return false, err
 		}
 		mode = s.resumeAdmissionMode(t)
 	}

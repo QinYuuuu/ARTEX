@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
@@ -63,78 +62,58 @@ type Lifecycle struct {
 	DeadlineAt  time.Time
 }
 
-// PauseTask pauses one live task. It re-resolves the handle under the scheduler
-// lock so a delete barrier installed while waiting cannot be bypassed.
-func (r *taskRegistry) PauseTask(id string) (dto.TaskControlResult, error) {
-	return r.PauseTaskWithCause(id, PauseByUser)
-}
-
-// PauseTaskWithCause is shared with orchestration-triggered pauses.
-func (r *taskRegistry) PauseTaskWithCause(id string, cause PauseCause) (dto.TaskControlResult, error) {
+// CommitPause keeps validation, the temporary execution barrier and publication
+// under one admission lock. A failed write undoes only a newly installed pause.
+func (r *taskRegistry) CommitPause(id string, cause PauseCause, validate func(LifecycleState) error, commit func(int64) (string, error)) error {
 	exec := r.execution
 	if exec == nil || exec.Engine == nil || exec.RequestReconcile == nil ||
-		exec.Tasks == nil || exec.Drain.Chat == nil {
-		return dto.TaskControlResult{}, errExecutionUnavailable
+		validate == nil || commit == nil || exec.Drain.Chat == nil {
+		return errExecutionUnavailable
 	}
 	if r.exact(id) == nil {
-		return dto.TaskControlResult{}, errors.New("task not found")
+		return errors.New("task not found")
 	}
 	defer r.lockAdmission()()
 	current := r.exact(id)
 	if current == nil || exec.Engine.IsDeleting(id) {
-		return dto.TaskControlResult{}, errors.New("任务正在删除，无法控制")
+		return errors.New("任务正在删除，无法控制")
 	}
 	release, ok := exec.Engine.BeginOperation(id)
 	if !ok {
-		return dto.TaskControlResult{}, errors.New("任务正在删除，无法控制")
+		return errors.New("任务正在删除，无法控制")
 	}
 	defer release()
 	state := current.LifecycleState()
-	if state.Terminal {
-		return dto.TaskControlResult{}, errors.New("终态任务不能执行暂停")
+	if err := validate(state); err != nil {
+		return err
 	}
-	if state.Paused {
-		return dto.TaskControlResult{}, errors.New("任务已经暂停")
-	}
-	wasQueued := state.Queued
 	wasEnginePaused := exec.Engine.IsPaused(id)
 	exec.Engine.Pause(id, cause)
-	if err := applyPause(r, exec.Tasks, id); err != nil {
-		if !wasEnginePaused && !wasQueued {
+	if err := applyPause(r, commit, id); err != nil {
+		if !wasEnginePaused && !state.Queued {
 			exec.Engine.Resume(current)
 		}
-		return dto.TaskControlResult{}, err
+		return err
 	}
 	// The main agent is independently cancellable. Only cancel its current
 	// turn after the persistent pause commits, so a failed control request is
 	// fully compensated and does not lose an otherwise valid turn.
 	exec.Drain.Chat.Cancel(id, apperrors.AbortChatPausedWithTask)
 	exec.RequestReconcile()
-	log.Printf("[task] #%s 已暂停", id)
-	return dto.TaskControlResult{ID: id, Paused: true, Status: "paused"}, nil
+	return nil
 }
 
-// ResumeTask admits one paused task through the shared scheduler. The paused
-// precondition is rechecked under the scheduler lock by the admission owner.
-func (r *taskRegistry) ResumeTask(id string) (dto.TaskControlResult, error) {
+// ResumePaused delegates validation and admission together to the scheduler.
+func (r *taskRegistry) ResumePaused(id string, validate func(LifecycleState) error) (bool, error) {
 	exec := r.execution
 	if exec == nil || exec.Admission == nil {
-		return dto.TaskControlResult{}, errExecutionUnavailable
+		return false, errExecutionUnavailable
 	}
 	task := r.exact(id)
 	if task == nil {
-		return dto.TaskControlResult{}, errors.New("task not found")
+		return false, errors.New("task not found")
 	}
-	queued, err := exec.Admission.ResumePaused(task)
-	if err != nil {
-		return dto.TaskControlResult{}, err
-	}
-	status := "running"
-	if queued {
-		status = "queued"
-	}
-	log.Printf("[task] #%s 已继续", id)
-	return dto.TaskControlResult{ID: id, Queued: queued, Status: status}, nil
+	return exec.Admission.ResumePaused(task, validate)
 }
 
 // WorkerGate applies the lifecycle gates that precede a worker message. It

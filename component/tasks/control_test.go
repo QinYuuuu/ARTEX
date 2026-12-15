@@ -12,6 +12,8 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,15 +21,15 @@ func TestControlBatchDedupesAndLimits(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
 	registry.EXPECT().Exists("7").Return(true).Once()
 	registry.EXPECT().Exists("8").Return(false).Once()
-	registry.EXPECT().PauseTask("7").Return(dto.TaskControlResult{ID: "7", Status: "pause"}, nil).Once()
-	s := &service{registry: registry}
+	registry.EXPECT().CommitPause("7", taskruntime.PauseByUser, mock.Anything, mock.Anything).Return(nil).Once()
+	s := &service{registry: registry, tasks: mockdb.NewMockTaskStore(t)}
 
 	out, err := s.ControlBatch(t.Context(), dto.TaskControlBatchInput{
 		TaskIDs: []string{" 0007 ", "7", " x ", "x", "8"}, Action: "pause",
 	})
 	require.NoError(t, err)
 	require.Equal(t, []dto.TaskControlBatchItem{
-		{ID: "7", OK: true, Status: "pause"},
+		{ID: "7", OK: true, Status: "paused"},
 		{ID: "x", Error: "bad task id"},
 		{ID: "8", Error: "task not found"},
 	}, out.Items)
@@ -266,4 +268,60 @@ func TestSendWorkerMessagePreparesReferencesBeforeStarting(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTaskControlValidationAndResults(t *testing.T) {
+	for _, tc := range []struct {
+		name, action string
+		state        taskruntime.LifecycleState
+		queued       bool
+		want         dto.TaskControlResult
+		failure      string
+	}{
+		{name: "pause terminal", action: "pause", state: taskruntime.LifecycleState{Terminal: true, Paused: true}, failure: "终态任务不能执行暂停"},
+		{name: "already paused", action: "pause", state: taskruntime.LifecycleState{Paused: true}, failure: "任务已经暂停"},
+		{name: "pause queued", action: "pause", state: taskruntime.LifecycleState{Queued: true}, want: dto.TaskControlResult{ID: "7", Status: "paused", Paused: true}},
+		{name: "resume terminal", action: "resume", state: taskruntime.LifecycleState{Terminal: true}, failure: "终态任务不能执行继续"},
+		{name: "already running", action: "resume", failure: "仅已暂停的任务可以继续"},
+		{name: "resume queued", action: "resume", state: taskruntime.LifecycleState{Paused: true}, queued: true, want: dto.TaskControlResult{ID: "7", Status: "queued", Queued: true}},
+		{name: "resume running", action: "resume", state: taskruntime.LifecycleState{Paused: true}, want: dto.TaskControlResult{ID: "7", Status: "running"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := mockruntime.NewMockTaskRegistry(t)
+			registry.EXPECT().Exists("7").Return(true).Once()
+			store := mockdb.NewMockTaskStore(t)
+			s := &service{registry: registry, tasks: store}
+			if tc.action == "pause" {
+				registry.EXPECT().CommitPause("7", taskruntime.PauseByUser, mock.Anything, mock.Anything).RunAndReturn(func(_ string, _ taskruntime.PauseCause, validate func(taskruntime.LifecycleState) error, commit func(int64) (string, error)) error {
+					if err := validate(tc.state); err != nil {
+						return err
+					}
+					_, err := commit(7)
+					return err
+				}).Once()
+				if tc.failure == "" {
+					store.EXPECT().ApplyTaskPause(int64(7)).Return("bootstrap", nil).Once()
+				}
+			} else {
+				registry.EXPECT().ResumePaused("7", mock.Anything).RunAndReturn(func(_ string, validate func(taskruntime.LifecycleState) error) (bool, error) {
+					return tc.queued, validate(tc.state)
+				}).Once()
+			}
+			out, err := s.Control(t.Context(), "7", tc.action)
+			if tc.failure != "" {
+				require.Equal(t, apperrors.New(apperrors.Conflict, tc.failure), err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, out)
+		})
+	}
+}
+
+func TestOrchestratorPausePreservesCauseAndFailure(t *testing.T) {
+	registry := mockruntime.NewMockTaskRegistry(t)
+	failure := errors.New("pause failed")
+	registry.EXPECT().CommitPause("7", taskruntime.PauseByOrchestrator, mock.Anything, mock.Anything).Return(failure).Once()
+	s := &service{registry: registry, tasks: mockdb.NewMockTaskStore(t)}
+	require.ErrorIs(t, s.PauseByOrchestrator("7"), failure)
 }

@@ -7,10 +7,23 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+func expectCreation(t *testing.T, registry *mockruntime.MockTaskRegistry, parent string, companies bool, created taskruntime.CreatedTask) *mock.Call {
+	t.Helper()
+	return registry.EXPECT().CommitCreation(parent, companies, mock.Anything).RunAndReturn(func(_ string, _ bool, commit func() (*db.Task, error)) (taskruntime.CreatedTask, error) {
+		row, err := commit()
+		if err != nil {
+			return nil, err
+		}
+		require.NotNil(t, row)
+		return created, nil
+	}).Once()
+}
 
 func createdTaskForTest(t *testing.T, snapshot taskruntime.TaskSnapshot) *mockruntime.MockCreatedTask {
 	t.Helper()
@@ -28,7 +41,8 @@ func TestCreateReleasesBeforeAdmissionAndReadsFinalSnapshot(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
 	created := mockruntime.NewMockCreatedTask(t)
 	nodes := mockdb.NewMockExplorationNodeStore(t)
-	s := &service{registry: registry, nodes: nodes}
+	store := mockdb.NewMockTaskStore(t)
+	s := &service{registry: registry, nodes: nodes, tasks: store}
 	first := true
 	in := dto.TaskCreate{Description: "description", Goal: "goal", SeedFirstIntent: &first}
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70, Description: in.Description, Goal: in.Goal}
@@ -36,7 +50,8 @@ func TestCreateReleasesBeforeAdmissionAndReadsFinalSnapshot(t *testing.T) {
 	created.EXPECT().Info().Return(info)
 	var events []string
 	mock.InOrder(
-		registry.EXPECT().CreateTask(mock.Anything, "").Return(created, nil).Once(),
+		expectCreation(t, registry, "", false, created),
+		store.EXPECT().CreateTaskWithOptions(in.Description, in.Goal, db.TaskCreateOptions{}).Return(&db.Task{ID: 7}, nil).Once(),
 		created.EXPECT().BeginOperation().Return(func() { events = append(events, "release") }, true).Once(),
 		nodes.EXPECT().AddIntent(info.ExplorationID, mock.Anything, 8, []int64(nil), "seed").Run(func(int64, map[string]any, int, []int64, string) {
 			events = append(events, "prepare")
@@ -55,12 +70,14 @@ func TestCreateReturnsCommittedTaskWhenDeleting(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
 	created := mockruntime.NewMockCreatedTask(t)
 	info := dto.TaskInfo{ID: "7"}
-	registry.EXPECT().CreateTask(mock.Anything, "").Return(created, nil).Once()
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().CreateTaskWithOptions("未命名任务", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7}, nil).Once()
+	expectCreation(t, registry, "", false, created)
 	created.EXPECT().Info().Return(info)
 	created.EXPECT().BeginOperation().Return(nil, false).Once()
 	created.EXPECT().Snapshot().Return(taskruntime.TaskSnapshot{Info: info}).Once()
 	first := true
-	out, err := (&service{registry: registry}).Create(t.Context(), dto.TaskCreate{SeedFirstIntent: &first})
+	out, err := (&service{registry: registry, tasks: store}).Create(t.Context(), dto.TaskCreate{SeedFirstIntent: &first})
 	require.NoError(t, err)
 	require.Equal(t, "7", out.ID)
 }
@@ -87,13 +104,13 @@ func TestSpawnPreservesProfilePrecedenceAndLaunchOrder(t *testing.T) {
 				registry.EXPECT().TaskLLMState("3").Return(taskruntime.LLMState{ProfileID: &profile}, true).Once()
 			}
 			info := dto.TaskInfo{ID: "7", ExplorationID: 70, ParentRef: "3", Description: "未命名任务", Goal: "goal"}
-			want := dto.TaskCreate{Description: info.Description, Goal: info.Goal, SourceTaskIDs: []string{"2"},
-				LLMProfileIDs: []int64{profile}, PlanHeartbeatSeconds: 15, SeedFirstIntent: &spawn.SeedFirstIntent}
+			want := db.TaskCreateOptions{SourceTaskIDs: []int64{2}, LLMProfileIDs: []int64{profile}, PlanHeartbeatSeconds: 15}
 			created.EXPECT().Info().Return(info)
 			released := false
 			mock.InOrder(
 				registry.EXPECT().Exists("2").Return(true).Once(),
-				registry.EXPECT().CreateTask(want, "3").Return(created, nil).Once(),
+				expectCreation(t, registry, "3", false, created),
+				tasks.EXPECT().CreateTaskWithOptions(info.Description, info.Goal, want).Return(&db.Task{ID: 7}, nil).Once(),
 				tasks.EXPECT().SetParentRef(int64(7), "3").Return(errors.New("parent write failed")).Once(),
 				created.EXPECT().BeginOperation().Return(func() { released = true }, true).Once(),
 				nodes.EXPECT().AddIntent(info.ExplorationID, mock.Anything, 8, []int64(nil), "seed").Return(1, nil).Once(),
@@ -120,4 +137,26 @@ func TestSpawnValidatesBeforeCreation(t *testing.T) {
 	in.SourceTaskIDs = nil
 	_, err = s.Spawn(t.Context(), in)
 	require.EqualError(t, err, "LLM 配置 #5 不存在或未设置 API Key")
+}
+
+func TestCreateOptionsPreserveSelectionAndRuleOrder(t *testing.T) {
+	in := dto.TaskCreate{
+		Name: "child", CategoryID: new(int64(5)),
+		SourceTaskIDs: []string{"9", "invalid", "7"}, CompanyIDs: []int64{3, 1},
+		LLMProfileIDs: []int64{8, 4}, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600,
+		CoverageEnabled: new(false),
+		InterceptRules: []dto.TaskAssetInterceptRuleInput{
+			{Enabled: true, Action: "block", Kind: "domain", Pattern: "example.com", Note: "first"},
+			{Enabled: false, Action: "allow", Kind: "domain", Pattern: "example.org"},
+		},
+	}
+	require.Equal(t, db.TaskCreateOptions{
+		Name: "child", CategoryID: new(int64(5)), SourceTaskIDs: []int64{9, 7}, CompanyIDs: []int64{3, 1},
+		LLMProfileIDs: []int64{8, 4}, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: new(false),
+		InterceptRules: []db.TaskInterceptRuleInput{
+			{Enabled: true, Action: "block", Kind: "domain", Pattern: "example.com", Note: "first"},
+			{Enabled: false, Action: "allow", Kind: "domain", Pattern: "example.org"},
+		},
+	}, createOptions(in))
+	require.Equal(t, db.TaskCreateOptions{}, createOptions(dto.TaskCreate{}))
 }

@@ -2,6 +2,8 @@ package tasks
 
 import (
 	"context"
+	"errors"
+	"strconv"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -18,9 +20,35 @@ func (s *service) PrepareDelete(_ context.Context, id string) (string, error) {
 	return canonical, nil
 }
 
-// Delete forwards the existing delete barrier, drain, commit and teardown
-// sequence to the runtime owner. It returns the committed result on success and
-// a cleanup warning when PostgreSQL committed but external cleanup failed.
+// Delete releases the barrier on pre-commit failures only. A cleanup warning
+// still requires removing the task and stopping its execution.
 func (s *service) Delete(ctx context.Context, id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-	return s.registry.DeleteTask(ctx, id, opts)
+	if !s.registry.BeginDelete(id) {
+		return dto.TaskDeleteResult{}, apperrors.New(apperrors.Conflict, "任务正在删除")
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			s.registry.AbortDelete(id)
+		}
+	}()
+
+	if err := s.registry.DrainTask(ctx, id, "任务仍有运行中的 Agent，删除已取消"); err != nil {
+		return dto.TaskDeleteResult{}, apperrors.New(apperrors.Conflict, err.Error())
+	}
+	result, err := s.deletion.Delete(id, opts)
+	if err != nil {
+		var cleanup *apperrors.TaskDeleteCommittedError
+		if !errors.As(err, &cleanup) {
+			return dto.TaskDeleteResult{}, err
+		}
+		result.CleanupWarning = err.Error()
+	}
+	// A failed final purge cannot undo the database commit. Do not reopen
+	// execution even if the subsequent teardown fails.
+	committed = true
+	numericID, _ := strconv.ParseInt(id, 10, 64)
+	s.registry.Forget(id, numericID)
+	s.registry.StopExecution(id)
+	return result, nil
 }

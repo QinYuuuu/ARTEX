@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
@@ -16,15 +14,17 @@ import (
 
 type lifecycleAdmission struct {
 	admit  func(Handle, string) (bool, error)
-	resume func(Handle) (bool, error)
+	resume func(Handle, func(LifecycleState) error) (bool, error)
 	begin  func(string) bool
 	abort  func(string)
 }
 
 func (a lifecycleAdmission) Admit(t Handle, mode string) (bool, error) { return a.admit(t, mode) }
-func (a lifecycleAdmission) ResumePaused(t Handle) (bool, error)       { return a.resume(t) }
-func (a lifecycleAdmission) BeginDelete(id string) bool                { return a.begin(id) }
-func (a lifecycleAdmission) AbortDelete(id string)                     { a.abort(id) }
+func (a lifecycleAdmission) ResumePaused(t Handle, validate func(LifecycleState) error) (bool, error) {
+	return a.resume(t, validate)
+}
+func (a lifecycleAdmission) BeginDelete(id string) bool { return a.begin(id) }
+func (a lifecycleAdmission) AbortDelete(id string)      { a.abort(id) }
 
 type lifecycleRunner struct {
 	begin    func(string) (func(), bool)
@@ -44,21 +44,20 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}}
 	failure := errors.New("insert failed")
 	insertErr := failure
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().CreateTaskWithOptions(in.Description, in.Goal, db.TaskCreateOptions{CompanyIDs: in.CompanyIDs}).RunAndReturn(func(string, string, db.TaskCreateOptions) (*db.Task, error) {
+	commit := func() (*db.Task, error) {
 		require.False(t, r.state().companyMu.TryLock())
 		require.Equal(t, "1", r.ActiveID())
 		require.False(t, r.Exists("7"))
 		return &db.Task{ID: 7, Description: in.Description, Goal: in.Goal}, insertErr
-	}).Twice()
-	r.execution = &execution{Tasks: store}
-	_, err := r.CreateTask(in, "1")
+	}
+	r.execution = &execution{}
+	_, err := r.CommitCreation("1", true, commit)
 	require.ErrorIs(t, err, failure)
 	require.False(t, r.Exists("7"))
 	require.True(t, r.state().companyMu.TryLock())
 	r.state().companyMu.Unlock()
 	insertErr = nil
-	created, err := r.CreateTask(in, "1")
+	created, err := r.CommitCreation("1", true, commit)
 	require.NoError(t, err)
 	require.Equal(t, "7", r.ActiveID())
 	require.True(t, r.Exists("7"))
@@ -71,14 +70,11 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 
 func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	var original Handle
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7, ExplorationID: 70}, nil).Once()
 	restored := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
 	r := &taskRegistry{}
 	deleting := true
 	releases := 0
 	r.execution = &execution{
-		Tasks: store,
 		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{begin: func(id string) (func(), bool) {
 			require.Equal(t, "7", id)
 			if deleting {
@@ -92,7 +88,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 			return false, errors.New("stale task")
 		}},
 	}
-	created, err := r.CreateTask(dto.TaskCreate{}, "")
+	created, err := r.CommitCreation("", false, func() (*db.Task, error) { return &db.Task{ID: 7, ExplorationID: 70}, nil })
 	require.NoError(t, err)
 	original = r.Resolve("7")
 	_, ok := created.BeginOperation()
@@ -110,97 +106,40 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	require.EqualError(t, err, "stale task")
 }
 
-func TestDeleteLifecycle(t *testing.T) {
-	failure := errors.New("storage failed")
-	warning := &apperrors.TaskDeleteCommittedError{Cause: errors.New("purge failed")}
-	for _, tc := range []struct {
-		name       string
-		storeErr   error
-		wantErr    error
-		wantEvents string
-	}{
-		{"duplicate", nil, apperrors.New(apperrors.Conflict, "任务正在删除"), "begin"},
-		{"busy", nil, apperrors.New(apperrors.Conflict, "任务仍有运行中的 Agent，删除已取消"), "begin cancel wait abort"},
-		{"side", nil, apperrors.New(apperrors.Conflict, "side failed"), "begin cancel wait side abort"},
-		{"rollback", failure, failure, "begin cancel wait side delete abort"},
-		{"success", nil, nil, "begin cancel wait side delete stop evict"},
-		{"cleanup warning", warning, nil, "begin cancel wait side delete stop evict"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := &taskRegistry{}
-			r.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.Put(fixtureHandle("8")); w.SetActive("7") })
-			events := ""
-			record := func(event, id string) {
-				require.Equal(t, "7", id)
-				if events != "" {
-					events += " "
-				}
-				events += event
-			}
-
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			opts := dto.TaskDeleteOptions{DeleteFiles: true}
-			deletion := mockcomponent.NewMockTaskDeletion(t)
-			if tc.name != "duplicate" && tc.name != "busy" && tc.name != "side" {
-				deletion.EXPECT().Delete("7", opts).Run(func(id string, got dto.TaskDeleteOptions) {
-					record("delete", id)
-					require.True(t, r.Exists(id))
-				}).Return(dto.TaskDeleteResult{Deleted: "7", FilesDeleted: true, AssetsDetached: 2}, tc.storeErr).Once()
-			}
-			r.execution = &execution{
-				Admission: lifecycleAdmission{
-					begin: func(id string) bool { record("begin", id); return tc.name != "duplicate" },
-					abort: func(id string) { record("abort", id) },
+func TestDeleteDrainAndStop(t *testing.T) {
+	r := &taskRegistry{}
+	r.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.Put(fixtureHandle("8")); w.SetActive("7") })
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	wantDeadline, _ := ctx.Deadline()
+	var events []string
+	r.execution = &execution{
+		Drain: drain{
+			Runs: newRuns(),
+			Chat: drainChat{
+				cancel: func(id string, cause error) {
+					require.Equal(t, "7", id)
+					require.ErrorIs(t, cause, apperrors.AbortTaskDeleted)
+					events = append(events, "cancel")
 				},
-				Drain: drain{
-					Runs: newRuns(),
-					Chat: drainChat{
-						cancel: func(id string, cause error) {
-							require.ErrorIs(t, cause, apperrors.AbortTaskDeleted)
-							record("cancel", id)
-						},
-						busy: func(id string) bool {
-							record("wait", id)
-							if tc.name == "busy" {
-								cancel()
-								return true
-							}
-							return false
-						},
-					},
-					SideQuestions: func(c context.Context, id string) error {
-						record("side", id)
-						deadline, _ := ctx.Deadline()
-						got, _ := c.Deadline()
-						require.Equal(t, deadline, got)
-						if tc.name == "side" {
-							return errors.New("side failed")
-						}
-						return nil
-					},
-				},
-				Deletion: deletion,
-				Engine: &controlEngine{lifecycleRunner: lifecycleRunner{stop: func(id string) {
-					record("stop", id)
-					require.False(t, r.Exists(id))
-					require.Equal(t, "8", r.ActiveID())
-				}}},
-				EvictAgents: func(id string) { record("evict", id) },
-			}
-			out, err := r.DeleteTask(ctx, "7", opts)
-			require.Equal(t, tc.wantErr, err)
-			require.Equal(t, tc.wantEvents, events)
-			if tc.wantErr != nil {
-				require.Zero(t, out)
-				require.Equal(t, "7", r.ActiveID())
-				return
-			}
-			want := dto.TaskDeleteResult{Deleted: "7", FilesDeleted: true, AssetsDetached: 2}
-			if tc.storeErr != nil {
-				want.CleanupWarning = warning.Error()
-			}
-			require.Equal(t, want, out)
-		})
+				busy: func(string) bool { events = append(events, "wait"); return false },
+			},
+			SideQuestions: func(c context.Context, id string) error {
+				events = append(events, "side")
+				deadline, _ := c.Deadline()
+				require.Equal(t, wantDeadline, deadline)
+				return nil
+			},
+		},
+		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{stop: func(id string) {
+			events = append(events, "stop")
+			require.False(t, r.Exists(id))
+			require.Equal(t, "8", r.ActiveID())
+		}}},
+		EvictAgents: func(string) { events = append(events, "evict") },
 	}
+	require.NoError(t, r.DrainTask(ctx, "7", "busy"))
+	r.Forget("7", 7)
+	r.StopExecution("7")
+	require.Equal(t, []string{"cancel", "wait", "side", "stop", "evict"}, events)
 }

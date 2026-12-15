@@ -58,9 +58,13 @@ func cloneLifecycle(state LifecycleSnapshot) LifecycleSnapshot {
 func (s *taskState) LifecycleState() LifecycleState {
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()
+	return s.lifecycle.controlState()
+}
+
+func (l LifecycleSnapshot) controlState() LifecycleState {
 	return LifecycleState{
-		Status: s.lifecycle.Status, Paused: s.lifecycle.Paused, Queued: s.lifecycle.Queued,
-		Terminal: dto.IsTaskTerminal(s.lifecycle.Status),
+		Status: l.Status, Paused: l.Paused, Queued: l.Queued,
+		Terminal: dto.IsTaskTerminal(l.Status),
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"strconv"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -21,7 +20,6 @@ type execution struct {
 	Context     context.Context
 	Tasks       db.TaskStore
 	Interceptor component.Intercept
-	Deletion    component.TaskDeletion
 	Admission   Admission
 	Engine      Engine
 	// RequestReconcile schedules a pass asynchronously, including under the admission lock.
@@ -93,16 +91,15 @@ func (c createdTask) Snapshot() TaskSnapshot {
 	return snapshot(c.task, c.registry.execution.Engine)
 }
 
-// CreateTask commits and publishes the handle and active selection together.
-// Release the company lock before the caller prepares or schedules the task.
-func (r *taskRegistry) CreateTask(in dto.TaskCreate, parent string) (CreatedTask, error) {
+// CommitCreation publishes the committed handle and active selection together.
+func (r *taskRegistry) CommitCreation(parent string, withCompanies bool, commit func() (*db.Task, error)) (CreatedTask, error) {
 	if r.execution == nil {
 		return nil, errExecutionUnavailable
 	}
-	if len(in.CompanyIDs) > 0 {
+	if withCompanies {
 		defer r.lockCompanyChange()()
 	}
-	row, err := r.execution.Tasks.CreateTaskWithOptions(in.Description, in.Goal, createOptions(in))
+	row, err := commit()
 	if err != nil {
 		return nil, err
 	}
@@ -124,40 +121,31 @@ func Revive(a Admission, task Handle) {
 	}
 }
 
-func (r *taskRegistry) DeleteTask(ctx context.Context, id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
-	exec := r.execution
-	if exec == nil {
-		return dto.TaskDeleteResult{}, errExecutionUnavailable
-	}
-	if !exec.Admission.BeginDelete(id) {
-		return dto.TaskDeleteResult{}, apperrors.New(apperrors.Conflict, "任务正在删除")
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			exec.Admission.AbortDelete(id)
-		}
-	}()
+// Removal and archiving use the same barrier and drain budget.
+func (r *taskRegistry) BeginDelete(id string) bool {
+	return r.execution != nil && r.execution.Admission.BeginDelete(id)
+}
 
-	if err := exec.Drain.Wait(ctx, id, "任务仍有运行中的 Agent，删除已取消"); err != nil {
-		return dto.TaskDeleteResult{}, apperrors.New(apperrors.Conflict, err.Error())
+func (r *taskRegistry) AbortDelete(id string) {
+	if r.execution != nil {
+		r.execution.Admission.AbortDelete(id)
 	}
-	result, err := exec.Deletion.Delete(id, opts)
-	if err != nil {
-		var cleanup *apperrors.TaskDeleteCommittedError
-		if !errors.As(err, &cleanup) {
-			return dto.TaskDeleteResult{}, err
-		}
-		result.CleanupWarning = err.Error()
+}
+
+func (r *taskRegistry) DrainTask(ctx context.Context, id, busyMessage string) error {
+	if r.execution == nil {
+		return errExecutionUnavailable
 	}
-	// A failed final purge cannot undo the database commit. Do not reopen
-	// execution even if the subsequent teardown fails.
-	committed = true
-	numericID, _ := strconv.ParseInt(id, 10, 64)
-	r.Forget(id, numericID)
-	exec.Engine.StopTask(id)
-	exec.EvictAgents(id)
-	return result, nil
+	return r.execution.Drain.Wait(ctx, id, busyMessage)
+}
+
+// StopExecution joins task loops before evicting cached agents.
+func (r *taskRegistry) StopExecution(id string) {
+	if r.execution == nil {
+		return
+	}
+	r.execution.Engine.StopTask(id)
+	r.execution.EvictAgents(id)
 }
 
 // Forget atomically removes a task, its source references and its selection.

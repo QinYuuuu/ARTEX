@@ -14,6 +14,7 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/requestid"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/artex/internal/taskid"
 )
 
@@ -32,9 +33,9 @@ func (s *service) Control(ctx context.Context, id, action string) (dto.TaskContr
 	var err error
 	switch action {
 	case "pause":
-		out, err = s.registry.PauseTask(id)
+		out, err = s.pause(id, taskruntime.PauseByUser)
 	case "resume":
-		out, err = s.registry.ResumeTask(id)
+		out, err = s.resume(id)
 	default:
 		return dto.TaskControlResult{}, apperrors.New(apperrors.Invalid, "action must be pause|resume")
 	}
@@ -42,6 +43,50 @@ func (s *service) Control(ctx context.Context, id, action string) (dto.TaskContr
 		return dto.TaskControlResult{}, apperrors.New(apperrors.Conflict, err.Error())
 	}
 	return out, nil
+}
+
+// PauseByOrchestrator preserves the tool-specific execution cancellation cause.
+func (s *service) PauseByOrchestrator(id string) error {
+	_, err := s.pause(id, taskruntime.PauseByOrchestrator)
+	return err
+}
+
+func (s *service) pause(id string, cause taskruntime.PauseCause) (dto.TaskControlResult, error) {
+	err := s.registry.CommitPause(id, cause, func(state taskruntime.LifecycleState) error {
+		switch {
+		case state.Terminal:
+			return errors.New("终态任务不能执行暂停")
+		case state.Paused:
+			return errors.New("任务已经暂停")
+		}
+		return nil
+	}, s.tasks.ApplyTaskPause)
+	if err != nil {
+		return dto.TaskControlResult{}, err
+	}
+	log.Printf("[task] #%s 已暂停", id)
+	return dto.TaskControlResult{ID: id, Paused: true, Status: "paused"}, nil
+}
+
+func (s *service) resume(id string) (dto.TaskControlResult, error) {
+	queued, err := s.registry.ResumePaused(id, func(state taskruntime.LifecycleState) error {
+		switch {
+		case state.Terminal:
+			return errors.New("终态任务不能执行继续")
+		case !state.Paused:
+			return errors.New("仅已暂停的任务可以继续")
+		}
+		return nil
+	})
+	if err != nil {
+		return dto.TaskControlResult{}, err
+	}
+	status := "running"
+	if queued {
+		status = "queued"
+	}
+	log.Printf("[task] #%s 已继续", id)
+	return dto.TaskControlResult{ID: id, Queued: queued, Status: status}, nil
 }
 
 // ControlBatch applies the same single-task operation per id and reports each

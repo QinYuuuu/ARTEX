@@ -49,7 +49,7 @@ func New(cfg *config.Config, r Resources) (*Provider, error) {
 	return &Provider{
 		traffic: Traffic{Service: service},
 		tasks: Tasks{
-			Registry: r.Registry, Engine: r.Engine, Actions: taskToolActions{registry: r.Registry, cfg: cfg}, Options: r.Options,
+			Registry: r.Registry, Engine: r.Engine, Actions: taskToolActions{cfg: cfg}, Options: r.Options,
 			Activities: db.NewActivityStore(), Profiles: db.NewLLMStore(),
 		},
 		findings: Findings{

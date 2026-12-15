@@ -128,6 +128,7 @@ type Tasks interface {
 	Delete(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 	UpdateCategory(context.Context, string, dto.TaskCategoryPatch) (*dto.Task, error)
 	UpdateCategoryBatch(context.Context, dto.TaskCategoryBatchInput) (dto.TaskCategoryBatchResult, error)
+	PauseByOrchestrator(string) error
 	Control(context.Context, string, string) (dto.TaskControlResult, error)
 	ControlBatch(context.Context, dto.TaskControlBatchInput) (dto.TaskControlBatchResult, error)
 	PrepareControlIntent(context.Context, string) (func(), error)

@@ -5,7 +5,6 @@ import (
 	"sync"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
@@ -120,7 +119,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 				runs++
 			},
 		}},
-		Tasks: mockdb.NewMockTaskStore(t), Deletion: mockcomponent.NewMockTaskDeletion(t),
+		Tasks:            mockdb.NewMockTaskStore(t),
 		Admission:        lifecycleAdmission{},
 		RequestReconcile: func() {},
 		EvictAgents:      func(string) {},
@@ -188,9 +187,6 @@ func TestExecutionBindingAndRun(t *testing.T) {
 			otherRuns++
 		},
 	}
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 8}, nil).Once()
-	other.Tasks = store
 	engine := queryEngine{started: true, readyFor: func(h Handle) bool { return h.TaskID() == "8" }}
 	other.Engine = &controlEngine{lifecycleRunner: runner, queryEngine: engine}
 	releaseOther, err := bindExecution(otherCfg, registry, other)
@@ -212,7 +208,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Equal(t, 1, inflight)
 	end()
 	require.Zero(t, inflight)
-	created, err := second.CreateTask(dto.TaskCreate{}, "")
+	created, err := second.CommitCreation("", false, func() (*db.Task, error) { return &db.Task{ID: 8}, nil })
 	require.NoError(t, err)
 	require.Zero(t, inflight)
 	require.Equal(t, []string{"7"}, started)
@@ -255,10 +251,12 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 	end, ok := r.BeginOperation("7")
 	require.False(t, ok)
 	require.Nil(t, end)
-	_, err = r.CreateTask(dto.TaskCreate{}, "")
+	_, err = r.CommitCreation("", false, nil)
 	require.ErrorIs(t, err, errExecutionUnavailable)
-	_, err = r.DeleteTask(t.Context(), "7", dto.TaskDeleteOptions{})
-	require.ErrorIs(t, err, errExecutionUnavailable)
+	require.False(t, r.BeginDelete("7"))
+	r.AbortDelete("7")
+	require.ErrorIs(t, r.DrainTask(t.Context(), "7", "busy"), errExecutionUnavailable)
+	r.StopExecution("7")
 	require.True(t, source.Exists("7"))
 }
 
