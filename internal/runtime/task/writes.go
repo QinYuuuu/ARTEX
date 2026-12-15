@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -22,27 +22,13 @@ type lifecycleConflictError struct {
 func (e *lifecycleConflictError) Error() string { return e.message }
 func (e *lifecycleConflictError) Unwrap() error { return ErrLifecycleConflict }
 
-func timeOrZero(t *time.Time) time.Time {
-	if t == nil {
-		return time.Time{}
-	}
-	return *t
-}
-
-// publishLifecycle reads and rewrites the handle lifecycle while the caller
-// holds the registry state-change lock. The handle keeps its own lock.
-func publishLifecycle(r Registry, id string, update func(*Lifecycle)) {
-	if r == nil || update == nil {
-		return
-	}
+// publishLifecycle applies only the committed fields while the caller holds
+// the state-change lock. Membership stays fixed throughout the handle update.
+func publishLifecycle(r Registry, id string, update func(*LifecycleSnapshot)) {
 	r.Write(func(w Writer) {
-		handle := w.Get(id)
-		if handle == nil {
-			return
+		if handle := w.Get(id); handle != nil {
+			handle.updateLifecycle(update)
 		}
-		state := handle.Lifecycle()
-		update(&state)
-		handle.ApplyLifecycle(state)
 	})
 }
 
@@ -74,15 +60,15 @@ func applyAdmission(r Registry, store db.TaskStore, id, expectedStatus, status s
 		if err != nil {
 			return err
 		}
-		publishLifecycle(r, id, func(state *Lifecycle) {
+		publishLifecycle(r, id, func(state *LifecycleSnapshot) {
 			state.Status = status
 			state.Paused = false
 			state.Queued = queued
 			state.QueueMode = committed.QueueMode
-			state.QueuedAt = timeOrZero(committed.QueuedAt)
-			state.CompletedAt = timeOrZero(committed.CompletedAt)
-			state.FirstRunAt = timeOrZero(committed.FirstRunAt)
-			state.DeadlineAt = timeOrZero(committed.DeadlineAt)
+			state.QueuedAt = dto.TaskQueueUnixNano(committed.QueuedAt)
+			state.CompletedAt = dto.TaskUnixSeconds(committed.CompletedAt)
+			state.FirstRunAt = dto.TaskUnixSeconds(committed.FirstRunAt)
+			state.DeadlineAt = dto.TaskUnixSeconds(committed.DeadlineAt)
 		})
 		return nil
 	})
@@ -107,10 +93,10 @@ func applyPause(r Registry, commit func(int64) (string, error), id string) error
 		if err != nil {
 			return err
 		}
-		publishLifecycle(r, id, func(state *Lifecycle) {
+		publishLifecycle(r, id, func(state *LifecycleSnapshot) {
 			state.Paused = true
 			state.Queued = false
-			state.QueuedAt = time.Time{}
+			state.QueuedAt = 0
 			state.QueueMode = mode
 		})
 		return nil
@@ -138,8 +124,8 @@ func enqueue(r Registry, store db.TaskStore, id, mode string) error {
 		if err != nil {
 			return err
 		}
-		publishLifecycle(r, id, func(state *Lifecycle) {
-			state.QueuedAt = queuedAt
+		publishLifecycle(r, id, func(state *LifecycleSnapshot) {
+			state.QueuedAt = dto.TaskQueueUnixNano(&queuedAt)
 			state.Queued = true
 			state.QueueMode = committedMode
 		})
@@ -164,13 +150,11 @@ func stampFirstRun(r Registry, store db.TaskStore, id string, timeoutSeconds int
 		if err != nil {
 			return err
 		}
-		publishLifecycle(r, id, func(state *Lifecycle) {
-			state.FirstRunAt = firstRunAt
-			state.DeadlineAt = timeOrZero(deadlineAt)
+		deadline = dto.TaskUnixSeconds(deadlineAt)
+		publishLifecycle(r, id, func(state *LifecycleSnapshot) {
+			state.FirstRunAt = dto.TaskUnixSeconds(&firstRunAt)
+			state.DeadlineAt = deadline
 		})
-		if deadlineAt != nil {
-			deadline = deadlineAt.Unix()
-		}
 		return nil
 	})
 	return deadline, err
@@ -192,9 +176,9 @@ func setStatusGuarded(r Registry, store db.TaskStore, id, status string) (won bo
 		if err != nil || !committed {
 			return err
 		}
-		publishLifecycle(r, id, func(state *Lifecycle) {
+		publishLifecycle(r, id, func(state *LifecycleSnapshot) {
 			state.Status = status
-			state.CompletedAt = completedAt
+			state.CompletedAt = dto.TaskUnixSeconds(&completedAt)
 		})
 		return nil
 	})
@@ -215,9 +199,9 @@ func setStatus(r Registry, store db.TaskStore, id, status string) error {
 		if err != nil {
 			return err
 		}
-		publishLifecycle(r, id, func(state *Lifecycle) {
+		publishLifecycle(r, id, func(state *LifecycleSnapshot) {
 			state.Status = status
-			state.CompletedAt = timeOrZero(completedAt)
+			state.CompletedAt = dto.TaskUnixSeconds(completedAt)
 		})
 		return nil
 	})

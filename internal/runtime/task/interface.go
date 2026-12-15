@@ -182,11 +182,9 @@ type Handle interface {
 	// LifecycleState returns the live pause/queue/terminal flags used by control.
 	LifecycleState() LifecycleState
 	SnapshotLifecycle() LifecycleSnapshot
-	// Lifecycle returns the complete mutable lifecycle under the handle's lock.
-	Lifecycle() Lifecycle
-	// ApplyLifecycle publishes a committed lifecycle transition. The handle keeps
-	// its own lock; inherited-scope fields are left untouched.
-	ApplyLifecycle(Lifecycle)
+	// updateLifecycle applies a change under the handle lock. The callback
+	// must not perform I/O or re-enter the handle or registry.
+	updateLifecycle(func(*LifecycleSnapshot))
 	// TaskLLMState returns a detached provider-chain snapshot.
 	TaskLLMState() LLMState
 	// SetTaskLLMState publishes a committed chain; revision ordering is enforced

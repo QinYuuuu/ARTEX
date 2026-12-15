@@ -168,11 +168,7 @@ func (s *service) UpdateMetadata(ctx context.Context, id string, patch dto.TaskM
 		if err != nil || row == nil {
 			return nil, err
 		}
-		metadata := &dto.TaskMetadata{Name: row.Name}
-		if row.PinnedAt != nil {
-			metadata.PinnedAt = row.PinnedAt.Unix()
-		}
-		return metadata, nil
+		return &dto.TaskMetadata{Name: row.Name, PinnedAt: dto.TaskUnixSeconds(row.PinnedAt)}, nil
 	})
 	if err != nil {
 		return nil, err

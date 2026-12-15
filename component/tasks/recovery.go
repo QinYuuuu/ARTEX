@@ -3,7 +3,6 @@ package tasks
 import (
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
@@ -30,21 +29,6 @@ func (s *recovery) ListTasks() ([]dto.TaskInitialState, error) {
 	return states, nil
 }
 
-// unixOrZero returns t's unix seconds, or 0 when the time is nil.
-func unixOrZero(t *time.Time) int64 {
-	if t == nil {
-		return 0
-	}
-	return t.Unix()
-}
-
-func unixNanoOrZero(t *time.Time) int64 {
-	if t == nil {
-		return 0
-	}
-	return t.UnixNano()
-}
-
 func taskInitialState(pt *db.Task) dto.TaskInitialState {
 	info := dto.TaskInfo{
 		ID: strconv.FormatInt(pt.ID, 10), ExplorationID: pt.ExplorationID,
@@ -54,12 +38,12 @@ func taskInitialState(pt *db.Task) dto.TaskInitialState {
 	}
 	lifecycle := dto.TaskLifecycle{
 		Name: pt.Name, CategoryID: cloneID(pt.CategoryID), CategoryName: pt.CategoryName,
-		PinnedAt: unixOrZero(pt.PinnedAt),
+		PinnedAt: dto.TaskUnixSeconds(pt.PinnedAt),
 		Paused:   pt.Paused, Queued: pt.Queued,
-		QueuedAt: unixNanoOrZero(pt.QueuedAt), QueueMode: pt.QueueMode,
-		CompletedAt: unixOrZero(pt.CompletedAt), Status: pt.Status,
+		QueuedAt: dto.TaskQueueUnixNano(pt.QueuedAt), QueueMode: pt.QueueMode,
+		CompletedAt: dto.TaskUnixSeconds(pt.CompletedAt), Status: pt.Status,
 		SourceTaskIDs: slices.Clone(pt.SourceTaskIDs), CompanyIDs: slices.Clone(pt.CompanyIDs),
-		FirstRunAt: unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
+		FirstRunAt: dto.TaskUnixSeconds(pt.FirstRunAt), DeadlineAt: dto.TaskUnixSeconds(pt.DeadlineAt),
 	}
 	llm := dto.TaskLLMState{
 		ProfileID: cloneID(pt.LLMProfileID), ActiveID: cloneID(pt.ActiveLLMProfileID), ProfileIDs: slices.Clone(pt.LLMProfileIDs),

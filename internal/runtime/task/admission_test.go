@@ -79,9 +79,7 @@ func TestReconcileRechecksQueuedTaskBeforePromotion(t *testing.T) {
 				Status: "running", Queued: true, QueueMode: "resume",
 			})}
 			task.afterSnapshot = func() {
-				state := task.Lifecycle()
-				state.Status = status
-				task.ApplyLifecycle(state)
+				task.updateLifecycle(func(state *LifecycleSnapshot) { state.Status = status })
 			}
 			s, _, settings := admissionFixture(t, task)
 			settings.EXPECT().ConcurrencyLimit().Return(false, 0).Once()

@@ -9,7 +9,7 @@ import (
 
 // Each incarnation has its own guard, including tasks restored under an old ID.
 func (r *taskRegistry) newHandle(initial dto.TaskInitialState) Handle {
-	return NewHandle(initial.Info, LifecycleSnapshot(initial.Lifecycle), initial.LLM, guard.NewWithInterceptor(r.execution.Interceptor))
+	return NewHandle(initial.Info, initial.Lifecycle, initial.LLM, guard.NewWithInterceptor(r.execution.Interceptor))
 }
 
 // Read outside the membership lock. Publish only missing tasks so archive

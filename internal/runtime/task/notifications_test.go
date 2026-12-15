@@ -23,10 +23,10 @@ func TestStateNotificationsCoalesceWithoutConsumingTriggers(t *testing.T) {
 
 	// An early-returning round consumes only wakeups. Lifecycle publication and
 	// model updates must retain events until a later round explicitly drains.
-	state.ApplyLifecycle(Lifecycle{Status: "done"})
+	state.updateLifecycle(func(current *LifecycleSnapshot) { current.Status = "done" })
 	state.SetLLMState(LLMState{ChainRevision: 1})
 	state.NotifyGoal([]string{"new goal"})
-	state.ApplyLifecycle(Lifecycle{Status: "running"})
+	state.updateLifecycle(func(current *LifecycleSnapshot) { current.Status = "running" })
 	require.Equal(t, []dto.TaskTriggerEvent{
 		{Kind: "done", IntentID: 1},
 		{Kind: "finding", IntentID: 2, Detail: "finding"},

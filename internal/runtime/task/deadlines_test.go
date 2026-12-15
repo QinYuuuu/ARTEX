@@ -18,7 +18,7 @@ import (
 func deadlineFixture(t *testing.T, deadline time.Time) (*deadlines, Handle, *mockdb.MockTaskStore) {
 	t.Helper()
 	task := NewHandle(dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, LifecycleSnapshot{
-		Status: "running", DeadlineAt: unixOrZeroTime(deadline),
+		Status: "running", DeadlineAt: dto.TaskUnixSeconds(&deadline),
 	}, LLMState{}, nil)
 	runs := newRuns()
 	runs.Registry = &taskRegistry{}

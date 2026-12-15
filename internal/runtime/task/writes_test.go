@@ -8,177 +8,165 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
-type writesHandle struct {
-	fixtureHandle
-	state Lifecycle
-}
-
-func (h *writesHandle) Lifecycle() Lifecycle       { return h.state }
-func (h *writesHandle) ApplyLifecycle(s Lifecycle) { h.state = s }
-
-func writesRegistry(t *testing.T, handle *writesHandle) *taskRegistry {
-	t.Helper()
+func writesRegistry(id string, initial LifecycleSnapshot) (*taskRegistry, Handle) {
+	handle := NewHandle(dto.TaskInfo{ID: id}, initial, LLMState{}, nil)
 	registry := &taskRegistry{}
-	registry.Write(func(w Writer) { w.Put(handle); w.SetActive(handle.TaskID()) })
-	return registry
+	registry.Write(func(w Writer) { w.Put(handle); w.SetActive(id) })
+	return registry, handle
 }
 
 func TestApplyAdmissionCommitsThenPublishes(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
-	registry := writesRegistry(t, handle)
-	queuedAt := time.Unix(0, 1234)
-	completedAt := time.Unix(99, 0)
+	category := int64(3)
+	initial := dto.TaskLifecycle{
+		Name: "task", PinnedAt: 5, CategoryID: &category, CategoryName: "category",
+		SourceTaskIDs: []int64{1}, CompanyIDs: []int64{2}, Status: "created", Paused: true,
+	}
+	registry, handle := writesRegistry("7", initial)
+	queued := time.Unix(1_700_000_000, 123_456_789)
+	completed, first, deadline := queued.Add(time.Second), queued.Add(2*time.Second), queued.Add(3*time.Second)
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ApplyTaskAdmission(int64(7), "running", true, "resume", true, "created").Run(func(int64, string, bool, string, bool, string) {
-		require.Equal(t, Lifecycle{}, handle.state)
+		require.Equal(t, initial, handle.SnapshotLifecycle())
 		require.False(t, registry.state().stateMu.TryLock())
-	}).Return(db.TaskAdmissionState{QueueMode: "resume", QueuedAt: &queuedAt, CompletedAt: &completedAt}, nil).Once()
+	}).Return(db.TaskAdmissionState{
+		QueueMode: "bootstrap", QueuedAt: &queued, CompletedAt: &completed, FirstRunAt: &first, DeadlineAt: &deadline,
+	}, nil).Once()
 	require.NoError(t, applyAdmission(registry, store, "7", "created", "running", true, "resume", true))
-	require.Equal(t, "running", handle.state.Status)
-	require.True(t, handle.state.Queued)
-	require.Equal(t, "resume", handle.state.QueueMode)
-	require.Equal(t, queuedAt, handle.state.QueuedAt)
-	require.Equal(t, completedAt, handle.state.CompletedAt)
+	want := initial
+	want.Status, want.Paused, want.Queued, want.QueueMode = "running", false, true, "bootstrap"
+	want.QueuedAt, want.CompletedAt = queued.UnixNano(), completed.Unix()
+	want.FirstRunAt, want.DeadlineAt = first.Unix(), deadline.Unix()
+	require.Equal(t, want, handle.SnapshotLifecycle())
+
+	// A subsequent commit can clear all four timestamps without touching scope.
+	store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, nil).Once()
+	require.NoError(t, applyAdmission(registry, store, "7", "running", "running", false, "resume", false))
+	want = initial
+	want.Status, want.Paused = "running", false
+	require.Equal(t, want, handle.SnapshotLifecycle())
 }
 
 func TestApplyAdmissionRejectsInvalidModeBeforeCommit(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{})
 	store := mockdb.NewMockTaskStore(t)
 	require.ErrorContains(t, applyAdmission(registry, store, "7", "created", "running", true, "other", false), "invalid queue mode")
 	store.AssertNotCalled(t, "ApplyTaskAdmission")
-	require.Equal(t, Lifecycle{}, handle.state)
+	require.Equal(t, LifecycleSnapshot{}, handle.SnapshotLifecycle())
 }
 
 func TestApplyAdmissionWrapsConflict(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{})
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "created").Return(db.TaskAdmissionState{}, fmt.Errorf("store: %w", sql.ErrNoRows)).Once()
 	err := applyAdmission(registry, store, "7", "created", "running", false, "", false)
 	require.EqualError(t, err, `task 7 lifecycle changed before admission (expected status "created")`)
 	require.ErrorIs(t, err, ErrLifecycleConflict)
-	require.Equal(t, Lifecycle{}, handle.state)
+	require.Equal(t, LifecycleSnapshot{}, handle.SnapshotLifecycle())
 }
 
 func TestApplyPauseKeepsQueueMode(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{Queued: true, QueuedAt: time.Unix(5, 0)}}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{Queued: true, QueuedAt: 5_000_000_000})
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("bootstrap", nil).Once()
 	require.NoError(t, applyPause(registry, store.ApplyTaskPause, "7"))
-	require.True(t, handle.state.Paused)
-	require.False(t, handle.state.Queued)
-	require.True(t, handle.state.QueuedAt.IsZero())
-	require.Equal(t, "bootstrap", handle.state.QueueMode)
+	require.Equal(t, LifecycleSnapshot{Paused: true, QueueMode: "bootstrap"}, handle.SnapshotLifecycle())
 }
 
 func TestApplyPauseWrapsConflict(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{})
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", sql.ErrNoRows).Once()
 	err := applyPause(registry, store.ApplyTaskPause, "7")
 	require.EqualError(t, err, "task 7 is unavailable for pause")
 	require.ErrorIs(t, err, ErrLifecycleConflict)
-	require.Equal(t, Lifecycle{}, handle.state)
+	require.Equal(t, LifecycleSnapshot{}, handle.SnapshotLifecycle())
 }
 
 func TestEnqueueWrapsConflict(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{})
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().EnqueueTask(int64(7), "resume").Return(time.Time{}, "", sql.ErrNoRows).Once()
 	err := enqueue(registry, store, "7", "resume")
 	require.EqualError(t, err, "task 7 is unavailable for enqueue")
 	require.ErrorIs(t, err, ErrLifecycleConflict)
-	require.Equal(t, Lifecycle{}, handle.state)
+	require.Equal(t, LifecycleSnapshot{}, handle.SnapshotLifecycle())
 }
 
 func TestEnqueuePublishesCommittedPosition(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{})
 	at := time.Unix(0, 777)
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().EnqueueTask(int64(7), "resume").Return(at, "resume", nil).Once()
 	require.NoError(t, enqueue(registry, store, "7", "resume"))
-	require.True(t, handle.state.Queued)
-	require.Equal(t, at, handle.state.QueuedAt)
-	require.Equal(t, "resume", handle.state.QueueMode)
+	require.Equal(t, LifecycleSnapshot{Queued: true, QueuedAt: at.UnixNano(), QueueMode: "resume"}, handle.SnapshotLifecycle())
 }
 
 func TestStampFirstRunPublishesStoredTimes(t *testing.T) {
 	first := time.Unix(940, 123000)
 	deadline := first.Add(time.Minute)
-	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{FirstRunAt: time.Unix(1, 0)}}
-	registry := writesRegistry(t, handle)
+	initial := LifecycleSnapshot{FirstRunAt: 1, Queued: true, QueuedAt: 1_700_000_000_123_456_789, QueueMode: "resume"}
+	registry, handle := writesRegistry("7", initial)
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().StampFirstRun(int64(7), 60).Return(first, &deadline, nil).Twice()
 	for range 2 {
 		got, err := stampFirstRun(registry, store, "7", 60)
 		require.NoError(t, err)
 		require.Equal(t, deadline.Unix(), got)
-		require.Equal(t, first, handle.state.FirstRunAt)
-		require.Equal(t, deadline, handle.state.DeadlineAt)
+		want := initial
+		want.FirstRunAt, want.DeadlineAt = first.Unix(), deadline.Unix()
+		require.Equal(t, want, handle.SnapshotLifecycle())
 	}
 }
 
 func TestStampFirstRunWithoutDeadline(t *testing.T) {
 	first := time.Unix(940, 0)
-	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{DeadlineAt: time.Unix(1, 0)}}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{DeadlineAt: 1})
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().StampFirstRun(int64(7), 0).Return(first, nil, nil).Once()
 	got, err := stampFirstRun(registry, store, "7", 0)
 	require.NoError(t, err)
 	require.Zero(t, got)
-	require.Equal(t, first, handle.state.FirstRunAt)
-	require.Zero(t, handle.state.DeadlineAt)
+	require.Equal(t, LifecycleSnapshot{FirstRunAt: first.Unix()}, handle.SnapshotLifecycle())
 }
 
 func TestSetStatusGuardedPublishesOnlyForWinner(t *testing.T) {
 	completed := time.Unix(500, 321000)
-	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{CompletedAt: time.Unix(1, 0)}}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{CompletedAt: 1})
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().SetTerminalStatusGuarded(int64(7), "timeout").Return(true, completed, nil).Once()
 	won, err := setStatusGuarded(registry, store, "7", "timeout")
 	require.NoError(t, err)
 	require.True(t, won)
-	require.Equal(t, "timeout", handle.state.Status)
-	require.Equal(t, completed, handle.state.CompletedAt)
+	before := handle.SnapshotLifecycle()
+	require.Equal(t, LifecycleSnapshot{Status: "timeout", CompletedAt: completed.Unix()}, before)
 
-	before := handle.state
 	store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(false, time.Time{}, nil).Once()
 	won, err = setStatusGuarded(registry, store, "7", "done")
 	require.NoError(t, err)
 	require.False(t, won)
-	require.Equal(t, before, handle.state)
+	require.Equal(t, before, handle.SnapshotLifecycle())
 }
 
 func TestSetStatusPublishesStoredCompletionTime(t *testing.T) {
 	completed := time.Unix(600, 123000)
-	handle := &writesHandle{fixtureHandle: "7", state: Lifecycle{CompletedAt: time.Unix(1, 0)}}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("7", LifecycleSnapshot{CompletedAt: 1})
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().SetStatus(int64(7), "done").Return(&completed, nil).Once()
 	store.EXPECT().SetStatus(int64(7), "running").Return(nil, nil).Once()
 	require.NoError(t, setStatus(registry, store, "7", "done"))
-	require.Equal(t, "done", handle.state.Status)
-	require.Equal(t, completed, handle.state.CompletedAt)
+	require.Equal(t, LifecycleSnapshot{Status: "done", CompletedAt: completed.Unix()}, handle.SnapshotLifecycle())
 
 	require.NoError(t, setStatus(registry, store, "7", "running"))
-	require.Equal(t, "running", handle.state.Status)
-	require.Zero(t, handle.state.CompletedAt)
+	require.Equal(t, LifecycleSnapshot{Status: "running"}, handle.SnapshotLifecycle())
 }
 
 func TestLifecycleWritesRequireStore(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "7"}
-	registry := writesRegistry(t, handle)
+	registry, _ := writesRegistry("7", LifecycleSnapshot{})
 	require.ErrorIs(t, applyAdmission(registry, nil, "7", "", "running", false, "", false), errExecutionUnavailable)
 	require.ErrorIs(t, applyPause(registry, nil, "7"), errExecutionUnavailable)
 	require.ErrorIs(t, enqueue(registry, nil, "7", "resume"), errExecutionUnavailable)
@@ -190,8 +178,7 @@ func TestLifecycleWritesRequireStore(t *testing.T) {
 }
 
 func TestLifecycleWritesRejectInvalidIDBeforeStoreAccess(t *testing.T) {
-	handle := &writesHandle{fixtureHandle: "bad"}
-	registry := writesRegistry(t, handle)
+	registry, handle := writesRegistry("bad", LifecycleSnapshot{})
 	store := mockdb.NewMockTaskStore(t)
 	require.Error(t, applyAdmission(registry, store, "bad", "created", "running", false, "", false))
 	require.Error(t, applyPause(registry, store.ApplyTaskPause, "bad"))
@@ -202,13 +189,12 @@ func TestLifecycleWritesRejectInvalidIDBeforeStoreAccess(t *testing.T) {
 	require.Error(t, err)
 	require.Error(t, setStatus(registry, store, "bad", "done"))
 	require.Empty(t, store.Calls)
-	require.Equal(t, Lifecycle{}, handle.state)
+	require.Equal(t, LifecycleSnapshot{}, handle.SnapshotLifecycle())
 }
 
 func TestExecutionWriteFailuresKeepPublishedState(t *testing.T) {
-	initial := Lifecycle{Status: "running"}
-	handle := &writesHandle{fixtureHandle: "7", state: initial}
-	registry := writesRegistry(t, handle)
+	initial := LifecycleSnapshot{Status: "running"}
+	registry, handle := writesRegistry("7", initial)
 	store := mockdb.NewMockTaskStore(t)
 	failure := errors.New("commit failed")
 	store.EXPECT().StampFirstRun(int64(7), 60).Return(time.Time{}, nil, failure).Once()
@@ -220,5 +206,5 @@ func TestExecutionWriteFailuresKeepPublishedState(t *testing.T) {
 	require.ErrorIs(t, err, failure)
 	require.False(t, won)
 	require.ErrorIs(t, setStatus(registry, store, "7", "done"), failure)
-	require.Equal(t, initial, handle.state)
+	require.Equal(t, initial, handle.SnapshotLifecycle())
 }

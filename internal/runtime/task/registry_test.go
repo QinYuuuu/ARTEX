@@ -17,21 +17,20 @@ func (h fixtureHandle) Info() dto.TaskInfo {
 }
 func (h fixtureHandle) Snapshot() TaskSnapshot { return TaskSnapshot{Info: h.Info()} }
 
-func (h fixtureHandle) TaskID() string                         { return string(h) }
-func (h fixtureHandle) LifecycleState() LifecycleState         { return LifecycleState{} }
-func (h fixtureHandle) Lifecycle() Lifecycle                   { return Lifecycle{} }
-func (h fixtureHandle) ApplyLifecycle(Lifecycle)               {}
-func (h fixtureHandle) TaskLLMState() LLMState                 { return LLMState{} }
-func (h fixtureHandle) SetTaskLLMState(LLMState)               {}
-func (h fixtureHandle) NotifyCancelled(int64, string, string)  {}
-func (h fixtureHandle) AuditSnapshot() (dto.TaskAudit, bool)   { return dto.TaskAudit{}, false }
-func (h fixtureHandle) RemoveSource(int64)                     {}
-func (h fixtureHandle) NotifyGoal([]string)                    {}
-func (h fixtureHandle) NotifyGoalEdited(string, string)        {}
-func (h fixtureHandle) NotifyGoalDeleted(string)               {}
-func (h fixtureHandle) Notify()                                {}
-func (h fixtureHandle) SetMetadata(dto.TaskMetadata)           {}
-func (h fixtureHandle) UpdateCompanyIDs(func([]int64) []int64) {}
+func (h fixtureHandle) TaskID() string                           { return string(h) }
+func (h fixtureHandle) LifecycleState() LifecycleState           { return LifecycleState{} }
+func (h fixtureHandle) updateLifecycle(func(*LifecycleSnapshot)) {}
+func (h fixtureHandle) TaskLLMState() LLMState                   { return LLMState{} }
+func (h fixtureHandle) SetTaskLLMState(LLMState)                 {}
+func (h fixtureHandle) NotifyCancelled(int64, string, string)    {}
+func (h fixtureHandle) AuditSnapshot() (dto.TaskAudit, bool)     { return dto.TaskAudit{}, false }
+func (h fixtureHandle) RemoveSource(int64)                       {}
+func (h fixtureHandle) NotifyGoal([]string)                      {}
+func (h fixtureHandle) NotifyGoalEdited(string, string)          {}
+func (h fixtureHandle) NotifyGoalDeleted(string)                 {}
+func (h fixtureHandle) Notify()                                  {}
+func (h fixtureHandle) SetMetadata(dto.TaskMetadata)             {}
+func (h fixtureHandle) UpdateCompanyIDs(func([]int64) []int64)   {}
 
 func (h fixtureHandle) UpdateCategory(func(*int64, string) (*int64, string)) {}
 
@@ -98,7 +97,7 @@ func TestRegistryExistsAndExplorationIDUseExactIDs(t *testing.T) {
 
 func TestRegistryLookupExactAndLifecycleStatus(t *testing.T) {
 	var r taskRegistry
-	active := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running"}}
+	active := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running"}}
 	r.Write(func(w Writer) {
 		w.Put(active)
 		w.SetActive("7")

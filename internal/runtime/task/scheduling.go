@@ -73,9 +73,9 @@ func (a admissionState) Decide() admissionDecision {
 	return d
 }
 
-// EligibleForPromotion must be checked again on a fresh snapshot before
+// eligibleForPromotion must be checked again on a fresh snapshot before
 // committing. A deadline can expire while the scheduler processes the queue.
-func (l LifecycleSnapshot) EligibleForPromotion() bool {
+func eligibleForPromotion(l LifecycleSnapshot) bool {
 	return l.Queued && !l.Paused && !dto.IsTaskTerminal(l.Status)
 }
 
@@ -94,7 +94,7 @@ func (r *taskRegistry) PromotionCandidates() []Handle {
 	var queue []entry
 	for _, task := range tasks {
 		l := task.SnapshotLifecycle()
-		if !l.EligibleForPromotion() {
+		if !eligibleForPromotion(l) {
 			continue
 		}
 		at := l.QueuedAt
