@@ -10,11 +10,11 @@ import (
 // RestoreOnStartup uses the bound application context, including its side
 // question publisher. Initial FIFO reconciliation runs after this returns.
 func RestoreOnStartup(cfg *config.Config) error {
-	q, err := LookupQueries(cfg)
+	b, err := lookupBinding(cfg)
 	if err != nil {
 		return err
 	}
-	r := q.registry
+	r := b.queries.registry
 	if r.execution == nil {
 		return errExecutionUnavailable
 	}
@@ -38,17 +38,17 @@ func (r *taskRegistry) restoreOnStartup(nodes db.ExplorationNodeStore) {
 	for _, t := range r.Ordered() {
 		state := t.LifecycleState()
 		if !state.Queued && !state.Terminal {
-			exec.Runner.Run(exec.Context, t)
+			exec.Engine.Run(exec.Context, t)
 		}
 	}
 }
 
 // Absolute deadlines remain active during pauses and while waiting in FIFO.
-func (e *Execution) restoreState(t Handle, state LifecycleState) {
+func (e *execution) restoreState(t Handle, state LifecycleState) {
 	if state.Paused {
 		e.Engine.Pause(t.TaskID(), PauseOnReload)
 	}
 	if !state.Terminal {
-		e.Runner.StartDeadline(e.Context, t)
+		e.Engine.StartDeadline(e.Context, t)
 	}
 }

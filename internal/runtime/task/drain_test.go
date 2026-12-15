@@ -28,13 +28,13 @@ func (c drainChat) Busy(id string) bool { return c.busy(id) }
 func TestDrainWaitsForChatAndOperationsWithinSharedBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		runs := NewRuns()
+		runs := newRuns()
 		require.True(t, runs.BeginTaskOperation("7"))
 		var busy atomic.Bool
 		busy.Store(true)
 		var cancelled error
 		var deadline time.Time
-		d := Drain{
+		d := drain{
 			Runs: runs,
 			Chat: drainChat{
 				cancel: func(id string, cause error) { cancelled = cause },
@@ -61,10 +61,10 @@ func TestDrainWaitsForChatAndOperationsWithinSharedBudget(t *testing.T) {
 
 func TestDrainWaitHonorsContextWhileOperationsRemain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		runs := NewRuns()
+		runs := newRuns()
 		require.True(t, runs.BeginTaskOperation("9"))
 		defer runs.EndTaskOperation("9")
-		d := Drain{Runs: runs, Chat: drainChat{busy: func(string) bool { return false }}}
+		d := drain{Runs: runs, Chat: drainChat{busy: func(string) bool { return false }}}
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		defer cancel()
 		require.EqualError(t, d.Wait(ctx, "9", "busy"), "busy")

@@ -3,7 +3,10 @@ package task
 import (
 	"context"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/norma/hook"
 )
 
 // Registry manages task membership, live handles and state publication.
@@ -15,7 +18,7 @@ type Registry interface {
 	CreateTask(in dto.TaskCreate, parent string) (CreatedTask, error)
 	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 
-	// Execution control keeps live lifecycle, engine state, the deletion
+	// execution control keeps live lifecycle, engine state, the deletion
 	// barrier and scheduling side effects with the runtime owner.
 	PauseTask(string) (dto.TaskControlResult, error)
 	ResumeTask(string) (dto.TaskControlResult, error)
@@ -92,4 +95,175 @@ type TaskReader interface {
 	ResolveTask(string) (Observation, bool)
 }
 
-var _ TaskReader = (*Queries)(nil)
+var _ TaskReader = (*queries)(nil)
+
+// Engine provides live task state, agent operations and execution control
+// for one application. All methods share the same task lifetime.
+type Engine interface {
+	// Runtime state.
+	Ready() bool
+	ReadyForTask(Handle) bool
+	Started(string) bool
+	IsPaused(string) bool
+	IsDeleting(string) bool
+	ActiveLLMCalls(string) int64
+	LastActivity(string) int64
+
+	// Agent operations.
+	BeginTurn(context.Context) (context.Context, func(), bool)
+	LookupExact(string) (Handle, bool)
+	BeginLLMCall(string)
+	EndLLMCall(string)
+	EmitActivity(Handle, Activity) dto.Activity
+	KillWork(intentID int64) error
+	SteerWork(intentID int64, message string) error
+
+	// Task execution.
+	BeginOperation(string) (release func(), ok bool)
+	Run(context.Context, Handle)
+	StopTask(string)
+	StartDeadline(context.Context, Handle)
+	Settling(string) bool
+	Pause(string, PauseCause)
+	Resume(Handle)
+	ControlWork(context.Context, int64, string) error
+	RunDetachedIntent(context.Context, Handle, int64, string, string, string) error
+	CancelWorkerSide(string, int64, int64)
+	Touch(Handle)
+}
+
+// View is valid only during Read or Write. A read view cannot mutate membership.
+type View interface {
+	Get(string) Handle
+	ActiveID() string
+	Active() Handle
+	List() []Handle
+}
+
+// Writer publishes changes atomically during Write. Do not re-enter the registry.
+type Writer interface {
+	View
+	Put(Handle)
+	Delete(string)
+	SetActive(string) bool
+}
+
+// ArchiveSignal coalesces wakeups for one application's archive worker.
+type ArchiveSignal interface {
+	NotifyWorker()
+	Wake() <-chan struct{}
+}
+
+// Scheduler exposes the application's admission and startup operations.
+type Scheduler interface {
+	Admission
+	Reconcile()
+	WorkerCount() int
+	SetGoals(component.TaskGoals)
+	Engine() Engine
+}
+
+// Handle identifies a live task and exposes detached values and synchronized
+// state publication. Components read detached snapshots through TaskReader.
+type Handle interface {
+	TaskID() string
+	// Info returns identity and creation-time configuration by value.
+	Info() dto.TaskInfo
+	// Snapshot returns detached values; handles never assemble API results.
+	Snapshot() TaskSnapshot
+	// LifecycleState returns the live pause/queue/terminal flags used by control.
+	LifecycleState() LifecycleState
+	SnapshotLifecycle() LifecycleSnapshot
+	// Lifecycle returns the complete mutable lifecycle under the handle's lock.
+	Lifecycle() Lifecycle
+	// ApplyLifecycle publishes a committed lifecycle transition. The handle keeps
+	// its own lock; inherited-scope fields are left untouched.
+	ApplyLifecycle(Lifecycle)
+	// TaskLLMState returns a detached provider-chain snapshot.
+	TaskLLMState() LLMState
+	// SetTaskLLMState publishes a committed chain; revision ordering is enforced
+	// by the handle.
+	SetTaskLLMState(LLMState)
+	RemoveSource(int64)
+	AuditSnapshot() (dto.TaskAudit, bool)
+	Hooks() *hook.Registry
+	Wakeups() <-chan struct{}
+	DrainTriggers() []dto.TaskTriggerEvent
+	NotifyDone(int64)
+	NotifyFinding(int64, string)
+	NotifyHint([]string)
+	Notify()
+	NotifyCancelled(int64, string, string)
+	NotifyGoal([]string)
+	NotifyGoalEdited(oldText, newText string)
+	NotifyGoalDeleted(string)
+	SetMetadata(dto.TaskMetadata)
+	// UpdateCompanyIDs runs update under the handle's state lock. The callback
+	// must not retain the input slice or re-enter the handle or registry.
+	UpdateCompanyIDs(update func([]int64) []int64)
+	// UpdateCategory runs update under the handle's state lock. The callback
+	// must not retain the ID pointer or re-enter the handle or registry.
+	UpdateCategory(update func(*int64, string) (*int64, string))
+}
+
+// Guard keeps execution hooks and their audit trail on the same task. The
+// implementation owns the log and returns detached entries and counts.
+type Guard interface {
+	Hooks() *hook.Registry
+	Audit() []dto.TaskAuditEntry
+	Attributions() map[string]int
+}
+
+// CreatedTask keeps admission and the response snapshot bound to the original
+// instance even if the task is archived and restored under the same ID.
+type CreatedTask interface {
+	Info() dto.TaskInfo
+	BeginOperation() (release func(), ok bool)
+	Admit(mode string) (queued bool, err error)
+	Snapshot() TaskSnapshot
+}
+
+// Observation stays bound to the same task while statistics are being read.
+type Observation interface {
+	TaskID() string
+	Info() dto.TaskInfo
+	Ready() bool
+	State() EngineState
+}
+
+// Admission serializes all ways to start a task with deletion and archiving.
+type Admission interface {
+	Admit(Handle, string) (queued bool, err error)
+	ResumePaused(Handle) (queued bool, err error)
+	BeginDelete(string) bool
+	AbortDelete(string)
+}
+
+// ChatTurns keeps a cancelled turn busy until its final writes finish.
+type ChatTurns interface {
+	Busy(string) bool
+	Cancel(string, error) bool
+}
+
+// ArchiveLifecycle uses the same admission barrier as deletion. Only workers
+// need execution resources. Queue readers can continue to use LookupArchives.
+type ArchiveLifecycle interface {
+	BeginArchive(string) bool
+	AbortArchive(string)
+	DrainArchive(context.Context, string) error
+	ForgetArchived(string, int64)
+	LoadRestoredTask(int64)
+}
+
+// Models provides the current retry policy and owns cached agents.
+type Models interface {
+	Ready() bool
+	WorkerRetryRules() (intent, empty dto.RetryRule)
+	EvictTask(string)
+}
+
+// Agents resolves the current task model chain on each turn.
+type Agents interface {
+	ResolveTaskAgents(Handle) (*agent.Planner, *agent.Worker)
+	DecomposeGoals(context.Context, dto.TaskInfo) []dto.GoalInput
+}

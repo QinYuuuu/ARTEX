@@ -23,11 +23,11 @@ type TaskChatExecution struct {
 var _ chatruntime.Execution = TaskChatExecution{}
 
 func (e TaskChatExecution) BeginTurn() (context.Context, func(), bool) {
-	return e.Models.Runs.Users.Begin(e.Context)
+	return e.Models.Engine.BeginTurn(e.Context)
 }
 
 func (e TaskChatExecution) MainSegment(taskID string) int {
-	t, ok := e.Models.Runs.Registry.LookupExact(taskID)
+	t, ok := e.Models.Engine.LookupExact(taskID)
 	if !ok {
 		return 0
 	}
@@ -36,7 +36,7 @@ func (e TaskChatExecution) MainSegment(taskID string) int {
 }
 
 func (e TaskChatExecution) EmitActivity(taskID string, activity chatruntime.Activity) {
-	t, ok := e.Models.Runs.Registry.LookupExact(taskID)
+	t, ok := e.Models.Engine.LookupExact(taskID)
 	if !ok {
 		return
 	}
@@ -52,7 +52,7 @@ func (e TaskChatExecution) EmitActivity(taskID string, activity chatruntime.Acti
 }
 
 func (e TaskChatExecution) MainAgent(taskID string) (chatruntime.Sender, bool) {
-	t, ok := e.Models.Runs.Registry.LookupExact(taskID)
+	t, ok := e.Models.Engine.LookupExact(taskID)
 	if !ok || !e.Models.TaskAvailable(t.TaskLLMState(), "mainagent") {
 		return nil, false
 	}
@@ -79,8 +79,8 @@ func (r chatMainAgent) Run(ctx context.Context, seg int, message string, attachm
 	// taskDir = agent 的工作目录(CWD),与 chatUpload 落盘、ensureRunDir 一致。
 	taskDir := filepath.Join(r.models.Dir, "tasks", info.ID)
 	agentMsg := agent.MessageWithAttachments(message, attachments, taskDir)
-	r.models.Runs.BeginLLMCall(info.ID)
-	defer r.models.Runs.EndLLMCall(info.ID)
+	r.models.Engine.BeginLLMCall(info.ID)
+	defer r.models.Engine.EndLLMCall(info.ID)
 	_, err := r.main.Chat(ctx, maTaskID, seg, agent.NewBlackboard(info.ExplorationID), info.Goal, agentMsg,
 		func(rec db.Activity) {
 			rec.MainSeg = &seg

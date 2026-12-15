@@ -23,13 +23,14 @@ func (h queryHandle) LifecycleState() LifecycleState { return h.state }
 func (h queryHandle) TaskLLMState() LLMState         { return h.llm }
 
 type queryEngine struct {
+	Engine
 	readyFor        func(Handle) bool
 	started, paused bool
 	last            int64
 }
 
 func (e queryEngine) Ready() bool                 { return false }
-func (e queryEngine) ReadyForTask(h Handle) bool  { return e.readyFor(h) }
+func (e queryEngine) ReadyForTask(h Handle) bool  { return e.readyFor != nil && e.readyFor(h) }
 func (e queryEngine) IsDeleting(id string) bool   { return id == "7" }
 func (e queryEngine) IsPaused(string) bool        { return e.paused }
 func (e queryEngine) Started(string) bool         { return e.started }
@@ -69,7 +70,7 @@ func TestTaskDisplayStatusPrecedence(t *testing.T) {
 				registry.state().mu.Unlock()
 				return tc.ready
 			}}
-			q := &Queries{registry: registry, engine: engine}
+			q := &queries{registry: registry, engine: engine}
 			status, ok := q.TaskStatus("7")
 			require.True(t, ok)
 			require.Equal(t, tc.want, status)
@@ -81,7 +82,7 @@ func TestTaskDisplayStatusPrecedence(t *testing.T) {
 
 func TestTaskQueriesOrderingAndExactIDs(t *testing.T) {
 	r := &taskRegistry{}
-	q := &Queries{registry: r}
+	q := &queries{registry: r}
 	require.Equal(t, []TaskSnapshot{}, q.List())
 	r.Write(func(w Writer) {
 		for id, pin := range map[string]int64{"2": 0, "10": 0, "4": 100, "11": 100, "1": 200} {
@@ -125,7 +126,7 @@ func TestRegistryOrderedReturnsFreshList(t *testing.T) {
 func TestTaskQueriesReadEngineAfterRemoval(t *testing.T) {
 	r := &taskRegistry{}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
-	q := &Queries{registry: r}
+	q := &queries{registry: r}
 	require.False(t, q.IsDeleting("7"))
 	require.Zero(t, q.LastActivity("7"))
 
@@ -143,7 +144,7 @@ func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 		w.Put(fixtureHandle("8"))
 		w.SetActive("7")
 	})
-	q := &Queries{registry: r, engine: queryEngine{
+	q := &queries{registry: r, engine: queryEngine{
 		started: true, last: 101, readyFor: func(h Handle) bool { return h.TaskID() == "7" },
 	}}
 	require.False(t, q.Ready())
@@ -166,7 +167,7 @@ func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 func TestObservationWithoutEngine(t *testing.T) {
 	r := &taskRegistry{}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
-	q := &Queries{registry: r}
+	q := &queries{registry: r}
 	require.False(t, q.Ready())
 	obs, ok := q.ResolveTask("7")
 	require.True(t, ok)

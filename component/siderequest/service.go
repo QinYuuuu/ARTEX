@@ -34,7 +34,7 @@ func New(cfg *config.Config) (component.SideRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create side request component: %w", err)
 	}
-	queries, err := taskruntime.LookupQueries(cfg)
+	registry, queries, err := taskruntime.LookupQueries(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create side request component: %w", err)
 	}
@@ -50,7 +50,7 @@ func New(cfg *config.Config) (component.SideRequest, error) {
 	return &service{
 		executor: &execution{store: store, models: models, outputTokens: cfg.SideRequestOutputTokens}, runs: requests, mentions: mentions, store: store,
 		conversations: db.NewConversationStore(), tasks: db.NewTaskStore(),
-		registry: queries.Registry(), queries: queries,
+		registry: registry, queries: queries,
 		nodes: db.NewExplorationNodeStore(),
 	}, nil
 }

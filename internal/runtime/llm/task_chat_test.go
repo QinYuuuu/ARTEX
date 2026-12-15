@@ -48,15 +48,17 @@ func (r *chatResponder) Chat(_ context.Context, id int64, seg int, _ *agent.Blac
 }
 
 func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
-	models, _, _ := agentFixture(t)
-	models.Runs = taskruntime.NewRuns()
-	models.Runs.Registry = taskruntime.NewRegistry()
-	models.Runs.Users = &lifecycle.Group{}
+	models, env, _ := agentFixture(t)
+	var users lifecycle.Group
+	engine := env.engine.EXPECT()
+	engine.BeginTurn(t.Context()).RunAndReturn(users.Begin).Twice()
 	writer := mockcomponent.NewMockActivityWriter(t)
 	models.Events = &explorationruntime.Publisher{Writer: writer}
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	task := taskruntime.NewHandle(info, taskruntime.LifecycleSnapshot{}, taskruntime.LLMState{}, nil)
-	models.Runs.Registry.Write(func(w taskruntime.Writer) { w.Put(task); w.SetActive("7") })
+	engine.LookupExact("active").Return(nil, false).Once()
+	current := task
+	engine.LookupExact("7").RunAndReturn(func(string) (taskruntime.Handle, bool) { return current, true })
 	sessions := mockdb.NewMockMainSessionStore(t)
 	admission := &chatAdmission{}
 	chat := TaskChatExecution{Context: t.Context(), Models: &models, Admission: admission, Sessions: sessions}
@@ -74,8 +76,11 @@ func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	turn := sender.(chatMainAgent)
 	require.Same(t, models.AgentsForTask("7").Main, turn.main)
 	replacement := taskruntime.NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, taskruntime.LifecycleSnapshot{}, taskruntime.LLMState{}, nil)
-	models.Runs.Registry.Write(func(w taskruntime.Writer) { w.Put(replacement) })
-	responder := &chatResponder{onCall: func() { require.EqualValues(t, 1, models.Runs.ActiveLLMCalls("7")) }}
+	current = replacement
+	active := false
+	engine.BeginLLMCall("7").Run(func(string) { active = true }).Once()
+	engine.EndLLMCall("7").Run(func(string) { active = false }).Once()
+	responder := &chatResponder{onCall: func() { require.True(t, active) }}
 	turn.main = responder
 	writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "main", Kind: "text", Summary: "reply", MainSeg: &seg}).Return(2, nil).Once()
 	ctx, finish, ok := chat.BeginTurn()
@@ -83,7 +88,7 @@ func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	defer finish()
 	err := turn.Run(ctx, seg, "question", []dto.ChatAttachment{{Path: "uploads/a.txt", Size: 1}})
 	require.EqualError(t, err, "turn ended")
-	require.Zero(t, models.Runs.ActiveLLMCalls("7"))
+	require.False(t, active)
 	require.EqualValues(t, 7, responder.id)
 	require.Equal(t, seg, responder.seg)
 	require.Contains(t, responder.message, filepath.Join(models.Dir, "tasks", "7", "uploads/a.txt"))
@@ -92,7 +97,7 @@ func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	require.Len(t, task.DrainTriggers(), 2)
 	require.Empty(t, replacement.Wakeups())
 	finish()
-	models.Runs.Users.Wait()
+	users.Wait()
 	_, _, ok = chat.BeginTurn()
 	require.False(t, ok)
 }

@@ -108,7 +108,7 @@ func TestRegistryLookupExactAndLifecycleStatus(t *testing.T) {
 	require.Same(t, active, task)
 	require.Equal(t, "running", r.LifecycleStatus("7"))
 	// Display status is derived independently of the raw lifecycle field.
-	q := &Queries{registry: &r}
+	q := &queries{registry: &r}
 	require.Equal(t, "created", q.Get("7").Status)
 	for _, id := range []string{"", "active", "007", "unknown"} {
 		task, ok := r.LookupExact(id)

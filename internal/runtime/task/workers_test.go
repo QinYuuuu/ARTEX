@@ -1,4 +1,4 @@
-package taskloop
+package task
 
 import (
 	"context"
@@ -11,46 +11,45 @@ import (
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
-func newTestHandle(info dto.TaskInfo) taskruntime.Handle {
-	return taskruntime.NewHandle(info, taskruntime.LifecycleSnapshot{}, taskruntime.LLMState{}, nil)
+func newTestHandle(info dto.TaskInfo) Handle {
+	return NewHandle(info, LifecycleSnapshot{}, LLMState{}, nil)
 }
 
-func testWorkers() *Workers {
-	runs := taskruntime.NewRuns()
-	runs.Registry = taskruntime.NewRegistry()
-	return &Workers{Resources: &Resources{Runs: runs, Deadlines: &taskruntime.Deadlines{Runs: runs}}, Control: &taskruntime.WorkControl{}}
+func testWorkers() *workers {
+	runs := newRuns()
+	runs.Registry = NewRegistry()
+	return &workers{loopResources: &loopResources{runState: runs, Deadlines: &deadlines{Runs: runs}}, workControl: &workControl{}}
 }
 
 func TestDetachedClaimFailureReleasesOperation(t *testing.T) {
 	e := testWorkers()
 	intents := mockcomponent.NewMockTaskIntents(t)
 	e.Intents = intents
-	e.Resolve = func(taskruntime.Handle) (*agent.Planner, *agent.Worker) {
+	e.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
 		return nil, &agent.Worker{}
 	}
 	task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})
 	failure := errors.New("claim failed")
 	intents.EXPECT().ClaimPaused(int64(70), int64(10)).Run(func(int64, int64) {
-		require.EqualValues(t, 1, e.Runs.InflightCount("7"))
+		require.EqualValues(t, 1, e.runState.InflightCount("7"))
 	}).Return(nil, failure).Once()
 	err := e.RunDetachedIntent(t.Context(), task, 10, "request", "message", "resolved")
 	require.ErrorIs(t, err, failure)
-	require.Zero(t, e.Runs.InflightCount("7"))
+	require.Zero(t, e.runState.InflightCount("7"))
 	require.Empty(t, task.Wakeups())
 }
 
 // Install the barrier between the worker's initial pause check and admission.
 type deletingOnRead struct {
-	taskruntime.Handle
+	Handle
 	once  sync.Once
 	begin func()
 }
 
-func (h *deletingOnRead) LifecycleState() taskruntime.LifecycleState {
+func (h *deletingOnRead) LifecycleState() LifecycleState {
 	h.once.Do(h.begin)
 	return h.Handle.LifecycleState()
 }
@@ -60,29 +59,29 @@ func TestWorkerLoopSurvivesRolledBackDeletion(t *testing.T) {
 		e := testWorkers()
 		task := &deletingOnRead{
 			Handle: newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}),
-			begin:  func() { e.Runs.BeginDelete("7") },
+			begin:  func() { e.runState.BeginDelete("7") },
 		}
-		e.Runs.Registry.Write(func(w taskruntime.Writer) { w.Put(task) })
+		e.runState.Registry.Write(func(w Writer) { w.Put(task) })
 		intents := mockcomponent.NewMockTaskIntents(t)
 		e.Intents = intents
-		e.Resolve = func(taskruntime.Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} }
+		e.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} }
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		intents.EXPECT().ClaimNext(int64(70), "worker").Run(func(int64, string) { cancel() }).Return(nil).Once()
 		go e.Loop(ctx, task, "worker")
 		synctest.Wait()
-		require.True(t, e.Runs.IsDeleting("7"))
-		require.Zero(t, e.Runs.InflightCount("7"))
-		e.Runs.AbortDelete("7", false)
+		require.True(t, e.runState.IsDeleting("7"))
+		require.Zero(t, e.runState.InflightCount("7"))
+		e.runState.AbortDelete("7", false)
 		time.Sleep(time.Second)
 		synctest.Wait()
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
-		require.Zero(t, e.Runs.InflightCount("7"))
+		require.Zero(t, e.runState.InflightCount("7"))
 	})
 }
 
 func TestTaskPauseCauseSurvivesImmediateResume(t *testing.T) {
-	e := taskruntime.NewRuns()
+	e := newRuns()
 	task := newTestHandle(dto.TaskInfo{ID: "t1"})
 	old := e.ExecContext(context.Background(), task.TaskID())
 	e.Pause(task.TaskID(), agent.AbortPausedByUser)
@@ -108,7 +107,7 @@ func TestDeleteCancellationReturnsRunningIntentToFrontier(t *testing.T) {
 }
 
 func TestPauseCancelsWithNamedCause(t *testing.T) {
-	e := taskruntime.NewRuns()
+	e := newRuns()
 	execCtx := e.ExecContext(context.Background(), "t1")
 	workCtx, workCancel := context.WithCancelCause(execCtx)
 	defer workCancel(nil)
@@ -126,7 +125,7 @@ func TestSettleDrainAndGoalMetCausesAreDistinct(t *testing.T) {
 		{agent.AbortSettleDrainTimeout, "settle_drain_timeout"},
 		{agent.AbortGoalMet, "goal_met"},
 	} {
-		e := taskruntime.NewRuns()
+		e := newRuns()
 		ctx := e.ExecContext(context.Background(), "t1")
 		e.CancelExec("t1", tc.cause)
 		if code, _, _, _ := agent.AbortReason(ctx); code != tc.code {

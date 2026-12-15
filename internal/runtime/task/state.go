@@ -7,12 +7,12 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// State owns one task's mutable lifecycle, model chain and notifications together
+// taskState owns one task's mutable lifecycle, model chain and notifications together
 // with their locks. Its zero value is ready to use; it must not be copied after first use.
 // Registry state-change / company locks and membership locks, when needed,
 // precede these locks. No method acquires a registry lock or performs I/O.
 // Lifecycle, model and trigger locks are never held together.
-type State struct {
+type taskState struct {
 	lifecycleMu sync.RWMutex
 	lifecycle   LifecycleSnapshot
 	llmMu       sync.RWMutex
@@ -55,7 +55,7 @@ func cloneLifecycle(state LifecycleSnapshot) LifecycleSnapshot {
 }
 
 // LifecycleState reads only the control flags without copying inherited scope.
-func (s *State) LifecycleState() LifecycleState {
+func (s *taskState) LifecycleState() LifecycleState {
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()
 	return LifecycleState{
@@ -64,15 +64,15 @@ func (s *State) LifecycleState() LifecycleState {
 	}
 }
 
-func (s *State) SnapshotLifecycle() LifecycleSnapshot {
+func (s *taskState) SnapshotLifecycle() LifecycleSnapshot {
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()
 	return cloneLifecycle(s.lifecycle)
 }
 
 // UpdateLifecycle atomically updates a detached copy and copies it back before
-// publication. The callback must not re-enter State or the registry, or do I/O.
-func (s *State) UpdateLifecycle(update func(*LifecycleSnapshot)) {
+// publication. The callback must not re-enter taskState or the registry, or do I/O.
+func (s *taskState) UpdateLifecycle(update func(*LifecycleSnapshot)) {
 	if update == nil {
 		return
 	}
@@ -84,7 +84,7 @@ func (s *State) UpdateLifecycle(update func(*LifecycleSnapshot)) {
 }
 
 // Lifecycle returns the scheduler's lifecycle view with explicit time units.
-func (s *State) Lifecycle() Lifecycle {
+func (s *taskState) Lifecycle() Lifecycle {
 	state := s.SnapshotLifecycle()
 	return Lifecycle{
 		Status:      state.Status,
@@ -100,7 +100,7 @@ func (s *State) Lifecycle() Lifecycle {
 
 // ApplyLifecycle publishes a committed transition without replacing metadata
 // or inherited scope. Persistence and publication ordering belongs to Registry.
-func (s *State) ApplyLifecycle(state Lifecycle) {
+func (s *taskState) ApplyLifecycle(state Lifecycle) {
 	s.UpdateLifecycle(func(current *LifecycleSnapshot) {
 		current.Status = state.Status
 		current.Paused = state.Paused
@@ -114,7 +114,7 @@ func (s *State) ApplyLifecycle(state Lifecycle) {
 }
 
 // RemoveSource publishes inherited-scope removal under the lifecycle lock.
-func (s *State) RemoveSource(id int64) {
+func (s *taskState) RemoveSource(id int64) {
 	s.UpdateLifecycle(func(state *LifecycleSnapshot) {
 		kept := state.SourceTaskIDs[:0]
 		for _, source := range state.SourceTaskIDs {
@@ -126,20 +126,20 @@ func (s *State) RemoveSource(id int64) {
 	})
 }
 
-func (s *State) SetMetadata(metadata dto.TaskMetadata) {
+func (s *taskState) SetMetadata(metadata dto.TaskMetadata) {
 	s.UpdateLifecycle(func(state *LifecycleSnapshot) {
 		state.Name = metadata.Name
 		state.PinnedAt = metadata.PinnedAt
 	})
 }
 
-func (s *State) UpdateCompanyIDs(update func([]int64) []int64) {
+func (s *taskState) UpdateCompanyIDs(update func([]int64) []int64) {
 	s.UpdateLifecycle(func(state *LifecycleSnapshot) {
 		state.CompanyIDs = update(state.CompanyIDs)
 	})
 }
 
-func (s *State) UpdateCategory(update func(*int64, string) (*int64, string)) {
+func (s *taskState) UpdateCategory(update func(*int64, string) (*int64, string)) {
 	s.UpdateLifecycle(func(state *LifecycleSnapshot) {
 		state.CategoryID, state.CategoryName = update(state.CategoryID, state.CategoryName)
 	})
@@ -153,7 +153,7 @@ func cloneLLM(state LLMState) LLMState {
 	return state
 }
 
-func (s *State) TaskLLMState() LLMState {
+func (s *taskState) TaskLLMState() LLMState {
 	s.llmMu.RLock()
 	defer s.llmMu.RUnlock()
 	return cloneLLM(s.llm)
@@ -162,7 +162,7 @@ func (s *State) TaskLLMState() LLMState {
 // SetLLMState accepts equal revisions (failover within the same chain), but
 // rejects a delayed publication from an older chain. Caller-owned values are
 // copied so neither publication nor a snapshot exposes the live state.
-func (s *State) SetLLMState(state LLMState) bool {
+func (s *taskState) SetLLMState(state LLMState) bool {
 	s.llmMu.Lock()
 	defer s.llmMu.Unlock()
 	if state.ChainRevision < s.llm.ChainRevision {

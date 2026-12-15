@@ -11,10 +11,10 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// Deadlines coordinates one absolute clock per task, including while paused.
+// deadlines coordinates one absolute clock per task, including while paused.
 // The planner callback is supplied by the execution loop when a timer starts.
-type Deadlines struct {
-	Runs  *Runs
+type deadlines struct {
+	Runs  *runState
 	Store db.TaskStore
 
 	settling     sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
@@ -23,9 +23,9 @@ type Deadlines struct {
 	coordStarted sync.Map // taskID -> bool, deadline 协调器是否已启动(Run/reload 去重)
 }
 
-// FinalRound reports the verdict and whether a planner was available.
+// finalRound reports the verdict and whether a planner was available.
 // Only an unavailable planner can be retried.
-type FinalRound func(context.Context, Handle) (met, ready bool)
+type finalRound func(context.Context, Handle) (met, ready bool)
 
 // 任务级超时协调器(见 docs/任务级超时与收尾设计.md §4/§8.5)。
 // 绝对墙钟:每个带 timeout 的任务一个定时 goroutine,到点驱动有序收尾时序:
@@ -40,14 +40,14 @@ const (
 
 // ---------- settling 状态 ----------
 
-func (e *Deadlines) IsSettling(taskID string) bool {
+func (e *deadlines) IsSettling(taskID string) bool {
 	v, _ := e.settling.Load(taskID)
 	b, _ := v.(bool)
 	return b
 }
 
 // markSettling flips settling on; returns true only for the first caller.
-func (e *Deadlines) markSettling(taskID string) bool {
+func (e *deadlines) markSettling(taskID string) bool {
 	_, loaded := e.settling.LoadOrStore(taskID, true)
 	return !loaded
 }
@@ -57,7 +57,7 @@ func (e *Deadlines) markSettling(taskID string) bool {
 // Deadline returns the task's absolute deadline (unix). Prefers the in-process
 // map (stamped this session); falls back to the DB-loaded value (restart), seeding
 // the map. 0 = no timeout / not yet stamped.
-func (e *Deadlines) Deadline(t Handle) int64 {
+func (e *deadlines) Deadline(t Handle) int64 {
 	id := t.TaskID()
 	if v, ok := e.deadline.Load(id); ok {
 		return v.(int64)
@@ -75,7 +75,7 @@ func (e *Deadlines) Deadline(t Handle) int64 {
 // configured TimeoutSeconds remains in TaskInfo, so the next real Planner/Worker run
 // stamps a fresh full budget. coordStarted is reset because the coordinator that
 // produced the timeout has already completed (or is in its final return path).
-func (e *Deadlines) Reset(taskID string) {
+func (e *deadlines) Reset(taskID string) {
 	e.settling.Delete(taskID)
 	e.deadline.Delete(taskID)
 	e.stamped.Delete(taskID)
@@ -84,14 +84,14 @@ func (e *Deadlines) Reset(taskID string) {
 
 // Stamp records first_run_at + deadline_at on the FIRST real run (LLM ready)
 // of a timeout task, once per process. No-op when the task has no timeout.
-func (e *Deadlines) Stamp(t dto.TaskInfo) {
+func (e *deadlines) Stamp(t dto.TaskInfo) {
 	if t.TimeoutSeconds <= 0 {
 		return
 	}
 	if _, loaded := e.stamped.LoadOrStore(t.ID, true); loaded {
 		return
 	}
-	dl, err := StampFirstRun(e.Runs.Registry, e.Store, t.ID, t.TimeoutSeconds)
+	dl, err := stampFirstRun(e.Runs.Registry, e.Store, t.ID, t.TimeoutSeconds)
 	if err != nil {
 		log.Printf("[deadline] task %s 盖章 first_run 失败: %v", t.ID, err)
 		e.stamped.Delete(t.ID) // 允许下次重试
@@ -108,7 +108,7 @@ func (e *Deadlines) Stamp(t dto.TaskInfo) {
 // Start launches the per-task deadline timer once (idempotent).
 // Called from Run() and from the restart reload path, so non-active timeout tasks
 // still get settled after their deadline even without live planner/worker loops.
-func (e *Deadlines) Start(ctx context.Context, t Handle, final FinalRound) {
+func (e *deadlines) Start(ctx context.Context, t Handle, final finalRound) {
 	if t == nil || t.Info().TimeoutSeconds <= 0 {
 		return
 	}
@@ -118,14 +118,14 @@ func (e *Deadlines) Start(ctx context.Context, t Handle, final FinalRound) {
 }
 
 // Started reports whether a coordinator was registered for this run.
-func (e *Deadlines) Started(id string) bool {
+func (e *deadlines) Started(id string) bool {
 	_, ok := e.coordStarted.Load(id)
 	return ok
 }
 
 // deadlineCoordinator waits until the task's absolute deadline, then runs the settle
 // sequence. Absolute wall-clock: it keeps counting through pauses.
-func (e *Deadlines) deadlineCoordinator(ctx context.Context, t Handle, final FinalRound) {
+func (e *deadlines) deadlineCoordinator(ctx context.Context, t Handle, final finalRound) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -158,7 +158,7 @@ func (e *Deadlines) deadlineCoordinator(ctx context.Context, t Handle, final Fin
 }
 
 // settleTask runs the ordered settle sequence once (§4 steps ①–⑥).
-func (e *Deadlines) settleTask(ctx context.Context, t Handle, final FinalRound) {
+func (e *deadlines) settleTask(ctx context.Context, t Handle, final finalRound) {
 	id := t.TaskID()
 	if !e.markSettling(id) {
 		return
@@ -206,7 +206,7 @@ func (e *Deadlines) settleTask(ctx context.Context, t Handle, final FinalRound) 
 	if met {
 		status = "done"
 	}
-	won, err := SetStatusGuarded(e.Runs.Registry, e.Store, id, status)
+	won, err := setStatusGuarded(e.Runs.Registry, e.Store, id, status)
 	switch {
 	case err != nil:
 		log.Printf("[deadline] task %s 落终态失败: %v", id, err)
@@ -219,7 +219,7 @@ func (e *Deadlines) settleTask(ctx context.Context, t Handle, final FinalRound) 
 
 // A delete barrier can be rolled back. Wait outside the operation count so
 // deletion can drain, then resume at the same step or exit on committed deletion.
-func (e *Deadlines) beginSettlement(ctx context.Context, id string) bool {
+func (e *deadlines) beginSettlement(ctx context.Context, id string) bool {
 	for ctx.Err() == nil {
 		if e.Runs.BeginTaskOperation(id) {
 			return true

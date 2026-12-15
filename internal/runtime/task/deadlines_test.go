@@ -15,17 +15,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func deadlineFixture(t *testing.T, deadline time.Time) (*Deadlines, Handle, *mockdb.MockTaskStore) {
+func deadlineFixture(t *testing.T, deadline time.Time) (*deadlines, Handle, *mockdb.MockTaskStore) {
 	t.Helper()
 	task := NewHandle(dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, LifecycleSnapshot{
 		Status: "running", DeadlineAt: unixOrZeroTime(deadline),
 	}, LLMState{}, nil)
-	runs := NewRuns()
+	runs := newRuns()
 	runs.Registry = &taskRegistry{}
 	runs.Registry.Write(func(w Writer) { w.Put(task) })
 	store := mockdb.NewMockTaskStore(t)
 	t.Cleanup(func() { runs.StopTask(task.TaskID(), nil) })
-	return &Deadlines{Runs: runs, Store: store}, task, store
+	return &deadlines{Runs: runs, Store: store}, task, store
 }
 
 func TestDeadlinePauseDuringDrainKeepsFinalRoundIndependent(t *testing.T) {
@@ -93,7 +93,7 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 		synctest.Wait()
 		require.Equal(t, "timeout", task.LifecycleState().Status)
 		require.True(t, timers.IsSettling(id))
-		require.NoError(t, ApplyAdmission(timers.Runs.Registry, store, id, "timeout", "running", false, "resume", false))
+		require.NoError(t, applyAdmission(timers.Runs.Registry, store, id, "timeout", "running", false, "resume", false))
 		timers.Reset(id)
 		require.False(t, timers.IsSettling(id))
 		require.False(t, timers.Started(id))

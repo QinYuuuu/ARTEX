@@ -34,6 +34,8 @@ func (h *controlHandle) NotifyCancelled(iid int64, summary, reason string) {
 }
 
 type controlEngine struct {
+	lifecycleRunner
+	queryEngine
 	deleting, paused, settling bool
 	pauses                     []PauseCause
 	resumes                    int
@@ -72,15 +74,14 @@ func (s *controlScheduler) Reconcile() { s.reconciled++ }
 
 func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *controlEngine, *controlScheduler, *mockdb.MockTaskStore) {
 	t.Helper()
-	engine := &controlEngine{}
+	engine := &controlEngine{lifecycleRunner: lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }}}
 	scheduler := &controlScheduler{}
 	store := mockdb.NewMockTaskStore(t)
-	registry := &taskRegistry{execution: &Execution{
+	registry := &taskRegistry{execution: &execution{
 		Engine:           engine,
 		RequestReconcile: scheduler.Reconcile,
 		Tasks:            store,
-		Runner:           lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }},
-		Drain:            Drain{Chat: drainChat{}},
+		Drain:            drain{Chat: drainChat{}},
 		Admission:        lifecycleAdmission{},
 	}}
 	registry.Write(func(w Writer) { w.Put(task); w.SetActive(task.TaskID()) })
@@ -194,37 +195,36 @@ func TestLLMStatePublicationAndActivity(t *testing.T) {
 }
 
 func TestExecutionBindingRequiresControlResources(t *testing.T) {
-	control := func() Execution {
-		return Execution{
+	control := func() execution {
+		return execution{
 			Context: context.Background(),
-			Runner:  lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }, run: func(context.Context, Handle) {}, stop: func(string) {}},
 			Tasks:   mockdb.NewMockTaskStore(t), Deletion: mockcomponent.NewMockTaskDeletion(t),
 			Admission:        lifecycleAdmission{},
 			Engine:           &controlEngine{},
 			RequestReconcile: func() {},
 			EvictAgents:      func(string) {},
-			Drain: Drain{
-				Chat: drainChat{}, Runs: NewRuns(),
+			Drain: drain{
+				Chat: drainChat{}, Runs: newRuns(),
 				SideQuestions: func(context.Context, string) error { return nil },
 			},
 		}
 	}
 	for _, tc := range []struct {
 		name string
-		edit func(*Execution)
+		edit func(*execution)
 	}{
-		{"tasks", func(e *Execution) { e.Tasks = nil }},
-		{"deletion", func(e *Execution) { e.Deletion = nil }},
-		{"engine", func(e *Execution) { e.Engine = nil }},
-		{"scheduler", func(e *Execution) { e.RequestReconcile = nil }},
-		{"chat", func(e *Execution) { e.Drain.Chat = nil }},
-		{"runs", func(e *Execution) { e.Drain.Runs = nil }},
-		{"admission", func(e *Execution) { e.Admission = nil }},
+		{"tasks", func(e *execution) { e.Tasks = nil }},
+		{"deletion", func(e *execution) { e.Deletion = nil }},
+		{"engine", func(e *execution) { e.Engine = nil }},
+		{"scheduler", func(e *execution) { e.RequestReconcile = nil }},
+		{"chat", func(e *execution) { e.Drain.Chat = nil }},
+		{"runs", func(e *execution) { e.Drain.Runs = nil }},
+		{"admission", func(e *execution) { e.Admission = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exec := control()
 			tc.edit(&exec)
-			_, err := BindExecution(&config.Config{RuntimeID: t.Name()}, &taskRegistry{}, nil, exec)
+			_, err := bindExecution(&config.Config{RuntimeID: t.Name()}, &taskRegistry{}, exec)
 			require.ErrorContains(t, err, "task execution resources are incomplete")
 		})
 	}

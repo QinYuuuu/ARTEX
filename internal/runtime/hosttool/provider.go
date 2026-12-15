@@ -18,7 +18,7 @@ import (
 type Resources struct {
 	Context  context.Context
 	Registry taskruntime.Registry
-	Engine   taskruntime.EngineReader
+	Engine   taskruntime.Engine
 	Options  component.AgentOptions
 	Evidence component.FindingEvidence
 	Sync     component.SkillSync

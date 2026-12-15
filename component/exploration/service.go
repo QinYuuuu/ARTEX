@@ -53,7 +53,7 @@ type service struct {
 }
 
 func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
-	queries, err := taskruntime.LookupQueries(cfg)
+	registry, queries, err := taskruntime.LookupQueries(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		tools:           db.NewToolStore(),
 		downloads:       explorationruntime.Get(),
 		evidence:        evidence,
-		registry:        queries.Registry(),
+		registry:        registry,
 		queries:         queries,
 		activities:      runtime.Activities,
 		ctx:             runtime.Context,

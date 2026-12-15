@@ -23,9 +23,8 @@ type ModelTasks interface {
 // configuration components borrow Execution without access to engine controls.
 type TaskExecution struct {
 	Execution
-	Control  taskruntime.AgentControl
+	Engine   taskruntime.Engine
 	Recorder agent.FindingRecorder
-	Runs     *taskruntime.Runs
 	Events   *explorationruntime.Publisher
 }
 
@@ -105,8 +104,8 @@ func (e TaskExecution) buildTaskAgents(id string) *TaskAgents {
 	po := e.Options.RoleOptions("planner")
 	pl := agent.NewPlanner(planner, model, e.Dir, tx, planner.CompactionWindow(), po.MaxTurns)
 	e.configureRole(pl, planner, po)
-	pl.SetKillWork(e.Control.KillWork)
-	pl.SetSteerWork(e.Control.SteerWork)
+	pl.SetKillWork(e.Engine.KillWork)
+	pl.SetSteerWork(e.Engine.SteerWork)
 	pl.SetConstraintInject(e.Options.InjectPlannerConstraints)
 	// Cold-node compaction follows the same task chain as the planner.
 	pl.SetCompactor(agent.NewCompactor(planner, model))
@@ -114,6 +113,6 @@ func (e TaskExecution) buildTaskAgents(id string) *TaskAgents {
 	mo := e.Options.RoleOptions("mainagent")
 	ma := agent.NewMainAgent(main, model, e.Dir, tx, main.CompactionWindow(), mo.MaxTurns)
 	e.configureRole(ma, main, mo)
-	ma.SetSteerWork(e.Control.SteerWork)
+	ma.SetSteerWork(e.Engine.SteerWork)
 	return &TaskAgents{Goals: goals, Planner: pl, Worker: wk, Main: ma}
 }

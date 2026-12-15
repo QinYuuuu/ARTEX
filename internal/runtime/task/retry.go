@@ -1,9 +1,9 @@
-package taskloop
+package task
 
 import (
 	"time"
 
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/norma/harness"
 )
 
@@ -20,12 +20,12 @@ const (
 // In particular, a quota error after partial streaming advances the task cursor
 // for the next LLM call but must not replay this whole intent on the backup.
 func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
-	return reason == harness.ReasonModelError && !llmruntime.IsTaskError(err)
+	return reason == harness.ReasonModelError && !apperrors.IsTaskLLMError(err)
 }
 
 // modelErrorRetryPolicy resolves the intent-level replay knobs (layer ⑤): how
 // many times a model_error work is re-run and how long to back off between runs.
-func (e *Workers) modelErrorRetryPolicy() (retries int, backoff time.Duration) {
+func (e *workers) modelErrorRetryPolicy() (retries int, backoff time.Duration) {
 	retries, backoff = modelErrorRetries, modelErrorRetryBackoff
 	if e == nil || e.RetryRules == nil {
 		return retries, backoff
@@ -52,7 +52,7 @@ func (e *Workers) modelErrorRetryPolicy() (retries int, backoff time.Duration) {
 // 读全局策略而不是某个 profile 的覆盖:一个 run 中途可能因故障转移换 profile，而这
 // 是整条意图的总量闸，不该跟着换端点而变。语义与 SDK 的 emptyRetries() 同构:
 // 0 = 默认 defaultEmptyTurnNudges;-1(负) = 关闭空转续跑;>0 = 用该值。
-func (e *Workers) emptyTurnNudgeLimit() int {
+func (e *workers) emptyTurnNudgeLimit() int {
 	if e == nil || e.RetryRules == nil {
 		return defaultEmptyTurnNudges
 	}

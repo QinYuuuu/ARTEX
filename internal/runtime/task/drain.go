@@ -8,20 +8,14 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
-// ChatTurns keeps a cancelled turn busy until its final writes finish.
-type ChatTurns interface {
-	Busy(string) bool
-	Cancel(string, error) bool
-}
-
-// Drain gives execution, chat and side questions one shared time budget.
-type Drain struct {
+// drain gives execution, chat and side questions one shared time budget.
+type drain struct {
 	Chat          ChatTurns
-	Runs          *Runs
+	Runs          *runState
 	SideQuestions func(context.Context, string) error
 }
 
-func (d Drain) Wait(ctx context.Context, id, busyMessage string) error {
+func (d drain) Wait(ctx context.Context, id, busyMessage string) error {
 	d.Chat.Cancel(id, apperrors.AbortTaskDeleted)
 	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -31,7 +25,7 @@ func (d Drain) Wait(ctx context.Context, id, busyMessage string) error {
 	return d.SideQuestions(drainCtx, id)
 }
 
-func (d Drain) waitIdle(ctx context.Context, id string) error {
+func (d drain) waitIdle(ctx context.Context, id string) error {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {

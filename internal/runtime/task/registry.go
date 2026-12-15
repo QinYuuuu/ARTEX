@@ -2,55 +2,7 @@
 // Lifecycle operations use db.TaskStore directly and publish committed state.
 package task
 
-import (
-	"sync"
-
-	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/norma/hook"
-)
-
-// Handle identifies a live task and exposes detached values and synchronized
-// state publication. Components read detached snapshots through TaskReader.
-type Handle interface {
-	TaskID() string
-	// Info returns identity and creation-time configuration by value.
-	Info() dto.TaskInfo
-	// Snapshot returns detached values; handles never assemble API results.
-	Snapshot() TaskSnapshot
-	// LifecycleState returns the live pause/queue/terminal flags used by control.
-	LifecycleState() LifecycleState
-	SnapshotLifecycle() LifecycleSnapshot
-	// Lifecycle returns the complete mutable lifecycle under the handle's lock.
-	Lifecycle() Lifecycle
-	// ApplyLifecycle publishes a committed lifecycle transition. The handle keeps
-	// its own lock; inherited-scope fields are left untouched.
-	ApplyLifecycle(Lifecycle)
-	// TaskLLMState returns a detached provider-chain snapshot.
-	TaskLLMState() LLMState
-	// SetTaskLLMState publishes a committed chain; revision ordering is enforced
-	// by the handle.
-	SetTaskLLMState(LLMState)
-	RemoveSource(int64)
-	AuditSnapshot() (dto.TaskAudit, bool)
-	Hooks() *hook.Registry
-	Wakeups() <-chan struct{}
-	DrainTriggers() []dto.TaskTriggerEvent
-	NotifyDone(int64)
-	NotifyFinding(int64, string)
-	NotifyHint([]string)
-	Notify()
-	NotifyCancelled(int64, string, string)
-	NotifyGoal([]string)
-	NotifyGoalEdited(oldText, newText string)
-	NotifyGoalDeleted(string)
-	SetMetadata(dto.TaskMetadata)
-	// UpdateCompanyIDs runs update under the handle's state lock. The callback
-	// must not retain the input slice or re-enter the handle or registry.
-	UpdateCompanyIDs(update func([]int64) []int64)
-	// UpdateCategory runs update under the handle's state lock. The callback
-	// must not retain the ID pointer or re-enter the handle or registry.
-	UpdateCategory(update func(*int64, string) (*int64, string))
-}
+import "sync"
 
 type entries struct {
 	tasks  map[string]Handle
@@ -62,8 +14,7 @@ type entries struct {
 type taskRegistry struct {
 	once      sync.Once
 	data      *registryState
-	execution *Execution
-	engine    EngineReader
+	execution *execution
 }
 
 type registryState struct {
@@ -103,14 +54,14 @@ func (r *taskRegistry) exact(id string) Handle {
 }
 
 // LookupExact is for runtime callers that need the live handle. Component
-// readers use Queries.Get to obtain a detached snapshot.
+// readers use TaskReader.Get to obtain a detached snapshot.
 func (r *taskRegistry) LookupExact(id string) (Handle, bool) {
 	task := r.exact(id)
 	return task, task != nil
 }
 
 // LifecycleStatus reads the stored status while the task is still registered.
-// Queries.TaskStatus separately derives the display status from the engine.
+// TaskReader.TaskStatus separately derives the display status from the engine.
 func (r *taskRegistry) LifecycleStatus(id string) string {
 	var status string
 	r.Read(func(tasks View) {
@@ -177,16 +128,14 @@ func (r *taskRegistry) lockCompanyChange() func() {
 	return state.companyMu.Unlock
 }
 
-// View is valid only during its Read/Write callback. Handles have their own
-// synchronization; callers may retain handles but must not retain the view.
-type View struct{ entries *entries }
+type registryView struct{ entries *entries }
 
-func (v View) Get(id string) Handle { return v.entries.tasks[id] }
-func (v View) ActiveID() string     { return v.entries.active }
-func (v View) Active() Handle       { return v.Get(v.ActiveID()) }
+func (v registryView) Get(id string) Handle { return v.entries.tasks[id] }
+func (v registryView) ActiveID() string     { return v.entries.active }
+func (v registryView) Active() Handle       { return v.Get(v.ActiveID()) }
 
 // List returns a new slice; changing it cannot mutate registry membership.
-func (v View) List() []Handle {
+func (v registryView) List() []Handle {
 	items := make([]Handle, 0, len(v.entries.tasks))
 	for _, task := range v.entries.tasks {
 		items = append(items, task)
@@ -194,19 +143,16 @@ func (v View) List() []Handle {
 	return items
 }
 
-// Writer is valid only during Write. Callbacks must not re-enter the registry.
-// Domain operations can publish several changes atomically without exposing
-// the map or its mutex to their callers.
-type Writer struct{ View }
+type registryWriter struct{ registryView }
 
-func (w Writer) Put(task Handle) {
+func (w registryWriter) Put(task Handle) {
 	if w.entries.tasks == nil {
 		w.entries.tasks = make(map[string]Handle)
 	}
 	w.entries.tasks[task.TaskID()] = task
 }
-func (w Writer) Delete(id string) { delete(w.entries.tasks, id) }
-func (w Writer) SetActive(id string) bool {
+func (w registryWriter) Delete(id string) { delete(w.entries.tasks, id) }
+func (w registryWriter) SetActive(id string) bool {
 	if id != "" && w.Get(id) == nil {
 		return false
 	}
@@ -218,12 +164,12 @@ func (r *taskRegistry) Read(read func(View)) {
 	state := r.state()
 	state.mu.RLock()
 	defer state.mu.RUnlock()
-	read(View{entries: &state.entries})
+	read(registryView{entries: &state.entries})
 }
 
 func (r *taskRegistry) Write(write func(Writer)) {
 	state := r.state()
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	write(Writer{View{entries: &state.entries}})
+	write(registryWriter{registryView{entries: &state.entries}})
 }

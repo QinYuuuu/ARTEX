@@ -1,4 +1,4 @@
-package taskloop
+package task
 
 import (
 	"context"
@@ -11,21 +11,20 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/harness"
 )
 
-// Workers runs both pool claims and detached turns through the same
+// workers runs both pool claims and detached turns through the same
 // execution, retry and settlement path.
-type Workers struct {
-	*Resources
-	Control    *taskruntime.WorkControl
+type workers struct {
+	*loopResources
+	*workControl
 	RetryRules func() (intent, empty dto.RetryRule)
 }
 
-func (e *Workers) Loop(ctx context.Context, t taskruntime.Handle, name string) {
+func (e *workers) Loop(ctx context.Context, t Handle, name string) {
 	id := t.TaskID()
 	for {
 		select {
@@ -40,7 +39,7 @@ func (e *Workers) Loop(ctx context.Context, t taskruntime.Handle, name string) {
 			}
 			continue
 		}
-		if e.Runs.IsPaused(id) || e.Runs.IsDeleting(id) {
+		if e.runState.IsPaused(id) || e.runState.IsDeleting(id) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
 				return
 			}
@@ -52,18 +51,18 @@ func (e *Workers) Loop(ctx context.Context, t taskruntime.Handle, name string) {
 			}
 			continue // 任务超时收尾中:不再领新意图(在跑的自行收尾,协调器等其 drain)
 		}
-		if dto.IsTaskTerminal(e.Runs.Registry.LifecycleStatus(id)) {
+		if dto.IsTaskTerminal(e.runState.Registry.LifecycleStatus(id)) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
 				return
 			}
 			continue // 任务已终态(done/failed/timeout):停止领取遗留意图,别在完成后空跑 frontier
 		}
-		if !e.Runs.BeginTaskOperation(id) {
+		if !e.runState.BeginTaskOperation(id) {
 			// The delete may roll back. Only task cancellation ends this loop.
 			continue
 		}
 		claimed := e.runWorkerStep(ctx, t, name, worker)
-		e.Runs.EndTaskOperation(id)
+		e.runState.EndTaskOperation(id)
 		if !claimed && sleepCtx(ctx, 800*time.Millisecond) {
 			return
 		}
@@ -73,7 +72,7 @@ func (e *Workers) Loop(ctx context.Context, t taskruntime.Handle, name string) {
 // runWorkerStep claims one intent from the frontier and fully settles it via
 // runIntent. Returns false when nothing was claimable. The pool worker loop is its
 // only caller.
-func (e *Workers) runWorkerStep(ctx context.Context, t taskruntime.Handle, name string, worker *agent.Worker) bool {
+func (e *workers) runWorkerStep(ctx context.Context, t Handle, name string, worker *agent.Worker) bool {
 	intent := e.Intents.ClaimNext(t.Info().ExplorationID, name)
 	if intent == nil {
 		return false
@@ -90,15 +89,15 @@ func (e *Workers) runWorkerStep(ctx context.Context, t taskruntime.Handle, name 
 // transcript marker that dedups re-injection across model_error retries. The caller
 // must already hold one task-operation admission for the whole sequence so a delete
 // cannot observe quiescence between the LLM return and the final DB writes.
-func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name string, worker *agent.Worker, intent *dto.WorkerIntent, requestID, message string) bool {
+func (e *workers) runIntent(ctx context.Context, t Handle, name string, worker *agent.Worker, intent *dto.WorkerIntent, requestID, message string) bool {
 	info := t.Info()
 	board := agent.NewBlackboard(info.ExplorationID)
 	hasChatMessage := message != ""
 	e.Deadlines.Stamp(info) // 首次真正执行 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 	e.Events.Touch(info.ID)
 	emit := e.Events.AgentEmitter(info)
-	ectx := e.clockCtx(e.Runs.ExecContext(ctx, info.ID), t, false) // cancellable by Pause; 带任务 deadline
-	if ectx.Err() != nil || e.Runs.IsDeleting(info.ID) {
+	ectx := e.clockCtx(e.runState.ExecContext(ctx, info.ID), t, false) // cancellable by Pause; 带任务 deadline
+	if ectx.Err() != nil || e.runState.IsDeleting(info.ID) {
 		if err := e.Intents.TransitionRunning(info.ExplorationID, intent.ID, "open"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 领取后回退失败: %v", name, info.ID, intent.ID, err)
 		}
@@ -106,7 +105,7 @@ func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name stri
 	}
 	// per-work child context so the planner's kill_work can stop just this work.
 	workCtx, workCancel := context.WithCancelCause(ectx)
-	e.Control.RegisterWork(intent.ID, workCancel)
+	e.workControl.RegisterWork(intent.ID, workCancel)
 	// wrap the guard hooks so steer_work can inject a mid-run course-correction
 	// for THIS intent (drained before the worker's next tool call).
 	iid := intent.ID
@@ -120,7 +119,7 @@ func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name stri
 	// nudges 有意建在 model_error 重跑循环之外:空转续跑的上限是「这条意图」的总量，
 	// 重跑一轮不该把额度清零重来。
 	hooks := steerHooks{
-		drain:  func() (string, bool) { return e.Control.DrainSteer(iid) },
+		drain:  func() (string, bool) { return e.workControl.DrainSteer(iid) },
 		nudges: &atomic.Int64{},
 		limit:  e.emptyTurnNudgeLimit(),
 		label:  label,
@@ -130,8 +129,8 @@ func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name stri
 	}
 	wTaskID, _ := strconv.ParseInt(info.ID, 10, 64)
 	execute := func() (harness.TerminalReason, agent.WriteCounts, error) {
-		e.Runs.BeginLLMCall(info.ID)
-		defer e.Runs.EndLLMCall(info.ID)
+		e.runState.BeginLLMCall(info.ID)
+		defer e.runState.EndLLMCall(info.ID)
 		if hasChatMessage {
 			return worker.ExecuteWithMessage(workCtx, name, wTaskID, board, intent, hooks, emit, t.NotifyFinding, requestID, message)
 		}
@@ -144,7 +143,7 @@ func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name stri
 	maxRetries, retryBackoff := e.modelErrorRetryPolicy()
 	for attempt := 1; attempt <= maxRetries &&
 		retryableWorkerModelError(reason, err) &&
-		workCtx.Err() == nil && ectx.Err() == nil && !e.Runs.IsPaused(info.ID) && !e.Deadlines.IsSettling(info.ID); attempt++ {
+		workCtx.Err() == nil && ectx.Err() == nil && !e.runState.IsPaused(info.ID) && !e.Deadlines.IsSettling(info.ID); attempt++ {
 		log.Printf("[worker %s] task %s 意图 #%d model_error 收场，%v 后重试 (%d/%d)",
 			name, info.ID, intent.ID, retryBackoff, attempt, maxRetries)
 		if sleepCtx(workCtx, retryBackoff) {
@@ -159,7 +158,7 @@ func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name stri
 	// work would be wrongly marked stopped.
 	workCause := context.Cause(workCtx)
 	killed := workCtx.Err() != nil && ectx.Err() == nil
-	action, completeWork := e.Control.DetachWork(intent.ID)
+	action, completeWork := e.workControl.DetachWork(intent.ID)
 	// A caller may stop waiting and release its in-memory reservation before the
 	// agent honors cancellation. The named context cause remains authoritative and
 	// still settles the stopped run into a recoverable state.
@@ -217,7 +216,7 @@ func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name stri
 	}
 	// 任务已判完成(done via 常规路径)→ 上面 CancelExec 取消了本 run。意图结果已无意义,
 	// 标 stopped(不是 blocked),别污染已完成任务的意图状态。
-	if ectx.Err() != nil && dto.IsTaskTerminal(e.Runs.Registry.LifecycleStatus(info.ID)) {
+	if ectx.Err() != nil && dto.IsTaskTerminal(e.runState.Registry.LifecycleStatus(info.ID)) {
 		if err := e.Intents.TransitionRunning(info.ExplorationID, intent.ID, "stopped"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 终态停止落库失败: %v", name, info.ID, intent.ID, err)
 		}
@@ -251,7 +250,7 @@ func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name stri
 		state = "exhausted"
 		log.Printf("[worker %s] intent %d 运行超时(exhausted)，收尾后写回 %s", name, intent.ID, wrote)
 	}
-	if state == "blocked" && llmruntime.IsChainExhausted(err) {
+	if state == "blocked" && apperrors.IsTaskChainExhausted(err) {
 		_ = e.Intents.BlockForQuota(info.ExplorationID, intent.ID)
 	} else {
 		if stateErr := e.Intents.TransitionRunning(info.ExplorationID, intent.ID, state); stateErr != nil {
@@ -276,14 +275,14 @@ func (e *Workers) runIntent(ctx context.Context, t taskruntime.Handle, name stri
 // server root, never the HTTP request, so a disconnect cannot strand the run while
 // task pause/delete/shutdown still stops it). Returns an error if the run could not
 // be started; the intent is left untouched in that case.
-func (e *Workers) RunDetachedIntent(ctx context.Context, t taskruntime.Handle, intentID int64, requestID, message, agentMessage string) error {
+func (e *workers) RunDetachedIntent(ctx context.Context, t Handle, intentID int64, requestID, message, agentMessage string) error {
 	info := t.Info()
 	// Keep the existing task context as the execution parent: a short-lived
 	// operation must not cancel the shared execution context when it finishes.
 	var finish func()
-	if e.Runs.Users != nil {
+	if e.runState.Users != nil {
 		var ok bool
-		_, finish, ok = e.Runs.Users.Begin(ctx)
+		_, finish, ok = e.runState.Users.Begin(ctx)
 		if !ok {
 			return fmt.Errorf("server is stopping")
 		}
@@ -296,13 +295,13 @@ func (e *Workers) RunDetachedIntent(ctx context.Context, t taskruntime.Handle, i
 			finish()
 		}
 	}()
-	if !e.Runs.BeginTaskOperation(info.ID) {
+	if !e.runState.BeginTaskOperation(info.ID) {
 		return fmt.Errorf("task is being deleted")
 	}
 	release := true
 	defer func() {
 		if release {
-			e.Runs.EndTaskOperation(info.ID)
+			e.runState.EndTaskOperation(info.ID)
 		}
 	}()
 	_, worker := e.Resolve(t)
@@ -323,7 +322,7 @@ func (e *Workers) RunDetachedIntent(ctx context.Context, t taskruntime.Handle, i
 	detached = true
 	go func() {
 		defer finish()
-		defer e.Runs.EndTaskOperation(info.ID)
+		defer e.runState.EndTaskOperation(info.ID)
 		e.runIntent(ctx, t, "chat", worker, intent, requestID, agentMessage)
 	}()
 	return nil
@@ -339,15 +338,6 @@ func taskExecutionPaused(cause error) bool {
 		"queued_for_admission", "llm_unavailable_queued", "task_deleted":
 		return true
 	default:
-		return false
-	}
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
-	select {
-	case <-ctx.Done():
-		return true
-	case <-time.After(d):
 		return false
 	}
 }

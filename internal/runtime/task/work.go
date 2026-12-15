@@ -15,9 +15,9 @@ const workControlWaitTimeout = 30 * time.Second
 
 var errWorkControlConflict = errors.New("work control conflict")
 
-// WorkControl tracks live intent executions. Each queue belongs to one run,
+// workControl tracks live intent executions. Each queue belongs to one run,
 // so detaching the run also discards its pending messages.
-type WorkControl struct {
+type workControl struct {
 	workMu sync.Mutex
 	work   map[int64]*workExecution
 }
@@ -30,7 +30,7 @@ type workExecution struct {
 }
 
 // RegisterWork records the cancel for the work currently running intentID.
-func (e *WorkControl) RegisterWork(intentID int64, cancel context.CancelCauseFunc) {
+func (e *workControl) RegisterWork(intentID int64, cancel context.CancelCauseFunc) {
 	e.workMu.Lock()
 	if e.work == nil {
 		e.work = make(map[int64]*workExecution)
@@ -42,7 +42,7 @@ func (e *WorkControl) RegisterWork(intentID int64, cancel context.CancelCauseFun
 // DetachWork removes the live control handle once Execute has returned. complete
 // must be called after the final intent state write so a waiting cancel handler can
 // safely delete the worker's blackboard output without racing a late write.
-func (e *WorkControl) DetachWork(intentID int64) (action string, complete func(error)) {
+func (e *workControl) DetachWork(intentID int64) (action string, complete func(error)) {
 	e.workMu.Lock()
 	run := e.work[intentID]
 	if run != nil {
@@ -60,7 +60,7 @@ func (e *WorkControl) DetachWork(intentID int64) (action string, complete func(e
 // ControlWork requests a user-visible pause or cancellation and waits until the
 // worker has fully stopped writing. Cancellation cleanup is performed by the API
 // handler after this returns; pause state is committed by runWorkerStep itself.
-func (e *WorkControl) ControlWork(ctx context.Context, intentID int64, action string) error {
+func (e *workControl) ControlWork(ctx context.Context, intentID int64, action string) error {
 	if action != "pause" && action != "cancel" {
 		return fmt.Errorf("unsupported work action %q", action)
 	}
@@ -104,7 +104,7 @@ func (e *WorkControl) ControlWork(ctx context.Context, intentID int64, action st
 // cancelled. The work context stays cancelled; runWorkerStep recognizes the
 // named cancellation cause and settles the intent into the recoverable paused
 // state even if the HTTP caller has gone away.
-func (e *WorkControl) releaseWorkControl(intentID int64, run *workExecution, action string) {
+func (e *workControl) releaseWorkControl(intentID int64, run *workExecution, action string) {
 	e.workMu.Lock()
 	if current := e.work[intentID]; current == run && current.action == action {
 		current.action = ""
@@ -115,7 +115,7 @@ func (e *WorkControl) releaseWorkControl(intentID int64, run *workExecution, act
 // SteerWork queues a mid-run course-correction for the work running intentID (the
 // planner's steer_work tool). The worker delivers it before its next tool call and
 // re-plans — no kill. Errors if no work is currently running that intent.
-func (e *WorkControl) SteerWork(intentID int64, msg string) error {
+func (e *workControl) SteerWork(intentID int64, msg string) error {
 	if strings.TrimSpace(msg) == "" {
 		return fmt.Errorf("纠偏消息不能为空")
 	}
@@ -130,7 +130,7 @@ func (e *WorkControl) SteerWork(intentID int64, msg string) error {
 }
 
 // DrainSteer pops the oldest queued steering message for intentID (FIFO), if any.
-func (e *WorkControl) DrainSteer(intentID int64) (string, bool) {
+func (e *workControl) DrainSteer(intentID int64) (string, bool) {
 	e.workMu.Lock()
 	defer e.workMu.Unlock()
 	run := e.work[intentID]
@@ -145,7 +145,7 @@ func (e *WorkControl) DrainSteer(intentID int64) (string, bool) {
 
 // KillWork cancels the in-flight work running intentID (planner's kill_work tool).
 // The work's agent-core session honors ctx cancellation and aborts promptly.
-func (e *WorkControl) KillWork(intentID int64) error {
+func (e *workControl) KillWork(intentID int64) error {
 	e.workMu.Lock()
 	run := e.work[intentID]
 	e.workMu.Unlock()

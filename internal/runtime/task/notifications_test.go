@@ -9,7 +9,7 @@ import (
 )
 
 func TestStateNotificationsCoalesceWithoutConsumingTriggers(t *testing.T) {
-	var state, other State
+	var state, other taskState
 	state.NotifyDone(1) // Notification before the consumer obtains the channel.
 	state.NotifyFinding(2, "finding")
 	state.Notify()
@@ -39,29 +39,29 @@ func TestStateNotificationsCoalesceWithoutConsumingTriggers(t *testing.T) {
 func TestStateNotificationInputs(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		notify func(*State)
+		notify func(*taskState)
 		wake   bool
 		event  *dto.TaskTriggerEvent
 	}{
-		{"plain", (*State).Notify, true, nil},
-		{"done", func(s *State) { s.NotifyDone(7) }, true, &dto.TaskTriggerEvent{Kind: "done", IntentID: 7}},
-		{"done zero", func(s *State) { s.NotifyDone(0) }, true, nil},
-		{"done negative", func(s *State) { s.NotifyDone(-1) }, true, nil},
-		{"finding", func(s *State) { s.NotifyFinding(0, " detail ") }, true, &dto.TaskTriggerEvent{Kind: "finding", Detail: " detail "}},
-		{"goals", func(s *State) { s.NotifyGoal([]string{"a", "b"}) }, true, &dto.TaskTriggerEvent{Kind: "goal", Goals: []string{"a", "b"}}},
-		{"empty goals", func(s *State) { s.NotifyGoal(nil) }, false, nil},
-		{"hints", func(s *State) { s.NotifyHint([]string{"a", "b"}) }, true, &dto.TaskTriggerEvent{Kind: "hint", Hints: []string{"a", "b"}}},
-		{"empty hints", func(s *State) { s.NotifyHint([]string{}) }, false, nil},
-		{"deleted", func(s *State) { s.NotifyGoalDeleted(" a \n") }, true, &dto.TaskTriggerEvent{Kind: "goal_deleted", Detail: "a"}},
-		{"empty deleted", func(s *State) { s.NotifyGoalDeleted(" \n") }, false, nil},
-		{"edited", func(s *State) { s.NotifyGoalEdited(" a ", " b ") }, true, &dto.TaskTriggerEvent{Kind: "goal_edited", OldGoal: "a", NewGoal: "b"}},
-		{"empty edited", func(s *State) { s.NotifyGoalEdited("a", " \n") }, false, nil},
-		{"cancelled", func(s *State) { s.NotifyCancelled(7, " summary ", " reason ") }, true, &dto.TaskTriggerEvent{Kind: "cancelled", IntentID: 7, Summary: " summary ", Detail: " reason "}},
-		{"cancelled zero", func(s *State) { s.NotifyCancelled(0, "summary", "reason") }, true, nil},
-		{"cancelled negative", func(s *State) { s.NotifyCancelled(-1, "summary", "reason") }, true, nil},
+		{"plain", (*taskState).Notify, true, nil},
+		{"done", func(s *taskState) { s.NotifyDone(7) }, true, &dto.TaskTriggerEvent{Kind: "done", IntentID: 7}},
+		{"done zero", func(s *taskState) { s.NotifyDone(0) }, true, nil},
+		{"done negative", func(s *taskState) { s.NotifyDone(-1) }, true, nil},
+		{"finding", func(s *taskState) { s.NotifyFinding(0, " detail ") }, true, &dto.TaskTriggerEvent{Kind: "finding", Detail: " detail "}},
+		{"goals", func(s *taskState) { s.NotifyGoal([]string{"a", "b"}) }, true, &dto.TaskTriggerEvent{Kind: "goal", Goals: []string{"a", "b"}}},
+		{"empty goals", func(s *taskState) { s.NotifyGoal(nil) }, false, nil},
+		{"hints", func(s *taskState) { s.NotifyHint([]string{"a", "b"}) }, true, &dto.TaskTriggerEvent{Kind: "hint", Hints: []string{"a", "b"}}},
+		{"empty hints", func(s *taskState) { s.NotifyHint([]string{}) }, false, nil},
+		{"deleted", func(s *taskState) { s.NotifyGoalDeleted(" a \n") }, true, &dto.TaskTriggerEvent{Kind: "goal_deleted", Detail: "a"}},
+		{"empty deleted", func(s *taskState) { s.NotifyGoalDeleted(" \n") }, false, nil},
+		{"edited", func(s *taskState) { s.NotifyGoalEdited(" a ", " b ") }, true, &dto.TaskTriggerEvent{Kind: "goal_edited", OldGoal: "a", NewGoal: "b"}},
+		{"empty edited", func(s *taskState) { s.NotifyGoalEdited("a", " \n") }, false, nil},
+		{"cancelled", func(s *taskState) { s.NotifyCancelled(7, " summary ", " reason ") }, true, &dto.TaskTriggerEvent{Kind: "cancelled", IntentID: 7, Summary: " summary ", Detail: " reason "}},
+		{"cancelled zero", func(s *taskState) { s.NotifyCancelled(0, "summary", "reason") }, true, nil},
+		{"cancelled negative", func(s *taskState) { s.NotifyCancelled(-1, "summary", "reason") }, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var state State
+			var state taskState
 			tc.notify(&state)
 			require.Equal(t, tc.wake, len(state.Wakeups()) == 1)
 			events := state.DrainTriggers()
@@ -76,7 +76,7 @@ func TestStateNotificationInputs(t *testing.T) {
 }
 
 func TestStateNotificationsOwnBatches(t *testing.T) {
-	var state State
+	var state taskState
 	goals, hints := []string{"goal"}, []string{"hint"}
 	state.NotifyGoal(goals)
 	state.NotifyHint(hints)
@@ -92,7 +92,7 @@ func TestStateNotificationsOwnBatches(t *testing.T) {
 }
 
 func TestStateConcurrentNotificationsAndDrain(t *testing.T) {
-	var state State
+	var state taskState
 	const writers, count = 8, 100
 	var wg sync.WaitGroup
 	start, done := make(chan struct{}), make(chan struct{})

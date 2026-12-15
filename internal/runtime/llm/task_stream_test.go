@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -297,7 +298,7 @@ func TestTaskLLMStreamAdvancesAfterMidStreamQuotaWithoutReplay(t *testing.T) {
 	if len(events) != 1 || events[0].Text != "partial" || err == nil {
 		t.Fatalf("mid-stream result events=%+v err=%v", events, err)
 	}
-	if !IsTaskError(err) || IsChainExhausted(err) || !errors.Is(err, quota) {
+	if !apperrors.IsTaskLLMError(err) || apperrors.IsTaskChainExhausted(err) || !errors.Is(err, quota) {
 		t.Fatalf("partial output must suppress worker replay and preserve the cause: %v", err)
 	}
 	if first.calls != 1 || second.calls != 0 {
@@ -331,10 +332,10 @@ func TestTaskLLMStreamMarkFailureAfterToolStartSkipsWorkerReplay(t *testing.T) {
 	if len(events) != 1 || events[0].Type != llm.SEToolUseStart || err == nil {
 		t.Fatalf("committed tool stream events=%+v err=%v", events, err)
 	}
-	if !IsTaskError(err) {
+	if !apperrors.IsTaskLLMError(err) {
 		t.Fatalf("committed mark failure must be router-classified: %T %v", err, err)
 	}
-	if !errors.Is(err, markFailure) || IsChainExhausted(err) {
+	if !errors.Is(err, markFailure) || apperrors.IsTaskChainExhausted(err) {
 		t.Fatal("router must preserve the persistence error without reporting exhaustion")
 	}
 	if provider.calls != 1 {
@@ -442,7 +443,7 @@ func TestTaskLLMStreamStopsWhenChainExhausted(t *testing.T) {
 	}
 
 	_, err := collectTaskLLMStream(streamTaskLLM(context.Background(), "7", llm.CompletionRequest{}, hooks))
-	if !IsChainExhausted(err) {
+	if !apperrors.IsTaskChainExhausted(err) {
 		t.Fatalf("expected chain-exhausted error, got %v", err)
 	}
 	if provider.calls != 1 || transitions != 1 {

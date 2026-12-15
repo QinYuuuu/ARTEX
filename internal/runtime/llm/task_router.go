@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
@@ -16,12 +17,12 @@ import (
 type taskRouter struct {
 	models           *Runtime
 	registry         ModelTasks
-	control          taskruntime.AgentControl
+	engine           taskruntime.Engine
 	taskID, agentKey string
 }
 
 func (e TaskExecution) router(id, role string) *taskRouter {
-	return &taskRouter{models: e.Runtime, registry: e.Tasks, control: e.Control, taskID: id, agentKey: role}
+	return &taskRouter{models: e.Runtime, registry: e.Tasks, engine: e.Engine, taskID: id, agentKey: role}
 }
 
 type taskLLMSelection struct {
@@ -61,7 +62,7 @@ func (r *taskRouter) current() (taskLLMSelection, error) {
 	}
 	if len(pt.LLMProfileIDs) > 0 {
 		if pt.ActiveLLMProfileID == nil {
-			return sel, &taskLLMError{taskID: r.taskID, chainExhausted: true, cause: errors.New("all selected profiles are quota exhausted")}
+			return sel, &apperrors.TaskLLMError{TaskID: r.taskID, ChainExhausted: true, Cause: errors.New("all selected profiles are quota exhausted")}
 		}
 		sel.profileID = *pt.ActiveLLMProfileID
 		prov, cfg, ok := r.models.ProviderForProfile(sel.profileID)

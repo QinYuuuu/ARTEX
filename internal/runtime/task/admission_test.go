@@ -22,11 +22,11 @@ func admissionTask(info dto.TaskInfo, state LifecycleSnapshot) Handle {
 	return NewHandle(info, state, LLMState{}, nil)
 }
 
-func admissionFixture(t *testing.T, tasks ...Handle) (*Scheduler, *mockdb.MockTaskStore, *mockcomponent.MockSettings) {
+func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTaskStore, *mockcomponent.MockSettings) {
 	t.Helper()
 	store := mockdb.NewMockTaskStore(t)
 	settings := mockcomponent.NewMockSettings(t)
-	runs := NewRuns()
+	runs := newRuns()
 	runs.Registry = &taskRegistry{}
 	runs.Registry.Write(func(w Writer) {
 		for _, task := range tasks {
@@ -35,23 +35,22 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*Scheduler, *mockdb.MockTa
 	})
 	runs.Users = &lifecycle.Group{}
 	t.Cleanup(func() { runs.Users.Cancel(context.Canceled); runs.Users.Wait() })
-	return &Scheduler{
+	return &scheduler{
 		Context: t.Context(), Runs: runs, Store: store, Settings: settings,
-		Runner: lifecycleRunner{
+		engine: &controlEngine{lifecycleRunner: lifecycleRunner{
 			begin:    runs.BeginOperation,
 			deadline: func(context.Context, Handle) {},
 			run:      func(ctx context.Context, h Handle) { runs.StartLoops(ctx, h, nil) },
-		},
-		ReadyForTask: func(Handle) bool { return false },
-		Events:       &explorationruntime.Publisher{},
-		Deadlines:    &Deadlines{Runs: runs, Store: store},
+		}},
+		Events:    &explorationruntime.Publisher{},
+		Deadlines: &deadlines{Runs: runs, Store: store},
 	}, store, settings
 }
 
 func readyForAdmission(Handle) bool { return true }
 
 // Keep admission tests on the already-started path without starting agents.
-func startIdleTask(t *testing.T, e *Runs, task Handle) {
+func startIdleTask(t *testing.T, e *runState, task Handle) {
 	t.Helper()
 	require.True(t, e.StartLoops(t.Context(), task, nil, func(ctx context.Context) { <-ctx.Done() }))
 	t.Cleanup(func() { e.StopTask(task.TaskID(), nil) })
@@ -107,7 +106,7 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 	}
 	s, store, settings := admissionFixture(t, tasks...)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Once()
-	s.ReadyForTask = func(h Handle) bool { return h.TaskID() != "7" }
+	s.engine.(*controlEngine).readyFor = func(h Handle) bool { return h.TaskID() != "7" }
 	for _, task := range tasks {
 		s.Runs.Pause(task.TaskID(), context.Canceled)
 		startIdleTask(t, s.Runs, task)
@@ -136,7 +135,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 	}
 	s, store, settings := admissionFixture(t, tasks...)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
-	s.ReadyForTask = readyForAdmission
+	s.engine.(*controlEngine).readyFor = readyForAdmission
 	for _, task := range tasks {
 		startIdleTask(t, s.Runs, task)
 		s.Runs.Pause(task.TaskID(), context.Canceled)
@@ -248,7 +247,7 @@ func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 	require.True(t, s.Runs.IsPaused("7"))
 	require.Empty(t, task.Wakeups())
 
-	s.ReadyForTask = readyForAdmission
+	s.engine.(*controlEngine).readyFor = readyForAdmission
 	store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, nil).Once()
 	s.Reconcile()
 	require.False(t, task.LifecycleState().Queued)
@@ -334,7 +333,7 @@ func TestTimeoutRevivalWaitsBehindReadyBacklog(t *testing.T) {
 		Status: "timeout", FirstRunAt: 10, DeadlineAt: 70,
 	})
 	s, store, settings := admissionFixture(t, older, task)
-	s.ReadyForTask = readyForAdmission
+	s.engine.(*controlEngine).readyFor = readyForAdmission
 	s.Deadlines.markSettling("7")
 	require.EqualValues(t, 70, s.Deadlines.Deadline(task))
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()

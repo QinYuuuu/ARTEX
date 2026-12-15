@@ -10,7 +10,7 @@ import (
 )
 
 func TestStateLifecycleOwnsPointersAndSlices(t *testing.T) {
-	var state State
+	var state taskState
 	category := int64(7)
 	input := LifecycleSnapshot{
 		Name: "task", CategoryID: &category, CategoryName: "category",
@@ -43,7 +43,7 @@ func TestStateLifecycleOwnsPointersAndSlices(t *testing.T) {
 }
 
 func TestStateLifecycleTimeUnitsAndMetadata(t *testing.T) {
-	var state State
+	var state taskState
 	metadata := LifecycleSnapshot{
 		Name: "task", PinnedAt: 5, CategoryName: "category",
 		SourceTaskIDs: []int64{1}, CompanyIDs: []int64{2},
@@ -69,7 +69,7 @@ func TestStateLifecycleTimeUnitsAndMetadata(t *testing.T) {
 }
 
 func TestStateLLMRevisionsAndOwnership(t *testing.T) {
-	var state State
+	var state taskState
 	require.NotNil(t, state.TaskLLMState().ProfileIDs)
 	profile, active := int64(1), int64(2)
 	input := LLMState{
@@ -102,7 +102,7 @@ func TestStateLLMRevisionsAndOwnership(t *testing.T) {
 }
 
 func TestStateConcurrentUpdatesDoNotLoseLifecycleChanges(t *testing.T) {
-	var state State
+	var state taskState
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
@@ -132,7 +132,7 @@ func TestStateConcurrentUpdatesDoNotLoseLifecycleChanges(t *testing.T) {
 }
 
 func TestStateLifecycleSnapshotCopiesContextSlices(t *testing.T) {
-	var owner State
+	var owner taskState
 	owner.UpdateLifecycle(func(current *LifecycleSnapshot) {
 		*current = LifecycleSnapshot{Status: "running", SourceTaskIDs: []int64{11, 12}, CompanyIDs: []int64{21, 22}}
 	})
@@ -168,7 +168,7 @@ func TestStateLifecycleSnapshotCopiesContextSlices(t *testing.T) {
 }
 
 func TestStateLifecycleSnapshotConcurrentConsistency(t *testing.T) {
-	var owner State
+	var owner taskState
 	writeState := func(generation int64, queued bool) {
 		owner.UpdateLifecycle(func(state *LifecycleSnapshot) {
 			state.Status = map[bool]string{true: "queued", false: "paused"}[queued]

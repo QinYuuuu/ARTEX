@@ -35,7 +35,7 @@ type agentEnv struct {
 	roles   []string
 	onBuild func()
 	tasks   *mockruntime.MockModelTasks
-	control *mockruntime.MockAgentControl
+	engine  *mockruntime.MockEngine
 }
 
 type agentProfiles struct {
@@ -83,7 +83,7 @@ func agentFixture(t *testing.T) (TaskExecution, *agentEnv, *agentProfiles) {
 	env := &agentEnv{
 		options: mockcomponent.NewMockAgentOptions(t),
 		tasks:   mockruntime.NewMockModelTasks(t),
-		control: mockruntime.NewMockAgentControl(t),
+		engine:  mockruntime.NewMockEngine(t),
 	}
 	env.options.EXPECT().CurrentWebSearch().Run(func() {
 		if env.onBuild != nil {
@@ -96,7 +96,7 @@ func agentFixture(t *testing.T) (TaskExecution, *agentEnv, *agentProfiles) {
 		}).Return(dto.AgentRunOptions{MaxTurns: 4, RunSeconds: 23}).Maybe()
 	}
 	execution := Execution{Runtime: r, Dir: t.TempDir(), Proxy: trafficruntime.AgentProxy{Settings: &settingsruntime.State{}}, Options: env.options, Tasks: env.tasks}
-	return TaskExecution{Execution: execution, Control: env.control}, env, store
+	return TaskExecution{Execution: execution, Engine: env.engine}, env, store
 }
 
 func TestActivePublicationAndProfileInvalidation(t *testing.T) {
