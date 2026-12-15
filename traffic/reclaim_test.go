@@ -1,7 +1,6 @@
 package traffic
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,15 +21,16 @@ func bulkRecord(tr *Traffic, host string, n, size int) {
 
 func TestNewIndexEnablesIncrementalVacuum(t *testing.T) {
 	tr, _ := openTraffic(t)
-	if !tr.incrementalVacuum {
+	if !tr.db.IncrementalVacuum() {
 		t.Fatal("新建索引库未启用增量回收")
 	}
 	var mode int
 	if err := tr.DB().QueryRow(`PRAGMA auto_vacuum`).Scan(&mode); err != nil {
 		t.Fatal(err)
 	}
-	if mode != autoVacuumIncremental {
-		t.Fatalf("auto_vacuum=%d，应为 %d", mode, autoVacuumIncremental)
+	const incremental = 2
+	if mode != incremental {
+		t.Fatalf("auto_vacuum=%d，应为 %d", mode, incremental)
 	}
 }
 
@@ -73,9 +73,6 @@ func TestDeleteReclaimsIndexSpace(t *testing.T) {
 // the index keeps growing on every deletion — deleting traffic made it bigger.
 func TestReclaimMergesFTSTombstones(t *testing.T) {
 	tr, _ := openTraffic(t)
-	if !tr.fts {
-		t.Skip("驱动未启用 FTS5")
-	}
 	// Deleted in batches, which is what leaves tombstones spread over many
 	// segments rather than emptying the index in one shot.
 	for round := 0; round < 4; round++ {
@@ -112,18 +109,7 @@ func TestReclaimMergesFTSTombstones(t *testing.T) {
 // spin or fail. Only a full compaction can convert such a file.
 func TestReclaimOnLegacyIndexIsHarmless(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "_index"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// Create the tables first, with auto_vacuum left at its default 0 — exactly the
-	// shape Open used to leave behind.
-	legacy, err := sql.Open("sqlite", filepath.Join(dir, "_index", "index.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := legacy.Exec(indexSchema); err != nil {
-		t.Fatal(err)
-	}
+	legacy := openLegacyIndex(t, dir)
 	if err := legacy.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +119,7 @@ func TestReclaimOnLegacyIndexIsHarmless(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tr.Close() })
-	if tr.incrementalVacuum {
+	if tr.db.IncrementalVacuum() {
 		t.Fatal("旧库不应报告已启用增量回收")
 	}
 
@@ -232,7 +218,7 @@ func TestDeleteAllConvertsLegacyIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tr.Close() })
-	if tr.incrementalVacuum {
+	if tr.db.IncrementalVacuum() {
 		t.Fatal("旧库不应报告已启用增量回收")
 	}
 
@@ -240,7 +226,7 @@ func TestDeleteAllConvertsLegacyIndex(t *testing.T) {
 	if _, _, err := tr.DeleteAll(); err != nil {
 		t.Fatalf("DeleteAll: %v", err)
 	}
-	if !tr.incrementalVacuum {
+	if !tr.db.IncrementalVacuum() {
 		t.Fatal("清空后旧库未被转换为增量回收模式")
 	}
 

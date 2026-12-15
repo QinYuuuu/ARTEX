@@ -23,7 +23,11 @@ func openLegacyIndex(t *testing.T, dir string) *sql.DB {
 			t.Fatal(err)
 		}
 	}
-	if _, err := old.Exec(indexSchema); err != nil {
+	fixture, err := os.ReadFile("testdata/legacy_index.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(string(fixture)); err != nil {
 		t.Fatal(err)
 	}
 	return old
@@ -38,7 +42,9 @@ func TestUpgradeFromOldInstall(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "_index", "index.sqlite")
 	old := openLegacyIndex(t, dir)
-	if _, err := old.Exec(ftsSchema); err != nil {
+	if _, err := old.Exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ex_fts USING fts5(
+  content, tokenize='trigram', content='', contentless_delete=1
+);`); err != nil {
 		t.Fatal(err)
 	}
 	// 三条历史流量，含一条 legacy path<>'' 的行
@@ -92,14 +98,12 @@ VALUES(?,'GET /x','','HTTP 200','老数据正文')`, row[0]); err != nil {
 		t.Fatalf("Count=(%d,%v)，应为 (3,nil) —— 历史流量丢失", n, err)
 	}
 	// 3. 历史全文索引仍可搜
-	if tr.fts {
-		rows, err := tr.query("old.example.com", "", "secret-token", 0, 10)
-		if err != nil {
-			t.Fatalf("历史全文搜索失败: %v", err)
-		}
-		if len(rows) != 2 {
-			t.Fatalf("历史全文搜索命中 %d 条，应为 2", len(rows))
-		}
+	rows, err := tr.query("old.example.com", "", "secret-token", 0, 10)
+	if err != nil {
+		t.Fatalf("历史全文搜索失败: %v", err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("历史全文搜索命中 %d 条，应为 2", len(rows))
 	}
 	// 4. 历史正文仍可读
 	if _, resp, err := tr.Get("1700000000-0001"); err != nil {
@@ -108,7 +112,7 @@ VALUES(?,'GET /x','','HTTP 200','老数据正文')`, row[0]); err != nil {
 		t.Fatal("历史响应为空")
 	}
 	// 5. 旧库不会被误判为已启用增量回收
-	if tr.incrementalVacuum {
+	if tr.db.IncrementalVacuum() {
 		t.Fatal("旧库被误判为已启用增量回收")
 	}
 	// 6. 删除仍然正常工作，且回收流程在旧库上能收敛
@@ -140,7 +144,7 @@ func TestDowngradeToOldBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !tr.incrementalVacuum {
+	if !tr.db.IncrementalVacuum() {
 		t.Fatal("新库应启用增量回收")
 	}
 	bulkRecord(tr, "keep.example.com", 5, 100*1024)

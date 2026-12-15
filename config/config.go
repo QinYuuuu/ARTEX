@@ -24,11 +24,15 @@ type Config struct {
 	ProxyAddr               string
 	Database                Database
 	DatabaseSource          string
+	SQLite                  SQLite
 	SideRequestOutputTokens int
 }
 
 // Database holds the resolved connection value; connections and pools live in db.
 type Database struct{ DSN string }
+
+// SQLite holds the resolved path to the local traffic index.
+type SQLite struct{ Path string }
 
 // Options contains explicit command-line overrides. Nil selects the existing
 // default; a pointer to an empty string preserves an explicitly empty flag.
@@ -88,6 +92,7 @@ func LoadConfig(opts Options) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("resolve data directory: %w", err)
 	}
+	cfg.SQLite.Path = filepath.Join(cfg.DataDir, "traffic", "_index", "index.sqlite")
 	skillDir := strings.TrimSpace(os.Getenv("ARTEX_SKILL_DIR"))
 	if skillDir == "" {
 		skillDir = strings.TrimSpace(file.SkillDir)

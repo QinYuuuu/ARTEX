@@ -42,7 +42,7 @@ func openProxy(dir, address string, tasks db.TaskStore) (AgentProxy, error) {
 	if address == "" {
 		return proxy, nil
 	}
-	recorder, err := traffic.Open(filepath.Join(dir, "traffic"), address)
+	recorder, err := traffic.OpenShared(filepath.Join(dir, "traffic"), address)
 	if err != nil {
 		log.Printf("[traffic] disabled: %v", err)
 		return proxy, nil

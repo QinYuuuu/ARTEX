@@ -1,6 +1,7 @@
 package traffic
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,6 +13,9 @@ import (
 
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 )
+
+// Keep direct SQL access confined to historical fixtures and assertions.
+func (t *Traffic) DB() *sql.DB { return t.db.BunDB.DB }
 
 // flowOpt tweaks the synthetic flow built by newFlow.
 type flowOpt func(*mproxy.Flow)
@@ -113,9 +117,6 @@ func TestRecordKeepsBodiesInIndex(t *testing.T) {
 // response bodies.
 func TestFullTextSearchMatchesBodies(t *testing.T) {
 	tr, _ := openTraffic(t)
-	if !tr.fts {
-		t.Skip("驱动未启用 FTS5")
-	}
 	const host = "api.example.com"
 	tr.record(newFlow(host, "POST", "/v1/login",
 		[]byte(`{"user":"admin","password":"P@ssw0rd"}`),
@@ -155,9 +156,6 @@ func TestFullTextSearchMatchesBodies(t *testing.T) {
 // part past the preview is still findable.
 func TestLargeBodySpillsButStaysSearchable(t *testing.T) {
 	tr, dir := openTraffic(t)
-	if !tr.fts {
-		t.Skip("驱动未启用 FTS5")
-	}
 	const host = "dump.example.com"
 	const marker = "DB_PASSWORD=hunter2"
 	// Marker sits far past blobPreview, so only the full-text index can find it.
@@ -240,9 +238,6 @@ func TestLargeBodySpillsButStaysSearchable(t *testing.T) {
 // binary payloads contribute nothing but a type tag.
 func TestBinaryBodyStaysOutOfIndex(t *testing.T) {
 	tr, _ := openTraffic(t)
-	if !tr.fts {
-		t.Skip("驱动未启用 FTS5")
-	}
 	const host = "cdn.example.com"
 	const marker = "SECRETINIMAGE"
 	png := append([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00},
@@ -339,14 +334,12 @@ func TestGCCollectsBlobsAndEmptyBuckets(t *testing.T) {
 			t.Fatalf("%s = %d，应为 0", q, c)
 		}
 	}
-	if tr.fts {
-		var c int
-		if err := tr.DB().QueryRow(`SELECT COUNT(*) FROM ex_fts WHERE ex_fts MATCH ?`, ftsQuote("AAAA")).Scan(&c); err != nil {
-			t.Fatal(err)
-		}
-		if c != 0 {
-			t.Fatalf("全文索引残留 %d 条", c)
-		}
+	var c int
+	if err := tr.DB().QueryRow(`SELECT COUNT(*) FROM ex_fts WHERE ex_fts MATCH ?`, `"AAAA"`).Scan(&c); err != nil {
+		t.Fatal(err)
+	}
+	if c != 0 {
+		t.Fatalf("全文索引残留 %d 条", c)
 	}
 }
 
@@ -354,9 +347,6 @@ func TestGCCollectsBlobsAndEmptyBuckets(t *testing.T) {
 // index too, not just metadata columns.
 func TestPageSearchesBodies(t *testing.T) {
 	tr, _ := openTraffic(t)
-	if !tr.fts {
-		t.Skip("驱动未启用 FTS5")
-	}
 	tr.record(newFlow("api.example.com", "POST", "/v1/login", nil, []byte(`{"error":"invalid credentials"}`)))
 	tr.record(newFlow("api.example.com", "GET", "/v1/health", nil, []byte(`{"status":"ok"}`)))
 
