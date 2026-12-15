@@ -156,7 +156,7 @@ func (h *Handler) ExportFindings(w http.ResponseWriter, r *http.Request) {
 
 type findingDownloadReader struct {
 	ctx     context.Context
-	queries component.ExplorationFindings
+	queries component.Exploration
 	id      uint64
 }
 

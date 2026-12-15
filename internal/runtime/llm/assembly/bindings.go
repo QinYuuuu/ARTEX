@@ -16,7 +16,7 @@ import (
 // Bind attaches the application registry and options to both model execution
 // and tool assembly. Publish the shared task and chat slot only on success.
 func Bind(cfg *config.Config, owner *llmruntime.Runtime, target *llmruntime.TaskExecution,
-	policy component.InterceptPolicy, tools hosttool.Resources) (func(), error) {
+	policy component.Intercept, tools hosttool.Resources) (func(), error) {
 	var err error
 	tools.Options, err = agentoptions.New(cfg)
 	if err != nil {

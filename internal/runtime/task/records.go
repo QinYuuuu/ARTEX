@@ -13,7 +13,7 @@ import (
 
 // LoadExisting reads outside the membership lock. Publish only missing tasks
 // so archive restoration never replaces a live handle or its pending work.
-func (r *Registry) LoadExisting(store db.TaskStore, interceptor component.InterceptPolicy) []Handle {
+func (r *Registry) LoadExisting(store db.TaskStore, interceptor component.Intercept) []Handle {
 	if store == nil {
 		return nil
 	}
@@ -97,7 +97,7 @@ func unixNanoOrZero(t *time.Time) int64 {
 
 // Creation and reload share the same copy boundary and allocate a fresh guard.
 // A spawned task exposes its parent before the best-effort reference write.
-func handleFromRecord(pt *db.Task, parent string, ic component.InterceptPolicy) Handle {
+func handleFromRecord(pt *db.Task, parent string, ic component.Intercept) Handle {
 	info := dto.TaskInfo{
 		ID: strconv.FormatInt(pt.ID, 10), ExplorationID: pt.ExplorationID,
 		Description: pt.Description, Goal: pt.Goal, CreatedAt: pt.CreatedAt.Unix(), ParentRef: pt.ParentRef,
