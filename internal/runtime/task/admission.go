@@ -117,7 +117,7 @@ func (s *scheduler) admitLocked(t Handle, id, mode string, validate func(Lifecyc
 	defer release()
 	lifecycle := t.SnapshotLifecycle()
 	if validate != nil {
-		if err := validate(lifecycle.controlState()); err != nil {
+		if err := validate(controlState(lifecycle)); err != nil {
 			return false, err
 		}
 		mode = s.resumeAdmissionMode(t)

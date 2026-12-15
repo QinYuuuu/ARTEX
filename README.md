@@ -461,7 +461,7 @@ server {
 
 - 后端：`go run ./cmd/artex`（不带 `-tags embedui` 则不内嵌前端）
 - 前端：`cd web && npm run dev`（`/api` 反代到后端，带热更新）
-- 测试：`go test ./...`
+- 运行后端测试用 `make test`（含 PostgreSQL 容器测试，需要 Docker），跳过容器测试用 `make test TEST_FLAGS=-short`。
 - Mock 预览（无后端）：`cd web && NEXT_PUBLIC_MOCK=1 npm run dev`
 
 ---

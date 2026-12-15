@@ -1,5 +1,7 @@
 package dto
 
+import "time"
+
 // TaskInitialState supplies the same values for a newly created or restored task.
 type TaskInitialState struct {
 	Info      TaskInfo
@@ -24,6 +26,22 @@ type TaskLifecycle struct {
 	CompanyIDs    []int64
 	CategoryID    *int64
 	CategoryName  string
+}
+
+// TaskUnixSeconds encodes an optional lifecycle timestamp. An unset time is zero.
+func TaskUnixSeconds(t *time.Time) int64 {
+	if t == nil || t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}
+
+// TaskQueueUnixNano preserves FIFO order for tasks queued within the same second.
+func TaskQueueUnixNano(t *time.Time) int64 {
+	if t == nil || t.IsZero() {
+		return 0
+	}
+	return t.UnixNano()
 }
 
 // TaskLLMState captures the provider chain and its failover position.

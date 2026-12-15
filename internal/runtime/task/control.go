@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -40,19 +39,6 @@ type LifecycleState struct {
 	Paused   bool
 	Queued   bool
 	Terminal bool
-}
-
-// Lifecycle is the complete mutable lifecycle published to a live handle.
-// Zero times mean the value is unset (no queue position / not completed).
-type Lifecycle struct {
-	Status      string
-	Paused      bool
-	Queued      bool
-	QueuedAt    time.Time
-	QueueMode   string
-	CompletedAt time.Time
-	FirstRunAt  time.Time
-	DeadlineAt  time.Time
 }
 
 // CommitPause keeps validation, the temporary execution barrier and publication

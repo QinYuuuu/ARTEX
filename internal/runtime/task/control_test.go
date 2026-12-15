@@ -15,20 +15,15 @@ import (
 
 type controlHandle struct {
 	fixtureHandle
-	state     LifecycleState
+	state     LifecycleSnapshot
 	llm       LLMState
 	cancelled []string
 }
 
-func (h *controlHandle) LifecycleState() LifecycleState { return h.state }
-func (h *controlHandle) Lifecycle() Lifecycle {
-	return Lifecycle{Status: h.state.Status, Paused: h.state.Paused, Queued: h.state.Queued}
-}
-func (h *controlHandle) ApplyLifecycle(state Lifecycle) {
-	h.state.Status, h.state.Paused, h.state.Queued = state.Status, state.Paused, state.Queued
-}
-func (h *controlHandle) TaskLLMState() LLMState         { return h.llm }
-func (h *controlHandle) SetTaskLLMState(state LLMState) { h.llm = state }
+func (h *controlHandle) LifecycleState() LifecycleState                  { return controlState(h.state) }
+func (h *controlHandle) updateLifecycle(update func(*LifecycleSnapshot)) { update(&h.state) }
+func (h *controlHandle) TaskLLMState() LLMState                          { return h.llm }
+func (h *controlHandle) SetTaskLLMState(state LLMState)                  { h.llm = state }
 func (h *controlHandle) NotifyCancelled(iid int64, summary, reason string) {
 	h.cancelled = append(h.cancelled, summary+"/"+reason)
 }
@@ -90,7 +85,7 @@ func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *control
 func allowControl(LifecycleState) error { return nil }
 
 func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
-	task := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running", Queued: true}}
+	task := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running", Queued: true}}
 	registry, engine, scheduler, store := controlRegistry(t, task)
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
 	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
@@ -144,7 +139,7 @@ func TestControlValidationUnderAdmissionLock(t *testing.T) {
 }
 
 func TestWorkerGatePreservesConflictOrder(t *testing.T) {
-	task := &controlHandle{fixtureHandle: "7", state: LifecycleState{Queued: true}}
+	task := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Queued: true}}
 	registry, engine, _, _ := controlRegistry(t, task)
 	engine.deleting = true
 	err := registry.WorkerGate("7")
@@ -224,7 +219,7 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 }
 
 func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
-	h := &controlHandle{fixtureHandle: "7", state: LifecycleState{Paused: true}}
+	h := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Paused: true}}
 	r, _, _, _ := controlRegistry(t, h)
 	require.Equal(t, []string{"7"}, r.OrderedIDs())
 	require.True(t, r.CommitTaskLLMState("7", LLMState{ChainRevision: 7}))
@@ -232,7 +227,7 @@ func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
 	require.True(t, ok)
 	require.EqualValues(t, 70, exp)
 	require.EqualValues(t, 7, state.ChainRevision)
-	h.state.Terminal = true
+	h.state.Status = "done"
 	_, _, ok = r.LLMRecoveryTarget("7")
 	require.False(t, ok)
 	r.Forget("7", 7)
@@ -242,7 +237,7 @@ func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
 }
 
 func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {
-	h := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running"}}
+	h := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running"}}
 	r, engine, scheduler, store := controlRegistry(t, h)
 	var causes []error
 	r.execution.Drain.Chat = drainChat{cancel: func(id string, cause error) {

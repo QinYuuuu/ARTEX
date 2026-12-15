@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +15,7 @@ func TestStateLifecycleOwnsPointersAndSlices(t *testing.T) {
 		Name: "task", CategoryID: &category, CategoryName: "category",
 		SourceTaskIDs: []int64{1, 2}, CompanyIDs: []int64{3, 4},
 	}
-	state.UpdateLifecycle(func(current *LifecycleSnapshot) { *current = input })
+	state.updateLifecycle(func(current *LifecycleSnapshot) { *current = input })
 	category = 99
 	input.SourceTaskIDs[0], input.CompanyIDs[0] = 99, 99
 
@@ -28,7 +27,7 @@ func TestStateLifecycleOwnsPointersAndSlices(t *testing.T) {
 	snapshot.SourceTaskIDs[0], snapshot.CompanyIDs[0] = 99, 99
 
 	var retained *LifecycleSnapshot
-	state.UpdateLifecycle(func(current *LifecycleSnapshot) {
+	state.updateLifecycle(func(current *LifecycleSnapshot) {
 		retained = current
 		*current.CategoryID = 8
 		current.SourceTaskIDs[0] = 5
@@ -40,32 +39,6 @@ func TestStateLifecycleOwnsPointersAndSlices(t *testing.T) {
 	require.EqualValues(t, 8, *fresh.CategoryID)
 	require.Equal(t, []int64{5, 2}, fresh.SourceTaskIDs)
 	require.Equal(t, []int64{6, 4}, fresh.CompanyIDs)
-}
-
-func TestStateLifecycleTimeUnitsAndMetadata(t *testing.T) {
-	var state taskState
-	metadata := LifecycleSnapshot{
-		Name: "task", PinnedAt: 5, CategoryName: "category",
-		SourceTaskIDs: []int64{1}, CompanyIDs: []int64{2},
-	}
-	state.UpdateLifecycle(func(current *LifecycleSnapshot) { *current = metadata })
-	queued := time.Unix(1_700_000_000, 123_456_789)
-	state.ApplyLifecycle(Lifecycle{
-		Status: "running", Queued: true, QueueMode: "resume", QueuedAt: queued,
-		CompletedAt: queued.Add(time.Second), FirstRunAt: queued.Add(2 * time.Second), DeadlineAt: queued.Add(3 * time.Second),
-	})
-	snapshot := state.SnapshotLifecycle()
-	require.Equal(t, queued.UnixNano(), snapshot.QueuedAt)
-	require.Equal(t, queued.Unix()+1, snapshot.CompletedAt)
-	require.Equal(t, queued.Unix()+2, snapshot.FirstRunAt)
-	require.Equal(t, queued.Unix()+3, snapshot.DeadlineAt)
-	require.Equal(t, queued, state.Lifecycle().QueuedAt)
-	require.Equal(t, time.Unix(queued.Unix()+1, 0), state.Lifecycle().CompletedAt)
-	require.Equal(t, time.Unix(queued.Unix()+2, 0), state.Lifecycle().FirstRunAt)
-	require.Equal(t, time.Unix(queued.Unix()+3, 0), state.Lifecycle().DeadlineAt)
-	state.ApplyLifecycle(Lifecycle{})
-	require.Equal(t, Lifecycle{}, state.Lifecycle())
-	require.Equal(t, metadata, state.SnapshotLifecycle(), "lifecycle publication must retain metadata and scope")
 }
 
 func TestStateLLMRevisionsAndOwnership(t *testing.T) {
@@ -107,7 +80,7 @@ func TestStateConcurrentUpdatesDoNotLoseLifecycleChanges(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 500 {
-				state.UpdateLifecycle(func(current *LifecycleSnapshot) {
+				state.updateLifecycle(func(current *LifecycleSnapshot) {
 					current.PinnedAt++
 					current.SourceTaskIDs = []int64{current.PinnedAt}
 				})
@@ -133,7 +106,7 @@ func TestStateConcurrentUpdatesDoNotLoseLifecycleChanges(t *testing.T) {
 
 func TestStateLifecycleSnapshotCopiesContextSlices(t *testing.T) {
 	var owner taskState
-	owner.UpdateLifecycle(func(current *LifecycleSnapshot) {
+	owner.updateLifecycle(func(current *LifecycleSnapshot) {
 		*current = LifecycleSnapshot{Status: "running", SourceTaskIDs: []int64{11, 12}, CompanyIDs: []int64{21, 22}}
 	})
 
@@ -151,7 +124,7 @@ func TestStateLifecycleSnapshotCopiesContextSlices(t *testing.T) {
 
 	sources := []int64{31, 32}
 	companies := []int64{41, 42}
-	owner.UpdateLifecycle(func(state *LifecycleSnapshot) {
+	owner.updateLifecycle(func(state *LifecycleSnapshot) {
 		state.SourceTaskIDs = sources
 		state.CompanyIDs = companies
 	})
@@ -170,7 +143,7 @@ func TestStateLifecycleSnapshotCopiesContextSlices(t *testing.T) {
 func TestStateLifecycleSnapshotConcurrentConsistency(t *testing.T) {
 	var owner taskState
 	writeState := func(generation int64, queued bool) {
-		owner.UpdateLifecycle(func(state *LifecycleSnapshot) {
+		owner.updateLifecycle(func(state *LifecycleSnapshot) {
 			state.Status = map[bool]string{true: "queued", false: "paused"}[queued]
 			state.Queued = queued
 			state.Paused = !queued

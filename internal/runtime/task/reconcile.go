@@ -60,7 +60,7 @@ func (s *scheduler) promoteQueuedTask(task Handle, limited bool) bool {
 	// Terminal writers do not take the admission lock. Never use a terminal status as
 	// the expected status for promotion. applyAdmission checks later races.
 	lifecycle := task.SnapshotLifecycle()
-	if !lifecycle.EligibleForPromotion() || (limited && !s.engine.ReadyForTask(task)) {
+	if !eligibleForPromotion(lifecycle) || (limited && !s.engine.ReadyForTask(task)) {
 		return false
 	}
 	mode := lifecycle.QueueMode

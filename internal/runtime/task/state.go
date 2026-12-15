@@ -2,7 +2,6 @@ package task
 
 import (
 	"sync"
-	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 )
@@ -26,11 +25,9 @@ type taskState struct {
 	pendingTriggers []dto.TaskTriggerEvent
 }
 
-// LifecycleSnapshot is a detached view of the lifecycle and the metadata and
-// inherited scope protected by the same lock. QueuedAt is Unix nanoseconds to
-// preserve FIFO order within a second; all other timestamps are Unix seconds.
-// A zero timestamp means unset.
-type LifecycleSnapshot dto.TaskLifecycle
+// LifecycleSnapshot shares the creation and recovery representation. The handle
+// owns its copy and detaches pointer and slice fields on every read and update.
+type LifecycleSnapshot = dto.TaskLifecycle
 
 func cloneLifecycle(state LifecycleSnapshot) LifecycleSnapshot {
 	state.SourceTaskIDs = append([]int64(nil), state.SourceTaskIDs...)
@@ -43,10 +40,10 @@ func cloneLifecycle(state LifecycleSnapshot) LifecycleSnapshot {
 func (s *taskState) LifecycleState() LifecycleState {
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()
-	return s.lifecycle.controlState()
+	return controlState(s.lifecycle)
 }
 
-func (l LifecycleSnapshot) controlState() LifecycleState {
+func controlState(l LifecycleSnapshot) LifecycleState {
 	return LifecycleState{
 		Status: l.Status, Paused: l.Paused, Queued: l.Queued,
 		Terminal: dto.IsTaskTerminal(l.Status),
@@ -59,9 +56,9 @@ func (s *taskState) SnapshotLifecycle() LifecycleSnapshot {
 	return cloneLifecycle(s.lifecycle)
 }
 
-// UpdateLifecycle atomically updates a detached copy and copies it back before
+// updateLifecycle atomically updates a detached copy and copies it back before
 // publication. The callback must not re-enter taskState or the registry, or do I/O.
-func (s *taskState) UpdateLifecycle(update func(*LifecycleSnapshot)) {
+func (s *taskState) updateLifecycle(update func(*LifecycleSnapshot)) {
 	if update == nil {
 		return
 	}
@@ -72,39 +69,9 @@ func (s *taskState) UpdateLifecycle(update func(*LifecycleSnapshot)) {
 	s.lifecycle = cloneLifecycle(state)
 }
 
-// Lifecycle returns the scheduler's lifecycle view with explicit time units.
-func (s *taskState) Lifecycle() Lifecycle {
-	state := s.SnapshotLifecycle()
-	return Lifecycle{
-		Status:      state.Status,
-		Paused:      state.Paused,
-		Queued:      state.Queued,
-		QueuedAt:    timeFromUnixNano(state.QueuedAt),
-		QueueMode:   state.QueueMode,
-		CompletedAt: timeFromUnix(state.CompletedAt),
-		FirstRunAt:  timeFromUnix(state.FirstRunAt),
-		DeadlineAt:  timeFromUnix(state.DeadlineAt),
-	}
-}
-
-// ApplyLifecycle publishes a committed transition without replacing metadata
-// or inherited scope. Persistence and publication ordering belongs to Registry.
-func (s *taskState) ApplyLifecycle(state Lifecycle) {
-	s.UpdateLifecycle(func(current *LifecycleSnapshot) {
-		current.Status = state.Status
-		current.Paused = state.Paused
-		current.Queued = state.Queued
-		current.QueuedAt = unixNanoOrZeroTime(state.QueuedAt)
-		current.QueueMode = state.QueueMode
-		current.CompletedAt = unixOrZeroTime(state.CompletedAt)
-		current.FirstRunAt = unixOrZeroTime(state.FirstRunAt)
-		current.DeadlineAt = unixOrZeroTime(state.DeadlineAt)
-	})
-}
-
 // RemoveSource publishes inherited-scope removal under the lifecycle lock.
 func (s *taskState) RemoveSource(id int64) {
-	s.UpdateLifecycle(func(state *LifecycleSnapshot) {
+	s.updateLifecycle(func(state *LifecycleSnapshot) {
 		kept := state.SourceTaskIDs[:0]
 		for _, source := range state.SourceTaskIDs {
 			if source != id {
@@ -116,20 +83,20 @@ func (s *taskState) RemoveSource(id int64) {
 }
 
 func (s *taskState) SetMetadata(metadata dto.TaskMetadata) {
-	s.UpdateLifecycle(func(state *LifecycleSnapshot) {
+	s.updateLifecycle(func(state *LifecycleSnapshot) {
 		state.Name = metadata.Name
 		state.PinnedAt = metadata.PinnedAt
 	})
 }
 
 func (s *taskState) UpdateCompanyIDs(update func([]int64) []int64) {
-	s.UpdateLifecycle(func(state *LifecycleSnapshot) {
+	s.updateLifecycle(func(state *LifecycleSnapshot) {
 		state.CompanyIDs = update(state.CompanyIDs)
 	})
 }
 
 func (s *taskState) UpdateCategory(update func(*int64, string) (*int64, string)) {
-	s.UpdateLifecycle(func(state *LifecycleSnapshot) {
+	s.updateLifecycle(func(state *LifecycleSnapshot) {
 		state.CategoryID, state.CategoryName = update(state.CategoryID, state.CategoryName)
 	})
 }
@@ -167,32 +134,4 @@ func cloneInt64Ptr(value *int64) *int64 {
 	}
 	copy := *value
 	return &copy
-}
-
-func timeFromUnix(sec int64) time.Time {
-	if sec == 0 {
-		return time.Time{}
-	}
-	return time.Unix(sec, 0)
-}
-
-func timeFromUnixNano(ns int64) time.Time {
-	if ns == 0 {
-		return time.Time{}
-	}
-	return time.Unix(0, ns)
-}
-
-func unixOrZeroTime(t time.Time) int64 {
-	if t.IsZero() {
-		return 0
-	}
-	return t.Unix()
-}
-
-func unixNanoOrZeroTime(t time.Time) int64 {
-	if t.IsZero() {
-		return 0
-	}
-	return t.UnixNano()
 }
