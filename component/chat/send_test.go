@@ -3,15 +3,17 @@ package chat
 import (
 	"context"
 	"errors"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"sync"
 	"testing"
 	"time"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/chatruntime"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,7 +46,6 @@ type fakeExecution struct {
 	mu         sync.Mutex
 	activities []chatruntime.Activity
 	sender     chatruntime.Sender
-	fallback   string
 	segment    int
 	begin      func() (context.Context, func(), bool)
 }
@@ -70,8 +71,6 @@ func (e *fakeExecution) MainAgent(string) (chatruntime.Sender, bool) {
 	}
 	return e.sender, true
 }
-
-func (e *fakeExecution) Fallback(string, string) (string, error) { return e.fallback, nil }
 
 func (e *fakeExecution) emitted() []chatruntime.Activity {
 	e.mu.Lock()
@@ -180,16 +179,47 @@ func TestSendReportsMainAgentFailure(t *testing.T) {
 
 func TestSendUsesFallbackWithoutMainAgent(t *testing.T) {
 	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7", ExplorationID: 11}}).Once()
 	reader.EXPECT().IsDeleting("7").Return(false).Once()
-	execution := &fakeExecution{fallback: "已记录提示", segment: 2}
+	execution := &fakeExecution{segment: 2}
 	s := sendService(reader, execution)
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().ExplorationID("7").Return(12, true).Once()
+	s.registry = registry
+	nodes := mockdb.NewMockExplorationNodeStore(t)
+	nodes.EXPECT().AddNode(int64(12), db.KindHint, map[string]any{"text": "x"}, 0, "active", "human", []int64(nil)).Return(1, nil).Once()
+	s.nodes = nodes
+	s.mentions = composeFunc(func(context.Context, string) (string, error) { return "expanded message", nil })
 	out, err := s.Send(t.Context(), "7", dto.ChatInput{Message: "提示 x"})
 	require.NoError(t, err)
-	require.Equal(t, dto.ChatResult{Reply: "已记录提示", Mode: "rule"}, out)
+	const reply = "已记录提示，规划者下次会读到：x"
+	require.Equal(t, dto.ChatResult{Reply: reply, Mode: "rule"}, out)
 	require.Equal(t, []chatruntime.Activity{
 		{Worker: "mainagent", Kind: "user", Summary: "提示 x", MainSeg: 2},
-		{Worker: "mainagent", Kind: "text", Summary: "已记录提示", MainSeg: 2},
+		{Worker: "mainagent", Kind: "text", Summary: reply, MainSeg: 2},
 	}, execution.emitted())
 	require.False(t, s.state.Busy("7"))
+}
+
+func TestSendReleasesTurnWhenTaskDisappearsBeforeFallback(t *testing.T) {
+	reader := mockruntime.NewMockTaskReader(t)
+	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+	reader.EXPECT().IsDeleting("7").Return(false).Once()
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().ExplorationID("7").Return(0, false).Once()
+	released := 0
+	execution := &fakeExecution{begin: func() (context.Context, func(), bool) {
+		return t.Context(), func() { released++ }, true
+	}}
+	s := sendService(reader, execution)
+	s.registry = registry
+	out, err := s.Send(t.Context(), "7", dto.ChatInput{Message: "意图 x"})
+	require.Equal(t, dto.ChatResult{}, out)
+	var app *apperrors.Error
+	require.ErrorAs(t, err, &app)
+	require.Equal(t, apperrors.Conflict, app.Kind)
+	require.EqualError(t, err, "任务正在删除，无法发送新消息")
+	require.Equal(t, []chatruntime.Activity{{Worker: "mainagent", Kind: "user", Summary: "意图 x"}}, execution.emitted())
+	require.False(t, s.state.Busy("7"))
+	require.Equal(t, 1, released)
 }

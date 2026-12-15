@@ -12,11 +12,13 @@ import (
 )
 
 type lifecycleStore struct {
-	insert func(dto.TaskCreate) (Handle, error)
+	insert func(dto.TaskCreate, string) (Handle, error)
 	remove func(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 }
 
-func (s lifecycleStore) Insert(in dto.TaskCreate) (Handle, error) { return s.insert(in) }
+func (s lifecycleStore) Insert(in dto.TaskCreate, parent string) (Handle, error) {
+	return s.insert(in, parent)
+}
 func (s lifecycleStore) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	return s.remove(id, opts)
 }
@@ -35,66 +37,73 @@ func (r lifecycleRunner) StopTask(id string)                      { r.stop(id) }
 
 func (r lifecycleRunner) RestoreTask(ctx context.Context, id int64) { r.restore(ctx, id) }
 
-func TestCreationPublishesBeforeBootstrap(t *testing.T) {
+func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	r := &Registry{}
 	r.Write(func(w Writer) { w.Put(fixtureHandle("1")); w.SetActive("1") })
-	first := true
-	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}, SeedFirstIntent: &first}
+	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}}
 	failure := errors.New("insert failed")
-	var events []string
-	var insertErr error
+	insertErr := failure
 	r.execution = &Execution{
-		Storage: lifecycleStore{insert: func(got dto.TaskCreate) (Handle, error) {
+		Storage: lifecycleStore{insert: func(got dto.TaskCreate, parent string) (Handle, error) {
 			require.Equal(t, in, got)
+			require.Equal(t, "1", parent)
 			require.False(t, r.state().companyMu.TryLock())
 			require.Equal(t, "1", r.ActiveID())
 			require.False(t, r.Exists("7"))
-			events = append(events, "insert")
 			return fixtureHandle("7"), insertErr
 		}},
-		Runner: lifecycleRunner{begin: func(id string) (func(), bool) {
-			require.True(t, r.state().companyMu.TryLock())
-			r.state().companyMu.Unlock()
-			require.Equal(t, "7", id)
-			require.Equal(t, id, r.ActiveID())
-			events = append(events, "begin")
-			return func() { events = append(events, "release") }, true
-		}},
-		Admission: Admission{
-			Prepare: func(h Handle, text string, seed bool) {
-				require.Equal(t, fixtureHandle("7"), h)
-				require.Equal(t, "description goal", text)
-				require.True(t, seed)
-				events = append(events, "prepare")
-			},
-			Admit: func(h Handle, mode string) (bool, error) {
-				require.Equal(t, "bootstrap", mode)
-				events = append(events, "admit")
-				return false, errors.New("admission failed after commit")
-			},
-		},
 	}
-	insertErr = failure
-	_, err := r.CreateTask(in)
+	_, err := r.CreateTask(in, "1")
 	require.ErrorIs(t, err, failure)
-	require.Equal(t, []string{"insert"}, events)
+	require.False(t, r.Exists("7"))
 	require.True(t, r.state().companyMu.TryLock())
 	r.state().companyMu.Unlock()
 	insertErr = nil
-	events = nil
-	out, err := r.CreateTask(in)
+	created, err := r.CreateTask(in, "1")
 	require.NoError(t, err)
-	require.Equal(t, "7", out.Info.ID)
-	require.Equal(t, []string{"insert", "begin", "prepare", "release", "admit"}, events)
+	require.Equal(t, "7", r.ActiveID())
+	require.True(t, r.Exists("7"))
+	require.Equal(t, fixtureHandle("7").Info(), created.Info())
+	require.True(t, r.state().companyMu.TryLock())
+	r.state().companyMu.Unlock()
 }
 
-func TestBootstrapRejectsDeletingTask(t *testing.T) {
-	runner := lifecycleRunner{begin: func(string) (func(), bool) { return nil, false }}
-	b := Admission{
-		Prepare: func(Handle, string, bool) { t.Fatal("prepared a deleting task") },
-		Admit:   func(Handle, string) (bool, error) { t.Fatal("admitted a deleting task"); return false, nil },
+func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
+	original := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}, LifecycleSnapshot{}, LLMState{}, nil)
+	restored := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
+	r := &Registry{}
+	deleting := true
+	releases := 0
+	r.execution = &Execution{
+		Storage: lifecycleStore{insert: func(dto.TaskCreate, string) (Handle, error) { return original, nil }},
+		Runner: lifecycleRunner{begin: func(id string) (func(), bool) {
+			require.Equal(t, "7", id)
+			if deleting {
+				return nil, false
+			}
+			return func() { releases++ }, true
+		}},
+		Admission: Admission{Admit: func(task Handle, mode string) (bool, error) {
+			require.Same(t, original, task)
+			require.Equal(t, "bootstrap", mode)
+			return false, errors.New("stale task")
+		}},
 	}
-	b.Launch(runner, fixtureHandle("7"), "", false)
+	created, err := r.CreateTask(dto.TaskCreate{}, "")
+	require.NoError(t, err)
+	_, ok := created.BeginOperation()
+	require.False(t, ok)
+	deleting = false
+	release, ok := created.BeginOperation()
+	require.True(t, ok)
+	release()
+	r.Write(func(w Writer) { w.Put(restored) })
+	_, ok = created.BeginOperation()
+	require.False(t, ok)
+	require.Equal(t, 2, releases)
+	require.EqualValues(t, 70, created.Snapshot().Info.ExplorationID)
+	_, err = created.Admit("bootstrap")
+	require.EqualError(t, err, "stale task")
 }
 
 func TestDeleteLifecycle(t *testing.T) {

@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -17,9 +17,8 @@ import (
 
 // TaskActions adapts the execution resources that are private to the application.
 type TaskActions interface {
-	Launch(description, goal, parent string, options db.TaskCreateOptions, first bool) (string, error)
+	Launch(context.Context, dto.TaskSpawn) (string, error)
 	Pause(string) error
-	ProfileAvailable(int64) bool
 }
 
 type Tasks struct {
@@ -156,66 +155,15 @@ func (s Tasks) toolSpawnTask() actool.CoreTool {
 			"plan_heartbeat_seconds": map[string]any{"type": "integer", "description": "可选：planner 心跳触发间隔(秒)。距上轮规划结束/任务开始满该值且期间无触发 → 触发一轮规划(兜底死锁 + 唤醒去监督飞行中的 worker)。留空或 0 = 默认 600(10min)；"},
 			"seed_first_intent":      map[string]any{"type": "boolean", "description": "可选：对于简单任务可开启，创建时直接下发一条种子意图(内容=描述+目标)让 worker 免等首轮 planner 直接开跑测试；默认 false(走标准先规划再执行)。"},
 		}, "description", "goal"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
-			var a struct {
-				Description          string          `json:"description"`
-				Goal                 string          `json:"goal"`
-				ParentRef            string          `json:"parent_ref"`
-				SourceTaskIDs        []string        `json:"source_task_ids"`
-				LLMProfileID         json.RawMessage `json:"llm_profile_id"`
-				TimeoutSeconds       int             `json:"timeout_seconds"`
-				PlanHeartbeatSeconds int             `json:"plan_heartbeat_seconds"`
-				SeedFirstIntent      bool            `json:"seed_first_intent"`
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			var args struct {
+				dto.TaskSpawn
+				// The tool protocol accepts either a number or a numeric string.
+				Profile json.RawMessage `json:"llm_profile_id"`
 			}
-			_ = json.Unmarshal(in, &a)
-			if strings.TrimSpace(a.Description) == "" {
-				a.Description = "未命名任务"
-			}
-			if strings.TrimSpace(a.Goal) == "" {
-				return actool.Errorf("goal 为必填"), nil
-			}
-			if a.TimeoutSeconds < 0 {
-				a.TimeoutSeconds = 0
-			}
-			// 只读继承来源任务：数量上限 + 每个 id 有效/去重/存在，校验规则与 HTTP 建任务一致。
-			if len(a.SourceTaskIDs) > db.MaxTaskSourceCount {
-				return actool.Errorf(fmt.Sprintf("关联任务最多选择 %d 个", db.MaxTaskSourceCount)), nil
-			}
-			sourceIDs := make([]int64, 0, len(a.SourceTaskIDs))
-			seenSources := map[int64]bool{}
-			for _, raw := range a.SourceTaskIDs {
-				id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-				if err != nil || id <= 0 || seenSources[id] {
-					return actool.Errorf("关联任务 id 无效或重复"), nil
-				}
-				if !s.Registry.Exists(strconv.FormatInt(id, 10)) {
-					return actool.Errorf(fmt.Sprintf("关联任务 #%d 不存在", id)), nil
-				}
-				seenSources[id] = true
-				sourceIDs = append(sourceIDs, id)
-			}
-			// LLM profile resolution: explicit id > inherit parent's pin > active(nil).
-			var pin *int64
-			if id := parseProfileID(a.LLMProfileID); id > 0 {
-				if !s.Actions.ProfileAvailable(id) {
-					return actool.Errorf(fmt.Sprintf("LLM 配置 #%d 不存在或未设置 API Key", id)), nil
-				}
-				pin = &id
-			} else if a.ParentRef != "" {
-				if pt, ok := s.Registry.LookupExact(a.ParentRef); ok {
-					pin = pt.TaskLLMState().ProfileID
-				}
-			}
-			var llmIDs []int64
-			if pin != nil {
-				llmIDs = []int64{*pin}
-			}
-			id, err := s.Actions.Launch(a.Description, a.Goal, a.ParentRef, db.TaskCreateOptions{
-				SourceTaskIDs:        sourceIDs,
-				LLMProfileIDs:        llmIDs,
-				TimeoutSeconds:       a.TimeoutSeconds,
-				PlanHeartbeatSeconds: a.PlanHeartbeatSeconds,
-			}, a.SeedFirstIntent)
+			_ = json.Unmarshal(in, &args)
+			args.LLMProfileID = parseProfileID(args.Profile)
+			id, err := s.Actions.Launch(ctx, args.TaskSpawn)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}

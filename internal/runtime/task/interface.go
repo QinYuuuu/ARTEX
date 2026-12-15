@@ -12,7 +12,7 @@ type TaskRegistry interface {
 	BeginOperation(string) (release func(), ok bool)
 	Admit(string, string) (queued bool, err error)
 	RunTask(string)
-	CreateTask(dto.TaskCreate) (TaskSnapshot, error)
+	CreateTask(in dto.TaskCreate, parent string) (CreatedTask, error)
 	DeleteTask(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 
 	// Execution control keeps live lifecycle, engine state, the deletion

@@ -2572,6 +2572,72 @@ func (_c *MockTasks_SetActive_Call) RunAndReturn(run func(context1 context.Conte
 	return _c
 }
 
+// Spawn provides a mock function for the type MockTasks
+func (_mock *MockTasks) Spawn(context1 context.Context, taskSpawn dto.TaskSpawn) (string, error) {
+	ret := _mock.Called(context1, taskSpawn)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Spawn")
+	}
+
+	var r0 string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TaskSpawn) (string, error)); ok {
+		return returnFunc(context1, taskSpawn)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TaskSpawn) string); ok {
+		r0 = returnFunc(context1, taskSpawn)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.TaskSpawn) error); ok {
+		r1 = returnFunc(context1, taskSpawn)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTasks_Spawn_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Spawn'
+type MockTasks_Spawn_Call struct {
+	*mock.Call
+}
+
+// Spawn is a helper method to define mock.On call
+//   - context1 context.Context
+//   - taskSpawn dto.TaskSpawn
+func (_e *MockTasks_Expecter) Spawn(context1 any, taskSpawn any) *MockTasks_Spawn_Call {
+	return &MockTasks_Spawn_Call{Call: _e.mock.On("Spawn", context1, taskSpawn)}
+}
+
+func (_c *MockTasks_Spawn_Call) Run(run func(context1 context.Context, taskSpawn dto.TaskSpawn)) *MockTasks_Spawn_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.TaskSpawn
+		if args[1] != nil {
+			arg1 = args[1].(dto.TaskSpawn)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTasks_Spawn_Call) Return(s string, err error) *MockTasks_Spawn_Call {
+	_c.Call.Return(s, err)
+	return _c
+}
+
+func (_c *MockTasks_Spawn_Call) RunAndReturn(run func(context1 context.Context, taskSpawn dto.TaskSpawn) (string, error)) *MockTasks_Spawn_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // UpdateCategory provides a mock function for the type MockTasks
 func (_mock *MockTasks) UpdateCategory(context1 context.Context, s string, taskCategoryPatch dto.TaskCategoryPatch) (*dto.Task, error) {
 	ret := _mock.Called(context1, s, taskCategoryPatch)

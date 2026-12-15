@@ -80,15 +80,14 @@ func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 	require.Equal(t, []dto.TaskTriggerEvent{{Kind: "goal", Goals: []string{"pending goal"}}}, first.DrainTriggers())
 }
 
-func TestTaskCreationPublishesParentWithoutChangingStoredRow(t *testing.T) {
+func TestTaskInsertPreservesParentWithoutChangingStoredRow(t *testing.T) {
 	row := &db.Task{ID: 7, ExplorationID: 70}
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().CreateTaskWithOptions("child", "goal", db.TaskCreateOptions{}).Return(row, nil).Once()
-	s := testServer(&Runtime{taskStore: store, registry: registryForTest("")})
+	storage := taskStorage{tasks: store}
 
-	child, err := s.createTaskWithParent("child", "goal", "3", db.TaskCreateOptions{})
+	child, err := storage.Insert(dto.TaskCreate{Description: "child", Goal: "goal"}, "3")
 	require.NoError(t, err)
-	require.Same(t, child, s.taskRegistry().Resolve("active"))
 	require.Equal(t, "3", child.Info().ParentRef)
 	require.Empty(t, row.ParentRef)
 }

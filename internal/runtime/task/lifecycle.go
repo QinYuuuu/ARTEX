@@ -29,7 +29,7 @@ type Execution struct {
 // Storage commits durable changes only. The caller publishes them to live tasks.
 type Storage interface {
 	PauseStore
-	Insert(dto.TaskCreate) (Handle, error)
+	Insert(dto.TaskCreate, string) (Handle, error)
 	Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 }
 
@@ -74,13 +74,53 @@ func (r *Registry) RunTask(id string) {
 	}
 }
 
-// CommitCreation serializes company association with company deletion. Publish
-// the committed handle and selection together, then unlock before launching it.
-func (r *Registry) CommitCreation(withCompanies bool, insert func() (Handle, error)) (Handle, error) {
-	if withCompanies {
+// CreatedTask keeps admission and the response snapshot bound to the original
+// instance even if the task is archived and restored under the same ID.
+type CreatedTask interface {
+	Info() dto.TaskInfo
+	BeginOperation() (release func(), ok bool)
+	Admit(mode string) (queued bool, err error)
+	Snapshot() TaskSnapshot
+}
+
+type createdTask struct {
+	registry *Registry
+	task     Handle
+}
+
+func (c createdTask) Info() dto.TaskInfo { return c.task.Info() }
+
+func (c createdTask) BeginOperation() (func(), bool) {
+	id := c.task.TaskID()
+	release, ok := c.registry.BeginOperation(id)
+	if !ok {
+		return nil, false
+	}
+	if c.registry.exact(id) != c.task {
+		release()
+		return nil, false
+	}
+	return release, true
+}
+
+func (c createdTask) Admit(mode string) (bool, error) {
+	return c.registry.execution.Admission.Admit(c.task, mode)
+}
+
+func (c createdTask) Snapshot() TaskSnapshot {
+	return Snapshot(c.task, c.registry.engine)
+}
+
+// CreateTask commits and publishes the handle and active selection together.
+// Release the company lock before the caller prepares or schedules the task.
+func (r *Registry) CreateTask(in dto.TaskCreate, parent string) (CreatedTask, error) {
+	if r.execution == nil {
+		return nil, errExecutionUnavailable
+	}
+	if len(in.CompanyIDs) > 0 {
 		defer r.LockCompanyChange()()
 	}
-	task, err := insert()
+	task, err := r.execution.Storage.Insert(in, parent)
 	if err != nil {
 		return nil, err
 	}
@@ -88,46 +128,15 @@ func (r *Registry) CommitCreation(withCompanies bool, insert func() (Handle, err
 		w.Put(task)
 		w.SetActive(task.TaskID())
 	})
-	return task, nil
+	return createdTask{registry: r, task: task}, nil
 }
 
-func (r *Registry) CreateTask(in dto.TaskCreate) (TaskSnapshot, error) {
-	if r.execution == nil {
-		return TaskSnapshot{}, errExecutionUnavailable
-	}
-	task, err := r.CommitCreation(len(in.CompanyIDs) > 0, func() (Handle, error) {
-		return r.execution.Storage.Insert(in)
-	})
-	if err != nil {
-		return TaskSnapshot{}, err
-	}
-	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", task.TaskID(), in.Description, in.Goal)
-	r.execution.Admission.Launch(r.execution.Runner, task, in.Description+" "+in.Goal, in.SeedFirstIntent != nil && *in.SeedFirstIntent)
-	return Snapshot(task, r.engine), nil
-}
-
-// Admission uses the same scheduler for new tasks and follow-up work. Preparation
-// counts as in-flight work, but admission must run after releasing that slot.
+// Admission uses the same scheduler for new tasks and follow-up work.
 type Admission struct {
-	Prepare func(Handle, string, bool)
-	Admit   func(task Handle, mode string) (queued bool, err error)
+	Admit func(task Handle, mode string) (queued bool, err error)
 	// ResumePaused runs the paused-task admission path. It rechecks the paused
 	// precondition under the scheduler lock before committing.
 	ResumePaused func(Handle) (queued bool, err error)
-}
-
-func (a Admission) Launch(runner Runner, task Handle, text string, first bool) {
-	release, ok := runner.BeginOperation(task.TaskID())
-	if !ok {
-		return
-	}
-	func() {
-		defer release()
-		a.Prepare(task, text, first)
-	}()
-	if _, err := a.Admit(task, "bootstrap"); err != nil {
-		log.Printf("[concurrency] task %s 启动失败: %v", task.TaskID(), err)
-	}
 }
 
 // Revive is best effort because the goal write has already committed.

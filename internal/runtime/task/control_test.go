@@ -74,7 +74,7 @@ type controlStore struct {
 	paused   int
 }
 
-func (s *controlStore) Insert(dto.TaskCreate) (Handle, error) { return nil, nil }
+func (s *controlStore) Insert(dto.TaskCreate, string) (Handle, error) { return nil, nil }
 func (s *controlStore) Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	return dto.TaskDeleteResult{}, nil
 }
@@ -211,7 +211,7 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 			Context:     context.Background(),
 			Runner:      lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }, run: func(context.Context, Handle) {}, stop: func(string) {}},
 			Storage:     &controlStore{},
-			Admission:   Admission{Prepare: func(Handle, string, bool) {}, Admit: func(Handle, string) (bool, error) { return false, nil }, ResumePaused: func(Handle) (bool, error) { return false, nil }},
+			Admission:   Admission{Admit: func(Handle, string) (bool, error) { return false, nil }, ResumePaused: func(Handle) (bool, error) { return false, nil }},
 			Engine:      &controlEngine{},
 			Scheduler:   &controlScheduler{},
 			BeginDelete: func(string) bool { return true },
