@@ -51,35 +51,6 @@ func (r *taskRegistry) LoadExisting(store db.TaskStore, interceptor component.In
 	return loaded
 }
 
-// Only validated task creation values reach the runtime. Preserve the legacy
-// handling of non-numeric source IDs and empty lists.
-func createOptions(in dto.TaskCreate) db.TaskCreateOptions {
-	var sources []int64
-	if len(in.SourceTaskIDs) > 0 {
-		sources = make([]int64, 0, len(in.SourceTaskIDs))
-		for _, raw := range in.SourceTaskIDs {
-			if id, err := strconv.ParseInt(raw, 10, 64); err == nil {
-				sources = append(sources, id)
-			}
-		}
-	}
-	var rules []db.TaskInterceptRuleInput
-	for _, rule := range in.InterceptRules {
-		rules = append(rules, db.TaskInterceptRuleInput(rule))
-	}
-	return db.TaskCreateOptions{
-		Name:                 in.Name,
-		CategoryID:           in.CategoryID,
-		SourceTaskIDs:        sources,
-		CompanyIDs:           in.CompanyIDs,
-		LLMProfileIDs:        in.LLMProfileIDs,
-		TimeoutSeconds:       in.TimeoutSeconds,
-		PlanHeartbeatSeconds: in.PlanHeartbeatSeconds,
-		CoverageEnabled:      in.CoverageEnabled,
-		InterceptRules:       rules,
-	}
-}
-
 // unixOrZero returns t's unix seconds, or 0 when the time is nil.
 func unixOrZero(t *time.Time) int64 {
 	if t == nil {

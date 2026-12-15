@@ -28,7 +28,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy co
 	jobs := b.jobs
 	scheduler, release, err := taskruntime.BindExecution(cfg, s.registry, taskruntime.ExecutionConfig{
 		Context: ctx, Users: &s.life.users, Tasks: s.taskStore, Settings: settings.New(cfg),
-		Intents: intents, Interceptor: policy, Deletion: tasks.NewDeletion(cfg, s.dir),
+		Intents: intents, Interceptor: policy,
 		Events: events, Chat: turns, Side: side, DrainSide: b.maintenance.DrainTask,
 		Models: s.models, Agents: b.agents,
 		RequestReconcile: func(reconcile func()) { jobs.Reconcile(ctx, reconcile) },

@@ -49,6 +49,7 @@ func TestRuntimeConfigReturnsIndependentStartupSnapshot(t *testing.T) {
 	bound := s.runtimeConfig
 	cfg := s.RuntimeConfig()
 	require.Equal(t, *bound, cfg)
+	require.Equal(t, s.dir, cfg.DataDir)
 	require.Equal(t, input.SkillDir, cfg.SkillDir)
 	require.Equal(t, input.FilePath, cfg.FilePath)
 	require.Equal(t, 2048, cfg.SideRequestOutputTokens)

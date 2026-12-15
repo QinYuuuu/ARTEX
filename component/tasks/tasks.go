@@ -1,4 +1,4 @@
-// Package tasks implements task queries and display metadata validation.
+// Package tasks manages task creation, execution control, deletion and queries.
 package tasks
 
 import (
@@ -22,6 +22,7 @@ const maxTaskNameRunes = 200
 
 type service struct {
 	tasks       db.TaskStore
+	deletion    component.TaskDeletion
 	profiles    db.LLMStore
 	archives    db.TaskArchiveStore
 	assets      db.AssetStore
@@ -53,8 +54,10 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		return nil, err
 	}
 
+	store := db.NewTaskStore()
 	return &service{
-		tasks:       db.NewTaskStore(),
+		tasks:       store,
+		deletion:    &deletion{dir: cfg.DataDir, tasks: store, cfg: cfg},
 		profiles:    db.NewLLMStore(),
 		archives:    db.NewTaskArchiveStore(),
 		assets:      db.NewAssetStore(),

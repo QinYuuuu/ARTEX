@@ -158,7 +158,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 	for i, task := range tasks {
 		wg.Go(func() {
 			<-start
-			queued[i], errs[i] = s.ResumePaused(task)
+			queued[i], errs[i] = s.ResumePaused(task, allowControl)
 		})
 	}
 	close(start)

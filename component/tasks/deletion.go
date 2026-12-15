@@ -8,7 +8,6 @@ import (
 	taskfiles "github.com/Autumn-27/artex/builder/file/task"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
@@ -18,11 +17,6 @@ type deletion struct {
 	dir   string
 	tasks pgdb.TaskStore
 	cfg   *config.Config
-}
-
-// NewDeletion prepares the cross-storage operation without starting workers.
-func NewDeletion(cfg *config.Config, dir string) component.TaskDeletion {
-	return &deletion{dir: dir, tasks: pgdb.NewTaskStore(), cfg: cfg}
 }
 
 func (d *deletion) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
@@ -80,10 +74,8 @@ func (d *deletion) Delete(id string, opts dto.TaskDeleteOptions) (dto.TaskDelete
 	result.FindingsDeleted = dbResult.FindingsDeleted
 	result.LLMRecordsDeleted = dbResult.LLMRecordsDeleted
 
-	// PostgreSQL is now authoritative: finalize the staged external deletion and
-	// let the caller forget the live task even if a final purge reports an error. Errors are
-	// typed so the HTTP layer can still tear down the task runtime instead of
-	// incorrectly reviving a task whose database row is already gone.
+	// A typed cleanup failure tells the task component to finish teardown
+	// even when a staged file or traffic purge fails after commit.
 	var finalizeErrs []error
 	if trafficStage != nil {
 		if err := trafficStage.Commit(); err != nil {

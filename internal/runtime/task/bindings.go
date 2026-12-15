@@ -25,7 +25,7 @@ func Bind(cfg *config.Config, registry Registry, engine Engine) (func(), error) 
 // bindExecution uses the same registry sources as Bind and publishes the
 // lifecycle and its read side as one binding.
 func bindExecution(cfg *config.Config, registry Registry, exec execution) (func(), error) {
-	if exec.Context == nil || exec.Tasks == nil || exec.Deletion == nil ||
+	if exec.Context == nil || exec.Tasks == nil ||
 		exec.Admission == nil || exec.Engine == nil || exec.RequestReconcile == nil || exec.EvictAgents == nil ||
 		exec.Drain.Chat == nil || exec.Drain.Runs == nil || exec.Drain.SideQuestions == nil {
 		return nil, errors.New("task execution resources are incomplete")

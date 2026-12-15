@@ -21,7 +21,6 @@ type ExecutionConfig struct {
 	Settings         component.Settings
 	Intents          component.TaskIntents
 	Interceptor      component.Intercept
-	Deletion         component.TaskDeletion
 	Events           *explorationruntime.Publisher
 	Chat             ChatTurns
 	Side             *siderequest.State
@@ -47,7 +46,7 @@ func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (S
 	s.initEngine(in)
 	request := in.RequestReconcile
 	release, err := bindExecution(cfg, registry, execution{
-		Context: in.Context, Tasks: in.Tasks, Interceptor: in.Interceptor, Deletion: in.Deletion,
+		Context: in.Context, Tasks: in.Tasks, Interceptor: in.Interceptor,
 		Admission: s, Engine: s.engine, RequestReconcile: func() { request(s.Reconcile) },
 		Drain:       drain{Chat: in.Chat, Runs: runs, SideQuestions: in.DrainSide},
 		EvictAgents: in.Models.EvictTask, Goals: in.Agents.DecomposeGoals,

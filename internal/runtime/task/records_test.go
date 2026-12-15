@@ -82,11 +82,8 @@ func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 
 func TestTaskInsertPreservesParentWithoutChangingStoredRow(t *testing.T) {
 	row := &db.Task{ID: 7, ExplorationID: 70}
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().CreateTaskWithOptions("child", "goal", db.TaskCreateOptions{}).Return(row, nil).Once()
-	registry := &taskRegistry{execution: &execution{Tasks: store}}
-
-	child, err := registry.CreateTask(dto.TaskCreate{Description: "child", Goal: "goal"}, "3")
+	registry := &taskRegistry{execution: &execution{}}
+	child, err := registry.CommitCreation("3", false, func() (*db.Task, error) { return row, nil })
 	require.NoError(t, err)
 	require.Equal(t, "3", child.Info().ParentRef)
 	require.Empty(t, row.ParentRef)
@@ -129,28 +126,6 @@ func TestTaskRestoreIsolatesExecution(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, oldAudit.Entries, 1)
 	require.Equal(t, "Read", oldAudit.Entries[0].Tool)
-}
-
-func TestCreateOptionsPreserveSelectionAndRuleOrder(t *testing.T) {
-	in := dto.TaskCreate{
-		Name: "child", CategoryID: new(int64(5)),
-		SourceTaskIDs: []string{"9", "invalid", "7"}, CompanyIDs: []int64{3, 1},
-		LLMProfileIDs: []int64{8, 4}, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600,
-		CoverageEnabled: new(false),
-		InterceptRules: []dto.TaskAssetInterceptRuleInput{
-			{Enabled: true, Action: "block", Kind: "domain", Pattern: "example.com", Note: "first"},
-			{Enabled: false, Action: "allow", Kind: "domain", Pattern: "example.org"},
-		},
-	}
-	require.Equal(t, db.TaskCreateOptions{
-		Name: "child", CategoryID: new(int64(5)), SourceTaskIDs: []int64{9, 7}, CompanyIDs: []int64{3, 1},
-		LLMProfileIDs: []int64{8, 4}, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: new(false),
-		InterceptRules: []db.TaskInterceptRuleInput{
-			{Enabled: true, Action: "block", Kind: "domain", Pattern: "example.com", Note: "first"},
-			{Enabled: false, Action: "allow", Kind: "domain", Pattern: "example.org"},
-		},
-	}, createOptions(in))
-	require.Equal(t, db.TaskCreateOptions{}, createOptions(dto.TaskCreate{}))
 }
 
 func TestLoadExistingPublishesOnlyAfterSuccessfulRead(t *testing.T) {

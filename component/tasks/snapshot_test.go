@@ -9,8 +9,8 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -72,7 +72,8 @@ func TestTaskCreateListAndGetAssembleSameSnapshot(t *testing.T) {
 			var err error
 			switch operation {
 			case "create":
-				registry.EXPECT().CreateTask(mock.Anything, "").Return(createdTaskForTest(t, snapshot), nil).Once()
+				expectCreation(t, registry, "", false, createdTaskForTest(t, snapshot))
+				store.EXPECT().CreateTaskWithOptions("description", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7}, nil).Once()
 				out, err = s.Create(t.Context(), dto.TaskCreate{Description: "description"})
 			case "get":
 				queries.EXPECT().Get("7").Return(&snapshot).Once()

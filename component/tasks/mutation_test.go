@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
@@ -9,14 +8,17 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
 func TestCreateValidation(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
-	registry.EXPECT().CreateTask(mock.Anything, "").Return(createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}), nil).Once()
-	s := &service{registry: registry}
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().CreateTaskWithOptions("未命名任务", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7}, nil).Once()
+	expectCreation(t, registry, "", false, createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}))
+	s := &service{registry: registry, tasks: store}
 
 	out, err := s.Create(t.Context(), dto.TaskCreate{})
 	require.NoError(t, err)
@@ -51,16 +53,18 @@ func TestCreateValidation(t *testing.T) {
 		require.EqualError(t, err, tc.want, tc.name)
 	}
 
-	registry.EXPECT().CreateTask(mock.Anything, "").Return(nil, db.ErrTaskCategoryNotFound).Once()
+	expectCreation(t, registry, "", false, nil)
+	store.EXPECT().CreateTaskWithOptions("未命名任务", "", db.TaskCreateOptions{}).Return(nil, db.ErrTaskCategoryNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "任务分类不存在或无效")
-	registry.EXPECT().CreateTask(mock.Anything, "").Return(nil, db.ErrTaskCompanyNotFound).Once()
+	expectCreation(t, registry, "", false, nil)
+	store.EXPECT().CreateTaskWithOptions("未命名任务", "", db.TaskCreateOptions{}).Return(nil, db.ErrTaskCompanyNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "关联企业不存在或无效")
 }
 
 func TestCreateNormalizesBeforeForwarding(t *testing.T) {
-	var got dto.TaskCreate
+	var got db.TaskCreateOptions
 	registry := mockruntime.NewMockTaskRegistry(t)
 	profiles := mockdb.NewMockLLMStore(t)
 	profileID := int64(5)
@@ -68,20 +72,19 @@ func TestCreateNormalizesBeforeForwarding(t *testing.T) {
 		profiles.EXPECT().ProfileByID(profileID).Return(&db.LLMProfile{APIKey: "key"}, nil).Once(),
 		registry.EXPECT().Exists("7").Return(true).Once(),
 	)
-	registry.EXPECT().CreateTask(mock.Anything, "").Run(func(in dto.TaskCreate, _ string) {
-		got = in
-	}).Return(createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}), nil).Once()
-	s := &service{registry: registry, profiles: profiles}
+	store := mockdb.NewMockTaskStore(t)
+	store.EXPECT().CreateTaskWithOptions("未命名任务", "g", mock.Anything).Run(func(_ string, _ string, options db.TaskCreateOptions) { got = options }).Return(&db.Task{ID: 7}, nil).Once()
+	expectCreation(t, registry, "", true, createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}))
+	s := &service{registry: registry, profiles: profiles, tasks: store}
 	rule := dto.TaskAssetInterceptRuleInput{Kind: "exact_domain", Pattern: "  example.com  "}
 	_, err := s.Create(t.Context(), dto.TaskCreate{
 		Name: "  n  ", Description: " ", Goal: "g", LLMProfileID: &profileID,
 		SourceTaskIDs: []string{"007"}, CompanyIDs: []int64{2}, InterceptRules: []dto.TaskAssetInterceptRuleInput{rule},
 	})
 	require.NoError(t, err)
-	require.Equal(t, "未命名任务", got.Description)
 	require.Equal(t, "n", got.Name)
 	require.Equal(t, []int64{5}, got.LLMProfileIDs)
-	require.Equal(t, []string{"7"}, got.SourceTaskIDs)
+	require.Equal(t, []int64{7}, got.SourceTaskIDs)
 	require.Equal(t, []int64{2}, got.CompanyIDs)
 	require.Equal(t, "block", got.InterceptRules[0].Action)
 	require.Equal(t, "example.com", got.InterceptRules[0].Pattern)

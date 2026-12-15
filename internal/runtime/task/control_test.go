@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -88,13 +87,14 @@ func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *control
 	return registry, engine, scheduler, store
 }
 
+func allowControl(LifecycleState) error { return nil }
+
 func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running", Queued: true}}
 	registry, engine, scheduler, store := controlRegistry(t, task)
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
-	out, err := registry.PauseTask("7")
+	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
 	require.NoError(t, err)
-	require.Equal(t, dto.TaskControlResult{ID: "7", Paused: true, Status: "paused"}, out)
 	require.Equal(t, []PauseCause{PauseByUser}, engine.pauses)
 	store.AssertNumberOfCalls(t, "ApplyTaskPause", 1)
 	require.Equal(t, LifecycleState{Status: "running", Paused: true}, task.LifecycleState())
@@ -106,7 +106,7 @@ func TestPauseTaskCompensatesWhenCommitFails(t *testing.T) {
 	registry, engine, scheduler, store := controlRegistry(t, task)
 	failure := errors.New("pause failed")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", failure).Once()
-	_, err := registry.PauseTask("7")
+	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
 	require.ErrorIs(t, err, failure)
 	require.False(t, task.LifecycleState().Paused)
 	require.Equal(t, 1, engine.resumes)
@@ -118,37 +118,29 @@ func TestPauseTaskKeepsExistingEnginePause(t *testing.T) {
 	registry, engine, _, store := controlRegistry(t, task)
 	engine.paused = true
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
-	_, err := registry.PauseTask("7")
+	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
 	require.Error(t, err)
 	require.Zero(t, engine.resumes, "an already paused engine must not be resumed by compensation")
 }
 
-func TestPauseTaskRejectsTerminalAndPausedStates(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		state LifecycleState
-		want  string
-	}{
-		{"terminal", LifecycleState{Status: "done", Terminal: true}, "终态任务不能执行暂停"},
-		{"paused", LifecycleState{Paused: true}, "任务已经暂停"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			task := &controlHandle{fixtureHandle: "7", state: tc.state}
-			registry, engine, _, _ := controlRegistry(t, task)
-			_, err := registry.PauseTask("7")
-			require.EqualError(t, err, tc.want)
-			require.Empty(t, engine.pauses)
-		})
+func TestControlValidationUnderAdmissionLock(t *testing.T) {
+	h := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "done", Paused: true})
+	s, store, _ := admissionFixture(t, h)
+	r := s.Runs.Registry.(*taskRegistry)
+	engine := s.engine.(*controlEngine)
+	r.execution = &execution{Engine: engine, Admission: s, Drain: drain{Chat: drainChat{}}, RequestReconcile: func() { t.Fatal("unexpected reconcile") }}
+	rejected := errors.New("rejected")
+	validate := func(state LifecycleState) error {
+		require.Equal(t, LifecycleState{Status: "done", Terminal: true, Paused: true}, state)
+		require.False(t, r.state().admissionMu.TryLock())
+		require.EqualValues(t, 1, s.Runs.InflightCount("7"))
+		return rejected
 	}
-}
-
-func TestResumeTaskUsesAdmissionResult(t *testing.T) {
-	task := &controlHandle{fixtureHandle: "7"}
-	registry, _, _, _ := controlRegistry(t, task)
-	registry.execution.Admission = lifecycleAdmission{resume: func(Handle) (bool, error) { return true, nil }}
-	out, err := registry.ResumeTask("7")
-	require.NoError(t, err)
-	require.Equal(t, dto.TaskControlResult{ID: "7", Queued: true, Status: "queued"}, out)
+	require.ErrorIs(t, r.CommitPause("7", PauseByUser, validate, store.ApplyTaskPause), rejected)
+	_, err := r.ResumePaused("7", validate)
+	require.ErrorIs(t, err, rejected)
+	require.Empty(t, engine.pauses)
+	require.Zero(t, s.Runs.InflightCount("7"))
 }
 
 func TestWorkerGatePreservesConflictOrder(t *testing.T) {
@@ -172,7 +164,7 @@ func TestWorkerGateRejectsSettlingAndMissing(t *testing.T) {
 	registry, engine, _, _ := controlRegistry(t, task)
 	engine.settling = true
 	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在收尾，无法向 Worker 发送消息"), registry.WorkerGate("7"))
-	_, err := registry.ResumeTask("missing")
+	_, err := registry.ResumePaused("missing", allowControl)
 	require.EqualError(t, err, "task not found")
 }
 
@@ -197,8 +189,8 @@ func TestLLMStatePublicationAndActivity(t *testing.T) {
 func TestExecutionBindingRequiresControlResources(t *testing.T) {
 	control := func() execution {
 		return execution{
-			Context: context.Background(),
-			Tasks:   mockdb.NewMockTaskStore(t), Deletion: mockcomponent.NewMockTaskDeletion(t),
+			Context:          context.Background(),
+			Tasks:            mockdb.NewMockTaskStore(t),
 			Admission:        lifecycleAdmission{},
 			Engine:           &controlEngine{},
 			RequestReconcile: func() {},
@@ -214,7 +206,6 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 		edit func(*execution)
 	}{
 		{"tasks", func(e *execution) { e.Tasks = nil }},
-		{"deletion", func(e *execution) { e.Deletion = nil }},
 		{"engine", func(e *execution) { e.Engine = nil }},
 		{"scheduler", func(e *execution) { e.RequestReconcile = nil }},
 		{"chat", func(e *execution) { e.Drain.Chat = nil }},
@@ -258,11 +249,11 @@ func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {
 		causes = append(causes, cause)
 	}}
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
-	_, err := r.PauseTaskWithCause("7", PauseByOrchestrator)
+	err := r.CommitPause("7", PauseByOrchestrator, allowControl, store.ApplyTaskPause)
 	require.Error(t, err)
 	require.Empty(t, causes)
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
-	_, err = r.PauseTaskWithCause("7", PauseByOrchestrator)
+	err = r.CommitPause("7", PauseByOrchestrator, allowControl, store.ApplyTaskPause)
 	require.NoError(t, err)
 	require.Equal(t, []PauseCause{PauseByOrchestrator, PauseByOrchestrator}, engine.pauses)
 	require.Equal(t, []error{apperrors.AbortChatPausedWithTask}, causes)

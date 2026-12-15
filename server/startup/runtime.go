@@ -72,6 +72,7 @@ func (r *Setup) initRuntimeResources(cfg *config.Config) (err error) {
 	r.models.Initialize()
 	r.reviews = &llmruntime.ReviewModels{}
 	app := componentConfig(cfg)
+	app.DataDir = dir
 	var releases runtimeReleases
 	defer func() {
 		if err != nil {

@@ -24,22 +24,21 @@ func LookupArchiveWorker(cfg *config.Config) (ArchiveLifecycle, ArchiveSignal, e
 }
 
 func (w archiveWorker) BeginArchive(id string) bool {
-	return w.registry.execution.Admission.BeginDelete(id)
+	return w.registry.BeginDelete(id)
 }
 
 func (w archiveWorker) AbortArchive(id string) {
-	w.registry.execution.Admission.AbortDelete(id)
+	w.registry.AbortDelete(id)
 }
 
 func (w archiveWorker) DrainArchive(ctx context.Context, id string) error {
-	return w.registry.execution.Drain.Wait(ctx, id, "任务仍有运行中的 Agent，请先暂停后重试归档")
+	return w.registry.DrainTask(ctx, id, "任务仍有运行中的 Agent，请先暂停后重试归档")
 }
 
 // ForgetArchived runs after the archive commits. Unlike permanent deletion,
 // archiving stops execution and evicts cached agents before removing the handle.
 func (w archiveWorker) ForgetArchived(id string, numericID int64) {
-	w.registry.execution.Engine.StopTask(id)
-	w.registry.execution.EvictAgents(id)
+	w.registry.StopExecution(id)
 	w.registry.Forget(id, numericID)
 }
 
