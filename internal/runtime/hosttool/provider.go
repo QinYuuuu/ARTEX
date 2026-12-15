@@ -17,7 +17,7 @@ import (
 // Context is the application lifetime used for skill synchronization.
 type Resources struct {
 	Context  context.Context
-	Registry *taskruntime.Registry
+	Registry taskruntime.Registry
 	Engine   taskruntime.EngineReader
 	Options  component.AgentOptions
 	Evidence component.FindingEvidence

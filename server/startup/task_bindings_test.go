@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func registryForTest(active string, tasks ...taskruntime.Handle) *taskruntime.Registry {
-	registry := &taskruntime.Registry{}
+func registryForTest(active string, tasks ...taskruntime.Handle) taskruntime.Registry {
+	registry := taskruntime.NewRegistry()
 	registry.Write(func(entries taskruntime.Writer) {
 		for _, task := range tasks {
 			entries.Put(task)

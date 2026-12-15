@@ -20,7 +20,7 @@ func testAssembly(rt *Setup) *Setup {
 		rt.taskStore = &mockdb.MockTaskStore{}
 	}
 	if rt.registry == nil {
-		rt.registry = &taskruntime.Registry{}
+		rt.registry = taskruntime.NewRegistry()
 	}
 	if rt.models == nil {
 		rt.models = &llmruntime.Runtime{}

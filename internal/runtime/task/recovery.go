@@ -10,10 +10,11 @@ import (
 // RestoreOnStartup uses the bound application context, including its side
 // question publisher. Initial FIFO reconciliation runs after this returns.
 func RestoreOnStartup(cfg *config.Config) error {
-	r, err := Lookup(cfg)
+	q, err := LookupQueries(cfg)
 	if err != nil {
 		return err
 	}
+	r := q.registry
 	if r.execution == nil {
 		return errExecutionUnavailable
 	}
@@ -21,7 +22,7 @@ func RestoreOnStartup(cfg *config.Config) error {
 	return nil
 }
 
-func (r *Registry) restoreOnStartup(nodes db.ExplorationNodeStore) {
+func (r *taskRegistry) restoreOnStartup(nodes db.ExplorationNodeStore) {
 	exec := r.execution
 	// A previous process may have stopped with claimed intents. Only newly
 	// loaded tasks need recovery. Existing handles may still have live owners.

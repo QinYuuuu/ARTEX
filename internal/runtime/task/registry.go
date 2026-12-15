@@ -57,9 +57,9 @@ type entries struct {
 	active string
 }
 
-// Registry shares task membership and publication locks across application
+// taskRegistry shares task membership and publication locks across application
 // bindings. Only the bound view holds its application's execution resources.
-type Registry struct {
+type taskRegistry struct {
 	once      sync.Once
 	data      *registryState
 	execution *Execution
@@ -75,7 +75,7 @@ type registryState struct {
 }
 
 // Keep the zero value usable, even when first accessed concurrently.
-func (r *Registry) state() *registryState {
+func (r *taskRegistry) state() *registryState {
 	r.once.Do(func() {
 		if r.data == nil {
 			r.data = &registryState{}
@@ -84,14 +84,18 @@ func (r *Registry) state() *registryState {
 	return r.data
 }
 
-var shared Registry
+var shared taskRegistry
 
 // Get returns the process registry without resetting any live state.
-func Get() *Registry { return &shared }
+func Get() Registry { return &shared }
+
+// NewRegistry creates an isolated registry. Application startup uses Get to
+// share task membership and locks across bindings.
+func NewRegistry() Registry { return &taskRegistry{} }
 
 // exact returns the handle selected by the literal ID. Never substitute the
 // active task for a missing ID in a mutation or task-scoped query.
-func (r *Registry) exact(id string) Handle {
+func (r *taskRegistry) exact(id string) Handle {
 	state := r.state()
 	state.mu.RLock()
 	defer state.mu.RUnlock()
@@ -100,14 +104,14 @@ func (r *Registry) exact(id string) Handle {
 
 // LookupExact is for runtime callers that need the live handle. Component
 // readers use Queries.Get to obtain a detached snapshot.
-func (r *Registry) LookupExact(id string) (Handle, bool) {
+func (r *taskRegistry) LookupExact(id string) (Handle, bool) {
 	task := r.exact(id)
 	return task, task != nil
 }
 
 // LifecycleStatus reads the stored status while the task is still registered.
 // Queries.TaskStatus separately derives the display status from the engine.
-func (r *Registry) LifecycleStatus(id string) string {
+func (r *taskRegistry) LifecycleStatus(id string) string {
 	var status string
 	r.Read(func(tasks View) {
 		if task := tasks.Get(id); task != nil {
@@ -117,11 +121,11 @@ func (r *Registry) LifecycleStatus(id string) string {
 	return status
 }
 
-func (r *Registry) Exists(id string) bool { return r.exact(id) != nil }
+func (r *taskRegistry) Exists(id string) bool { return r.exact(id) != nil }
 
 // TaskSources reads the exact task after releasing the membership lock.
 // Unloaded tasks have no live ordering hints. The Store decides eligibility.
-func (r *Registry) TaskSources(id string) []int64 {
+func (r *taskRegistry) TaskSources(id string) []int64 {
 	task := r.exact(id)
 	if task == nil {
 		return nil
@@ -131,7 +135,7 @@ func (r *Registry) TaskSources(id string) []int64 {
 
 // ExplorationID resolves only exact task IDs. Return the immutable value so
 // callers never need to hold a registry lock during storage operations.
-func (r *Registry) ExplorationID(id string) (int64, bool) {
+func (r *taskRegistry) ExplorationID(id string) (int64, bool) {
 	task := r.exact(id)
 	if task == nil {
 		return 0, false
@@ -139,25 +143,35 @@ func (r *Registry) ExplorationID(id string) (int64, bool) {
 	return task.Info().ExplorationID, true
 }
 
+func (r *taskRegistry) WithAdmission(run func()) {
+	defer r.lockAdmission()()
+	run()
+}
+
+func (r *taskRegistry) WithStateChange(commit func() error) error {
+	defer r.lockStateChange()()
+	return commit()
+}
+
 // lockAdmission serializes capacity decisions with pause and deletion across
 // all views of the registry. Take it before the state-change and membership locks.
-func (r *Registry) lockAdmission() func() {
+func (r *taskRegistry) lockAdmission() func() {
 	state := r.state()
 	state.admissionMu.Lock()
 	return state.admissionMu.Unlock
 }
 
-// LockStateChange orders a database commit and the following in-memory update.
+// lockStateChange orders a database commit and the following in-memory update.
 // Callers defer the returned unlock function. Acquire it before Read or Write.
-func (r *Registry) LockStateChange() func() {
+func (r *taskRegistry) lockStateChange() func() {
 	state := r.state()
 	state.stateMu.Lock()
 	return state.stateMu.Unlock
 }
 
-// LockCompanyChange orders task creation with company unlink publication.
+// lockCompanyChange orders task creation with company unlink publication.
 // Acquire it before Read or Write, preserving the existing lock order.
-func (r *Registry) LockCompanyChange() func() {
+func (r *taskRegistry) lockCompanyChange() func() {
 	state := r.state()
 	state.companyMu.Lock()
 	return state.companyMu.Unlock
@@ -200,14 +214,14 @@ func (w Writer) SetActive(id string) bool {
 	return true
 }
 
-func (r *Registry) Read(read func(View)) {
+func (r *taskRegistry) Read(read func(View)) {
 	state := r.state()
 	state.mu.RLock()
 	defer state.mu.RUnlock()
 	read(View{entries: &state.entries})
 }
 
-func (r *Registry) Write(write func(Writer)) {
+func (r *taskRegistry) Write(write func(Writer)) {
 	state := r.state()
 	state.mu.Lock()
 	defer state.mu.Unlock()

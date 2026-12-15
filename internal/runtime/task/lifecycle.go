@@ -43,7 +43,7 @@ var errExecutionUnavailable = apperrors.New(apperrors.Unavailable, "task executi
 
 // BeginOperation shares the engine deletion barrier with task bootstrap.
 // Callers check membership separately and must release each admitted operation.
-func (r *Registry) BeginOperation(id string) (release func(), ok bool) {
+func (r *taskRegistry) BeginOperation(id string) (release func(), ok bool) {
 	if r.execution == nil {
 		return nil, false
 	}
@@ -53,7 +53,7 @@ func (r *Registry) BeginOperation(id string) (release func(), ok bool) {
 // Admit schedules work for the exact live task. Callers hold an operation slot
 // and recheck membership after any storage commit, so a removed task cannot be
 // revived through a stale handle.
-func (r *Registry) Admit(id, mode string) (queued bool, err error) {
+func (r *taskRegistry) Admit(id, mode string) (queued bool, err error) {
 	if r.execution == nil {
 		return false, errExecutionUnavailable
 	}
@@ -64,7 +64,7 @@ func (r *Registry) Admit(id, mode string) (queued bool, err error) {
 	return r.execution.Admission.Admit(task, mode)
 }
 
-func (r *Registry) RunTask(id string) {
+func (r *taskRegistry) RunTask(id string) {
 	if r.execution == nil {
 		return
 	}
@@ -83,7 +83,7 @@ type CreatedTask interface {
 }
 
 type createdTask struct {
-	registry *Registry
+	registry *taskRegistry
 	task     Handle
 }
 
@@ -112,12 +112,12 @@ func (c createdTask) Snapshot() TaskSnapshot {
 
 // CreateTask commits and publishes the handle and active selection together.
 // Release the company lock before the caller prepares or schedules the task.
-func (r *Registry) CreateTask(in dto.TaskCreate, parent string) (CreatedTask, error) {
+func (r *taskRegistry) CreateTask(in dto.TaskCreate, parent string) (CreatedTask, error) {
 	if r.execution == nil {
 		return nil, errExecutionUnavailable
 	}
 	if len(in.CompanyIDs) > 0 {
-		defer r.LockCompanyChange()()
+		defer r.lockCompanyChange()()
 	}
 	row, err := r.execution.Tasks.CreateTaskWithOptions(in.Description, in.Goal, createOptions(in))
 	if err != nil {
@@ -149,7 +149,7 @@ func Revive(a Admission, task Handle) {
 	}
 }
 
-func (r *Registry) DeleteTask(ctx context.Context, id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
+func (r *taskRegistry) DeleteTask(ctx context.Context, id string, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	exec := r.execution
 	if exec == nil {
 		return dto.TaskDeleteResult{}, errExecutionUnavailable
@@ -187,7 +187,7 @@ func (r *Registry) DeleteTask(ctx context.Context, id string, opts dto.TaskDelet
 
 // Forget atomically removes a task, its source references and its selection.
 // Archiving and deletion share this publication step.
-func (r *Registry) Forget(id string, numericID int64) {
+func (r *taskRegistry) Forget(id string, numericID int64) {
 	r.Write(func(w Writer) {
 		w.Delete(id)
 		remaining := w.List()

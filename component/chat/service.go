@@ -25,7 +25,7 @@ type service struct {
 	nodes     db.ExplorationNodeStore
 	assets    db.AssetStore
 	tasks     taskruntime.TaskReader
-	registry  taskruntime.TaskRegistry
+	registry  taskruntime.Registry
 	state     *chatruntime.State
 	execution chatruntime.Execution
 	mentions  component.ChatMentions

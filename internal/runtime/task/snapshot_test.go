@@ -17,7 +17,7 @@ func TestTaskQuerySnapshotsOwnValuesWithoutServer(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70, Description: "description", Goal: "goal", CreatedAt: at.Unix(),
 		ParentRef: "1", CoverageEnabled: true, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600}
 	handle := NewHandle(info, lifecycle, llm, nil)
-	registry := &Registry{}
+	registry := &taskRegistry{}
 	registry.Write(func(w Writer) { w.Put(handle) })
 	queries := Queries{registry: registry}
 	before := *queries.Get("7")

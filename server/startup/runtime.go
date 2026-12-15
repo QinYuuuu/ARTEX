@@ -28,7 +28,7 @@ type Setup struct {
 	life          *Resources
 	pg            *db.DB
 	taskStore     db.TaskStore
-	registry      *taskruntime.Registry
+	registry      taskruntime.Registry
 	models        *llmruntime.Runtime
 	dir           string
 	runtimeConfig *config.Config

@@ -88,12 +88,12 @@ type EngineControl interface {
 
 // PauseTask pauses one live task. It re-resolves the handle under the scheduler
 // lock so a delete barrier installed while waiting cannot be bypassed.
-func (r *Registry) PauseTask(id string) (dto.TaskControlResult, error) {
+func (r *taskRegistry) PauseTask(id string) (dto.TaskControlResult, error) {
 	return r.PauseTaskWithCause(id, PauseByUser)
 }
 
 // PauseTaskWithCause is shared with orchestration-triggered pauses.
-func (r *Registry) PauseTaskWithCause(id string, cause PauseCause) (dto.TaskControlResult, error) {
+func (r *taskRegistry) PauseTaskWithCause(id string, cause PauseCause) (dto.TaskControlResult, error) {
 	exec := r.execution
 	if exec == nil || exec.Engine == nil || exec.RequestReconcile == nil ||
 		exec.Tasks == nil || exec.Drain.Chat == nil || exec.Runner == nil {
@@ -139,7 +139,7 @@ func (r *Registry) PauseTaskWithCause(id string, cause PauseCause) (dto.TaskCont
 
 // ResumeTask admits one paused task through the shared scheduler. The paused
 // precondition is rechecked under the scheduler lock by the admission owner.
-func (r *Registry) ResumeTask(id string) (dto.TaskControlResult, error) {
+func (r *taskRegistry) ResumeTask(id string) (dto.TaskControlResult, error) {
 	exec := r.execution
 	if exec == nil || exec.Admission == nil {
 		return dto.TaskControlResult{}, errExecutionUnavailable
@@ -162,7 +162,7 @@ func (r *Registry) ResumeTask(id string) (dto.TaskControlResult, error) {
 
 // WorkerGate applies the lifecycle gates that precede a worker message. It
 // returns conflict errors directly so the component keeps their HTTP meaning.
-func (r *Registry) WorkerGate(id string) error {
+func (r *taskRegistry) WorkerGate(id string) error {
 	exec := r.execution
 	if exec == nil || exec.Engine == nil {
 		return errExecutionUnavailable
@@ -189,7 +189,7 @@ func (r *Registry) WorkerGate(id string) error {
 }
 
 // RunDetachedIntent starts one paused worker on a detached run.
-func (r *Registry) RunDetachedIntent(ctx context.Context, id string, iid int64, requestID, message, agentMessage string) error {
+func (r *taskRegistry) RunDetachedIntent(ctx context.Context, id string, iid int64, requestID, message, agentMessage string) error {
 	exec := r.execution
 	if exec == nil || exec.Engine == nil {
 		return errExecutionUnavailable
@@ -202,7 +202,7 @@ func (r *Registry) RunDetachedIntent(ctx context.Context, id string, iid int64, 
 }
 
 // ControlWork forwards pause/cancel to the engine's in-flight work registry.
-func (r *Registry) ControlWork(ctx context.Context, intentID int64, action string) error {
+func (r *taskRegistry) ControlWork(ctx context.Context, intentID int64, action string) error {
 	exec := r.execution
 	if exec == nil || exec.Engine == nil {
 		return errExecutionUnavailable
@@ -211,7 +211,7 @@ func (r *Registry) ControlWork(ctx context.Context, intentID int64, action strin
 }
 
 // CancelWorkerSide stops side questions attached to one worker intent.
-func (r *Registry) CancelWorkerSide(id string, expID, iid int64) {
+func (r *taskRegistry) CancelWorkerSide(id string, expID, iid int64) {
 	if r.execution == nil || r.execution.Engine == nil {
 		return
 	}
@@ -219,7 +219,7 @@ func (r *Registry) CancelWorkerSide(id string, expID, iid int64) {
 }
 
 // NotifyCancelled wakes the task planner with one cancelled-intent trigger.
-func (r *Registry) NotifyCancelled(id string, iid int64, summary, reason string) {
+func (r *taskRegistry) NotifyCancelled(id string, iid int64, summary, reason string) {
 	task := r.exact(id)
 	if task == nil {
 		return
@@ -228,7 +228,7 @@ func (r *Registry) NotifyCancelled(id string, iid int64, summary, reason string)
 }
 
 // Reconcile asks the scheduler to re-evaluate concurrency after a live change.
-func (r *Registry) Reconcile() {
+func (r *taskRegistry) Reconcile() {
 	if r.execution == nil || r.execution.RequestReconcile == nil {
 		return
 	}
@@ -237,7 +237,7 @@ func (r *Registry) Reconcile() {
 
 // OrderedIDs snapshots task membership without resolving agents or exposing
 // live handles to a component.
-func (r *Registry) OrderedIDs() []string {
+func (r *taskRegistry) OrderedIDs() []string {
 	tasks := r.Ordered()
 	ids := make([]string, len(tasks))
 	for i, task := range tasks {
@@ -248,7 +248,7 @@ func (r *Registry) OrderedIDs() []string {
 
 // LLMRecoveryTarget observes the revision accepted by the live task. A
 // concurrent manual switch may already have superseded the row just loaded.
-func (r *Registry) LLMRecoveryTarget(id string) (int64, LLMState, bool) {
+func (r *taskRegistry) LLMRecoveryTarget(id string) (int64, LLMState, bool) {
 	task := r.exact(id)
 	if task == nil || task.LifecycleState().Terminal {
 		return 0, LLMState{}, false
@@ -257,7 +257,7 @@ func (r *Registry) LLMRecoveryTarget(id string) (int64, LLMState, bool) {
 }
 
 // TaskLLMState reads the live provider chain for one exact task.
-func (r *Registry) TaskLLMState(id string) (LLMState, bool) {
+func (r *taskRegistry) TaskLLMState(id string) (LLMState, bool) {
 	task := r.exact(id)
 	if task == nil {
 		return LLMState{}, false
@@ -267,7 +267,7 @@ func (r *Registry) TaskLLMState(id string) (LLMState, bool) {
 
 // CommitTaskLLMState publishes a committed provider chain to the live handle.
 // It returns false when the task was removed while the commit was running.
-func (r *Registry) CommitTaskLLMState(id string, state LLMState) bool {
+func (r *taskRegistry) CommitTaskLLMState(id string, state LLMState) bool {
 	published := false
 	r.Write(func(tasks Writer) {
 		if task := tasks.Get(id); task != nil {
@@ -280,7 +280,7 @@ func (r *Registry) CommitTaskLLMState(id string, state LLMState) bool {
 
 // Touch records activity for one exact live task. The caller publishes any
 // committed audit row itself, so this only updates the runtime's activity clock.
-func (r *Registry) Touch(id string) {
+func (r *taskRegistry) Touch(id string) {
 	exec := r.execution
 	if exec == nil || exec.Engine == nil {
 		return
@@ -291,7 +291,7 @@ func (r *Registry) Touch(id string) {
 }
 
 // EmitActivity persists and broadcasts one runtime activity record.
-func (r *Registry) EmitActivity(id string, activity Activity) (dto.Activity, error) {
+func (r *taskRegistry) EmitActivity(id string, activity Activity) (dto.Activity, error) {
 	exec := r.execution
 	if exec == nil || exec.Engine == nil {
 		return dto.Activity{}, errExecutionUnavailable

@@ -55,7 +55,7 @@ func (h sourceHandle) Snapshot() TaskSnapshot {
 }
 
 func TestTaskSourcesUseExactIDAndReleaseRegistryLock(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	task := sourceHandle{fixtureHandle: "7", read: func() []int64 {
 		require.True(t, registry.state().mu.TryLock(), "source snapshot must run outside the registry lock")
 		registry.state().mu.Unlock()
@@ -74,7 +74,7 @@ func TestTaskSourcesUseExactIDAndReleaseRegistryLock(t *testing.T) {
 }
 
 func TestRegistryExistsAndExplorationIDUseExactIDs(t *testing.T) {
-	var r Registry
+	var r taskRegistry
 	r.Write(func(w Writer) {
 		w.Put(fixtureHandle("7"))
 		w.SetActive("7")
@@ -97,7 +97,7 @@ func TestRegistryExistsAndExplorationIDUseExactIDs(t *testing.T) {
 }
 
 func TestRegistryLookupExactAndLifecycleStatus(t *testing.T) {
-	var r Registry
+	var r taskRegistry
 	active := &controlHandle{fixtureHandle: "7", state: LifecycleState{Status: "running"}}
 	r.Write(func(w Writer) {
 		w.Put(active)
@@ -127,7 +127,7 @@ func TestRegistryLookupExactAndLifecycleStatus(t *testing.T) {
 }
 
 func TestRegistryPublicationIsAtomic(t *testing.T) {
-	var r Registry
+	var r taskRegistry
 	var wg sync.WaitGroup
 	for i := range 16 {
 		wg.Add(1)
@@ -158,7 +158,7 @@ func TestRegistryPublicationIsAtomic(t *testing.T) {
 }
 
 func TestRegistrySelectionAndIsolation(t *testing.T) {
-	var first, second Registry
+	first, second := NewRegistry(), NewRegistry()
 	first.Write(func(tasks Writer) {
 		tasks.Put(fixtureHandle("1"))
 		require.True(t, tasks.SetActive("1"))

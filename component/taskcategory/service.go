@@ -15,23 +15,19 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-type categoryRuntime interface {
-	CommitCategoryChange(int64, func() (*dto.TaskCategory, error)) error
-}
-
 type service struct {
-	store   db.TaskCategoryStore
-	runtime categoryRuntime
+	store    db.TaskCategoryStore
+	registry taskruntime.Registry
 }
 
 var _ component.TaskCategories = (*service)(nil)
 
 func New(cfg *config.Config) (component.TaskCategories, error) {
-	runtime, err := taskruntime.Lookup(cfg)
+	registry, err := taskruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &service{store: db.NewTaskCategoryStore(), runtime: runtime}, nil
+	return &service{store: db.NewTaskCategoryStore(), registry: registry}, nil
 }
 
 func categoryDTO(row *db.TaskCategory) *dto.TaskCategory {
@@ -96,7 +92,7 @@ func (s *service) Rename(ctx context.Context, id int64, name string) (*dto.TaskC
 		return nil, err
 	}
 	var out *dto.TaskCategory
-	err = s.runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
+	err = s.registry.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
 		row, err := s.store.Rename(ctx, id, name)
 		if err != nil {
 			return nil, classify(err)
@@ -108,7 +104,7 @@ func (s *service) Rename(ctx context.Context, id int64, name string) (*dto.TaskC
 }
 
 func (s *service) Delete(ctx context.Context, id int64) error {
-	return s.runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
+	return s.registry.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
 		deleted, err := s.store.Delete(ctx, id)
 		if err != nil {
 			return nil, classify(err)

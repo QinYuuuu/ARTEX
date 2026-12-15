@@ -11,7 +11,7 @@ import (
 
 // taskToolActions is the boundary between task tools and live execution handles.
 type taskToolActions struct {
-	registry *taskruntime.Registry
+	registry taskruntime.Registry
 	cfg      *config.Config
 }
 

@@ -21,15 +21,15 @@ type EngineReader interface {
 
 // Queries pairs a registry with its application's engine. It owns no task state.
 type Queries struct {
-	registry *Registry
+	registry *taskRegistry
 	engine   EngineReader
 }
 
-func (q *Queries) Registry() TaskRegistry { return q.registry }
+func (q *Queries) Registry() Registry { return q.registry }
 
 // Ordered returns the same display order to the runtime and the API. Capture
 // each sort key once so concurrent pin changes cannot change the comparator.
-func (r *Registry) Ordered() []Handle {
+func (r *taskRegistry) Ordered() []Handle {
 	var tasks []Handle
 	r.Read(func(v View) { tasks = v.List() })
 	type item struct {

@@ -21,7 +21,7 @@ func (h workspaceHandle) Info() dto.TaskInfo {
 func (h workspaceHandle) Notify() { h.notify() }
 
 func TestWorkspaceUsesExactIDsAndNotifiesAfterUnlock(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	notifications := 0
 	task := workspaceHandle{fixtureHandle: "7", notify: func() {
 		require.True(t, registry.state().mu.TryLock(), "notification must run outside the registry lock")
@@ -61,7 +61,7 @@ func (h goalHandle) NotifyGoal(texts []string)     { h.added(texts) }
 func (h goalHandle) NotifyGoalDeleted(text string) { h.deleted(text) }
 
 func TestGoalDeletionTargetKeepsOriginalHandle(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	var deleted []string
 	original := goalHandle{fixtureHandle: "7", deleted: func(text string) {
 		require.True(t, registry.state().mu.TryLock())
@@ -85,7 +85,7 @@ func TestGoalDeletionTargetKeepsOriginalHandle(t *testing.T) {
 func (h goalHandle) NotifyGoalEdited(oldText, newText string) { h.edited(oldText, newText) }
 
 func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
-	var registry Registry
+	var registry taskRegistry
 	var events []string
 	original := &goalHandle{fixtureHandle: "7", added: func(texts []string) {
 		require.True(t, registry.state().mu.TryLock())

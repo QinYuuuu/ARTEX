@@ -23,7 +23,7 @@ type TaskActions interface {
 
 type Tasks struct {
 	Options    component.AgentOptions
-	Registry   *taskruntime.Registry
+	Registry   taskruntime.Registry
 	Engine     taskruntime.EngineReader
 	Actions    TaskActions
 	Activities db.ActivityStore

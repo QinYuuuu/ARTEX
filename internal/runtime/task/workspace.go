@@ -7,7 +7,7 @@ import (
 )
 
 // WorkContext snapshots immutable task fields without resolving engine status.
-func (r *Registry) WorkContext(id string) (dto.TaskWorkContext, bool) {
+func (r *taskRegistry) WorkContext(id string) (dto.TaskWorkContext, bool) {
 	task := r.exact(id)
 	if task == nil {
 		return dto.TaskWorkContext{}, false
@@ -22,7 +22,7 @@ func (r *Registry) WorkContext(id string) (dto.TaskWorkContext, bool) {
 
 // GoalAdditionTarget captures the task before the write. Publish a single
 // goal event before resuming the task, even if the active selection changed.
-func (r *Registry) GoalAdditionTarget(id string) (explorationID int64, publish func(text string), ok bool) {
+func (r *taskRegistry) GoalAdditionTarget(id string) (explorationID int64, publish func(text string), ok bool) {
 	task := r.exact(id)
 	if task == nil || r.execution == nil {
 		return 0, nil, false
@@ -36,7 +36,7 @@ func (r *Registry) GoalAdditionTarget(id string) (explorationID int64, publish f
 
 // GoalEditTarget keeps notification and admission on the original task even
 // if the registry changes during the write. Publish only after a successful edit.
-func (r *Registry) GoalEditTarget(id string) (explorationID int64, publish func(oldText, newText string), ok bool) {
+func (r *taskRegistry) GoalEditTarget(id string) (explorationID int64, publish func(oldText, newText string), ok bool) {
 	task := r.exact(id)
 	if task == nil || r.execution == nil {
 		return 0, nil, false
@@ -50,7 +50,7 @@ func (r *Registry) GoalEditTarget(id string) (explorationID int64, publish func(
 
 // GoalDeletionTarget binds the exploration and post-delete notification to
 // the same task. The caller holds the operation slot through notification.
-func (r *Registry) GoalDeletionTarget(id string) (explorationID int64, notify func(string), ok bool) {
+func (r *taskRegistry) GoalDeletionTarget(id string) (explorationID int64, notify func(string), ok bool) {
 	task := r.exact(id)
 	if task == nil {
 		return 0, nil, false
@@ -60,7 +60,7 @@ func (r *Registry) GoalDeletionTarget(id string) (explorationID int64, notify fu
 
 // Notify looks up the handle after a successful write and releases the
 // registry lock before waking it. A task removed during the write is skipped.
-func (r *Registry) Notify(id string) {
+func (r *taskRegistry) Notify(id string) {
 	if task := r.exact(id); task != nil {
 		task.Notify()
 	}

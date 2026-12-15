@@ -4,8 +4,8 @@ import "github.com/Autumn-27/artex/common/dto"
 
 // CommitMetadata orders name and pin changes with other task state writes.
 // A missing row or a task removed during the commit leaves nothing to publish.
-func (r *Registry) CommitMetadata(id string, commit func() (*dto.TaskMetadata, error)) (bool, error) {
-	defer r.LockStateChange()()
+func (r *taskRegistry) CommitMetadata(id string, commit func() (*dto.TaskMetadata, error)) (bool, error) {
+	defer r.lockStateChange()()
 	metadata, err := commit()
 	if err != nil || metadata == nil {
 		return false, err
@@ -21,8 +21,8 @@ func (r *Registry) CommitMetadata(id string, commit func() (*dto.TaskMetadata, e
 // CommitCategoryChange orders persistence and publication with task metadata
 // writes and reassignment. A nil category means deletion. A failed commit
 // leaves live state unchanged; the component owns the Store operation.
-func (r *Registry) CommitCategoryChange(id int64, commit func() (*dto.TaskCategory, error)) error {
-	defer r.LockStateChange()()
+func (r *taskRegistry) CommitCategoryChange(id int64, commit func() (*dto.TaskCategory, error)) error {
+	defer r.lockStateChange()()
 	category, err := commit()
 	if err != nil {
 		return err
@@ -47,8 +47,8 @@ func (r *Registry) CommitCategoryChange(id int64, commit func() (*dto.TaskCatego
 // changes and task metadata writes. The commit returns only persisted task IDs
 // and the category name. Resolve handles after commit, then release the registry
 // read lock before updating them, preserving the assignment lock order.
-func (r *Registry) CommitCategoryAssignment(categoryID *int64, commit func() ([]string, string, error)) error {
-	defer r.LockStateChange()()
+func (r *taskRegistry) CommitCategoryAssignment(categoryID *int64, commit func() ([]string, string, error)) error {
+	defer r.lockStateChange()()
 	ids, name, err := commit()
 	if err != nil {
 		return err
@@ -76,8 +76,8 @@ func (r *Registry) CommitCategoryAssignment(categoryID *int64, commit func() ([]
 // CommitCompanyDeletion orders persistence and live association publication with
 // task creation. The component supplies the Store operation; this runtime owns
 // the shared lock and publishes only after that operation succeeds.
-func (r *Registry) CommitCompanyDeletion(id int64, commit func() (int64, error)) (int64, error) {
-	defer r.LockCompanyChange()()
+func (r *taskRegistry) CommitCompanyDeletion(id int64, commit func() (int64, error)) (int64, error) {
+	defer r.lockCompanyChange()()
 	assetsDeleted, err := commit()
 	if err != nil {
 		return 0, err

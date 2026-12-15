@@ -61,7 +61,7 @@ func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 	first := NewHandle(dto.TaskInfo{ID: "1"}, LifecycleSnapshot{Name: "live"}, LLMState{}, nil)
 	first.NotifyGoal([]string{"pending goal"})
 	wakeups := first.Wakeups()
-	registry := &Registry{}
+	registry := &taskRegistry{}
 	registry.Write(func(w Writer) { w.Put(first); w.SetActive("1") })
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ListTasks().Return([]*db.Task{
@@ -84,7 +84,7 @@ func TestTaskInsertPreservesParentWithoutChangingStoredRow(t *testing.T) {
 	row := &db.Task{ID: 7, ExplorationID: 70}
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().CreateTaskWithOptions("child", "goal", db.TaskCreateOptions{}).Return(row, nil).Once()
-	registry := &Registry{execution: &Execution{Tasks: store}}
+	registry := &taskRegistry{execution: &Execution{Tasks: store}}
 
 	child, err := registry.CreateTask(dto.TaskCreate{Description: "child", Goal: "goal"}, "3")
 	require.NoError(t, err)
@@ -97,7 +97,7 @@ func TestTaskRestoreIsolatesExecution(t *testing.T) {
 	old := handleFromRecord(row, "", nil)
 	old.NotifyHint([]string{"old hint"})
 	old.Hooks().PreToolUse(t.Context(), "Read", nil)
-	registry := &Registry{}
+	registry := &taskRegistry{}
 	registry.Write(func(w Writer) { w.Put(old); w.SetActive("7") })
 	registry.Forget("7", 7)
 
@@ -154,7 +154,7 @@ func TestCreateOptionsPreserveSelectionAndRuleOrder(t *testing.T) {
 }
 
 func TestLoadExistingPublishesOnlyAfterSuccessfulRead(t *testing.T) {
-	registry := &Registry{}
+	registry := &taskRegistry{}
 	store := mockdb.NewMockTaskStore(t)
 	rows := []*db.Task{{ID: 1, CreatedAt: time.Unix(100, 0)}, {ID: 2, CreatedAt: time.Unix(200, 0)}}
 	store.EXPECT().ListTasks().Return(rows, errors.New("read failed")).Once()

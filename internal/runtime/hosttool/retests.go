@@ -12,7 +12,7 @@ import (
 )
 
 type Retests struct {
-	Registry    *taskruntime.Registry
+	Registry    taskruntime.Registry
 	Records     db.FindingStore
 	Store       db.FindingRetestStore
 	Constraints db.TaskConstraintStore

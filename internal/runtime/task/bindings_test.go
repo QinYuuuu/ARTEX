@@ -15,7 +15,7 @@ import (
 
 func TestBindingsLifecycle(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	registry := &Registry{}
+	registry := NewRegistry()
 	registry.Write(func(tasks Writer) {
 		tasks.Put(fixtureHandle("1"))
 		tasks.SetActive("1")
@@ -28,6 +28,9 @@ func TestBindingsLifecycle(t *testing.T) {
 	}
 	_, err := Bind(cfg, nil, nil)
 	require.Error(t, err)
+	var missing *taskRegistry
+	_, err = Bind(cfg, missing, nil)
+	require.ErrorContains(t, err, "registry is required")
 	_, err = Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	release, err := Bind(cfg, registry, nil)
@@ -40,7 +43,7 @@ func TestBindingsLifecycle(t *testing.T) {
 		require.Same(t, registry, resolved)
 		resolved.Read(func(tasks View) { require.Equal(t, fixtureHandle("1"), tasks.Active()) })
 	}
-	_, err = Bind(cfg, &Registry{}, nil)
+	_, err = Bind(cfg, NewRegistry(), nil)
 	require.ErrorContains(t, err, "already registered")
 	release()
 	_, err = Lookup(cfg)
@@ -56,10 +59,10 @@ func TestBindingsLifecycle(t *testing.T) {
 }
 
 func TestBindingsShareOnlyThePublishedRegistry(t *testing.T) {
-	first, second := &Registry{}, &Registry{}
+	first, second := &taskRegistry{}, &taskRegistry{}
 	for _, tc := range []struct {
 		id       string
-		registry *Registry
+		registry *taskRegistry
 	}{{"first", first}, {"alias", first}, {"second", second}} {
 		cfg := &config.Config{RuntimeID: t.Name() + tc.id}
 		release, err := Bind(cfg, tc.registry, nil)
@@ -74,7 +77,7 @@ func TestBindingsShareOnlyThePublishedRegistry(t *testing.T) {
 }
 
 func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
-	r := &Registry{}
+	r := &taskRegistry{}
 	first := &config.Config{RuntimeID: t.Name() + "1"}
 	second := &config.Config{RuntimeID: t.Name() + "2"}
 	release, err := Bind(first, r, queryEngine{last: 7})
@@ -100,7 +103,7 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 
 func TestExecutionBindingAndRun(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	registry := &Registry{}
+	registry := &taskRegistry{}
 	registry.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.SetActive("7") })
 	app, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -146,9 +149,9 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	bound, err := Lookup(cfg)
 	require.NoError(t, err)
 	require.Same(t, bound, ops)
-	require.Same(t, registry.state(), bound.state())
 	q, err := LookupQueries(cfg)
 	require.NoError(t, err)
+	require.Same(t, registry.state(), q.registry.state())
 	require.Same(t, reader, q)
 	require.Same(t, bound, q.Registry())
 	again, _, err := LookupExecution(cfg)
@@ -237,7 +240,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 
 func TestBindDoesNotInheritExecution(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	source := &Registry{execution: &Execution{}}
+	source := &taskRegistry{execution: &Execution{}}
 	source.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
 	release, err := Bind(cfg, source, nil)
 	require.NoError(t, err)
@@ -260,7 +263,7 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 }
 
 func TestArchiveNotificationsFollowApplicationBinding(t *testing.T) {
-	registry := &Registry{}
+	registry := NewRegistry()
 	bind := func(id string) (*config.Config, *ArchiveSignal, func()) {
 		cfg := &config.Config{RuntimeID: id}
 		release, err := Bind(cfg, registry, nil)

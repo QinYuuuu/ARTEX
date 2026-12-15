@@ -69,7 +69,7 @@ func TestPlannerCompletesOnlyAfterLastIntentAndGuardedCommit(t *testing.T) {
 		info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 		task := newTestHandle(info)
 		runs := taskruntime.NewRuns()
-		runs.Registry = &taskruntime.Registry{}
+		runs.Registry = taskruntime.NewRegistry()
 		runs.Registry.Write(func(w taskruntime.Writer) { w.Put(task) })
 		intents := mockcomponent.NewMockTaskIntents(t)
 		writer := mockcomponent.NewMockActivityWriter(t)

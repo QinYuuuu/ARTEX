@@ -74,7 +74,7 @@ func TestPromotionCandidatesUseNanosecondsAndLegacyCreationTime(t *testing.T) {
 	}
 	first, second := queued("20", at-1), queued("2", 0)
 	third, last := queued("10", at), queued("1", at+1)
-	var registry Registry
+	var registry taskRegistry
 	registry.Write(func(w Writer) {
 		for _, h := range []Handle{last, third, second, first} {
 			w.Put(h)
