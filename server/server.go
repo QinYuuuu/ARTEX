@@ -84,3 +84,8 @@ func (s *Server) startRuntime(ctx context.Context, cfg *config.Config, reviews *
 	reviews.Connect(s.models)
 	return nil
 }
+
+// WorkerCount reports the live worker setting used by the task scheduler.
+func (s *Server) WorkerCount() int {
+	return s.scheduler.Settings.Workers()
+}

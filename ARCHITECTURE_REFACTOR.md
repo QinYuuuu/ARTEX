@@ -8,7 +8,7 @@
 
 | 模块 | 职责 |
 | --- | --- |
-| [cmd/artex](cmd/artex/main.go) | 初始化共享资源，管理服务启动和退出。 |
+| [cmd/artex](cmd/artex/main.go) | 解析命令行参数，处理更新引导和进程信号，管理数据库、维护任务及业务服务的生命周期，等待 HTTP 请求清理完成后返回退出码。 |
 | [server](server/server.go) | Server 协调启动顺序，[startup](server/startup/) 恢复配置并初始化内置数据，[cron](server/cron/) 管理后台任务。[任务绑定](server/task_bindings.go) 将调度器和执行循环连接到同一份运行状态。 |
 | [internal](internal/) | 运行模块持有各自的状态、锁和取消句柄。模型客户端、限流和健康状态按配置 ID 隔离。 |
 | [db](db/) · [builder](builder/) | 同属基础设施层。`db` 保留在根目录，管理 PostgreSQL 和 Store。`builder` 封装外部协议、文件和 SQLite。 |
