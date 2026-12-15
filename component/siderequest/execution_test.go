@@ -10,8 +10,8 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/llmcontext"
+	"github.com/Autumn-27/artex/common/tests"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
-	"github.com/Autumn-27/artex/internal/testutil"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -57,7 +57,7 @@ func TestProviderValidatesPersistedAndCachedIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			models := &testModels{current: tc.current, cached: tc.cached, exists: tc.exists, available: tc.available}
 			if !tc.nilProvider {
-				models.provider = &testutil.LLMProvider{}
+				models.provider = &tests.LLMProvider{}
 			}
 			s := &execution{models: models}
 			got, err := s.Provider(sideruntime.ModelForConfig(cfg, tc.profileID, "fixture"))
@@ -111,7 +111,7 @@ func TestRunPersistsAnswerUsageAndRetriesFinalWrite(t *testing.T) {
 				require.Equal(t, 1024, req.MaxTokens)
 				require.Contains(t, req.Messages[len(req.Messages)-1].Text(), "expanded question")
 			}
-			provider := &testutil.LLMProvider{
+			provider := &tests.LLMProvider{
 				CompleteFunc: func(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 					checkRequest(ctx, req)
 					return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("answer")}}, "end_turn", llm.Usage{InputTokens: 19, OutputTokens: 4}, nil
@@ -174,7 +174,7 @@ func TestRunTerminalErrorsPersistOutsideCancelledContext(t *testing.T) {
 				final = row
 				return true, nil
 			})
-			s.Run(ctx, cancel, e, snap.Parent, &testutil.LLMProvider{}, snap, "question")
+			s.Run(ctx, cancel, e, snap.Parent, &tests.LLMProvider{}, snap, "question")
 			require.Equal(t, tc.status, final.Status)
 			require.Equal(t, tc.message, final.Error)
 		})
@@ -194,7 +194,7 @@ func TestRunCancelsBlockedProviderWhenPersistedRequestDisappears(t *testing.T) {
 		final = row
 		return true, nil
 	})
-	provider := &testutil.LLMProvider{CompleteFunc: func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	provider := &tests.LLMProvider{CompleteFunc: func(ctx context.Context, _ llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 		<-ctx.Done()
 		return llm.Message{}, "", llm.Usage{InputTokens: 19}, ctx.Err()
 	}}
@@ -227,7 +227,7 @@ func TestRunSavesSummaryForAdmittedGeneration(t *testing.T) {
 	})).Return(failure).Once()
 	var final dto.SideRequest
 	store.EXPECT().Update(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, row dto.SideRequest) (bool, error) { final = row; return true, nil })
-	provider := &testutil.LLMProvider{CompleteFunc: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	provider := &tests.LLMProvider{CompleteFunc: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("history summary")}}, "end_turn", llm.Usage{InputTokens: 13}, nil
 	}}
 	s.Run(ctx, cancel, e, snap.Parent, provider, snap, "question")

@@ -8,19 +8,19 @@ import (
 	"testing"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/internal/testutil"
+	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
 
 func TestCheckpointDeepCopyAndBoundaries(t *testing.T) {
 	var snapshots []dto.SideQuestionSnapshot
-	p := BindProvider(&testutil.LLMProvider{CompleteFunc: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
-		return testutil.AssistantText("finished"), "end_turn", llm.Usage{}, nil
+	p := BindProvider(&tests.LLMProvider{CompleteFunc: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+		return tests.AssistantText("finished"), "end_turn", llm.Usage{}, nil
 	}}, dto.ModelConfig{Model: "actual"}, 0, "direct")
 	ctx := WithPublisher(t.Context(), func(s dto.SideQuestionSnapshot) { snapshots = append(snapshots, s) })
 	ctx, deps := AttachCapture(ctx, dto.SideQuestionParent{ConversationID: 1}, harness.QueryDeps{}, p)
-	req := testutil.SideRequestFixture()
+	req := tests.SideRequestFixture()
 	if _, _, _, err := deps.CallModelSync(ctx, req); err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +43,8 @@ func TestCheckpointDeepCopyAndBoundaries(t *testing.T) {
 	if len(snapshots) != 2 {
 		t.Fatal("auxiliary completion replaced snapshot")
 	}
-	terminal := testutil.SideRequestFixture().Messages[1:]
-	terminal = append(terminal, testutil.AssistantText("terminal answer"))
+	terminal := tests.SideRequestFixture().Messages[1:]
+	terminal = append(terminal, tests.AssistantText("terminal answer"))
 	FinishCapture(ctx, terminal)
 	last := snapshots[len(snapshots)-1]
 	if last.Request.Messages[0].Text() != "<system-reminder>date</system-reminder>" || len(last.Request.Messages) != 5 {
@@ -58,7 +58,7 @@ func TestCheckpointDeepCopyAndBoundaries(t *testing.T) {
 
 func TestSnapshotExcludesPartialStream(t *testing.T) {
 	var snapshots []dto.SideQuestionSnapshot
-	provider := BindProvider(&testutil.LLMProvider{StreamFunc: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	provider := BindProvider(&tests.LLMProvider{StreamFunc: func(context.Context, llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 		return func(y func(llm.StreamEvent, error) bool) {
 			if !y(llm.StreamEvent{Type: llm.SETextDelta, Text: "complete"}, nil) {
 				return
@@ -68,7 +68,7 @@ func TestSnapshotExcludesPartialStream(t *testing.T) {
 	}}, dto.ModelConfig{Model: "selected", Stream: true}, 2, "selected")
 	ctx := WithPublisher(t.Context(), func(s dto.SideQuestionSnapshot) { snapshots = append(snapshots, s) })
 	ctx, deps := AttachCapture(ctx, dto.SideQuestionParent{ConversationID: 2}, harness.QueryDeps{}, provider)
-	for ev, err := range deps.CallModel(ctx, testutil.SideRequestFixture()) {
+	for ev, err := range deps.CallModel(ctx, tests.SideRequestFixture()) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,10 +84,10 @@ func TestSnapshotExcludesPartialStream(t *testing.T) {
 		t.Fatalf("wrong selected model/checkpoint: %+v", last)
 	}
 	count := len(snapshots)
-	for range deps.CallModel(ctx, testutil.SideRequestFixture()) {
+	for range deps.CallModel(ctx, tests.SideRequestFixture()) {
 		break
 	}
-	if len(snapshots) != count+1 || len(snapshots[len(snapshots)-1].Request.Messages) != len(testutil.SideRequestFixture().Messages) {
+	if len(snapshots) != count+1 || len(snapshots[len(snapshots)-1].Request.Messages) != len(tests.SideRequestFixture().Messages) {
 		t.Fatal("consumer stop published partial reply")
 	}
 }
