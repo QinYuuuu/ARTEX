@@ -1,91 +1,89 @@
+// Package server coordinates application startup and background workers.
+// The command owns the database pools, HTTP listener and shutdown signal.
 package server
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
+	"sync"
 
-	"github.com/Autumn-27/artex/component/skillsync"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
-	"github.com/Autumn-27/artex/db"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	"github.com/Autumn-27/artex/server/cron"
 	"github.com/Autumn-27/artex/server/startup"
 )
 
-// Server coordinates startup. The caller owns the lifetime and database pool.
-type Server struct {
-	*Runtime
-	scheduler *taskruntime.Scheduler
+// Prepare runs after PostgreSQL migration and before optional SQLite setup.
+func Prepare(ctx context.Context) error {
+	return startup.RecoverInterruptedRetests(ctx)
 }
 
-func New(ctx context.Context, life *Lifetime, cfg *config.Config) (*Server, error) {
-	if life == nil {
-		return nil, fmt.Errorf("server lifetime is required")
-	}
-	pg := db.GetDB()
-	if pg == nil {
-		return nil, db.ErrDBUninitialized
-	}
-	s := &Server{Runtime: &Runtime{
-		life: life, pg: pg, taskStore: db.NewTaskStoreWithDB(pg),
-		models: llmruntime.Get(), registry: taskruntime.Get(),
-	}}
-	reviews := &llmruntime.ReviewModels{}
-	if err := s.initRuntimeResources(cfg, reviews); err != nil {
-		return nil, err
-	}
-	if err := s.startRuntime(ctx, cfg, reviews); err != nil {
-		life.Shutdown(err)
-		return nil, err
-	}
-	return s, nil
+// StartMaintenance keeps update workers independent of request cancellation.
+// The caller must defer the returned stop until HTTP draining has finished.
+func StartMaintenance(boot dto.UpdateBootState) func() {
+	return cron.StartMaintenance(context.Background(), boot)
 }
 
-func (s *Server) startRuntime(ctx context.Context, cfg *config.Config, reviews *llmruntime.ReviewModels) error {
-	syncer, err := skillsync.New(cfg)
+// Lifetime coordinates one application run. Defer Shutdown before starting
+// services so early returns follow the same cleanup path as normal exits.
+type Lifetime struct {
+	once      sync.Once
+	jobs      cron.Manager
+	resources startup.Resources
+}
+
+// Ready is the detached startup snapshot used to build the HTTP router.
+type Ready struct {
+	Config      config.Config
+	WorkerCount int
+}
+
+// Start interleaves recovery and worker startup in dependency order. The
+// listener outlives request cancellation and is joined by jobs.Stop.
+func (l *Lifetime) Start(ctx context.Context, cfg *config.Config) (ready Ready, err error) {
+	setup, err := l.resources.Initialize(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("initialize skill sync: %w", err)
+		return Ready{}, err
 	}
-	ctx, releaseContext, ok := s.life.users.Begin(ctx)
-	if !ok {
-		return fmt.Errorf("server resource owner is stopping")
+	// Only the caller that claimed the resources may unwind this run.
+	// Finish the startup reservation before Shutdown waits for users.
+	defer func() {
+		setup.Finish()
+		if err != nil {
+			l.Shutdown(err)
+		}
+	}()
+	if proxy := setup.Listener(); proxy != nil {
+		l.jobs.StartTrafficProxy(context.Background(), cfg.ProxyAddr, proxy)
 	}
-	// Shutdown must wait for startup even if cancellation races with binding.
-	defer context.AfterFunc(ctx, releaseContext)
-	b := &runtimeBindings{ctx: ctx, skills: syncer}
-	if err := b.bind(s); err != nil {
-		return fmt.Errorf("initialize runtime bindings: %w", err)
+	work, err := setup.Bind(cfg, &l.jobs)
+	if err != nil {
+		return Ready{}, err
 	}
-	ctx = b.ctx
-	if err := b.maintenance.Recover(ctx); err != nil {
-		slog.Warn("recover side requests", "error", err)
+	ctx = work.Context
+	app := setup.RuntimeConfig()
+	l.jobs.StartSideSnapshots(ctx, work.Flush)
+	setup.ApplyRetryPolicy()
+	l.jobs.StartSkillSync(ctx, work.Skills)
+	setup.SeedBuiltins()
+	l.jobs.StartEvidenceGC(ctx, work.Evidence)
+	startup.SeedInterpreter()
+	l.jobs.StartServices(ctx, &app, work.Reconcile)
+
+	if err := setup.RestoreTasks(); err != nil {
+		return Ready{}, err
 	}
-	workers := &s.life.cron
-	if s.pg != nil {
-		workers.StartSideSnapshots(ctx, b.maintenance.Flush)
-	}
-	s.models.ApplyRetryPolicy()
-	if s.pg != nil {
-		workers.StartSkillSync(ctx, syncer)
-		startup.SeedBuiltins(s.pg)
-		workers.StartEvidenceGC(ctx, b.evidence)
-		startup.SeedInterpreter()
-		workers.StartServices(ctx, s.runtimeConfig, s.scheduler.Reconcile)
-	}
-	b.agents.RestoreOnStartup()
-	if err := taskruntime.RestoreOnStartup(s.runtimeConfig); err != nil {
-		return fmt.Errorf("restore task runtimes: %w", err)
-	}
-	workers.StartInitialReconcile(ctx, s.scheduler.Reconcile)
-	if s.pg != nil {
-		workers.StartTaskArchiveWorker(ctx, s.dir, s.runtimeConfig)
-	}
-	reviews.Connect(s.models)
-	return nil
+	l.jobs.StartInitialReconcile(ctx, work.Reconcile)
+	l.jobs.StartTaskArchiveWorker(ctx, work.Dir, &app)
+	setup.ConnectReviews()
+	return Ready{Config: app, WorkerCount: setup.WorkerCount()}, nil
 }
 
-// WorkerCount reports the live worker setting used by the task scheduler.
-func (s *Server) WorkerCount() int {
-	return s.scheduler.Settings.Workers()
+// Shutdown seals admission before joining workers. Their final writes and all
+// other resource users must finish before startup bindings can be released.
+func (l *Lifetime) Shutdown(cause error) {
+	l.once.Do(func() {
+		l.resources.Cancel(cause)
+		l.jobs.Stop()
+		l.resources.Close()
+	})
 }

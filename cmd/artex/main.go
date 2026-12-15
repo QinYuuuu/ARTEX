@@ -25,8 +25,6 @@ import (
 	"github.com/Autumn-27/artex/internal/updateruntime"
 	"github.com/Autumn-27/artex/selfupdate"
 	"github.com/Autumn-27/artex/server"
-	"github.com/Autumn-27/artex/server/cron"
-	"github.com/Autumn-27/artex/server/startup"
 )
 
 // Release builds set this with -ldflags "-X main.version=<tag>".
@@ -128,7 +126,7 @@ func runApplication(sigCtx context.Context, cfg *config.Config, boot dto.UpdateB
 		slog.Error("migrate database", "error", err)
 		return 1
 	}
-	if err := startup.RecoverInterruptedRetests(sigCtx); err != nil {
+	if err := server.Prepare(sigCtx); err != nil {
 		slog.Error("recover exploration", "error", err)
 		return 1
 	}
@@ -150,14 +148,14 @@ func runApplication(sigCtx context.Context, cfg *config.Config, boot dto.UpdateB
 }
 
 func runServices(sigCtx context.Context, cfg *config.Config, boot dto.UpdateBootState) int {
-	var life server.Lifetime
-	defer life.Shutdown(agent.AbortShutdown)
+	var services server.Lifetime
+	defer services.Shutdown(agent.AbortShutdown)
 
 	ctx, stopApp := applicationContext()
 	defer stopApp() // Covers startup and listen errors before the HTTP shutdown hook.
 
 	// Maintenance has its own lifetime and must survive HTTP draining.
-	stopMaintenance := cron.StartMaintenance(context.Background(), boot)
+	stopMaintenance := server.StartMaintenance(boot)
 	defer stopMaintenance()
 
 	_ = os.MkdirAll(cfg.SkillDir, 0o755)
@@ -167,18 +165,18 @@ func runServices(sigCtx context.Context, cfg *config.Config, boot dto.UpdateBoot
 		slog.Error("load JWT key", "error", err)
 		return 1
 	}
-	srv, err := server.New(ctx, &life, cfg)
+	ready, err := services.Start(ctx, cfg)
 	if err != nil {
 		slog.Error("initialize server", "error", err)
 		return 1
 	}
-	httpSrv, err := newHTTPServer(srv.RuntimeConfig(), cfg.ListenAddr, cfg.DataDir, key)
+	httpSrv, err := newHTTPServer(ready.Config, cfg.ListenAddr, cfg.DataDir, key)
 	if err != nil {
 		slog.Error("initialize router", "error", err)
 		return 1
 	}
 	httpSrv.RegisterOnShutdown(stopApp)
-	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, cfg.ListenAddr, cfg.DataDir, srv.WorkerCount())
+	log.Printf("ARTEX %s backend starting on %s (data=%s, workers=%d)", version, cfg.ListenAddr, cfg.DataDir, ready.WorkerCount)
 	return runHTTP(sigCtx, updateruntime.RestartRequested(), httpSrv.Run)
 }
 

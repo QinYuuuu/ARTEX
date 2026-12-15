@@ -1,6 +1,5 @@
-// Package startup contains synchronous, one-time application preparation.
-// Call it before starting workers or accepting requests, never from constructors
-// of ordinary handlers, components or stores.
+// Package startup prepares and binds application resources. The server owns
+// the order of recovery, worker startup and shutdown.
 package startup
 
 import (
