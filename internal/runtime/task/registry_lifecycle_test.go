@@ -52,7 +52,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	restored := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
 	s, _, _ := admissionFixture(t)
 	r := s.registry
-	r.execution = &execution{Engine: s.engine, Scheduler: s}
+	r.execution = &execution{Scheduler: s}
 	created, err := r.CommitCreation(false, func() (dto.TaskInitialState, error) {
 		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}}, nil
 	})
@@ -84,36 +84,30 @@ func TestDeleteDrainAndStop(t *testing.T) {
 	e := testEngine()
 	e.resources.Runs.Registry = r
 	startIdleTask(t, e.resources.Runs, r.exact("7"))
-	r.execution = &execution{
-		Drain: drain{
-			Runs: e.resources.Runs,
-			Chat: drainChat{
-				cancel: func(id string, cause error) {
-					require.Equal(t, "7", id)
-					require.ErrorIs(t, cause, apperrors.AbortTaskDeleted)
-					events = append(events, "cancel")
-				},
-				busy: func(string) bool { events = append(events, "wait"); return false },
-			},
-			SideQuestions: func(c context.Context, id string) error {
-				events = append(events, "side")
-				deadline, _ := c.Deadline()
-				require.Equal(t, wantDeadline, deadline)
-				return nil
-			},
+	e.chat = drainChat{
+		cancel: func(id string, cause error) {
+			require.Equal(t, "7", id)
+			require.ErrorIs(t, cause, apperrors.AbortTaskDeleted)
+			events = append(events, "cancel")
 		},
-		Engine: e,
-		EvictAgents: func(id string) {
-			require.False(t, r.Exists(id))
-			require.Equal(t, "8", r.ActiveID())
-			require.False(t, e.Started(id))
-			events = append(events, "evict")
-		},
+		busy: func(string) bool { events = append(events, "wait"); return false },
 	}
-	require.NoError(t, r.DrainTask(ctx, "7", "busy"))
+	e.drainSide = func(c context.Context, id string) error {
+		events = append(events, "side")
+		deadline, _ := c.Deadline()
+		require.Equal(t, wantDeadline, deadline)
+		return nil
+	}
+	e.evictAgents = func(id string) {
+		require.False(t, r.Exists(id))
+		require.Equal(t, "8", r.ActiveID())
+		require.False(t, e.Started(id))
+		events = append(events, "evict")
+	}
+	require.NoError(t, e.DrainTask(ctx, "7", "busy"))
 	r.Forget("7", 7)
 	require.True(t, e.Started("7"))
-	r.StopExecution("7")
+	e.StopTask("7")
 	require.Equal(t, []string{"cancel", "wait", "side", "evict"}, events)
 }
 
@@ -219,7 +213,8 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 	}
 	s, _, _ := admissionFixture(t)
 	r := s.registry
-	r.execution = &execution{Context: app, Recovery: recovery, Intents: intents, Engine: s.engine}
+	r.execution = &execution{Recovery: recovery, Scheduler: s}
+	s.engine.appCtx = app
 	s.engine.resources.Intents = intents
 	for _, exp := range []int64{70, 20, 10} {
 		intents.EXPECT().HasActiveIntent(exp).Run(func(int64) {
@@ -232,7 +227,7 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 	}
 	existing := NewHandle(fixtureHandle("5").Info(), LifecycleSnapshot{Status: "running"}, LLMState{}, nil)
 	r.write(func(w registryWriter) { w.Put(existing); w.SetActive("5") })
-	r.restoreOnStartup()
+	s.engine.restoreOnStartup(r)
 	require.Equal(t, []string{"reset 1", "reset 2", "reset 3", "reset 4", "run 70", "run 20", "run 10"}, events)
 	require.False(t, s.engine.Started("3"))
 	require.False(t, s.engine.Started("4"))
@@ -249,8 +244,8 @@ func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
 	recovery.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
 	s, _, _ := admissionFixture(t)
 	r := s.registry
-	r.execution = &execution{Context: t.Context(), Recovery: recovery, Engine: s.engine}
-	archive := archiveWorker{registry: r}
+	r.execution = &execution{Recovery: recovery, Scheduler: s}
+	archive := archiveWorker{registry: r, scheduler: s}
 	archive.LoadRestoredTask(7)
 	require.True(t, s.engine.IsPaused("7"))
 	require.False(t, s.engine.IsPaused("8"))
@@ -291,25 +286,23 @@ func (h *controlHandle) NotifyCancelled(iid int64, summary, reason string) {
 	h.cancelled = append(h.cancelled, summary+"/"+reason)
 }
 
-func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *engine, *int, *mockdb.MockTaskStore) {
+func controlFixture(t *testing.T, task *controlHandle) (*scheduler, *engine, *int, *mockdb.MockTaskStore) {
 	t.Helper()
 	s, store, _ := admissionFixture(t, task)
 	reconciled := 0
 	s.requestReconcile = func(func()) { reconciled++ }
-	registry := s.registry
-	registry.execution = &execution{Engine: s.engine, Scheduler: s, Drain: drain{Chat: drainChat{}, Runs: s.Runs}}
-	registry.SelectActive(task.TaskID())
-	return registry, s.engine, &reconciled, store
+	s.registry.SelectActive(task.TaskID())
+	return s, s.engine, &reconciled, store
 }
 
 func allowControl(LifecycleState) error { return nil }
 
 func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running", Queued: true}}
-	registry, engine, reconciled, store := controlRegistry(t, task)
+	s, engine, reconciled, store := controlFixture(t, task)
 	ctx := engine.resources.Runs.ExecContext(t.Context(), "7")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
-	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
+	err := s.CommitPause("7", PauseByUser, allowControl)
 	require.NoError(t, err)
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByUser)
 	require.True(t, engine.IsPaused("7"))
@@ -320,10 +313,10 @@ func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
 
 func TestPauseTaskCompensatesWhenCommitFails(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
-	registry, engine, reconciled, store := controlRegistry(t, task)
+	s, engine, reconciled, store := controlFixture(t, task)
 	failure := errors.New("pause failed")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", failure).Once()
-	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
+	err := s.CommitPause("7", PauseByUser, allowControl)
 	require.ErrorIs(t, err, failure)
 	require.False(t, task.LifecycleState().Paused)
 	require.False(t, engine.IsPaused("7"))
@@ -332,20 +325,19 @@ func TestPauseTaskCompensatesWhenCommitFails(t *testing.T) {
 
 func TestPauseTaskKeepsExistingEnginePause(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
-	registry, engine, _, store := controlRegistry(t, task)
+	s, engine, _, store := controlFixture(t, task)
 	engine.Pause("7", PauseByUser)
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
-	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
+	err := s.CommitPause("7", PauseByUser, allowControl)
 	require.Error(t, err)
 	require.True(t, engine.IsPaused("7"), "an already paused engine must not be resumed by compensation")
 }
 
 func TestControlValidationUnderAdmissionLock(t *testing.T) {
 	h := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "done", Paused: true})
-	s, store, _ := admissionFixture(t, h)
+	s, _, _ := admissionFixture(t, h)
 	r := s.registry
 	engine := s.engine
-	r.execution = &execution{Engine: engine, Scheduler: s, Drain: drain{Chat: drainChat{}}}
 	rejected := errors.New("rejected")
 	validate := func(state LifecycleState) error {
 		require.Equal(t, LifecycleState{Status: "done", Terminal: true, Paused: true}, state)
@@ -353,7 +345,7 @@ func TestControlValidationUnderAdmissionLock(t *testing.T) {
 		require.EqualValues(t, 1, s.Runs.InflightCount("7"))
 		return rejected
 	}
-	require.ErrorIs(t, r.CommitPause("7", PauseByUser, validate, store.ApplyTaskPause), rejected)
+	require.ErrorIs(t, s.CommitPause("7", PauseByUser, validate), rejected)
 	_, err := s.ResumePaused("7", validate)
 	require.ErrorIs(t, err, rejected)
 	require.False(t, engine.IsPaused("7"))
@@ -362,30 +354,31 @@ func TestControlValidationUnderAdmissionLock(t *testing.T) {
 
 func TestWorkerGatePreservesConflictOrder(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Queued: true}}
-	registry, engine, _, _ := controlRegistry(t, task)
-	require.True(t, registry.BeginDelete("7"))
-	err := registry.WorkerGate("7")
+	s, engine, _, _ := controlFixture(t, task)
+	require.True(t, s.BeginDelete("7"))
+	err := engine.WorkerGate("7")
 	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除，无法向 Worker 发送消息"), err)
 
 	engine.resources.Runs.AbortDelete("7", false)
-	err = registry.WorkerGate("7")
+	err = engine.WorkerGate("7")
 	require.Equal(t, apperrors.New(apperrors.Conflict, "排队中的任务无法向 Worker 发送消息"), err)
 
 	engine.Pause("7", PauseByUser)
-	err = registry.WorkerGate("7")
+	err = engine.WorkerGate("7")
 	require.Equal(t, apperrors.New(apperrors.Conflict, "任务已暂停，请先恢复任务再向 Worker 发送消息"), err)
 }
 
 func TestWorkerGateRejectsSettling(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
-	registry, engine, _, _ := controlRegistry(t, task)
+	_, engine, _, _ := controlFixture(t, task)
 	engine.resources.Deadlines.markSettling("7")
-	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在收尾，无法向 Worker 发送消息"), registry.WorkerGate("7"))
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在收尾，无法向 Worker 发送消息"), engine.WorkerGate("7"))
 }
 
 func TestLLMStatePublicationAndActivity(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
-	registry, engine, _, _ := controlRegistry(t, task)
+	s, engine, _, _ := controlFixture(t, task)
+	registry := s.registry
 	profile := int64(4)
 	registry.CommitTaskLLMState("7", LLMState{ProfileIDs: []int64{4}, ActiveID: &profile})
 	state, ok := registry.TaskLLMState("7")
@@ -396,38 +389,31 @@ func TestLLMStatePublicationAndActivity(t *testing.T) {
 	writer := mockcomponent.NewMockActivityWriter(t)
 	engine.resources.Events.Writer = writer
 	writer.EXPECT().Append(task.Info(), dto.ActivityEvent{Kind: "llm_switch"}).Return(1, nil).Once()
-	out, err := registry.EmitActivity("7", Activity{Kind: "llm_switch"})
+	out, err := engine.EmitTaskActivity("7", Activity{Kind: "llm_switch"})
 	require.NoError(t, err)
 	require.Equal(t, "llm_switch", out.Kind)
-	_, err = registry.EmitActivity("missing", Activity{})
+	_, err = engine.EmitTaskActivity("missing", Activity{})
 	require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
 }
 
 func TestExecutionBindingRequiresControlResources(t *testing.T) {
 	control := func() execution {
-		return execution{
-			Context:     context.Background(),
-			Recovery:    mockcomponent.NewMockTaskRecovery(t),
-			Intents:     mockcomponent.NewMockTaskIntents(t),
-			Scheduler:   &scheduler{},
-			Engine:      testEngine(),
-			EvictAgents: func(string) {},
-			Drain: drain{
-				Chat: drainChat{}, Runs: newRuns(),
-				SideQuestions: func(context.Context, string) error { return nil },
-			},
-		}
+		s, _, _ := admissionFixture(t)
+		return execution{Recovery: mockcomponent.NewMockTaskRecovery(t), Scheduler: s}
 	}
 	for _, tc := range []struct {
 		name string
 		edit func(*execution)
 	}{
 		{"recovery", func(e *execution) { e.Recovery = nil }},
-		{"intents", func(e *execution) { e.Intents = nil }},
-		{"engine", func(e *execution) { e.Engine = nil }},
+		{"intents", func(e *execution) { e.Scheduler.engine.resources.Intents = nil }},
+		{"engine", func(e *execution) { e.Scheduler.engine = nil }},
 		{"scheduler", func(e *execution) { e.Scheduler = nil }},
-		{"chat", func(e *execution) { e.Drain.Chat = nil }},
-		{"runs", func(e *execution) { e.Drain.Runs = nil }},
+		{"chat", func(e *execution) { e.Scheduler.engine.chat = nil }},
+		{"context", func(e *execution) { e.Scheduler.engine.appCtx = nil }},
+		{"side", func(e *execution) { e.Scheduler.engine.drainSide = nil }},
+		{"eviction", func(e *execution) { e.Scheduler.engine.evictAgents = nil }},
+		{"runs", func(e *execution) { e.Scheduler.engine.resources.Runs = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exec := control()
@@ -440,7 +426,8 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 
 func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
 	h := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Paused: true}}
-	r, _, _, _ := controlRegistry(t, h)
+	s, _, _, _ := controlFixture(t, h)
+	r := s.registry
 	require.Equal(t, []string{"7"}, r.OrderedIDs())
 	require.True(t, r.CommitTaskLLMState("7", LLMState{ChainRevision: 7}))
 	exp, state, ok := r.LLMRecoveryTarget("7")
@@ -458,22 +445,22 @@ func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
 
 func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {
 	h := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running"}}
-	r, engine, reconciled, store := controlRegistry(t, h)
+	s, engine, reconciled, store := controlFixture(t, h)
 	var causes []error
-	r.execution.Drain.Chat = drainChat{cancel: func(id string, cause error) {
+	engine.chat = drainChat{cancel: func(id string, cause error) {
 		require.Equal(t, "7", id)
 		require.True(t, h.LifecycleState().Paused)
 		causes = append(causes, cause)
 	}}
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
 	ctx := engine.resources.Runs.ExecContext(t.Context(), "7")
-	err := r.CommitPause("7", PauseByOrchestrator, allowControl, store.ApplyTaskPause)
+	err := s.CommitPause("7", PauseByOrchestrator, allowControl)
 	require.Error(t, err)
 	require.Empty(t, causes)
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByOrchestrator)
 	ctx = engine.resources.Runs.ExecContext(t.Context(), "7")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
-	err = r.CommitPause("7", PauseByOrchestrator, allowControl, store.ApplyTaskPause)
+	err = s.CommitPause("7", PauseByOrchestrator, allowControl)
 	require.NoError(t, err)
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByOrchestrator)
 	require.Equal(t, []error{apperrors.AbortChatPausedWithTask}, causes)
@@ -497,22 +484,20 @@ func (c drainChat) Busy(id string) bool { return c.busy(id) }
 func TestDrainWaitsForChatAndOperationsWithinSharedBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		runs := newRuns()
+		e := testEngine()
+		runs := e.resources.Runs
 		require.True(t, runs.BeginTaskOperation("7"))
 		var busy atomic.Bool
 		busy.Store(true)
 		var cancelled error
 		var deadline time.Time
-		d := drain{
-			Runs: runs,
-			Chat: drainChat{
-				cancel: func(id string, cause error) { cancelled = cause },
-				busy:   func(string) bool { return busy.Load() },
-			},
-			SideQuestions: func(ctx context.Context, id string) error { deadline, _ = ctx.Deadline(); return nil },
+		e.chat = drainChat{
+			cancel: func(id string, cause error) { cancelled = cause },
+			busy:   func(string) bool { return busy.Load() },
 		}
+		e.drainSide = func(ctx context.Context, id string) error { deadline, _ = ctx.Deadline(); return nil }
 		done := make(chan error, 1)
-		go func() { done <- d.Wait(t.Context(), "7", "busy") }()
+		go func() { done <- e.DrainTask(t.Context(), "7", "busy") }()
 		synctest.Wait()
 		require.ErrorIs(t, cancelled, apperrors.AbortTaskDeleted)
 		require.Empty(t, done)
@@ -530,13 +515,14 @@ func TestDrainWaitsForChatAndOperationsWithinSharedBudget(t *testing.T) {
 
 func TestDrainWaitHonorsContextWhileOperationsRemain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		runs := newRuns()
+		e := testEngine()
+		runs := e.resources.Runs
 		require.True(t, runs.BeginTaskOperation("9"))
 		defer runs.EndTaskOperation("9")
-		d := drain{Runs: runs, Chat: drainChat{busy: func(string) bool { return false }}}
+		e.chat = drainChat{busy: func(string) bool { return false }}
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		defer cancel()
-		require.EqualError(t, d.Wait(ctx, "9", "busy"), "busy")
+		require.EqualError(t, e.DrainTask(ctx, "9", "busy"), "busy")
 		require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
 	})
 }

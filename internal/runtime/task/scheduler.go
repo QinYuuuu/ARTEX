@@ -2,7 +2,6 @@ package task
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -20,7 +19,6 @@ import (
 // scheduler serializes admission, FIFO promotion and deletion on the registry's
 // admission lock. Execution barriers and counters belong to this application's runs.
 type scheduler struct {
-	Context          context.Context
 	Runs             *runState
 	registry         *taskRegistry
 	engine           *engine
@@ -155,6 +153,45 @@ func (s *scheduler) Admit(id, mode string) (bool, error) {
 // AdmitHandle preserves the original task across archival and restoration.
 func (s *scheduler) AdmitHandle(t Handle, mode string) (bool, error) {
 	return s.admit(t, mode, nil)
+}
+
+// CommitPause keeps validation, the temporary execution barrier and publication
+// under one admission lock. A failed write undoes only a newly installed pause.
+func (s *scheduler) CommitPause(id string, cause PauseCause, validate func(LifecycleState) error) error {
+	if s.engine == nil || s.Store == nil || validate == nil || s.engine.chat == nil {
+		return errExecutionUnavailable
+	}
+	if s.registry.exact(id) == nil {
+		return errors.New("task not found")
+	}
+	defer s.registry.lockAdmission()()
+	current := s.registry.exact(id)
+	if current == nil || s.engine.IsDeleting(id) {
+		return errors.New("任务正在删除，无法控制")
+	}
+	release, ok := s.engine.BeginOperation(id)
+	if !ok {
+		return errors.New("任务正在删除，无法控制")
+	}
+	defer release()
+	state := current.LifecycleState()
+	if err := validate(state); err != nil {
+		return err
+	}
+	wasEnginePaused := s.engine.IsPaused(id)
+	s.engine.Pause(id, cause)
+	if err := applyPause(s.registry, s.Store.ApplyTaskPause, id); err != nil {
+		if !wasEnginePaused && !state.Queued {
+			s.engine.Resume(current)
+		}
+		return err
+	}
+	// The main agent is independently cancellable. Only cancel its current
+	// turn after the persistent pause commits, so a failed control request is
+	// fully compensated and does not lose an otherwise valid turn.
+	s.engine.chat.Cancel(id, apperrors.AbortChatPausedWithTask)
+	s.Reconcile()
+	return nil
 }
 
 // ResumePaused is the task-control resume path. The paused precondition is
@@ -317,15 +354,48 @@ func (s *scheduler) abortDeleteLocked(taskID string) {
 	s.Runs.AbortDelete(taskID, keepPaused)
 }
 
-// Revive is best effort because the goal write has already committed.
-func Revive(s Scheduler, task Handle) {
-	if task != nil {
-		revive(s.AdmitHandle, task)
+// GoalAdditionTarget captures the task before the write. Publish a single
+// goal event before resuming the task, even if the active selection changed.
+func (s *scheduler) GoalAdditionTarget(id string) (explorationID int64, publish func(text string), ok bool) {
+	task := s.registry.exact(id)
+	if task == nil {
+		return 0, nil, false
 	}
+	return task.Info().ExplorationID, func(text string) {
+		task.NotifyGoal([]string{text})
+		Revive(s, task)
+	}, true
 }
 
-func revive(admit func(Handle, string) (bool, error), task Handle) {
-	if _, err := admit(task, "resume"); err != nil {
+// GoalEditTarget keeps notification and admission on the original task even
+// if the registry changes during the write. Publish only after a successful edit.
+func (s *scheduler) GoalEditTarget(id string) (explorationID int64, publish func(oldText, newText string), ok bool) {
+	task := s.registry.exact(id)
+	if task == nil {
+		return 0, nil, false
+	}
+	return task.Info().ExplorationID, func(oldText, newText string) {
+		task.NotifyGoalEdited(oldText, newText)
+		Revive(s, task)
+	}, true
+}
+
+// GoalDeletionTarget binds the exploration and post-delete notification to
+// the same task. The caller holds the operation slot through notification.
+func (s *scheduler) GoalDeletionTarget(id string) (explorationID int64, notify func(string), ok bool) {
+	task := s.registry.exact(id)
+	if task == nil {
+		return 0, nil, false
+	}
+	return task.Info().ExplorationID, task.NotifyGoalDeleted, true
+}
+
+// Revive is best effort because the goal write has already committed.
+func Revive(s Scheduler, task Handle) {
+	if task == nil {
+		return
+	}
+	if _, err := s.AdmitHandle(task, "resume"); err != nil {
 		log.Printf("[revive] task %s 恢复失败: %v", task.TaskID(), err)
 	}
 }
@@ -460,7 +530,7 @@ func (s *scheduler) promotionCandidates() []Handle {
 func (s *scheduler) startAdmittedTask(t Handle, mode string) {
 	id := t.TaskID()
 	if mode == "bootstrap" {
-		_, finish, ok := s.Runs.Users.Begin(s.Context)
+		_, finish, ok := s.Runs.Users.Begin(s.engine.appCtx)
 		if !ok {
 			return
 		}
@@ -483,12 +553,12 @@ func (s *scheduler) startAdmittedTask(t Handle, mode string) {
 		}()
 		return
 	}
-	s.engine.Run(s.Context, t)
+	s.engine.run(t)
 	s.Runs.Resume(t)
-	// Run returns early for an already-started task. Explicitly ensure a timeout
+	// run returns early for an already-started task. Explicitly ensure a timeout
 	// coordinator exists after resume; Reset cleared the completed
 	// coordinator's marker and the next real call will stamp a fresh deadline.
-	s.engine.StartDeadline(s.Context, t)
+	s.engine.startDeadline(t)
 }
 
 // bootstrapTask runs within the bootstrap operation reserved by admission.
@@ -498,7 +568,7 @@ func (s *scheduler) bootstrapTask(t Handle) {
 		return
 	}
 	info := t.Info()
-	ctx := s.Runs.ExecContext(s.Context, info.ID)
+	ctx := s.Runs.ExecContext(s.engine.appCtx, info.ID)
 	if ctx.Err() != nil || s.Runs.IsDeleting(info.ID) {
 		return
 	}
@@ -514,5 +584,5 @@ func (s *scheduler) bootstrapTask(t Handle) {
 	if ctx.Err() != nil || s.Runs.IsDeleting(info.ID) {
 		return
 	}
-	s.engine.Run(s.Context, t)
+	s.engine.run(t)
 }

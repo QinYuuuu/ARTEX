@@ -69,12 +69,13 @@ func TestPrepareUploadValidationBeforeFilesystemAndAdmission(t *testing.T) {
 	for _, exists := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing", true: "deleting"}[exists], func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
+			engine := mockruntime.NewMockEngine(t)
 
 			registry.EXPECT().ResolveTask("7").Return(taskObservation{id: "7"}, exists).Once()
 			if exists {
-				registry.EXPECT().BeginOperation("7").Return(nil, false).Once()
+				engine.EXPECT().BeginOperation("7").Return(nil, false).Once()
 			}
-			s := &service{registry: registry}
+			s := &service{registry: registry, engine: engine}
 			target, err := s.PrepareUpload(t.Context(), "task", "7")
 			require.Equal(t, dto.ChatUploadTarget{}, target)
 			var app *apperrors.Error
@@ -92,13 +93,14 @@ func TestUploadOperationReleaseAndDirectoryFailure(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "directory failure"}[fail], func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
+			engine := mockruntime.NewMockEngine(t)
 
 			registry.EXPECT().ResolveTask("7").Return(taskObservation{id: "7"}, true).Once()
 			released := 0
-			registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
+			engine.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
 			dirErr := errors.New("read only filesystem")
 			state := &chatruntime.State{}
-			s := &service{registry: registry, state: state, workDir: "root", files: directoryStore{mkdir: func(path string) error {
+			s := &service{registry: registry, engine: engine, state: state, workDir: "root", files: directoryStore{mkdir: func(path string) error {
 				require.Equal(t, filepath.Join("root", "tasks", "7", "uploads"), path)
 				require.Zero(t, released)
 				if fail {

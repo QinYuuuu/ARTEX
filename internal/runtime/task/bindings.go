@@ -18,17 +18,11 @@ import (
 // GoalDecomposer runs the task-bound model and streams its execution activity.
 type GoalDecomposer func(context.Context, dto.TaskInfo) []dto.GoalInput
 
-// execution provides access to the existing execution and storage owners.
-// The bound registry uses this engine for both execution and queries.
+// execution binds task creation and recovery to the application scheduler.
 type execution struct {
-	Context     context.Context
 	Recovery    component.TaskRecovery
-	Intents     component.TaskIntents
 	Interceptor component.Intercept
 	Scheduler   *scheduler
-	Engine      *engine
-	Drain       drain
-	EvictAgents func(string)
 	Goals       GoalDecomposer
 }
 
@@ -71,21 +65,20 @@ func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (S
 	}
 	control := &workControl{}
 	e := &engine{
+		appCtx: in.Context, evictAgents: in.Models.EvictTask,
+		chat: in.Chat, drainSide: in.DrainSide,
 		resources: resources, control: control,
 		planner:  &planner{resources: resources, Store: in.Tasks},
 		workers:  &workers{resources: resources, control: control, RetryRules: in.Models.WorkerRetryRules},
 		settings: in.Settings, side: in.Side, globalReady: in.Models.Ready,
 	}
 	s := &scheduler{
-		Context: in.Context, registry: owner, Runs: runs, engine: e,
+		registry: owner, Runs: runs, engine: e,
 		Store: in.Tasks, Settings: in.Settings, Events: in.Events,
 		Deadlines: resources.Deadlines, requestReconcile: in.RequestReconcile,
 	}
 	release, err := bindExecution(cfg, owner, execution{
-		Context: in.Context, Recovery: in.Recovery, Intents: in.Intents, Interceptor: in.Interceptor,
-		Scheduler: s, Engine: e,
-		Drain:       drain{Chat: in.Chat, Runs: runs, SideQuestions: in.DrainSide},
-		EvictAgents: in.Models.EvictTask, Goals: in.Agents.DecomposeGoals,
+		Recovery: in.Recovery, Interceptor: in.Interceptor, Scheduler: s, Goals: in.Agents.DecomposeGoals,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -116,12 +109,15 @@ func Bind(cfg *config.Config, registry Registry, source Engine) (func(), error) 
 // bindExecution uses the same registry sources as Bind and publishes the
 // lifecycle and its read side as one binding.
 func bindExecution(cfg *config.Config, registry *taskRegistry, exec execution) (func(), error) {
-	if exec.Context == nil || exec.Recovery == nil || exec.Intents == nil ||
-		exec.Scheduler == nil || exec.Engine == nil || exec.EvictAgents == nil ||
-		exec.Drain.Chat == nil || exec.Drain.Runs == nil || exec.Drain.SideQuestions == nil {
+	if exec.Recovery == nil || exec.Scheduler == nil || exec.Scheduler.engine == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}
-	return bind(cfg, registry, nil, &exec)
+	e := exec.Scheduler.engine
+	if e.appCtx == nil || e.resources == nil || e.resources.Intents == nil || e.resources.Runs == nil ||
+		e.evictAgents == nil || e.chat == nil || e.drainSide == nil {
+		return nil, errors.New("task execution resources are incomplete")
+	}
+	return bind(cfg, registry, e, &exec)
 }
 
 func bind(cfg *config.Config, owner *taskRegistry, engine *engine, exec *execution) (func(), error) {
@@ -195,4 +191,18 @@ func LookupGoalDecomposer(cfg *config.Config) (GoalDecomposer, error) {
 		return nil, errExecutionUnavailable
 	}
 	return r.execution.Goals, nil
+}
+
+// RestoreOnStartup uses the bound application context, including its side
+// question publisher. Initial FIFO reconciliation runs after this returns.
+func RestoreOnStartup(cfg *config.Config) error {
+	b, err := lookupBinding(cfg)
+	if err != nil {
+		return err
+	}
+	if b.registry.execution == nil {
+		return errExecutionUnavailable
+	}
+	b.registry.execution.Scheduler.engine.restoreOnStartup(b.registry)
+	return nil
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/activity"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
@@ -34,6 +35,10 @@ type Activity struct {
 }
 
 type engine struct {
+	appCtx      context.Context
+	chat        ChatTurns
+	drainSide   func(context.Context, string) error
+	evictAgents func(string)
 	resources   *loopResources
 	planner     *planner
 	workers     *workers
@@ -96,7 +101,35 @@ func (e *engine) ControlWork(ctx context.Context, intentID int64, action string)
 	return e.control.ControlWork(ctx, intentID, action)
 }
 
-func (e *engine) RunDetachedIntent(ctx context.Context, t Handle, intentID int64, requestID, message, agentMessage string) error {
+// WorkerGate applies the lifecycle gates that precede a worker message. It
+// returns conflict errors directly so the component keeps their HTTP meaning.
+func (e *engine) WorkerGate(id string) error {
+	task, ok := e.LookupExact(id)
+	if !ok {
+		return apperrors.New(apperrors.NotFound, "task not found")
+	}
+	if e.IsDeleting(id) {
+		return apperrors.New(apperrors.Conflict, "任务正在删除，无法向 Worker 发送消息")
+	}
+	state := task.LifecycleState()
+	switch {
+	case state.Paused || e.IsPaused(id):
+		return apperrors.New(apperrors.Conflict, "任务已暂停，请先恢复任务再向 Worker 发送消息")
+	case state.Queued:
+		return apperrors.New(apperrors.Conflict, "排队中的任务无法向 Worker 发送消息")
+	case state.Terminal:
+		return apperrors.New(apperrors.Conflict, "终态任务无法向 Worker 发送消息")
+	case e.Settling(id):
+		return apperrors.New(apperrors.Conflict, "任务正在收尾，无法向 Worker 发送消息")
+	}
+	return nil
+}
+
+func (e *engine) RunDetachedIntent(ctx context.Context, id string, intentID int64, requestID, message, agentMessage string) error {
+	t, ok := e.LookupExact(id)
+	if !ok {
+		return apperrors.New(apperrors.NotFound, "task not found")
+	}
 	return e.workers.RunDetachedIntent(ctx, t, intentID, requestID, message, agentMessage)
 }
 
@@ -104,7 +137,25 @@ func (e *engine) CancelWorkerSide(taskID string, expID, iid int64) {
 	e.side.CancelWorker(taskID, expID, iid)
 }
 
-func (e *engine) Touch(h Handle) { e.resources.Events.Touch(h.TaskID()) }
+func (e *engine) NotifyCancelled(id string, iid int64, summary, reason string) {
+	if task, ok := e.LookupExact(id); ok {
+		task.NotifyCancelled(iid, summary, reason)
+	}
+}
+
+func (e *engine) Touch(id string) {
+	if _, ok := e.LookupExact(id); ok {
+		e.resources.Events.Touch(id)
+	}
+}
+
+func (e *engine) EmitTaskActivity(id string, activity Activity) (dto.Activity, error) {
+	task, ok := e.LookupExact(id)
+	if !ok {
+		return dto.Activity{}, apperrors.New(apperrors.NotFound, "task not found")
+	}
+	return e.EmitActivity(task, activity), nil
+}
 
 func (e *engine) EmitActivity(h Handle, a Activity) dto.Activity {
 	record := dto.ActivityEvent{
@@ -118,19 +169,21 @@ func (e *engine) EmitActivity(h Handle, a Activity) dto.Activity {
 	return activity.FromEvent(e.resources.Events.Emit(h.Info(), record))
 }
 
-func (e *engine) StartDeadline(ctx context.Context, t Handle) {
-	e.resources.Deadlines.Start(ctx, t, e.planner.finalRound)
+func (e *engine) startDeadline(t Handle) {
+	e.resources.Deadlines.Start(e.appCtx, t, e.planner.finalRound)
 }
 
+// StopTask joins task loops before evicting cached agents.
 func (e *engine) StopTask(id string) {
 	e.resources.Runs.StopTask(id, func() {
 		e.resources.Events.Forget(id)
 		e.planner.Forget(id)
 		e.resources.Deadlines.Reset(id)
 	})
+	e.evictAgents(id)
 }
 
-func (e *engine) Run(ctx context.Context, t Handle) {
+func (e *engine) run(t Handle) {
 	info := t.Info()
 	workers := e.settings.Workers()
 	loops := make([]func(context.Context), 0, 1+workers)
@@ -139,10 +192,10 @@ func (e *engine) Run(ctx context.Context, t Handle) {
 		name := fmt.Sprintf("work#%d", i+1)
 		loops = append(loops, func(ctx context.Context) { e.workers.Loop(ctx, t, name) })
 	}
-	if !e.resources.Runs.StartLoops(ctx, t, func() { e.resources.Events.Touch(info.ID) }, loops...) {
+	if !e.resources.Runs.StartLoops(e.appCtx, t, func() { e.resources.Events.Touch(info.ID) }, loops...) {
 		return
 	}
-	e.StartDeadline(ctx, t)
+	e.startDeadline(t)
 	// Include both open and running intents. A worker may have already claimed
 	// a seed between loop startup and this check.
 	if has, _ := e.resources.Intents.HasActiveIntent(info.ExplorationID); !has {

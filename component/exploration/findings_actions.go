@@ -54,7 +54,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	if s.store == nil {
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
 	}
-	end, ok := s.registry.BeginOperation(taskID)
+	end, ok := s.engine.BeginOperation(taskID)
 	if !ok {
 		return dto.FindingDeepenResult{}, apperrors.New(apperrors.Conflict, "task is being deleted")
 	}
@@ -82,7 +82,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	if s.activities != nil {
 		s.activities.Publish(taskID, committed)
 	}
-	s.registry.Touch(taskID)
+	s.engine.Touch(taskID)
 	// Admission can wake a Worker immediately. Report the persisted intent state
 	// observed at response time instead of always claiming it is still open. The
 	// task-level queued flag remains separate because a queued task intentionally

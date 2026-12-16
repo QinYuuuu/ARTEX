@@ -36,6 +36,7 @@ type service struct {
 	bindingEvidence func() (evidenceBinder, error)
 	downloads       explorationruntime.Downloads
 	registry        taskruntime.Registry
+	engine          taskruntime.Engine
 	scheduler       taskruntime.Scheduler
 	activities      explorationruntime.Stream
 	ctx             context.Context
@@ -78,6 +79,7 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		downloads:       explorationruntime.Get(),
 		evidence:        evidence,
 		registry:        registry,
+		engine:          scheduler.Engine(),
 		scheduler:       scheduler,
 		activities:      runtime.Activities,
 		ctx:             runtime.Context,

@@ -21,43 +21,16 @@ type Registry interface {
 	Ready() bool
 	ResolveTask(string) (Observation, bool)
 
-	BeginOperation(string) (release func(), ok bool)
-	RunTask(string)
-
 	// CommitCreation holds the company lock through insertion and publication
 	// when the new task has company associations.
 	CommitCreation(withCompanies bool, commit func() (dto.TaskInitialState, error)) (CreatedTask, error)
 
-	// After BeginDelete succeeds, drain before commit. Abort on failure or
-	// stop execution after commit. Archiving and deletion order Forget differently.
-	BeginDelete(string) bool
-	AbortDelete(string)
-	DrainTask(ctx context.Context, id, busyMessage string) error
-	StopExecution(string)
-
-	// Validation runs under the admission lock against the current handle.
-	CommitPause(id string, cause PauseCause, validate func(LifecycleState) error, commit func(int64) (string, error)) error
-
-	WorkerGate(string) error
-	RunDetachedIntent(context.Context, string, int64, string, string, string) error
-	ControlWork(context.Context, int64, string) error
-	CancelWorkerSide(string, int64, int64)
-	NotifyCancelled(string, int64, string, string)
 	TaskLLMState(string) (LLMState, bool)
 	CommitTaskLLMState(string, LLMState) bool
-	EmitActivity(string, Activity) (dto.Activity, error)
-	// Touch records activity on the live handle without persisting or
-	// broadcasting. Follow-up work that commits its own audit row uses it after
-	// publishing that exact row.
-	Touch(string)
-
 	// Exact task IDs only.
 	Exists(string) bool
 	TaskQueued(string) (queued, exists bool)
 	ExplorationID(string) (int64, bool)
-	GoalAdditionTarget(string) (explorationID int64, publish func(text string), ok bool)
-	GoalEditTarget(string) (explorationID int64, publish func(oldText, newText string), ok bool)
-	GoalDeletionTarget(string) (explorationID int64, notify func(string), ok bool)
 	TaskSources(string) []int64
 	WorkContext(string) (dto.TaskWorkContext, bool)
 
@@ -109,18 +82,23 @@ type Engine interface {
 	KillWork(intentID int64) error
 	SteerWork(intentID int64, message string) error
 
-	// Task execution.
+	// Task operations share the deletion barrier. Callers release each
+	// admitted operation after completing their writes and notifications.
 	BeginOperation(string) (release func(), ok bool)
-	Run(context.Context, Handle)
+	RunTask(string)
+	DrainTask(ctx context.Context, id, busyMessage string) error
 	StopTask(string)
-	StartDeadline(context.Context, Handle)
-	Settling(string) bool
-	Pause(string, PauseCause)
-	Resume(Handle)
+	WorkerGate(string) error
 	ControlWork(context.Context, int64, string) error
-	RunDetachedIntent(context.Context, Handle, int64, string, string, string) error
+	RunDetachedIntent(context.Context, string, int64, string, string, string) error
 	CancelWorkerSide(string, int64, int64)
-	Touch(Handle)
+	NotifyCancelled(string, int64, string, string)
+
+	// Component calls use exact task IDs. EmitActivity above keeps agent
+	// callbacks bound to the handle captured before the model call.
+	EmitTaskActivity(string, Activity) (dto.Activity, error)
+	// Touch updates the clock without writing or broadcasting another audit row.
+	Touch(string)
 }
 
 // ArchiveSignal coalesces wakeups for one application's archive worker.
@@ -135,10 +113,16 @@ type Scheduler interface {
 	Admit(id, mode string) (queued bool, err error)
 	// AdmitHandle keeps creation and agent callbacks bound to the original instance.
 	AdmitHandle(Handle, string) (queued bool, err error)
-	// ResumePaused validates the current handle under the admission lock.
+	// Pause and resume validate the current handle under the admission lock.
+	CommitPause(id string, cause PauseCause, validate func(LifecycleState) error) error
 	ResumePaused(id string, validate func(LifecycleState) error) (queued bool, err error)
 	BeginDelete(string) bool
 	AbortDelete(string)
+
+	// Capture the original task before a goal write. Publish only after commit.
+	GoalAdditionTarget(string) (explorationID int64, publish func(text string), ok bool)
+	GoalEditTarget(string) (explorationID int64, publish func(oldText, newText string), ok bool)
+	GoalDeletionTarget(string) (explorationID int64, notify func(string), ok bool)
 
 	// Reconcile requests an asynchronous pass, including from inside the admission lock.
 	Reconcile()

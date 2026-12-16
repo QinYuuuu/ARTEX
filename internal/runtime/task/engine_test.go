@@ -10,6 +10,7 @@ import (
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/stretchr/testify/require"
@@ -20,7 +21,8 @@ func testEngine() *engine {
 	pool.resources.Events = &explorationruntime.Publisher{}
 	pool.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }
 	return &engine{
-		resources: pool.resources, control: pool.control, globalReady: func() bool { return false },
+		evictAgents: func(string) {},
+		resources:   pool.resources, control: pool.control, globalReady: func() bool { return false },
 		planner: &planner{resources: pool.resources}, workers: pool,
 	}
 }
@@ -131,6 +133,7 @@ func TestSchedulerSharesEngineWithTaskQueries(t *testing.T) {
 func runnerFixture(t *testing.T, task Handle) *engine {
 	t.Helper()
 	e := testEngine()
+	e.appCtx = t.Context()
 	e.resources.Runs.Registry.write(func(w registryWriter) { w.Put(task) })
 	e.settings = mockcomponent.NewMockSettings(t)
 	return e
@@ -155,7 +158,7 @@ func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
 		intents.EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
 		var wg sync.WaitGroup
 		for range 16 {
-			wg.Go(func() { runner.Run(t.Context(), task) })
+			wg.Go(func() { runner.RunTask(task.TaskID()) })
 		}
 		wg.Wait()
 		synctest.Wait()
@@ -177,7 +180,7 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 	task := newTestHandle(dto.TaskInfo{ID: taskID, TimeoutSeconds: 60})
 	runner := runnerFixture(t, task)
 	e := runner.resources.Runs
-	runner.Touch(task)
+	runner.Touch(taskID)
 	runner.planner.nextPlannerRound(taskID)
 	e.Pause(taskID, agent.AbortPausedByUser)
 
@@ -188,7 +191,7 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 	}) {
 		t.Fatal("failed to start task")
 	}
-	runner.StartDeadline(t.Context(), task)
+	runner.startDeadline(task)
 	if !runner.resources.Deadlines.Started(taskID) {
 		t.Fatal("failed to start coordinator")
 	}
@@ -210,4 +213,30 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 	if runner.resources.Deadlines.Started(taskID) {
 		t.Fatal("deadline coordinator state was retained")
 	}
+}
+
+func TestEngineOperationsRequireExactLiveTask(t *testing.T) {
+	task := &controlHandle{fixtureHandle: "7"}
+	s, e, _, _ := controlFixture(t, task)
+	rejected := func(id string) {
+		t.Helper()
+		missing := apperrors.New(apperrors.NotFound, "task not found")
+		require.Equal(t, missing, e.WorkerGate(id))
+		require.Equal(t, missing, e.RunDetachedIntent(t.Context(), id, 9, "request", "message", "resolved"))
+		_, err := e.EmitTaskActivity(id, Activity{})
+		require.Equal(t, missing, err)
+		e.NotifyCancelled(id, 9, "summary", "reason")
+		e.Touch(id)
+		require.Zero(t, e.LastActivity(id))
+	}
+	for _, id := range []string{"", "active", "007", "missing"} {
+		rejected(id)
+	}
+	require.Empty(t, task.cancelled)
+	require.Zero(t, e.LastActivity("7"))
+	require.NoError(t, e.WorkerGate("7"))
+	e.NotifyCancelled("7", 9, "summary", "reason")
+	s.registry.Forget("7", 7)
+	rejected("7")
+	require.Equal(t, []string{"summary/reason"}, task.cancelled)
 }

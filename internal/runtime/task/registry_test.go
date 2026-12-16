@@ -496,7 +496,8 @@ func TestTaskQueriesReadEngineAfterRemoval(t *testing.T) {
 	require.Zero(t, r.LastActivity("7"))
 
 	r.readEngine = testEngine()
-	r.readEngine.Touch(r.exact("7"))
+	r.readEngine.resources.Runs.Registry = r
+	r.readEngine.Touch("7")
 	last := r.readEngine.LastActivity("7")
 	require.NotZero(t, last)
 	require.True(t, r.readEngine.resources.Runs.BeginDelete("7"))
@@ -522,7 +523,8 @@ func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 		return nil, nil
 	}
 	startIdleTask(t, e.resources.Runs, r.exact("7"))
-	e.Touch(r.exact("7"))
+	e.resources.Runs.Registry = r
+	e.Touch("7")
 	e.BeginLLMCall("7")
 	e.BeginLLMCall("7")
 	require.False(t, r.Ready())
@@ -607,6 +609,7 @@ func (h goalHandle) NotifyGoalDeleted(text string) { h.deleted(text) }
 
 func TestGoalDeletionTargetKeepsOriginalHandle(t *testing.T) {
 	var registry taskRegistry
+	s := &scheduler{registry: &registry}
 	var deleted []string
 	original := goalHandle{fixtureHandle: "7", deleted: func(text string) {
 		require.True(t, registry.state().mu.TryLock())
@@ -615,11 +618,11 @@ func TestGoalDeletionTargetKeepsOriginalHandle(t *testing.T) {
 	}}
 	registry.write(func(w registryWriter) { w.Put(original); w.SetActive("7") })
 	for _, id := range []string{"", "active", "007", " 7 ", "8"} {
-		_, notify, ok := registry.GoalDeletionTarget(id)
+		_, notify, ok := s.GoalDeletionTarget(id)
 		require.False(t, ok)
 		require.Nil(t, notify)
 	}
-	expID, notify, ok := registry.GoalDeletionTarget("7")
+	expID, notify, ok := s.GoalDeletionTarget("7")
 	require.True(t, ok)
 	require.EqualValues(t, 70, expID)
 	registry.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
@@ -644,28 +647,23 @@ func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
 		events = append(events, oldText, newText)
 	}}
 	registry.write(func(w registryWriter) { w.Put(original); w.SetActive("7") })
-	_, _, ok := registry.GoalAdditionTarget("7")
-	require.False(t, ok)
-	_, _, ok = registry.GoalEditTarget("7")
-	require.False(t, ok)
-	registry.execution = &execution{Scheduler: s}
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
 	store.EXPECT().ApplyTaskAdmission(int64(7), "", true, "resume", false, "").
 		Run(func(_ int64, _ string, _ bool, mode string, _ bool, _ string) {
 			events = append(events, mode)
 		}).Return(db.TaskAdmissionState{}, errors.New("admission failed after commit")).Twice()
 	for _, id := range []string{"", "active", "007", "8"} {
-		_, add, ok := registry.GoalAdditionTarget(id)
+		_, add, ok := s.GoalAdditionTarget(id)
 		require.False(t, ok)
 		require.Nil(t, add)
-		_, publish, ok := registry.GoalEditTarget(id)
+		_, publish, ok := s.GoalEditTarget(id)
 		require.False(t, ok)
 		require.Nil(t, publish)
 	}
-	expID, add, ok := registry.GoalAdditionTarget("7")
+	expID, add, ok := s.GoalAdditionTarget("7")
 	require.True(t, ok)
 	require.EqualValues(t, 70, expID)
-	expID, publish, ok := registry.GoalEditTarget("7")
+	expID, publish, ok := s.GoalEditTarget("7")
 	require.True(t, ok)
 	require.EqualValues(t, 70, expID)
 	add("added")

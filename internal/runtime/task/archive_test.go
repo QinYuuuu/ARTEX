@@ -78,20 +78,17 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
 		{Info: dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
 	}, nil).Once()
-	exec := execution{
-		Recovery: recovery,
-		Context:  app,
-		Engine:   s.engine, Scheduler: s,
-		Drain: drain{Runs: s.Runs, Chat: drainChat{
-			cancel: func(id string, _ error) { step("cancel")(id) },
-			busy:   func(id string) bool { step("idle")(id); return false },
-		}, SideQuestions: func(_ context.Context, id string) error { step("side")(id); return nil }},
-		EvictAgents: func(id string) {
-			require.False(t, s.engine.Started(id))
-			step("evict")(id)
-		},
+	s.engine.appCtx = app
+	s.engine.chat = drainChat{
+		cancel: func(id string, _ error) { step("cancel")(id) },
+		busy:   func(id string) bool { step("idle")(id); return false },
 	}
-	release, err = bind(cfg, r, nil, &exec)
+	s.engine.drainSide = func(_ context.Context, id string) error { step("side")(id); return nil }
+	s.engine.evictAgents = func(id string) {
+		require.False(t, s.engine.Started(id))
+		step("evict")(id)
+	}
+	release, err = bindExecution(cfg, r, execution{Recovery: recovery, Scheduler: s})
 	require.NoError(t, err)
 	t.Cleanup(release)
 	worker, signal, err := LookupArchiveWorker(cfg)

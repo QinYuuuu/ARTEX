@@ -370,11 +370,12 @@ func findingWithOrigin(id int64) *db.DBFinding {
 }
 
 func deepenService(t *testing.T, findings db.FindingStore, exp db.ExplorationStore, nodes db.ExplorationNodeStore,
-	registry *mockruntime.MockTaskRegistry, scheduler *mockruntime.MockTaskScheduler, stream *fakeActivityStream) *service {
+	registry *mockruntime.MockTaskRegistry, engine *mockruntime.MockEngine, scheduler *mockruntime.MockTaskScheduler, stream *fakeActivityStream) *service {
 	t.Helper()
 	return &service{
 		findings:   findings,
 		registry:   registry,
+		engine:     engine,
 		scheduler:  scheduler,
 		activities: stream,
 		nodes:      nodes,
@@ -418,6 +419,7 @@ func TestDeepenFindingPublishesCommittedIntentOnly(t *testing.T) {
 	exp := mockdb.NewMockExplorationStore(t)
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
+	engine := mockruntime.NewMockEngine(t)
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	stream := &fakeActivityStream{}
 	committed := db.Activity{ID: 55, Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary,
@@ -428,15 +430,15 @@ func TestDeepenFindingPublishesCommittedIntentOnly(t *testing.T) {
 	store.EXPECT().GetFinding(int64(3)).Return(findingWithOrigin(3), nil).Once()
 	registry.EXPECT().ExplorationID("7").Return(int64(11), true).Once()
 	ended := false
-	registry.EXPECT().BeginOperation("7").Return(func() { ended = true }, true).Once()
+	engine.EXPECT().BeginOperation("7").Return(func() { ended = true }, true).Once()
 	exp.EXPECT().AddFindingFollowUpIntent(int64(11), int64(3), int64(11), "chain it",
 		db.Activity{Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary, Detail: "chain it"}).
 		Return(int64(21), committed, nil).Once()
 	scheduler.EXPECT().Admit("7", "resume").Return(false, nil).Once()
-	registry.EXPECT().Touch("7").Once()
+	engine.EXPECT().Touch("7").Once()
 	nodes.EXPECT().GetNode(int64(11), int64(21)).Return(&db.Node{ID: 21, State: "open"}, nil).Once()
 
-	s := deepenService(t, store, exp, nodes, registry, scheduler, stream)
+	s := deepenService(t, store, exp, nodes, registry, engine, scheduler, stream)
 	out, err := s.DeepenFinding(t.Context(), dto.FindingDeepen{FindingID: 3, Description: "  chain it  "})
 	require.NoError(t, err)
 	require.Equal(t, dto.FindingDeepenResult{TaskID: "7", IntentID: "21", State: "open"}, out)
@@ -450,19 +452,20 @@ func TestDeepenFindingDiscardsIntentWhenAdmissionFails(t *testing.T) {
 	exp := mockdb.NewMockExplorationStore(t)
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
+	engine := mockruntime.NewMockEngine(t)
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	stream := &fakeActivityStream{}
 
 	store.EXPECT().GetFinding(int64(3)).Return(findingWithOrigin(3), nil).Once()
 	registry.EXPECT().ExplorationID("7").Return(int64(11), true).Once()
-	registry.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
+	engine.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
 	exp.EXPECT().AddFindingFollowUpIntent(int64(11), int64(3), int64(11), "dig", db.Activity{
 		Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary, Detail: "dig"}).
 		Return(int64(21), db.Activity{}, nil).Once()
 	scheduler.EXPECT().Admit("7", "resume").Return(false, errors.New("admission rejected")).Once()
 	nodes.EXPECT().DiscardOpenIntent(int64(11), int64(21)).Return(nil).Once()
 
-	_, err := deepenService(t, store, exp, nodes, registry, scheduler, stream).DeepenFinding(t.Context(),
+	_, err := deepenService(t, store, exp, nodes, registry, engine, scheduler, stream).DeepenFinding(t.Context(),
 		dto.FindingDeepen{FindingID: 3, Description: "dig"})
 	require.ErrorContains(t, err, "admission rejected")
 	require.Empty(t, stream.published)
@@ -473,16 +476,17 @@ func TestDeepenFindingMapsUnavailableNodeAndBusyTask(t *testing.T) {
 	exp := mockdb.NewMockExplorationStore(t)
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
+	engine := mockruntime.NewMockEngine(t)
 	store.EXPECT().GetFinding(int64(3)).Return(findingWithOrigin(3), nil).Twice()
 	registry.EXPECT().ExplorationID("7").Return(int64(11), true).Twice()
-	registry.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
+	engine.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
 	exp.EXPECT().AddFindingFollowUpIntent(int64(11), int64(3), int64(11), "dig", db.Activity{
 		Worker: "system", Kind: "text", Summary: findingFollowUpAuditSummary, Detail: "dig"}).
 		Return(0, db.Activity{}, db.ErrFindingOriginUnavailable).Once()
 	// The second attempt stops at the busy execution gate.
-	registry.EXPECT().BeginOperation("7").Return(nil, false).Once()
+	engine.EXPECT().BeginOperation("7").Return(nil, false).Once()
 
-	s := deepenService(t, store, exp, nodes, registry, mockruntime.NewMockTaskScheduler(t), &fakeActivityStream{})
+	s := deepenService(t, store, exp, nodes, registry, engine, mockruntime.NewMockTaskScheduler(t), &fakeActivityStream{})
 	_, err := s.DeepenFinding(t.Context(), dto.FindingDeepen{FindingID: 3, Description: "dig"})
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
