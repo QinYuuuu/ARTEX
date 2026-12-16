@@ -69,7 +69,7 @@ func (s *service) pause(id string, cause taskruntime.PauseCause) (dto.TaskContro
 }
 
 func (s *service) resume(id string) (dto.TaskControlResult, error) {
-	queued, err := s.registry.ResumePaused(id, func(state taskruntime.LifecycleState) error {
+	queued, err := s.scheduler.ResumePaused(id, func(state taskruntime.LifecycleState) error {
 		switch {
 		case state.Terminal:
 			return errors.New("终态任务不能执行继续")
@@ -273,7 +273,7 @@ func (s *service) RerunIntent(ctx context.Context, id, iidRaw string) (dto.Inten
 	if !reopened {
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "该意图不是可重跑状态(仅 blocked/exhausted/stopped 可重跑)")
 	}
-	queued, err := s.registry.Admit(id, "resume")
+	queued, err := s.scheduler.Admit(id, "resume")
 	if err != nil {
 		if rollbackErr := restoreRerunIntent(s.nodes, expID, before); rollbackErr != nil {
 			err = fmt.Errorf("%w; restore intent %d after admission failure: %v", err, iid, rollbackErr)
@@ -315,7 +315,7 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 	}
 	queued := false
 	if n > 0 {
-		queued, err = s.registry.Admit(id, "resume")
+		queued, err = s.scheduler.Admit(id, "resume")
 		if err != nil {
 			rollbackErrors := make([]string, 0)
 			for _, intent := range before {

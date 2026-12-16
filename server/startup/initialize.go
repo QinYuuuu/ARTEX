@@ -77,7 +77,7 @@ func (s *Setup) Bind(cfg *config.Config, jobs Reconciler) (Jobs, error) {
 	}
 	return Jobs{
 		Context: b.ctx, Skills: syncer, Flush: b.maintenance.Flush,
-		Evidence: b.evidence, Reconcile: s.scheduler.Reconcile, Dir: s.dir,
+		Evidence: b.evidence, Reconcile: s.scheduler.ReconcileNow, Dir: s.dir,
 	}, nil
 }
 

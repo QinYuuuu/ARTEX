@@ -27,7 +27,7 @@ type service struct {
 	bindingsMu sync.Mutex // protects borrowed runtime references, not settings values
 	proxy      proxySource
 	mcp        db.MCPStore
-	tasks      interface{ Reconcile() }
+	scheduler  interface{ Reconcile() }
 	models     llmruntime.ModelRuntime
 	search     websearch.Client
 }
@@ -54,7 +54,7 @@ func (s *service) withRuntime() (*service, error) {
 	s.bindingsMu.Lock()
 	defer s.bindingsMu.Unlock()
 	bound := &service{cfg: s.cfg, Reader: s.Reader, search: s.search,
-		proxy: s.proxy, mcp: s.mcp, tasks: s.tasks, models: s.models}
+		proxy: s.proxy, mcp: s.mcp, scheduler: s.scheduler, models: s.models}
 	var err error
 	if bound.state == nil {
 		bound.state, err = settingsruntime.Lookup(s.cfg)
@@ -74,13 +74,13 @@ func (s *service) withRuntime() (*service, error) {
 			return nil, apperrors.New(apperrors.Unavailable, err.Error())
 		}
 	}
-	if bound.tasks == nil {
-		bound.tasks, err = taskruntime.LookupExecution(s.cfg)
+	if bound.scheduler == nil {
+		_, bound.scheduler, err = taskruntime.LookupExecution(s.cfg)
 		if err != nil {
 			return nil, apperrors.New(apperrors.Unavailable, err.Error())
 		}
 	}
-	s.proxy, s.tasks, s.models, s.state = bound.proxy, bound.tasks, bound.models, bound.state
+	s.proxy, s.scheduler, s.models, s.state = bound.proxy, bound.scheduler, bound.models, bound.state
 	return bound, nil
 }
 
@@ -159,7 +159,7 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 			return dto.Settings{}, apperrors.New(apperrors.Invalid, err.Error())
 		}
 		// 立即协调一次:关闭时放行全部排队,调高上限时补位启动,不必等下一个 tick。
-		s.tasks.Reconcile()
+		s.scheduler.Reconcile()
 	}
 	if req.PythonInterp != nil {
 		if err := s.store.SetSetting(settingPythonInterp, strings.TrimSpace(*req.PythonInterp)); err != nil {

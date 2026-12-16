@@ -68,7 +68,7 @@ func (s *service) DeepenFinding(ctx context.Context, in dto.FindingDeepen) (dto.
 	if err != nil {
 		return dto.FindingDeepenResult{}, err
 	}
-	queued, err := s.registry.Admit(taskID, "resume")
+	queued, err := s.scheduler.Admit(taskID, "resume")
 	if err != nil {
 		// The intent was committed before admission; discard it so a failed
 		// admission cannot leave work the task will never own.

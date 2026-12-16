@@ -22,7 +22,6 @@ type Registry interface {
 	ResolveTask(string) (Observation, bool)
 
 	BeginOperation(string) (release func(), ok bool)
-	Admit(string, string) (queued bool, err error)
 	RunTask(string)
 
 	// CommitCreation holds the company lock through insertion and publication
@@ -38,7 +37,6 @@ type Registry interface {
 
 	// Validation runs under the admission lock against the current handle.
 	CommitPause(id string, cause PauseCause, validate func(LifecycleState) error, commit func(int64) (string, error)) error
-	ResumePaused(id string, validate func(LifecycleState) error) (queued bool, err error)
 
 	WorkerGate(string) error
 	RunDetachedIntent(context.Context, string, int64, string, string, string) error
@@ -52,7 +50,6 @@ type Registry interface {
 	// broadcasting. Follow-up work that commits its own audit row uses it after
 	// publishing that exact row.
 	Touch(string)
-	Reconcile()
 
 	// Exact task IDs only.
 	Exists(string) bool
@@ -78,7 +75,7 @@ type Registry interface {
 	CommitCategoryAssignment(*int64, func() ([]string, string, error)) error
 	CommitCompanyDeletion(int64, func() (int64, error)) (int64, error)
 
-	// Live handles and scheduling.
+	// Live handles and membership.
 	LookupExact(string) (Handle, bool)
 	Resolve(string) Handle
 	Ordered() []Handle
@@ -87,7 +84,6 @@ type Registry interface {
 	LLMRecoveryTarget(string) (int64, LLMState, bool)
 	NotifyActive()
 	Forget(string, int64)
-	PromotionCandidates() []Handle
 }
 
 var _ Registry = (*taskRegistry)(nil)
@@ -133,10 +129,22 @@ type ArchiveSignal interface {
 	Wake() <-chan struct{}
 }
 
-// Scheduler exposes the application's admission and startup operations.
+// Scheduler handles component requests against exact task IDs.
 type Scheduler interface {
-	Admission
+	Admit(id, mode string) (queued bool, err error)
+	// ResumePaused validates the current handle under the admission lock.
+	ResumePaused(id string, validate func(LifecycleState) error) (queued bool, err error)
+	// Reconcile requests an asynchronous pass, including from inside the admission lock.
 	Reconcile()
+}
+
+// RuntimeScheduler adds operations reserved for startup and task execution.
+type RuntimeScheduler interface {
+	Scheduler
+	Admission
+	BeginDelete(string) bool
+	AbortDelete(string)
+	ReconcileNow()
 	WorkerCount() int
 	SetGoals(component.TaskGoals)
 	Engine() Engine
@@ -208,12 +216,9 @@ type Observation interface {
 	State() EngineState
 }
 
-// Admission serializes all ways to start a task with deletion and archiving.
+// Admission keeps creation and agent callbacks bound to the original instance.
 type Admission interface {
-	Admit(Handle, string) (queued bool, err error)
-	ResumePaused(Handle, func(LifecycleState) error) (queued bool, err error)
-	BeginDelete(string) bool
-	AbortDelete(string)
+	AdmitHandle(Handle, string) (queued bool, err error)
 }
 
 // ChatTurns keeps a cancelled turn busy until its final writes finish.

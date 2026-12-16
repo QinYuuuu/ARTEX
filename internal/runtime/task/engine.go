@@ -1,23 +1,36 @@
 package task
 
 import (
+	"context"
+	"fmt"
+
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/activity"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
 
-// initEngine shares one set of barriers and counters with the scheduler.
-func (s *scheduler) initEngine(cfg ExecutionConfig) {
-	shared := &loopResources{
-		runState: s.Runs, Deadlines: s.Deadlines, Events: s.Events, Intents: cfg.Intents, Resolve: cfg.Agents.ResolveTaskAgents,
-	}
-	s.engine = &engine{
-		planner:  &planner{loopResources: shared, Store: s.Store},
-		workers:  &workers{loopResources: shared, workControl: &workControl{}, RetryRules: cfg.Models.WorkerRetryRules},
-		settings: s.Settings, side: cfg.Side, globalReady: cfg.Models.Ready,
-	}
+// PauseCause names the reason a runtime pause is requested. The task loop adapter
+// maps it to the engine's existing cancellation cause.
+type PauseCause int
+
+const (
+	PauseByUser PauseCause = iota
+	PauseByOrchestrator
+	PauseOnReload
+)
+
+// Activity is the runtime-owned subset of an activity record. The loop
+// adapter converts it to and from the persistence/broadcast representation.
+type Activity struct {
+	Worker   string
+	Kind     string
+	Summary  string
+	Detail   string
+	Metadata []byte
+	IsError  bool
 }
 
 type engine struct {
@@ -64,4 +77,61 @@ func (c *engine) EmitActivity(h Handle, a Activity) dto.Activity {
 		Metadata: a.Metadata,
 	}
 	return activity.FromEvent(c.Events.Emit(h.Info(), record))
+}
+
+func (r *engine) StartDeadline(ctx context.Context, t Handle) {
+	r.Deadlines.Start(ctx, t, r.planner.finalRound)
+}
+
+func (r *engine) StopTask(id string) {
+	r.runState.StopTask(id, func() {
+		r.Events.Forget(id)
+		r.planner.Forget(id)
+		r.Deadlines.Reset(id)
+	})
+}
+
+func (r *engine) Run(ctx context.Context, t Handle) {
+	info := t.Info()
+	workers := r.settings.Workers()
+	loops := make([]func(context.Context), 0, 1+workers)
+	loops = append(loops, func(ctx context.Context) { r.planner.Loop(ctx, t) })
+	for i := range workers {
+		name := fmt.Sprintf("work#%d", i+1)
+		loops = append(loops, func(ctx context.Context) { r.workers.Loop(ctx, t, name) })
+	}
+	if !r.runState.StartLoops(ctx, t, func() { r.Events.Touch(info.ID) }, loops...) {
+		return
+	}
+	r.StartDeadline(ctx, t)
+	// Include both open and running intents. A worker may have already claimed
+	// a seed between loop startup and this check.
+	if has, _ := r.Intents.HasActiveIntent(info.ExplorationID); !has {
+		t.Notify()
+	}
+}
+
+// agentResolver consults the live task model chain on every wakeup. A missing
+// agent means the task is unavailable, even if a global provider exists.
+type agentResolver func(Handle) (*agent.Planner, *agent.Worker)
+
+// loopResources are shared by ordinary planning, deadline settlement, pool workers
+// and detached turns. They borrow the application's existing lifecycle.
+type loopResources struct {
+	*runState
+	Deadlines *deadlines
+	Events    *explorationruntime.Publisher
+	Intents   component.TaskIntents
+	Resolve   agentResolver
+}
+
+// clockCtx layers the task's TaskClock (absolute deadline) onto a run's context so
+// worker/planner can clamp their wall-clock budget and pick per-run vs task-timeout
+// wrap-up words. final marks the coordinator-driven terminal planner round.
+func (e *loopResources) clockCtx(base context.Context, t Handle, final bool) context.Context {
+	dl := e.Deadlines.Deadline(t)
+	if dl <= 0 && !final {
+		return base // no timeout → unchanged behavior
+	}
+	return agent.WithTaskClock(base, agent.TaskClock{DeadlineUnix: dl, Final: final})
 }

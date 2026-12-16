@@ -7,6 +7,30 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
+// The durable queue remains the source of truth.
+type archiveSignal struct {
+	wake chan struct{}
+}
+
+func (s *archiveSignal) NotifyWorker() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *archiveSignal) Wake() <-chan struct{} { return s.wake }
+
+// LookupArchives pairs the live task registry with the worker for this binding.
+// Applications sharing task membership still have independent workers.
+func LookupArchives(cfg *config.Config) (Registry, ArchiveSignal, error) {
+	b, err := lookupBinding(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return b.registry, &b.archives, nil
+}
+
 // archiveWorker is available only from a binding with execution resources.
 // Read-only registries cannot use archive operations.
 type archiveWorker struct{ registry *taskRegistry }

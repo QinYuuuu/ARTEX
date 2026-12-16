@@ -37,10 +37,11 @@ type service struct {
 	providers   llmruntime.ModelRuntime
 	mentions    component.ChatMentions
 	registry    taskruntime.Registry
+	scheduler   taskruntime.Scheduler
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
-	registry, err := taskruntime.LookupExecution(cfg)
+	registry, scheduler, err := taskruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +72,7 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		providers:   providers,
 		mentions:    mentions,
 		registry:    registry,
+		scheduler:   scheduler,
 	}, nil
 }
 

@@ -70,14 +70,15 @@ func TestPrepareControlIntentPrecedesParse(t *testing.T) {
 
 func TestRerunIntentDelegatesParsedID(t *testing.T) {
 	registry := registryWithTask(t, "7")
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
 	released := 0
 	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
-	registry.EXPECT().Admit("7", "resume").Return(true, nil).Once()
+	scheduler.EXPECT().Admit("7", "resume").Return(true, nil).Once()
 	store.EXPECT().GetNode(int64(70), int64(0)).Return(&db.Node{ID: 0, Kind: db.KindIntent}, nil).Once()
 	store.EXPECT().ReopenIntent(int64(70), int64(0)).Return(true, nil).Once()
-	s := &service{registry: registry, nodes: store}
+	s := &service{registry: registry, scheduler: scheduler, nodes: store}
 	out, err := s.RerunIntent(t.Context(), "7", "0")
 	require.NoError(t, err)
 	require.Equal(t, dto.IntentRerunResult{ID: "7", Queued: true}, out)
@@ -100,6 +101,7 @@ func TestRerunIntentRejectsNonReopenableState(t *testing.T) {
 
 func TestRerunIntentRestoresBlockedReasonWhenAdmissionFails(t *testing.T) {
 	registry := registryWithTask(t, "7")
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
 	released := 0
 	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
@@ -107,9 +109,9 @@ func TestRerunIntentRestoresBlockedReasonWhenAdmissionFails(t *testing.T) {
 	store.EXPECT().GetNode(int64(70), int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "blocked", BlockedReason: "network_unavailable"}, nil).Once()
 	store.EXPECT().ReopenIntent(int64(70), int64(9)).Return(true, nil).Once()
 	failure := errors.New("admission failed")
-	registry.EXPECT().Admit("7", "resume").Return(false, failure).Once()
+	scheduler.EXPECT().Admit("7", "resume").Return(false, failure).Once()
 	store.EXPECT().SetIntentBlockedReason(int64(70), int64(9), "network_unavailable").Return(nil).Once()
-	s := &service{registry: registry, nodes: store}
+	s := &service{registry: registry, scheduler: scheduler, nodes: store}
 	_, err := s.RerunIntent(t.Context(), "7", "9")
 	require.ErrorIs(t, err, failure)
 	require.Equal(t, 1, released)
@@ -144,6 +146,7 @@ func TestRerunBlockedSkipsAdmissionWhenNothingReopened(t *testing.T) {
 
 func TestRerunBlockedRestoresIntentsWhenAdmissionFails(t *testing.T) {
 	registry := registryWithTask(t, "7")
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
 	released := 0
 	registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
@@ -154,9 +157,9 @@ func TestRerunBlockedRestoresIntentsWhenAdmissionFails(t *testing.T) {
 	}, nil).Once()
 	store.EXPECT().ReopenBlockedIntents(int64(70)).Return(int64(1), nil).Once()
 	failure := errors.New("admission failed")
-	registry.EXPECT().Admit("7", "resume").Return(false, failure).Once()
+	scheduler.EXPECT().Admit("7", "resume").Return(false, failure).Once()
 	store.EXPECT().SetIntentBlockedReason(int64(70), int64(3), "network_unavailable").Return(nil).Once()
-	s := &service{registry: registry, nodes: store}
+	s := &service{registry: registry, scheduler: scheduler, nodes: store}
 	_, err := s.RerunBlocked(t.Context(), "7")
 	require.ErrorIs(t, err, failure)
 	require.Equal(t, 1, released)
@@ -288,9 +291,10 @@ func TestTaskControlValidationAndResults(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
+			scheduler := mockruntime.NewMockTaskScheduler(t)
 			registry.EXPECT().Exists("7").Return(true).Once()
 			store := mockdb.NewMockTaskStore(t)
-			s := &service{registry: registry, tasks: store}
+			s := &service{registry: registry, scheduler: scheduler, tasks: store}
 			if tc.action == "pause" {
 				registry.EXPECT().CommitPause("7", taskruntime.PauseByUser, mock.Anything, mock.Anything).RunAndReturn(func(_ string, _ taskruntime.PauseCause, validate func(taskruntime.LifecycleState) error, commit func(int64) (string, error)) error {
 					if err := validate(tc.state); err != nil {
@@ -303,7 +307,7 @@ func TestTaskControlValidationAndResults(t *testing.T) {
 					store.EXPECT().ApplyTaskPause(int64(7)).Return("bootstrap", nil).Once()
 				}
 			} else {
-				registry.EXPECT().ResumePaused("7", mock.Anything).RunAndReturn(func(_ string, validate func(taskruntime.LifecycleState) error) (bool, error) {
+				scheduler.EXPECT().ResumePaused("7", mock.Anything).RunAndReturn(func(_ string, validate func(taskruntime.LifecycleState) error) (bool, error) {
 					return tc.queued, validate(tc.state)
 				}).Once()
 			}

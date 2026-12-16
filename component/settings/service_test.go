@@ -102,7 +102,7 @@ func newFixture(t *testing.T) *fixture {
 		f.events = append(f.events, "publish:recording")
 		f.recording = on
 	}).Maybe()
-	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: &f.settingsState}, models: models, tasks: f, proxy: f}
+	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: &f.settingsState}, models: models, scheduler: f, proxy: f}
 	return f
 }
 
@@ -299,7 +299,7 @@ func TestEmptyUpdateAndUnavailable(t *testing.T) {
 func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
 	f := newFixture(t)
 	models := f.s.models
-	reader := &service{Reader: f.s.Reader, tasks: f, proxy: f, models: models}
+	reader := &service{Reader: f.s.Reader, scheduler: f, proxy: f, models: models}
 	// The live recorder state, rather than a persisted or Server snapshot, is authoritative.
 	f.recording = true
 	out, err := reader.Get(t.Context())
