@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockagent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/stretchr/testify/require"
@@ -13,7 +13,7 @@ import (
 
 func TestFindingWorkflowSharedAssemblyAndSwitch(t *testing.T) {
 	t.Parallel()
-	options := mockcomponent.NewMockAgentOptions(t)
+	options := mockagent.NewMockAgentOptions(t)
 	var chat ChatAgent
 	chat.SetAgentOptions(options)
 	ts := &ToolSet{worker: "fixture"}
@@ -60,7 +60,7 @@ func TestFindingWorkflowSharedAssemblyAndSwitch(t *testing.T) {
 
 func TestToolSetRechecksOptionsAfterAssembly(t *testing.T) {
 	t.Parallel()
-	options := mockcomponent.NewMockAgentOptions(t)
+	options := mockagent.NewMockAgentOptions(t)
 	var planner Planner
 	planner.SetAgentOptions(options)
 	tools := planner.newToolSet(nil, "fixture")

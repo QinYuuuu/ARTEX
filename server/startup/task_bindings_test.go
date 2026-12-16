@@ -1,29 +1,32 @@
 package startup
 
 import (
+	"strconv"
 	"testing"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
-func createTaskForTest(t *testing.T, registry taskruntime.Registry, initial dto.TaskInitialState) {
+func (s *Setup) createTaskForTest(t *testing.T, registry taskruntime.Registry, row db.Task) {
 	t.Helper()
-	_, err := registry.CommitCreation(false, func() (dto.TaskInitialState, error) { return initial, nil })
+	store := s.taskStore.(*mockdb.MockTaskStore)
+	store.EXPECT().CreateTaskWithOptions(row.Description, row.Goal, db.TaskCreateOptions{}).Return(&row, nil).Once()
+	_, err := registry.CommitCreation(dto.TaskCreation{Description: row.Description, Goal: row.Goal})
 	require.NoError(t, err)
-	require.True(t, registry.Exists(initial.Info.ID))
+	require.True(t, registry.Exists(strconv.FormatInt(row.ID, 10)))
 }
 
 func TestAssembliesShareRegistryWithoutResettingSelection(t *testing.T) {
 	a := testAssembly(&Setup{life: &Resources{}})
 	registry, err := taskruntime.Lookup(a.bindForTest(t))
 	require.NoError(t, err)
-	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "1"}})
-	createTaskForTest(t, registry, dto.TaskInitialState{
-		Info: dto.TaskInfo{ID: "2"}, Lifecycle: dto.TaskLifecycle{SourceTaskIDs: []int64{1}},
-	})
+	a.createTaskForTest(t, registry, db.Task{ID: 1})
+	a.createTaskForTest(t, registry, db.Task{ID: 2, SourceTaskIDs: []int64{1}})
 	require.True(t, a.registry.SelectActive("1"))
 	b := testAssembly(&Setup{life: &Resources{}, registry: a.registry})
 	other, err := taskruntime.Lookup(b.bindForTest(t))
@@ -54,10 +57,8 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 	cfg := s.bindForTest(t)
 	registry, signal, err := taskruntime.LookupArchives(cfg)
 	require.NoError(t, err)
-	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "1"}})
-	createTaskForTest(t, registry, dto.TaskInitialState{
-		Info: dto.TaskInfo{ID: "2"}, Lifecycle: dto.TaskLifecycle{SourceTaskIDs: []int64{1}},
-	})
+	s.createTaskForTest(t, registry, db.Task{ID: 1})
+	s.createTaskForTest(t, registry, db.Task{ID: 2, SourceTaskIDs: []int64{1}})
 	require.Empty(t, signal.Wake(), "binding the runtime must not wake or start archive jobs")
 	bound, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
@@ -85,9 +86,7 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	cfg := s.bindForTest(t)
 	runtime, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	createTaskForTest(t, runtime, dto.TaskInitialState{
-		Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{CategoryID: &id, CategoryName: "before", Status: "done"},
-	})
+	s.createTaskForTest(t, runtime, db.Task{ID: 7, CategoryID: &id, CategoryName: "before", Status: "done"})
 	require.NoError(t, runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) { return &dto.TaskCategory{ID: id, Name: "after"}, nil }))
 	require.Equal(t, "after", runtime.Get("7").Lifecycle.CategoryName)
 	view, ok := runtime.ResolveTask("7")
@@ -107,10 +106,8 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.Same(t, s.models, s.agents.Runtime)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	createTaskForTest(t, registry, dto.TaskInitialState{
-		Info: dto.TaskInfo{ID: "1", ExplorationID: 10, Description: "first"}, Lifecycle: dto.TaskLifecycle{SourceTaskIDs: []int64{3}},
-	})
-	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "2", ExplorationID: 20}})
+	s.createTaskForTest(t, registry, db.Task{ID: 1, ExplorationID: 10, Description: "first", SourceTaskIDs: []int64{3}})
+	s.createTaskForTest(t, registry, db.Task{ID: 2, ExplorationID: 20})
 	require.True(t, registry.SelectActive("1"))
 	require.Equal(t, s.registry.Get("1").Info, registry.Get("1").Info)
 	task, ok := registry.ResolveExplorationTask("active")
@@ -139,9 +136,8 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	cfg := s.bindForTest(t)
 	registry, scheduler, err := taskruntime.LookupExecution(cfg)
 	require.NoError(t, err)
-	createTaskForTest(t, registry, dto.TaskInitialState{
-		Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{Status: "done", SourceTaskIDs: []int64{1}},
-		LLM: dto.TaskLLMState{ProfileIDs: []int64{2}},
+	s.createTaskForTest(t, registry, db.Task{ID: 7, Status: "done", SourceTaskIDs: []int64{1},
+		LLMProfileIDs: []int64{2},
 	})
 	shared, sameScheduler, err := taskruntime.LookupExecution(cfg)
 	require.NoError(t, err)

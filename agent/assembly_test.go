@@ -5,8 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	mockagent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent"
 	mockassembly "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent/assembly"
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/agent"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/stretchr/testify/require"
@@ -47,7 +47,7 @@ func TestToolAssemblyRespectsCatalogBeforeGuidance(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	assembler := mockassembly.NewMockToolAssembler(t)
-	options := mockcomponent.NewMockAgentOptions(t)
+	options := mockagent.NewMockAgentOptions(t)
 	options.EXPECT().FindingTrafficBindingEnabled().Return(true).Once()
 	base := []actool.CoreTool{actool.Build(actool.Spec{Name: "report_finding"})}
 	assembler.EXPECT().Augment(ctx, "planner").Return(nil, agent.DeferredInfo{}, nil).Once()

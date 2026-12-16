@@ -7,6 +7,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component/activity"
 	"github.com/Autumn-27/artex/component/internal/llmprofile"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -87,7 +88,7 @@ func (s *service) replaceLLM(id string, ids []int64, active int64) (dto.TaskLLMU
 	if !sameOptionalID(before.ActiveID, after.ActiveID) {
 		event, emitErr := s.engine.EmitTaskActivity(id, taskruntime.ManualSwitchActivity(s.profiles, before.ActiveID, after.ActiveID))
 		if emitErr == nil {
-			out.SwitchEvent = &event
+			out.SwitchEvent = new(activity.FromEvent(event))
 		}
 	}
 	return out, nil

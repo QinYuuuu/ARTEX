@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockagent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/stretchr/testify/require"
@@ -13,12 +13,12 @@ import (
 func TestPromptSourceIsPerInstanceAndRun(t *testing.T) {
 	t.Parallel()
 	const runs = 20
-	options := mockcomponent.NewMockAgentOptions(t)
+	options := mockagent.NewMockAgentOptions(t)
 	options.EXPECT().RunPrompts("one").Return(dto.AgentPrompts{System: "first"}).Once()
 	options.EXPECT().RunPrompts("one").Return(dto.AgentPrompts{System: "edited"}).Times(runs)
 	options.EXPECT().RunPrompts("two").Return(dto.AgentPrompts{System: "second"}).Times(runs)
 	options.EXPECT().RunPrompts("missing").Return(dto.AgentPrompts{}).Once()
-	otherOptions := mockcomponent.NewMockAgentOptions(t)
+	otherOptions := mockagent.NewMockAgentOptions(t)
 	otherOptions.EXPECT().RunPrompts("one").Return(dto.AgentPrompts{System: "other"}).Once()
 
 	var shared, other ChatAgent

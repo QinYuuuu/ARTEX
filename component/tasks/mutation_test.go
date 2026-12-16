@@ -16,8 +16,8 @@ import (
 func TestCreateValidation(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
 	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().CreateTaskWithOptions("未命名任务", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7}, nil).Once()
-	expectCreation(t, registry, "", false, createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}))
+	creation := dto.TaskCreation{Description: "未命名任务"}
+	registry.EXPECT().CommitCreation(creation).Return(createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}), nil).Once()
 	s := &service{registry: registry, tasks: store}
 
 	out, err := s.Create(t.Context(), dto.TaskCreate{})
@@ -53,18 +53,16 @@ func TestCreateValidation(t *testing.T) {
 		require.EqualError(t, err, tc.want, tc.name)
 	}
 
-	expectCreation(t, registry, "", false, nil)
-	store.EXPECT().CreateTaskWithOptions("未命名任务", "", db.TaskCreateOptions{}).Return(nil, db.ErrTaskCategoryNotFound).Once()
+	registry.EXPECT().CommitCreation(creation).Return(nil, db.ErrTaskCategoryNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "任务分类不存在或无效")
-	expectCreation(t, registry, "", false, nil)
-	store.EXPECT().CreateTaskWithOptions("未命名任务", "", db.TaskCreateOptions{}).Return(nil, db.ErrTaskCompanyNotFound).Once()
+	registry.EXPECT().CommitCreation(creation).Return(nil, db.ErrTaskCompanyNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "关联企业不存在或无效")
 }
 
 func TestCreateNormalizesBeforeForwarding(t *testing.T) {
-	var got db.TaskCreateOptions
+	var got dto.TaskCreateOptions
 	registry := mockruntime.NewMockTaskRegistry(t)
 	profiles := mockdb.NewMockLLMStore(t)
 	profileID := int64(5)
@@ -73,8 +71,11 @@ func TestCreateNormalizesBeforeForwarding(t *testing.T) {
 		registry.EXPECT().Exists("7").Return(true).Once(),
 	)
 	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().CreateTaskWithOptions("未命名任务", "g", mock.Anything).Run(func(_ string, _ string, options db.TaskCreateOptions) { got = options }).Return(&db.Task{ID: 7}, nil).Once()
-	expectCreation(t, registry, "", true, createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}))
+	registry.EXPECT().CommitCreation(mock.Anything).Run(func(in dto.TaskCreation) {
+		require.Equal(t, "未命名任务", in.Description)
+		require.Equal(t, "g", in.Goal)
+		got = in.Options
+	}).Return(createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}), nil).Once()
 	s := &service{registry: registry, profiles: profiles, tasks: store}
 	rule := dto.TaskAssetInterceptRuleInput{Kind: "exact_domain", Pattern: "  example.com  "}
 	_, err := s.Create(t.Context(), dto.TaskCreate{

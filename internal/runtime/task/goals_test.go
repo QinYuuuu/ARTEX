@@ -1,4 +1,4 @@
-package tasks
+package task
 
 import (
 	"errors"
@@ -13,16 +13,16 @@ import (
 
 func TestInitializeGoalsReportsPersistedResultsWithoutRewriting(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70, Description: "task", Goal: "original"}
-	g := taskGoals{
-		nodes: mockdb.NewMockExplorationNodeStore(t),
-		edges: mockdb.NewMockExplorationEdgeStore(t),
+	g := scheduler{
+		Nodes: mockdb.NewMockExplorationNodeStore(t),
+		Edges: mockdb.NewMockExplorationEdgeStore(t),
 	}
 	goals := []dto.GoalInput{
 		{Text: " first "},
 		{Text: " \n", VulnClass: "ignored"},
 		{Text: "second", VulnClass: "class"},
 	}
-	require.Equal(t, []string{" first ", "[class] second"}, g.Initialize(info, goals))
+	require.Equal(t, []string{" first ", "[class] second"}, g.initializeGoals(info, goals))
 }
 
 func TestInitializeGoalsSingleFallback(t *testing.T) {
@@ -47,16 +47,16 @@ func TestInitializeGoalsSingleFallback(t *testing.T) {
 			if tc.origin > 0 && tc.id > 0 {
 				edges.EXPECT().Link(info.ExplorationID, tc.origin, db.RelSpawns, tc.id).Return(tc.linkErr).Once().NotBefore(add)
 			}
-			g := taskGoals{nodes: nodes, edges: edges}
-			require.Equal(t, []string{"first / second"}, g.Initialize(info, []dto.GoalInput{{Text: "  "}}))
+			g := scheduler{Nodes: nodes, Edges: edges}
+			require.Equal(t, []string{"first / second"}, g.initializeGoals(info, []dto.GoalInput{{Text: "  "}}))
 		})
 	}
 }
 
 func TestInitializeGoalsSkipsEmptyFallback(t *testing.T) {
-	g := taskGoals{
-		nodes: mockdb.NewMockExplorationNodeStore(t),
-		edges: mockdb.NewMockExplorationEdgeStore(t),
+	g := scheduler{
+		Nodes: mockdb.NewMockExplorationNodeStore(t),
+		Edges: mockdb.NewMockExplorationEdgeStore(t),
 	}
-	require.Nil(t, g.Initialize(dto.TaskInfo{Goal: " \t"}, nil))
+	require.Nil(t, g.initializeGoals(dto.TaskInfo{Goal: " \t"}, nil))
 }

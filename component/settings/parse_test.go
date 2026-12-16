@@ -1,6 +1,10 @@
 package settings
 
-import "testing"
+import (
+	"testing"
+
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+)
 
 func TestParseNotifyDigestMinutes(t *testing.T) {
 	for _, raw := range []string{"", " \n", "invalid", "0", "-1", "1.5", "99999999999999999999999"} {
@@ -21,30 +25,11 @@ func TestWebSearchBackendReadAndUpdateNormalization(t *testing.T) {
 		{" tavily ", " tavily ", "tavily"}, {"custom", "custom", "custom"},
 		{"DeepSeek", "DeepSeek", "DeepSeek"},
 	} {
-		if got := parseWebSearchBackend(tc.raw); got != tc.stored {
+		if got := settingsruntime.WebSearchBackend(tc.raw); got != tc.stored {
 			t.Errorf("stored(%q) = %q, want %q", tc.raw, got, tc.stored)
 		}
 		if got := normalizeWebSearchBackend(tc.raw); got != tc.updated {
 			t.Errorf("updated(%q) = %q, want %q", tc.raw, got, tc.updated)
-		}
-	}
-}
-
-func TestWebSearchSwitchRequiresOnlyItsOwnKey(t *testing.T) {
-	for _, tc := range []struct {
-		backend, brave, tavily string
-		want                   bool
-	}{
-		{"ddgs", "", "", true}, {"deepseek", "", "", true}, {"custom", "", "", true},
-		{"brave-free", "", "saved", false}, {"brave-free", " \n", "", false},
-		{"brave-free", " saved ", "", true}, {"tavily", "saved", "", false},
-		{"tavily", "", " \n", false}, {"tavily", "", " saved ", true},
-	} {
-		if got := webSearchEnabled(true, tc.backend, tc.brave, tc.tavily); got != tc.want {
-			t.Errorf("enabled backend %q: got %v, want %v", tc.backend, got, tc.want)
-		}
-		if webSearchEnabled(false, tc.backend, tc.brave, tc.tavily) {
-			t.Errorf("disabled backend %q was re-enabled", tc.backend)
 		}
 	}
 }

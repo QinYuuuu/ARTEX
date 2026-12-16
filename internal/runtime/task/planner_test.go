@@ -7,10 +7,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
@@ -71,11 +71,11 @@ func TestPlannerCompletesOnlyAfterLastIntentAndGuardedCommit(t *testing.T) {
 		runs := newRuns()
 		runs.Index = &taskstate.Index{}
 		runs.Index.Write(func(w taskstate.Writer) { w.Put(task) })
-		intents := mockcomponent.NewMockTaskIntents(t)
-		writer := mockcomponent.NewMockActivityWriter(t)
+		nodes := mockdb.NewMockExplorationNodeStore(t)
+		writer := mockdb.NewMockExplorationActivityStore(t)
 		planner := &planner{resources: &loopResources{
-			Runs: runs, Deadlines: &deadlines{Runs: runs}, Intents: intents,
-			Events:  &explorationruntime.Publisher{Writer: writer},
+			Runs: runs, Deadlines: &deadlines{Runs: runs}, Nodes: nodes,
+			Events:  &explorationruntime.Publisher{Activities: writer},
 			Resolve: func(taskstate.Handle) (*agent.Planner, *agent.Worker) { return &agent.Planner{}, nil },
 		}}
 		commits := 0
@@ -91,10 +91,10 @@ func TestPlannerCompletesOnlyAfterLastIntentAndGuardedCommit(t *testing.T) {
 			return true, time.Now(), nil
 		}).Twice()
 		planner.Store = store
-		intents.EXPECT().HasOpenGoal(int64(70)).Return(false, nil).Times(3)
-		intents.EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
-		intents.EXPECT().HasActiveIntent(int64(70)).Return(false, nil).Twice()
-		writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "system", Kind: "text", Summary: "目标已全部达成，直投意图已执行完毕，任务结束"}).Run(func(dto.TaskInfo, dto.ActivityEvent) {
+		nodes.EXPECT().HasOpenGoal(int64(70)).Return(false, nil).Times(3)
+		nodes.EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
+		nodes.EXPECT().HasActiveIntent(int64(70)).Return(false, nil).Twice()
+		writer.EXPECT().AppendActivity(info.ExplorationID, db.Activity{Worker: "system", Kind: "text", Summary: "目标已全部达成，直投意图已执行完毕，任务结束"}).Run(func(int64, db.Activity) {
 			if !task.LifecycleState().Terminal {
 				t.Error("activity published before lifecycle")
 			}

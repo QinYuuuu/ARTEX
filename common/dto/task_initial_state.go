@@ -2,6 +2,30 @@ package dto
 
 import "time"
 
+// TaskCreation carries validated inputs. ParentRef is published with the handle
+// before the caller attempts the separate best-effort reference write.
+type TaskCreation struct {
+	Description string
+	Goal        string
+	ParentRef   string
+	Options     TaskCreateOptions
+}
+
+// TaskCreateOptions contains the task data that must be committed atomically
+// with the task/exploration row.
+type TaskCreateOptions struct {
+	Name                 string
+	CategoryID           *int64
+	SourceTaskIDs        []int64
+	CompanyIDs           []int64
+	LLMProfileIDs        []int64
+	TimeoutSeconds       int
+	PlanHeartbeatSeconds int
+	// Omitted coverage defaults to enabled for legacy callers.
+	CoverageEnabled *bool
+	InterceptRules  []TaskAssetInterceptRuleInput
+}
+
 // TaskInitialState supplies the same values for a newly created or restored task.
 type TaskInitialState struct {
 	Info      TaskInfo

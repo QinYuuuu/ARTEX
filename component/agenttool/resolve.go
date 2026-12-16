@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -111,7 +110,7 @@ func (h *toolAssembler) Resolve(ctx context.Context, agentKey string, tools []ac
 //
 // Asset and company tools work without a Blackboard. Exploration tools report
 // the missing task context through ToolSet.needExploration.
-func buildDomainReg(options component.AgentOptions) map[string]actool.CoreTool {
+func buildDomainReg(options agent.AgentOptions) map[string]actool.CoreTool {
 	shared := agent.NewToolSet(nil, "")
 	shared.SetAgentOptions(options)
 	reg := make(map[string]actool.CoreTool)

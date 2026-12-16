@@ -2,10 +2,14 @@ package task
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"strconv"
+	"strings"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 )
 
 // decomposeGoals borrows the task's live model chain and forwards its activity
@@ -22,4 +26,34 @@ func (r *agentCache) decomposeGoals(ctx context.Context, info dto.TaskInfo) []dt
 		out[i] = dto.GoalInput(spec)
 	}
 	return out
+}
+
+// initializeGoals returns activity summaries in model order. The agent tool already
+// persisted its results, so only the single original-goal fallback writes here.
+func (s *scheduler) initializeGoals(info dto.TaskInfo, goals []dto.GoalInput) []string {
+	var summaries []string
+	for _, goal := range goals {
+		if strings.TrimSpace(goal.Text) == "" {
+			continue
+		}
+		summary := goal.Text
+		if goal.VulnClass != "" {
+			summary = fmt.Sprintf("[%s] %s", goal.VulnClass, goal.Text)
+		}
+		summaries = append(summaries, summary)
+	}
+	text := strings.TrimSpace(info.Goal)
+	if len(summaries) != 0 || text == "" {
+		return summaries
+	}
+
+	log.Printf("[goals] task %s: LLM 目标拆解无产出，回退为「原始目标作为单目标」", info.ID)
+	// Legacy graphs may lack an origin. Keep both writes best effort and
+	// report the original goal even if the graph could not be updated.
+	origin, _ := s.Nodes.OriginFactID(info.ExplorationID)
+	id, _ := s.Nodes.AddGoal(info.ExplorationID, map[string]any{"text": text}, "system")
+	if origin > 0 && id > 0 {
+		_ = s.Edges.Link(info.ExplorationID, origin, db.RelSpawns, id)
+	}
+	return []string{text}
 }

@@ -1,4 +1,4 @@
-// Package activity persists execution events and maps them to API responses.
+// Package activity maps execution events to API responses.
 package activity
 
 import (

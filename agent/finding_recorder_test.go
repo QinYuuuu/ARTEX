@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	mockagent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent"
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/mock"
@@ -59,7 +58,7 @@ func TestReportFindingOptionalTrafficWithoutCapture(t *testing.T) {
 
 func TestReportFindingAtomicContract(t *testing.T) {
 	t.Parallel()
-	options := mockcomponent.NewMockAgentOptions(t)
+	options := mockagent.NewMockAgentOptions(t)
 	options.EXPECT().FindingTrafficBindingEnabled().Return(true)
 	store := mockdb.NewMockExplorationStore(t)
 	tools := &ToolSet{ts: &Blackboard{id: 23, explorations: store}, worker: "fixture"}

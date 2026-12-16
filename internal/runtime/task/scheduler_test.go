@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
@@ -35,9 +34,9 @@ func admissionFixture(t *testing.T, tasks ...taskstate.Handle) (*scheduler, *moc
 	e.resources.Deadlines.Store = store
 	// Admission tests start real loops. Keep the single worker idle.
 	settings.EXPECT().GetSetting("workers").Return("1", true, nil).Maybe()
-	intents := mockcomponent.NewMockTaskIntents(t)
-	intents.EXPECT().ClaimNext(mock.Anything, "work#1").Return(nil).Maybe()
-	e.resources.Intents = intents
+	nodes := mockdb.NewMockExplorationNodeStore(t)
+	nodes.EXPECT().Frontier(mock.Anything, 20).Return(nil, nil).Maybe()
+	e.resources.Nodes = nodes
 	runs := e.resources.Runs
 	runs.Index.Write(func(w taskstate.Writer) {
 		for _, task := range tasks {
@@ -48,7 +47,8 @@ func admissionFixture(t *testing.T, tasks ...taskstate.Handle) (*scheduler, *moc
 	t.Cleanup(func() { runs.Users.Cancel(context.Canceled); runs.Users.Wait() })
 	return &scheduler{
 		Runs: runs, engine: e,
-		Store: store, Settings: settings, Events: e.resources.Events, Deadlines: e.resources.Deadlines,
+		Store: store, Settings: settings, Nodes: nodes, Edges: mockdb.NewMockExplorationEdgeStore(t),
+		Events: e.resources.Events, Deadlines: e.resources.Deadlines,
 	}, store, settings
 }
 
@@ -75,10 +75,10 @@ func TestSchedulerRequiresExactTaskID(t *testing.T) {
 	s, _, _ := admissionFixture(t, task)
 	require.True(t, s.Runs.Index.SelectActive("7"))
 	for _, id := range []string{"", "active", "007", "missing"} {
-		require.EqualError(t, s.CommitPause(id, PauseByUser, allowControl), "task not found")
+		require.EqualError(t, s.CommitPause(id, PauseByUser), "task not found")
 		_, err := s.Admit(id, "resume")
 		require.EqualError(t, err, "task not found")
-		_, err = s.ResumePaused(id, allowControl)
+		_, err = s.ResumePaused(id)
 		require.EqualError(t, err, "task not found")
 	}
 	require.True(t, task.LifecycleState().Paused)
@@ -174,6 +174,35 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 	}
 }
 
+func TestConcurrentResumesOfSameTaskCommitOnce(t *testing.T) {
+	task := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{
+		Paused: true, Status: "running", FirstRunAt: 1,
+	})
+	s, store, settings := admissionFixture(t, task)
+	s.engine.resources.Resolve = readyForAdmission
+	startIdleTask(t, s.Runs, task)
+	s.Runs.Pause("7", context.Canceled)
+	settings.EXPECT().GetSetting("task_concurrency_enabled").Return("false", true, nil).Once()
+	store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").
+		Return(db.TaskAdmissionState{}, nil).Once()
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	results := make([]error, 2)
+	for i := range results {
+		wg.Go(func() {
+			<-start
+			_, results[i] = s.ResumePaused("7")
+		})
+	}
+	close(start)
+	wg.Wait()
+	require.ElementsMatch(t, []error{nil, ErrTaskNotPaused}, results)
+	require.False(t, task.LifecycleState().Paused)
+	require.False(t, s.Runs.IsPaused("7"))
+	require.Zero(t, s.Runs.InflightCount("7"))
+}
+
 func TestConcurrentResumesShareOneSlot(t *testing.T) {
 	var tasks []taskstate.Handle
 	for _, id := range []string{"1", "2"} {
@@ -193,9 +222,9 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 		store.EXPECT().ApplyTaskAdmission(mock.Anything, "running", false, "", false, "running").Return(db.TaskAdmissionState{}, nil).Once(),
 		store.EXPECT().ApplyTaskAdmission(mock.Anything, "running", true, "resume", false, "running").Return(db.TaskAdmissionState{QueuedAt: &at, QueueMode: "resume"}, nil).Once(),
 	)
-	activity := mockcomponent.NewMockActivityWriter(t)
-	s.Events.Writer = activity
-	activity.EXPECT().Append(mock.Anything, dto.ActivityEvent{
+	activity := mockdb.NewMockExplorationActivityStore(t)
+	s.Events.Activities = activity
+	activity.EXPECT().AppendActivity(mock.Anything, db.Activity{
 		Worker: "system", Kind: "text", Summary: "已排队：达到并发上限 1，等待空位后自动开始",
 	}).Return(1, nil).Once()
 
@@ -206,7 +235,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 	for i, task := range tasks {
 		wg.Go(func() {
 			<-start
-			queued[i], errs[i] = s.ResumePaused(task.TaskID(), allowControl)
+			queued[i], errs[i] = s.ResumePaused(task.TaskID())
 		})
 	}
 	close(start)
@@ -279,11 +308,11 @@ func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 	startIdleTask(t, s.Runs, task)
 	expectSingleSlot(settings, 2)
 	at := time.Unix(20, 1)
-	activity := mockcomponent.NewMockActivityWriter(t)
-	s.Events.Writer = activity
+	activity := mockdb.NewMockExplorationActivityStore(t)
+	s.Events.Activities = activity
 	mock.InOrder(
 		store.EXPECT().EnqueueTask(int64(7), "resume").Return(at, "resume", nil).Once(),
-		activity.EXPECT().Append(task.Info(), dto.ActivityEvent{
+		activity.EXPECT().AppendActivity(task.Info().ExplorationID, db.Activity{
 			Worker: "system", Kind: "text", Summary: "已排队：当前没有可运行的 LLM 配置，配置恢复后自动开始",
 		}).Return(1, nil).Once(),
 	)
@@ -308,7 +337,7 @@ func TestAdmissionRejectsStaleHandleAfterRestore(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	old, current := admissionTask(info, LifecycleSnapshot{}), admissionTask(info, LifecycleSnapshot{})
 	s, _, _ := admissionFixture(t, current)
-	_, err := s.admit(old, "resume", nil)
+	_, err := s.admit(old, "resume", false)
 	require.ErrorContains(t, err, "being deleted")
 	require.Empty(t, current.Wakeups())
 	require.Zero(t, s.Runs.InflightCount(info.ID))
@@ -382,14 +411,14 @@ func TestTimeoutRevivalWaitsBehindReadyBacklog(t *testing.T) {
 	})
 	s, store, settings := admissionFixture(t, older, task)
 	s.engine.resources.Resolve = readyForAdmission
-	intents := s.engine.resources.Intents.(*mockcomponent.MockTaskIntents)
-	intents.EXPECT().HasActiveIntent(int64(0)).Return(true, nil).Once()
+	nodes := s.engine.resources.Nodes.(*mockdb.MockExplorationNodeStore)
+	nodes.EXPECT().HasActiveIntent(int64(0)).Return(true, nil).Once()
 	s.Deadlines.markSettling("7")
 	require.EqualValues(t, 70, s.Deadlines.Deadline(task))
 	expectSingleSlot(settings, 2)
 	at := time.Unix(80, 1)
-	activity := mockcomponent.NewMockActivityWriter(t)
-	s.Events.Writer = activity
+	activity := mockdb.NewMockExplorationActivityStore(t)
+	s.Events.Activities = activity
 	mock.InOrder(
 		store.EXPECT().ApplyTaskAdmission(int64(7), "running", true, "resume", false, "timeout").
 			Run(func(int64, string, bool, string, bool, string) {
@@ -397,7 +426,7 @@ func TestTimeoutRevivalWaitsBehindReadyBacklog(t *testing.T) {
 				require.True(t, s.Runs.IsPaused("7"))
 				require.Equal(t, "timeout", task.LifecycleState().Status)
 			}).Return(db.TaskAdmissionState{QueuedAt: &at, QueueMode: "resume"}, nil).Once(),
-		activity.EXPECT().Append(task.Info(), dto.ActivityEvent{
+		activity.EXPECT().AppendActivity(task.Info().ExplorationID, db.Activity{
 			Worker: "system", Kind: "text", Summary: "已排队：已有更早的任务等待运行，将按 FIFO 顺序自动开始",
 		}).Return(1, nil).Once(),
 		store.EXPECT().ApplyTaskAdmission(int64(1), "running", false, "", false, "running").
@@ -545,11 +574,9 @@ func TestBootstrapSkipsMissingOrPausedTask(t *testing.T) {
 func TestBootstrapStopsWhenDeletedDuringInitialization(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	s, _, _ := admissionFixture(t)
-	goals := mockcomponent.NewMockTaskGoals(t)
-	s.Goals = goals
-	activity := mockcomponent.NewMockActivityWriter(t)
-	s.Events.Writer = activity
-	round := activity.EXPECT().Append(info, dto.ActivityEvent{
+	activity := mockdb.NewMockExplorationActivityStore(t)
+	s.Events.Activities = activity
+	activity.EXPECT().AppendActivity(info.ExplorationID, db.Activity{
 		Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解",
 	}).Return(1, nil).Once()
 	s.decompose = func(ctx context.Context, got dto.TaskInfo) []dto.GoalInput {
@@ -558,9 +585,8 @@ func TestBootstrapStopsWhenDeletedDuringInitialization(t *testing.T) {
 		require.True(t, s.BeginDelete(info.ID))
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 		require.NoError(t, s.engine.appCtx.Err())
-		return nil
+		return []dto.GoalInput{{Text: "discarded"}}
 	}
-	goals.EXPECT().Initialize(info, []dto.GoalInput(nil)).Return([]string{"discarded"}).Once().NotBefore(round)
 
 	s.bootstrapTask(admissionTask(info, LifecycleSnapshot{}))
 	require.False(t, s.Runs.Started(info.ID))
@@ -572,14 +598,12 @@ func TestBootstrapPublishesSummariesBeforeWakingPlanner(t *testing.T) {
 	s, _, _ := admissionFixture(t)
 	// Use the already-running path so Run only wakes the task.
 	startIdleTask(t, s.Runs, task)
-	goals := mockcomponent.NewMockTaskGoals(t)
-	s.Goals = goals
-	activity := mockcomponent.NewMockActivityWriter(t)
-	s.Events.Writer = activity
+	activity := mockdb.NewMockExplorationActivityStore(t)
+	s.Events.Activities = activity
 	expect := func(kind, summary string) *mock.Call {
-		return activity.EXPECT().Append(info, dto.ActivityEvent{
+		return activity.EXPECT().AppendActivity(info.ExplorationID, db.Activity{
 			Worker: "planner", Kind: kind, Summary: summary,
-		}).Run(func(dto.TaskInfo, dto.ActivityEvent) {
+		}).Run(func(int64, db.Activity) {
 			require.Empty(t, task.Wakeups())
 		}).Return(1, nil).Once()
 	}
@@ -591,7 +615,6 @@ func TestBootstrapPublishesSummariesBeforeWakingPlanner(t *testing.T) {
 	}
 	mock.InOrder(
 		expect("round", "第 0 轮目标拆解"),
-		goals.EXPECT().Initialize(info, inputs).Return([]string{"first", "[class] second"}).Once(),
 		expect("text", "first"),
 		expect("text", "[class] second"),
 	)
@@ -618,21 +641,18 @@ func TestPromotedBootstrapHoldsOperationUntilInitializationStops(t *testing.T) {
 	s, store, settings := admissionFixture(t, task)
 	s.Runs.Pause("7", context.Canceled)
 	settings.EXPECT().GetSetting("task_concurrency_enabled").Return("false", true, nil).Once()
-	activity := mockcomponent.NewMockActivityWriter(t)
-	s.Events.Writer = activity
-	goals := mockcomponent.NewMockTaskGoals(t)
-	s.Goals = goals
+	activity := mockdb.NewMockExplorationActivityStore(t)
+	s.Events.Activities = activity
 	entered := make(chan context.Context, 1)
 	mock.InOrder(
 		store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").
 			Return(db.TaskAdmissionState{}, nil).Once(),
-		activity.EXPECT().Append(info, dto.ActivityEvent{Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解"}).Return(1, nil).Once(),
-		goals.EXPECT().Initialize(info, []dto.GoalInput(nil)).Return([]string{"discarded"}).Once(),
+		activity.EXPECT().AppendActivity(info.ExplorationID, db.Activity{Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解"}).Return(1, nil).Once(),
 	)
 	s.decompose = func(ctx context.Context, _ dto.TaskInfo) []dto.GoalInput {
 		entered <- ctx
 		<-ctx.Done()
-		return nil
+		return []dto.GoalInput{{Text: "discarded"}}
 	}
 	s.ReconcileNow()
 	defer s.Runs.CancelExec("7", context.Canceled)
@@ -656,10 +676,7 @@ func TestPauseRespectsDeleteBarrier(t *testing.T) {
 	task := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "running"})
 	s, _, _ := admissionFixture(t, task)
 	require.True(t, s.BeginDelete("7"))
-	err := s.CommitPause("7", PauseByUser, func(LifecycleState) error {
-		t.Fatal("pause validation ran after deletion started")
-		return nil
-	})
+	err := s.CommitPause("7", PauseByUser)
 	require.EqualError(t, err, "任务正在删除，无法控制")
 	require.True(t, s.engine.IsDeleting("7"))
 	require.Zero(t, s.Runs.InflightCount("7"))

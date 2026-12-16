@@ -4,12 +4,13 @@ import (
 	"context"
 	"testing"
 
+	mockagent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent"
 	mockassembly "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent/assembly"
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
@@ -27,12 +28,13 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 		users := lifecycle.New()
 		settings := mockdb.NewMockSettingsStore(t)
 		nodes := mockdb.NewMockExplorationNodeStore(t)
+		edges := mockdb.NewMockExplorationEdgeStore(t)
+		options := mockagent.NewMockAgentOptions(t)
 		pending, err := PrepareExecution(registry, ExecutionConfig{
 			Context: t.Context(), Users: users, Tasks: mockdb.NewMockTaskStore(t),
-			Settings: settings, Nodes: nodes, Recovery: mockcomponent.NewMockTaskRecovery(t),
-			Intents: mockcomponent.NewMockTaskIntents(t), Events: &explorationruntime.Publisher{},
+			Settings: settings, Nodes: nodes, Edges: edges,
+			Events: &explorationruntime.Publisher{}, Options: options,
 			RequestReconcile: func(func()) {}, Models: &testModels{}, Proxy: testProxy{},
-			Goals: mockcomponent.NewMockTaskGoals(t), Options: mockcomponent.NewMockAgentOptions(t),
 		})
 		require.NoError(t, err)
 		_, err = Lookup(cfg)
@@ -58,6 +60,9 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 		require.Same(t, e, exec.Scheduler.engine)
 		require.Same(t, settings, exec.Scheduler.Settings)
 		require.Same(t, nodes, exec.Scheduler.Nodes)
+		require.Same(t, edges, exec.Scheduler.Edges)
+		require.Same(t, options, e.agents.options)
+		require.Same(t, nodes, e.resources.Nodes)
 		require.Same(t, settings, e.settings)
 		require.Same(t, e.resources, e.agents.resources)
 		require.Same(t, e.resources, e.planner.resources)
@@ -117,7 +122,7 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 func TestExecutionRejectsMismatchedTaskStateBeforePublication(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	s, _, _ := admissionFixture(t)
-	exec := execution{Scheduler: s, Recovery: mockcomponent.NewMockTaskRecovery(t)}
+	exec := execution{Scheduler: s}
 	_, err := bindExecution(cfg, &taskRegistry{}, exec)
 	require.ErrorContains(t, err, "registry index")
 	owner := &taskRegistry{data: s.Runs.Index}
@@ -246,12 +251,12 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	registry.SelectActive("7")
 	app, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	intents := first.engine.resources.Intents.(*mockcomponent.MockTaskIntents)
-	intents.EXPECT().HasActiveIntent(int64(70)).Run(func(int64) {
+	nodes := first.engine.resources.Nodes.(*mockdb.MockExplorationNodeStore)
+	nodes.EXPECT().HasActiveIntent(int64(70)).Run(func(int64) {
 		requireMembershipUnlocked(t, registry.state())
 	}).Return(true, nil).Once()
 	first.engine.appCtx = app
-	exec := execution{Scheduler: first, Recovery: mockcomponent.NewMockTaskRecovery(t)}
+	exec := execution{Scheduler: first}
 	_, err := bindExecution(cfg, registry, execution{})
 	require.Error(t, err)
 	release, err := Bind(cfg, registry, nil)
@@ -283,12 +288,12 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	otherCfg := &config.Config{RuntimeID: t.Name() + "-other"}
 	otherCtx, stop := context.WithCancel(t.Context())
 	defer stop()
-	next, _, _ := admissionFixture(t)
+	next, nextStore, _ := admissionFixture(t)
 	next.Runs.Index = registry.state()
 	other := exec
 	other.Scheduler = next
 	next.engine.appCtx = otherCtx
-	next.engine.resources.Intents.(*mockcomponent.MockTaskIntents).EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
+	next.engine.resources.Nodes.(*mockdb.MockExplorationNodeStore).EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
 	next.engine.resources.Resolve = readyForAdmission
 	releaseOther, err := bindExecution(otherCfg, registry, other)
 	require.NoError(t, err)
@@ -307,9 +312,8 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.EqualValues(t, 1, next.Runs.InflightCount("7"))
 	end()
 	require.Zero(t, next.Runs.InflightCount("7"))
-	created, err := second.CommitCreation(false, func() (dto.TaskInitialState, error) {
-		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "8"}}, nil
-	})
+	nextStore.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 8}, nil).Once()
+	created, err := second.CommitCreation(dto.TaskCreation{})
 	require.NoError(t, err)
 	require.Zero(t, next.Runs.InflightCount("7"))
 	startIdleTask(t, next.Runs, registry.state().Exact("8"))
@@ -352,7 +356,7 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 	r, err := Lookup(cfg)
 	require.NoError(t, err)
 	require.True(t, r.Exists("7"))
-	_, err = r.CommitCreation(false, nil)
+	_, err = r.CommitCreation(dto.TaskCreation{})
 	require.ErrorIs(t, err, errExecutionUnavailable)
 	_, _, err = LookupArchiveWorker(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)

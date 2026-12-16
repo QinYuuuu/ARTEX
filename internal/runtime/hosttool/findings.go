@@ -19,7 +19,7 @@ type Findings struct {
 	Registry taskruntime.Registry
 	Records  db.FindingStore
 	Bindings db.FindingTrafficBindingStore
-	Options  component.AgentOptions
+	Options  agent.AgentOptions
 	Evidence component.FindingEvidence
 }
 

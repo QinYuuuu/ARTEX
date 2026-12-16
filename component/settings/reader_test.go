@@ -107,7 +107,6 @@ func TestSettingsDeepSeekUsesCurrentProfileEvenWhenDisabled(t *testing.T) {
 
 func TestReaderDefaultsBeforePublication(t *testing.T) {
 	var reader Reader
-	require.Equal(t, dto.WebSearchOptions{Backend: "ddgs"}, reader.CurrentWebSearch())
 	require.False(t, reader.NoaCompactionEnabled())
 	require.True(t, reader.InjectPlannerConstraints())
 	require.True(t, reader.InjectWorkerConstraints())

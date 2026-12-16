@@ -22,7 +22,7 @@ func (e *engine) restoreOnStartup(r *taskRegistry) {
 	// loaded tasks need recovery. Existing handles may still have live owners.
 	for _, t := range r.loadExisting() {
 		state := t.LifecycleState()
-		if n, _ := e.resources.Intents.ResetRunningIntents(t.Info().ExplorationID); n > 0 {
+		if n, _ := e.resources.Nodes.ResetRunningIntents(t.Info().ExplorationID); n > 0 {
 			log.Printf("[engine] task %s 重置 %d 个残留 running 意图为 open", t.TaskID(), n)
 		}
 		e.restoreState(t, state)

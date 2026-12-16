@@ -3,6 +3,7 @@ package tasks
 import (
 	"errors"
 	"testing"
+	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
@@ -103,7 +104,7 @@ func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	registry.EXPECT().TaskLLMState("7").Return(after, true).Once()
 	profiles.EXPECT().ProfileByID(int64(4)).Return(&db.LLMProfile{ID: 4, Name: "old", Format: "openai", Model: "m1"}, nil).Once()
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, Name: "new", Format: "openai", Model: "m2"}, nil).Once()
-	emitted := dto.Activity{Seq: 9, Kind: "llm_switch"}
+	emitted := dto.ActivityEvent{ID: 9, Kind: "llm_switch", CreatedAt: time.Unix(100, 0).UTC()}
 	engine.EXPECT().EmitTaskActivity("7", mock.Anything).Run(func(_ string, a taskruntime.Activity) {
 		require.Equal(t, "llm_switch", a.Kind)
 		require.Equal(t, "system", a.Worker)
@@ -120,7 +121,7 @@ func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	out, err := s.UpdateLLM(t.Context(), "7", dto.TaskLLMPatch{LLMProfileIDs: []int64{2}, ActiveLLMProfileID: &next})
 	require.NoError(t, err)
 	require.NotNil(t, out.SwitchEvent)
-	require.Equal(t, int64(9), out.SwitchEvent.Seq)
+	require.Equal(t, &dto.Activity{Seq: 9, Kind: "llm_switch", TS: "1970-01-01T00:01:40Z"}, out.SwitchEvent)
 }
 
 func TestUpdateLLMRejectsInvalidProfilesBeforeReplacement(t *testing.T) {

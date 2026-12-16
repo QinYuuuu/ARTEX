@@ -6,11 +6,12 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 )
 
 func (s *service) webSearch() (bool, string, string, string, string) {
 	state := s.state.Snapshot()
-	return state.WebSearchEnabled, parseWebSearchBackend(state.WebSearchBackend), state.BraveKey, state.TavilyKey, state.WebSearchProxy
+	return state.WebSearchEnabled, settingsruntime.WebSearchBackend(state.WebSearchBackend), state.BraveKey, state.TavilyKey, state.WebSearchProxy
 }
 
 func (s *service) Get(context.Context) (dto.Settings, error) {

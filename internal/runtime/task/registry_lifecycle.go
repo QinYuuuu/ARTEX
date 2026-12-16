@@ -31,7 +31,7 @@ func (c createdTask) BeginOperation() (func(), bool) {
 }
 
 func (c createdTask) Admit(mode string) (bool, error) {
-	return c.scheduler.admit(c.task, mode, nil)
+	return c.scheduler.admit(c.task, mode, false)
 }
 
 func (c createdTask) Snapshot() TaskSnapshot {
@@ -39,16 +39,20 @@ func (c createdTask) Snapshot() TaskSnapshot {
 }
 
 // CommitCreation publishes the committed handle and active selection together.
-func (r *taskRegistry) CommitCreation(withCompanies bool, commit func() (dto.TaskInitialState, error)) (CreatedTask, error) {
+func (r *taskRegistry) CommitCreation(in dto.TaskCreation) (CreatedTask, error) {
 	if r.execution == nil {
 		return nil, errExecutionUnavailable
 	}
-	if withCompanies {
+	if len(in.Options.CompanyIDs) > 0 {
 		defer r.state().LockCompanyChange()()
 	}
-	initial, err := commit()
+	row, err := r.execution.Scheduler.Store.CreateTaskWithOptions(in.Description, in.Goal, in.Options)
 	if err != nil {
 		return nil, err
+	}
+	initial := initialState(row)
+	if in.ParentRef != "" {
+		initial.Info.ParentRef = in.ParentRef
 	}
 	task := r.newHandle(initial)
 	r.state().Write(func(w taskstate.Writer) {
@@ -66,10 +70,14 @@ func (r *taskRegistry) newHandle(initial dto.TaskInitialState) taskstate.Handle 
 // Read outside the membership lock. Publish only missing tasks so archive
 // restoration never replaces a live handle or its pending work.
 func (r *taskRegistry) loadExisting() []taskstate.Handle {
-	states, err := r.execution.Recovery.ListTasks()
+	rows, err := r.execution.Scheduler.Store.ListTasks()
 	if err != nil {
 		log.Printf("[task] reload: %v", err)
 		return nil
+	}
+	states := make([]dto.TaskInitialState, len(rows))
+	for i, row := range rows {
+		states[i] = initialState(row)
 	}
 	var loaded []taskstate.Handle
 	r.state().Write(func(tasks taskstate.Writer) {

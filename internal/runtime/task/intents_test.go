@@ -1,4 +1,4 @@
-package tasks
+package task
 
 import (
 	"errors"
@@ -13,7 +13,7 @@ import (
 
 func TestClaimNextPreservesFrontierOrderAndSkipsLostClaims(t *testing.T) {
 	nodes := mockdb.NewMockExplorationNodeStore(t)
-	s := &intents{nodes: nodes}
+	s := &loopResources{Nodes: nodes}
 	const expID int64 = 70
 	rows := []*db.Node{{ID: 9}, {ID: 5}, {ID: 2, Payload: []byte(`{"summary":"task"}`)}, {ID: 7}}
 	mock.InOrder(
@@ -22,22 +22,22 @@ func TestClaimNextPreservesFrontierOrderAndSkipsLostClaims(t *testing.T) {
 		nodes.EXPECT().ClaimIntent(expID, rows[1].ID, "worker").Return(false, errors.New("lost claim")).Once(),
 		nodes.EXPECT().ClaimIntent(expID, rows[2].ID, "worker").Return(true, nil).Once(),
 	)
-	require.Equal(t, &dto.WorkerIntent{ID: 2, Payload: rows[2].Payload}, s.ClaimNext(expID, "worker"))
+	require.Equal(t, &dto.WorkerIntent{ID: 2, Payload: rows[2].Payload}, s.claimNext(expID, "worker"))
 	nodes.EXPECT().Frontier(expID, 20).Return(nil, errors.New("read failed")).Once()
-	require.Nil(t, s.ClaimNext(expID, "worker"))
+	require.Nil(t, s.claimNext(expID, "worker"))
 }
 
 func TestClaimPausedChecksKindAndConditionalUpdate(t *testing.T) {
 	nodes := mockdb.NewMockExplorationNodeStore(t)
-	s := &intents{nodes: nodes}
+	s := &loopResources{Nodes: nodes}
 	const expID, id int64 = 70, 2
 	failure := errors.New("storage failed")
 	nodes.EXPECT().GetNode(expID, id).Return(nil, failure).Once()
-	_, err := s.ClaimPaused(expID, id)
+	_, err := s.claimPaused(expID, id)
 	require.ErrorIs(t, err, failure)
 	for _, row := range []*db.Node{nil, {Kind: db.KindGoal}} {
 		nodes.EXPECT().GetNode(expID, id).Return(row, nil).Once()
-		intent, err := s.ClaimPaused(expID, id)
+		intent, err := s.claimPaused(expID, id)
 		require.Nil(t, intent)
 		require.EqualError(t, err, "intent not found")
 	}
@@ -45,15 +45,15 @@ func TestClaimPausedChecksKindAndConditionalUpdate(t *testing.T) {
 	node := &db.Node{ID: id, Kind: db.KindIntent, State: "paused", Payload: []byte("{}")}
 	nodes.EXPECT().GetNode(expID, id).Return(node, nil).Times(3)
 	nodes.EXPECT().CompareAndSetIntentState(expID, id, "paused", "running").Return(false, nil).Once()
-	intent, err := s.ClaimPaused(expID, id)
+	intent, err := s.claimPaused(expID, id)
 	require.Nil(t, intent)
 	require.ErrorIs(t, err, db.ErrIntentStateConflict)
 	require.ErrorContains(t, err, "意图不再是 paused 状态")
 	nodes.EXPECT().CompareAndSetIntentState(expID, id, "paused", "running").Return(false, failure).Once()
-	_, err = s.ClaimPaused(expID, id)
+	_, err = s.claimPaused(expID, id)
 	require.ErrorIs(t, err, failure)
 	nodes.EXPECT().CompareAndSetIntentState(expID, id, "paused", "running").Return(true, nil).Once()
-	intent, err = s.ClaimPaused(expID, id)
+	intent, err = s.claimPaused(expID, id)
 	require.NoError(t, err)
 	require.Equal(t, &dto.WorkerIntent{ID: id, Payload: node.Payload}, intent)
 	intent.Payload[0] = 'x'
@@ -63,26 +63,17 @@ func TestClaimPausedChecksKindAndConditionalUpdate(t *testing.T) {
 
 func TestRunningIntentWrites(t *testing.T) {
 	nodes := mockdb.NewMockExplorationNodeStore(t)
-	s := &intents{nodes: nodes}
+	s := &loopResources{Nodes: nodes}
 	const expID, id int64 = 70, 2
 	nodes.EXPECT().CompareAndSetIntentState(expID, id, "running", "open").Return(true, nil).Once()
-	require.NoError(t, s.TransitionRunning(expID, id, "open"))
+	require.NoError(t, s.transitionRunning(expID, id, "open"))
 	nodes.EXPECT().CompareAndSetIntentState(expID, id, "running", "paused").Return(false, nil).Once()
-	err := s.TransitionRunning(expID, id, "paused")
+	err := s.transitionRunning(expID, id, "paused")
 	require.ErrorIs(t, err, db.ErrIntentStateConflict)
 	require.ErrorContains(t, err, "意图 2 不再是 running 状态")
 	failure := errors.New("write failed")
 	nodes.EXPECT().CompareAndSetIntentState(expID, id, "running", "done").Return(false, failure).Once()
-	require.ErrorIs(t, s.TransitionRunning(expID, id, "done"), failure)
+	require.ErrorIs(t, s.transitionRunning(expID, id, "done"), failure)
 	nodes.EXPECT().SetIntentBlockedReason(expID, id, db.IntentBlockedLLMQuota).Return(nil).Once()
-	require.NoError(t, s.BlockForQuota(expID, id))
-}
-
-func TestResetRunningIntents(t *testing.T) {
-	nodes := mockdb.NewMockExplorationNodeStore(t)
-	s := &intents{nodes: nodes}
-	nodes.EXPECT().ResetRunningIntents(int64(70)).Return(2, nil).Once()
-	count, err := s.ResetRunningIntents(70)
-	require.NoError(t, err)
-	require.EqualValues(t, 2, count)
+	require.NoError(t, s.blockForQuota(expID, id))
 }

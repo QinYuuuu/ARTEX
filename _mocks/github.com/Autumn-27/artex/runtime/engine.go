@@ -283,22 +283,22 @@ func (_c *MockEngine_DrainTask_Call) RunAndReturn(run func(ctx context.Context, 
 }
 
 // EmitTaskActivity provides a mock function for the type MockEngine
-func (_mock *MockEngine) EmitTaskActivity(s string, activity task.Activity) (dto.Activity, error) {
+func (_mock *MockEngine) EmitTaskActivity(s string, activity task.Activity) (dto.ActivityEvent, error) {
 	ret := _mock.Called(s, activity)
 
 	if len(ret) == 0 {
 		panic("no return value specified for EmitTaskActivity")
 	}
 
-	var r0 dto.Activity
+	var r0 dto.ActivityEvent
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, task.Activity) (dto.Activity, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(string, task.Activity) (dto.ActivityEvent, error)); ok {
 		return returnFunc(s, activity)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string, task.Activity) dto.Activity); ok {
+	if returnFunc, ok := ret.Get(0).(func(string, task.Activity) dto.ActivityEvent); ok {
 		r0 = returnFunc(s, activity)
 	} else {
-		r0 = ret.Get(0).(dto.Activity)
+		r0 = ret.Get(0).(dto.ActivityEvent)
 	}
 	if returnFunc, ok := ret.Get(1).(func(string, task.Activity) error); ok {
 		r1 = returnFunc(s, activity)
@@ -338,12 +338,12 @@ func (_c *MockEngine_EmitTaskActivity_Call) Run(run func(s string, activity task
 	return _c
 }
 
-func (_c *MockEngine_EmitTaskActivity_Call) Return(activity1 dto.Activity, err error) *MockEngine_EmitTaskActivity_Call {
-	_c.Call.Return(activity1, err)
+func (_c *MockEngine_EmitTaskActivity_Call) Return(activityEvent dto.ActivityEvent, err error) *MockEngine_EmitTaskActivity_Call {
+	_c.Call.Return(activityEvent, err)
 	return _c
 }
 
-func (_c *MockEngine_EmitTaskActivity_Call) RunAndReturn(run func(s string, activity task.Activity) (dto.Activity, error)) *MockEngine_EmitTaskActivity_Call {
+func (_c *MockEngine_EmitTaskActivity_Call) RunAndReturn(run func(s string, activity task.Activity) (dto.ActivityEvent, error)) *MockEngine_EmitTaskActivity_Call {
 	_c.Call.Return(run)
 	return _c
 }
