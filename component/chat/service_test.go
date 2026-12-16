@@ -33,14 +33,14 @@ func TestPrepareTaskSelectionAndDeletion(t *testing.T) {
 		{name: "deleting selected task", key: "active", id: "7", deleting: true, message: "任务正在删除，无法发送新消息"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			tasks := mockruntime.NewMockTaskReader(t)
+			tasks := mockruntime.NewMockTaskRegistry(t)
 			if tt.id == "" {
 				tasks.EXPECT().ResolveTask(tt.key).Return(nil, false).Once()
 			} else {
 				tasks.EXPECT().ResolveTask(tt.key).Return(taskObservation{id: tt.id}, true).Once()
 				tasks.EXPECT().IsDeleting(tt.id).Return(tt.deleting).Once()
 			}
-			id, err := (&service{tasks: tasks}).Prepare(t.Context(), tt.key)
+			id, err := (&service{registry: tasks}).Prepare(t.Context(), tt.key)
 			if tt.message == "" {
 				require.NoError(t, err)
 				require.Equal(t, tt.id, id)

@@ -17,13 +17,13 @@ import (
 func TestStatusAndStopShareTurnState(t *testing.T) {
 	for _, key := range []string{"", "active", "7"} {
 		t.Run("key="+key, func(t *testing.T) {
-			reader := mockruntime.NewMockTaskReader(t)
-			reader.EXPECT().ResolveTask(key).Return(taskObservation{id: "7"}, true)
+			registry := mockruntime.NewMockTaskRegistry(t)
+			registry.EXPECT().ResolveTask(key).Return(taskObservation{id: "7"}, true)
 			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
 			state := &chatruntime.State{}
 			require.NoError(t, state.WithLock(func(v *chatruntime.Locked) error { v.Start("7", cancel); return nil }))
-			s := &service{tasks: reader, state: state}
+			s := &service{registry: registry, state: state}
 			running, err := s.Status(t.Context(), key)
 			require.NoError(t, err)
 			require.True(t, running)
@@ -40,9 +40,9 @@ func TestStatusAndStopShareTurnState(t *testing.T) {
 			require.Equal(t, "idle", status)
 		})
 	}
-	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().ResolveTask("missing").Return(nil, false).Twice()
-	s := &service{tasks: reader}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().ResolveTask("missing").Return(nil, false).Twice()
+	s := &service{registry: registry}
 	_, err := s.Status(t.Context(), "missing")
 	require.EqualError(t, err, "task not found")
 	_, err = s.Stop(t.Context(), "missing")
@@ -68,13 +68,13 @@ func TestPrepareUploadValidationBeforeFilesystemAndAdmission(t *testing.T) {
 	}
 	for _, exists := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing", true: "deleting"}[exists], func(t *testing.T) {
-			reader := mockruntime.NewMockTaskReader(t)
 			registry := mockruntime.NewMockTaskRegistry(t)
-			reader.EXPECT().ResolveTask("7").Return(taskObservation{id: "7"}, exists).Once()
+
+			registry.EXPECT().ResolveTask("7").Return(taskObservation{id: "7"}, exists).Once()
 			if exists {
 				registry.EXPECT().BeginOperation("7").Return(nil, false).Once()
 			}
-			s := &service{tasks: reader, registry: registry}
+			s := &service{registry: registry}
 			target, err := s.PrepareUpload(t.Context(), "task", "7")
 			require.Equal(t, dto.ChatUploadTarget{}, target)
 			var app *apperrors.Error
@@ -91,14 +91,14 @@ func TestPrepareUploadValidationBeforeFilesystemAndAdmission(t *testing.T) {
 func TestUploadOperationReleaseAndDirectoryFailure(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "directory failure"}[fail], func(t *testing.T) {
-			reader := mockruntime.NewMockTaskReader(t)
 			registry := mockruntime.NewMockTaskRegistry(t)
-			reader.EXPECT().ResolveTask("7").Return(taskObservation{id: "7"}, true).Once()
+
+			registry.EXPECT().ResolveTask("7").Return(taskObservation{id: "7"}, true).Once()
 			released := 0
 			registry.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
 			dirErr := errors.New("read only filesystem")
 			state := &chatruntime.State{}
-			s := &service{tasks: reader, registry: registry, state: state, workDir: "root", files: directoryStore{mkdir: func(path string) error {
+			s := &service{registry: registry, state: state, workDir: "root", files: directoryStore{mkdir: func(path string) error {
 				require.Equal(t, filepath.Join("root", "tasks", "7", "uploads"), path)
 				require.Zero(t, released)
 				if fail {

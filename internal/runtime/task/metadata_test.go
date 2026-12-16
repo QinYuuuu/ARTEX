@@ -28,7 +28,7 @@ func TestMetadataPublicationOrder(t *testing.T) {
 	before := dto.TaskMetadata{Name: "before"}
 	after := dto.TaskMetadata{Name: "after", PinnedAt: 100}
 	task := &metadataHandle{fixtureHandle: "7", metadata: before}
-	r.Write(func(tasks Writer) { tasks.Put(task) })
+	r.write(func(tasks registryWriter) { tasks.Put(task) })
 
 	// The state lock orders the entire write with category and lifecycle changes.
 	// The membership lock must be free during both storage and handle updates.
@@ -75,10 +75,10 @@ func TestMetadataSkipsFailedOrMissingTasks(t *testing.T) {
 			var r taskRegistry
 			before := dto.TaskMetadata{Name: "before", PinnedAt: 100}
 			task := &metadataHandle{fixtureHandle: "7", metadata: before}
-			r.Write(func(tasks Writer) { tasks.Put(task); tasks.SetActive("7") })
+			r.write(func(tasks registryWriter) { tasks.Put(task); tasks.SetActive("7") })
 			published, err := r.CommitMetadata(tc.id, func() (*dto.TaskMetadata, error) {
 				if tc.remove {
-					r.Write(func(tasks Writer) { tasks.Delete("7") })
+					r.write(func(tasks registryWriter) { tasks.Delete("7") })
 				}
 				return tc.row, tc.err
 			})
@@ -118,7 +118,7 @@ func TestCategoryCommitBeforePublication(t *testing.T) {
 			other := &categoryHandle{fixtureHandle: "8", id: &otherID, name: "other"}
 			empty := &categoryHandle{fixtureHandle: "9"}
 			r := &taskRegistry{}
-			r.Write(func(tasks Writer) { tasks.Put(task); tasks.Put(other); tasks.Put(empty) })
+			r.write(func(tasks registryWriter) { tasks.Put(task); tasks.Put(other); tasks.Put(empty) })
 			err := r.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
 				require.Equal(t, "before", task.name)
 				return tc.category, tc.failure
@@ -150,7 +150,7 @@ func TestCategoryChangeWaitsForStatePublication(t *testing.T) {
 	r := &taskRegistry{}
 	id, nextID := int64(3), int64(4)
 	task := &categoryHandle{fixtureHandle: "task", id: &id, name: "before"}
-	r.Write(func(tasks Writer) { tasks.Put(task) })
+	r.write(func(tasks registryWriter) { tasks.Put(task) })
 	unlock := r.lockStateChange()
 	var once sync.Once
 	release := func() { once.Do(unlock) }
@@ -180,7 +180,7 @@ func TestCategoryRenameOrderedWithAssignment(t *testing.T) {
 	id, nextID := int64(3), int64(4)
 	task := &categoryHandle{fixtureHandle: "7", id: &id, name: "before"}
 	r := &taskRegistry{}
-	r.Write(func(tasks Writer) { tasks.Put(task) })
+	r.write(func(tasks registryWriter) { tasks.Put(task) })
 	entered, finish := make(chan struct{}), make(chan struct{})
 	renamed := make(chan error, 1)
 	go func() {
@@ -220,7 +220,7 @@ func TestCategoryAssignmentPublishesCommittedTasks(t *testing.T) {
 			second := &categoryHandle{fixtureHandle: "8", id: &previous, name: "before"}
 			unchanged := &categoryHandle{fixtureHandle: "9", id: &previous, name: "before"}
 			r := &taskRegistry{}
-			r.Write(func(tasks Writer) { tasks.Put(first); tasks.Put(second); tasks.Put(unchanged) })
+			r.write(func(tasks registryWriter) { tasks.Put(first); tasks.Put(second); tasks.Put(unchanged) })
 			target, name := &next, "next"
 			if mode == "clear" {
 				target, name = nil, ""
@@ -269,7 +269,7 @@ func TestCompanyDeletionPublishesOnlyAfterCommit(t *testing.T) {
 	r := &taskRegistry{}
 	linked := &companyHandle{fixtureHandle: "linked", ids: []int64{7, 8, 7}}
 	empty := &companyHandle{fixtureHandle: "empty"}
-	r.Write(func(tasks Writer) { tasks.Put(linked); tasks.Put(empty) })
+	r.write(func(tasks registryWriter) { tasks.Put(linked); tasks.Put(empty) })
 	failure := errors.New("commit failed")
 	n, err := r.CommitCompanyDeletion(7, func() (int64, error) { return 3, failure })
 	require.ErrorIs(t, err, failure)
@@ -308,7 +308,7 @@ func TestCompanyDeletionWaitsForTaskCreationPublication(t *testing.T) {
 	case <-time.After(30 * time.Millisecond):
 	}
 	task := &companyHandle{fixtureHandle: "new", ids: []int64{7, 8}}
-	r.Write(func(tasks Writer) { tasks.Put(task) })
+	r.write(func(tasks registryWriter) { tasks.Put(task) })
 	release()
 	require.NoError(t, <-finished)
 	require.Equal(t, []int64{8}, task.ids, "delete must see the newly published task")
@@ -317,7 +317,7 @@ func TestCompanyDeletionWaitsForTaskCreationPublication(t *testing.T) {
 func TestCompanyDeletionsPublishInCommitOrder(t *testing.T) {
 	task := &companyHandle{fixtureHandle: "1", ids: []int64{7, 8}}
 	registry := &taskRegistry{}
-	registry.Write(func(tasks Writer) { tasks.Put(task) })
+	registry.write(func(tasks registryWriter) { tasks.Put(task) })
 	entered, finish, starting := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var finishOnce sync.Once
 	unblock := func() { finishOnce.Do(func() { close(finish) }) }

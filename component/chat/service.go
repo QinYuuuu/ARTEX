@@ -24,7 +24,6 @@ type service struct {
 	files     chatfile.Store
 	nodes     db.ExplorationNodeStore
 	assets    db.AssetStore
-	tasks     taskruntime.TaskReader
 	registry  taskruntime.Registry
 	state     *chatruntime.State
 	execution chatruntime.Execution
@@ -36,7 +35,7 @@ var _ component.Chat = (*service)(nil)
 
 // New constructs chat stores and borrows the shared chat/task runtimes.
 func New(cfg *config.Config, workDir string) (component.Chat, error) {
-	registry, tasks, err := taskruntime.LookupQueries(cfg)
+	registry, err := taskruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create chat component: %w", err)
 	}
@@ -56,7 +55,6 @@ func New(cfg *config.Config, workDir string) (component.Chat, error) {
 		files:     chatfile.New(),
 		nodes:     db.NewExplorationNodeStore(),
 		assets:    db.NewAssetStore(),
-		tasks:     tasks,
 		registry:  registry,
 		state:     state,
 		execution: execution,
@@ -66,7 +64,7 @@ func New(cfg *config.Config, workDir string) (component.Chat, error) {
 }
 
 func (s *service) Status(_ context.Context, key string) (bool, error) {
-	task, ok := s.tasks.ResolveTask(key)
+	task, ok := s.registry.ResolveTask(key)
 	if !ok {
 		return false, apperrors.New(apperrors.NotFound, "task not found")
 	}
@@ -74,7 +72,7 @@ func (s *service) Status(_ context.Context, key string) (bool, error) {
 }
 
 func (s *service) Stop(_ context.Context, key string) (string, error) {
-	task, ok := s.tasks.ResolveTask(key)
+	task, ok := s.registry.ResolveTask(key)
 	if !ok {
 		return "", apperrors.New(apperrors.NotFound, "task not found")
 	}
@@ -103,7 +101,7 @@ func (s *service) PrepareUpload(ctx context.Context, scope, id string) (dto.Chat
 	}
 	target := dto.ChatUploadTarget{Directory: filepath.Join(s.workDir, sub, id, "uploads")}
 	if scope == "task" {
-		if _, ok := s.tasks.ResolveTask(id); !ok {
+		if _, ok := s.registry.ResolveTask(id); !ok {
 			return dto.ChatUploadTarget{}, apperrors.New(apperrors.NotFound, "task not found")
 		}
 		release, ok := s.registry.BeginOperation(id)
@@ -127,12 +125,12 @@ func (s *service) FinishUpload(_ context.Context, target dto.ChatUploadTarget) {
 // Prepare captures a canonical task ID before the handler decodes the message.
 // Sending still performs its own admission check against concurrent deletion.
 func (s *service) Prepare(_ context.Context, key string) (string, error) {
-	task, ok := s.tasks.ResolveTask(key)
+	task, ok := s.registry.ResolveTask(key)
 	if !ok {
 		return "", apperrors.New(apperrors.NotFound, "no active task")
 	}
 	id := task.TaskID()
-	if s.tasks.IsDeleting(id) {
+	if s.registry.IsDeleting(id) {
 		return "", apperrors.New(apperrors.Conflict, "任务正在删除，无法发送新消息")
 	}
 	return id, nil
@@ -146,14 +144,14 @@ func (s *service) Send(ctx context.Context, taskID string, in dto.ChatInput) (dt
 	if err != nil {
 		return dto.ChatResult{}, err
 	}
-	if s.tasks.Get(taskID) == nil {
+	if s.registry.Get(taskID) == nil {
 		return dto.ChatResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法发送新消息")
 	}
 	var runCtx context.Context
 	var cancel context.CancelCauseFunc
 	var finish func()
 	err = s.state.WithLock(func(turns *chatruntime.Locked) error {
-		if s.tasks.IsDeleting(taskID) {
+		if s.registry.IsDeleting(taskID) {
 			return apperrors.New(apperrors.Conflict, "任务正在删除，无法发送新消息")
 		}
 		if turns.Busy(taskID) {

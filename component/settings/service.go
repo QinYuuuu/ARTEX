@@ -75,7 +75,7 @@ func (s *service) withRuntime() (*service, error) {
 		}
 	}
 	if bound.tasks == nil {
-		bound.tasks, _, err = taskruntime.LookupExecution(s.cfg)
+		bound.tasks, err = taskruntime.LookupExecution(s.cfg)
 		if err != nil {
 			return nil, apperrors.New(apperrors.Unavailable, err.Error())
 		}

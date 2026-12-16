@@ -11,31 +11,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func registryForTest(active string, tasks ...taskruntime.Handle) taskruntime.Registry {
-	registry := taskruntime.NewRegistry()
-	registry.Write(func(entries taskruntime.Writer) {
-		for _, task := range tasks {
-			entries.Put(task)
-		}
-		entries.SetActive(active)
-	})
-	return registry
-}
-
-func newTestHandle(info dto.TaskInfo) taskruntime.Handle {
-	return taskWithLifecycleForTest(info, taskruntime.LifecycleSnapshot{})
-}
-
-func taskWithLifecycleForTest(info dto.TaskInfo, state taskruntime.LifecycleSnapshot) taskruntime.Handle {
-	return taskruntime.NewHandle(info, state, taskruntime.LLMState{}, nil)
+func createTaskForTest(t *testing.T, registry taskruntime.Registry, initial dto.TaskInitialState) taskruntime.Handle {
+	t.Helper()
+	_, err := registry.CommitCreation(false, func() (dto.TaskInitialState, error) { return initial, nil })
+	require.NoError(t, err)
+	task, ok := registry.LookupExact(initial.Info.ID)
+	require.True(t, ok)
+	return task
 }
 
 func TestAssembliesShareRegistryWithoutResettingSelection(t *testing.T) {
-	first := newTestHandle(dto.TaskInfo{ID: "1"})
-	second := taskWithLifecycleForTest(dto.TaskInfo{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}})
-	registry := registryForTest("1", first, second)
-	a := testAssembly(&Setup{life: &Resources{}, registry: registry})
-	b := testAssembly(&Setup{life: &Resources{}, registry: registry})
+	a := testAssembly(&Setup{life: &Resources{}})
+	registry, err := taskruntime.Lookup(a.bindForTest(t))
+	require.NoError(t, err)
+	first := createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "1"}})
+	second := createTaskForTest(t, registry, dto.TaskInitialState{
+		Info: dto.TaskInfo{ID: "2"}, Lifecycle: dto.TaskLifecycle{SourceTaskIDs: []int64{1}},
+	})
+	require.True(t, a.registry.SelectActive("1"))
+	b := testAssembly(&Setup{life: &Resources{}, registry: a.registry})
+	b.bindForTest(t)
+	require.False(t, b.scheduler.Engine().Started("1"), "binding must not start existing tasks")
 	require.Same(t, first, b.registry.Resolve("active"))
 	require.True(t, b.registry.SelectActive("2"))
 	require.Same(t, second, a.registry.Resolve("active"))
@@ -53,16 +49,18 @@ func TestAssembliesShareRegistryWithoutResettingSelection(t *testing.T) {
 }
 
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
-	s := testAssembly(&Setup{life: &Resources{}, registry: registryForTest("2",
-		newTestHandle(dto.TaskInfo{ID: "1"}),
-		taskWithLifecycleForTest(dto.TaskInfo{ID: "2"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{1}}),
-	)})
+	s := testAssembly(&Setup{life: &Resources{}})
 	cfg := s.bindForTest(t)
-	_, signal, err := taskruntime.LookupArchives(cfg)
+	registry, signal, err := taskruntime.LookupArchives(cfg)
 	require.NoError(t, err)
+	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "1"}})
+	createTaskForTest(t, registry, dto.TaskInitialState{
+		Info: dto.TaskInfo{ID: "2"}, Lifecycle: dto.TaskLifecycle{SourceTaskIDs: []int64{1}},
+	})
 	require.Empty(t, signal.Wake(), "binding the runtime must not wake or start archive jobs")
-	registry, err := taskruntime.Lookup(cfg)
+	bound, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
+	require.Same(t, registry, bound)
 	require.Same(t, s.registry.Resolve("2"), registry.Resolve("2"))
 	sources := registry.TaskSources("2")
 	require.Equal(t, []int64{1}, sources)
@@ -82,11 +80,13 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 
 func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	id := int64(3)
-	task := taskWithLifecycleForTest(dto.TaskInfo{ID: "7"}, taskruntime.LifecycleSnapshot{CategoryID: &id, CategoryName: "before", Status: "done"})
-	s := testAssembly(&Setup{life: &Resources{}, registry: registryForTest("", task)})
+	s := testAssembly(&Setup{life: &Resources{}})
 	cfg := s.bindForTest(t)
 	runtime, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
+	task := createTaskForTest(t, runtime, dto.TaskInitialState{
+		Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{CategoryID: &id, CategoryName: "before", Status: "done"},
+	})
 	require.NoError(t, runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) { return &dto.TaskCategory{ID: id, Name: "after"}, nil }))
 	require.Equal(t, "after", task.SnapshotLifecycle().CategoryName)
 	require.False(t, s.scheduler.Engine().Started("7"))
@@ -96,10 +96,7 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 }
 
 func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
-	s := testAssembly(&Setup{life: &Resources{}, registry: registryForTest("1",
-		taskWithLifecycleForTest(dto.TaskInfo{ID: "1", ExplorationID: 10, Description: "first"}, taskruntime.LifecycleSnapshot{SourceTaskIDs: []int64{3}}),
-		newTestHandle(dto.TaskInfo{ID: "2", ExplorationID: 20}),
-	)})
+	s := testAssembly(&Setup{life: &Resources{}})
 	cfg := s.bindForTest(t)
 	exploration, err := explorationruntime.Lookup(cfg)
 	require.NoError(t, err)
@@ -108,10 +105,13 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	agents := chat.(llmruntime.TaskChatExecution).Models
 	require.Same(t, &agents.Execution, exploration.Chat)
 	require.Same(t, s.models, agents.Runtime)
-	_, queries, err := taskruntime.LookupQueries(cfg)
-	require.NoError(t, err)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
+	createTaskForTest(t, registry, dto.TaskInitialState{
+		Info: dto.TaskInfo{ID: "1", ExplorationID: 10, Description: "first"}, Lifecycle: dto.TaskLifecycle{SourceTaskIDs: []int64{3}},
+	})
+	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "2", ExplorationID: 20}})
+	require.True(t, registry.SelectActive("1"))
 	require.Same(t, s.registry.Resolve("1"), registry.Resolve("1"))
 	task, ok := registry.ResolveExplorationTask("active")
 	require.True(t, ok)
@@ -123,9 +123,9 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "2", task.ID)
 	require.EqualValues(t, 20, task.ExplorationID)
-	require.False(t, queries.IsDeleting("2"))
+	require.False(t, registry.IsDeleting("2"))
 	s.scheduler.BeginDelete("2")
-	require.True(t, queries.IsDeleting("2"))
+	require.True(t, registry.IsDeleting("2"))
 	require.NotEmpty(t, s.life.bindings)
 	s.shutdownForTest()
 	_, err = taskruntime.Lookup(cfg)
@@ -135,30 +135,31 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 }
 
 func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
-	task := taskWithLifecycleForTest(dto.TaskInfo{ID: "7"}, taskruntime.LifecycleSnapshot{Status: "done", SourceTaskIDs: []int64{1}})
-	task.SetTaskLLMState(taskruntime.LLMState{ProfileIDs: []int64{2}})
-	s := testAssembly(&Setup{life: &Resources{}, registry: registryForTest("7", task)})
+	s := testAssembly(&Setup{life: &Resources{}})
 	cfg := s.bindForTest(t)
-	registry, runtime, err := taskruntime.LookupExecution(cfg)
+	registry, err := taskruntime.LookupExecution(cfg)
 	require.NoError(t, err)
-	shared, again, err := taskruntime.LookupExecution(cfg)
+	createTaskForTest(t, registry, dto.TaskInitialState{
+		Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{Status: "done", SourceTaskIDs: []int64{1}},
+		LLM: dto.TaskLLMState{ProfileIDs: []int64{2}},
+	})
+	shared, err := taskruntime.LookupExecution(cfg)
 	require.NoError(t, err)
-	require.Same(t, runtime, again)
 	require.Same(t, registry, shared)
 	require.Equal(t, "7", s.registry.ActiveID())
-	require.Len(t, runtime.List(), 1)
-	snapshot := runtime.Get("7")
+	require.Len(t, registry.List(), 1)
+	snapshot := registry.Get("7")
 	require.Equal(t, "done", snapshot.Status)
 	snapshot.Lifecycle.SourceTaskIDs[0] = 99
 	snapshot.LLM.ProfileIDs[0] = 99
-	require.Equal(t, []int64{1}, runtime.Get("7").Lifecycle.SourceTaskIDs)
-	require.Equal(t, []int64{2}, runtime.Get("7").LLM.ProfileIDs)
-	require.Nil(t, runtime.Get("007"))
-	require.Zero(t, runtime.LastActivity("7"))
-	require.False(t, s.scheduler.Engine().Started("7"), "binding the runtime must not start work")
+	require.Equal(t, []int64{1}, registry.Get("7").Lifecycle.SourceTaskIDs)
+	require.Equal(t, []int64{2}, registry.Get("7").LLM.ProfileIDs)
+	require.Nil(t, registry.Get("007"))
+	require.Zero(t, registry.LastActivity("7"))
+	require.False(t, s.scheduler.Engine().Started("7"), "publishing a task must not start work")
 	s.shutdownForTest()
-	_, _, err = taskruntime.LookupQueries(cfg)
+	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	_, _, err = taskruntime.LookupExecution(cfg)
+	_, err = taskruntime.LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }

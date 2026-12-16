@@ -24,7 +24,6 @@ type service struct {
 	conversations db.ConversationStore
 	tasks         db.TaskStore
 	registry      taskruntime.Registry
-	queries       taskruntime.TaskReader
 	nodes         db.ExplorationNodeStore
 }
 
@@ -34,7 +33,7 @@ func New(cfg *config.Config) (component.SideRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create side request component: %w", err)
 	}
-	registry, queries, err := taskruntime.LookupQueries(cfg)
+	registry, err := taskruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create side request component: %w", err)
 	}
@@ -50,8 +49,8 @@ func New(cfg *config.Config) (component.SideRequest, error) {
 	return &service{
 		executor: &execution{store: store, models: models, outputTokens: cfg.SideRequestOutputTokens}, runs: requests, mentions: mentions, store: store,
 		conversations: db.NewConversationStore(), tasks: db.NewTaskStore(),
-		registry: registry, queries: queries,
-		nodes: db.NewExplorationNodeStore(),
+		registry: registry,
+		nodes:    db.NewExplorationNodeStore(),
 	}, nil
 }
 

@@ -78,7 +78,7 @@ func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *control
 		Drain:            drain{Chat: drainChat{}},
 		Admission:        lifecycleAdmission{},
 	}}
-	registry.Write(func(w Writer) { w.Put(task); w.SetActive(task.TaskID()) })
+	registry.write(func(w registryWriter) { w.Put(task); w.SetActive(task.TaskID()) })
 	return registry, engine, scheduler, store
 }
 
@@ -121,7 +121,7 @@ func TestPauseTaskKeepsExistingEnginePause(t *testing.T) {
 func TestControlValidationUnderAdmissionLock(t *testing.T) {
 	h := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "done", Paused: true})
 	s, store, _ := admissionFixture(t, h)
-	r := s.Runs.Registry.(*taskRegistry)
+	r := s.Runs.Registry
 	engine := s.engine.(*controlEngine)
 	r.execution = &execution{Engine: engine, Admission: s, Drain: drain{Chat: drainChat{}}, RequestReconcile: func() { t.Fatal("unexpected reconcile") }}
 	rejected := errors.New("rejected")

@@ -60,7 +60,7 @@ func TestTaskSourcesUseExactIDAndReleaseRegistryLock(t *testing.T) {
 		registry.state().mu.Unlock()
 		return []int64{3, 1}
 	}}
-	registry.Write(func(tasks Writer) {
+	registry.write(func(tasks registryWriter) {
 		tasks.Put(task)
 		tasks.SetActive("7")
 	})
@@ -68,13 +68,13 @@ func TestTaskSourcesUseExactIDAndReleaseRegistryLock(t *testing.T) {
 		require.Nil(t, registry.TaskSources(id))
 	}
 	require.Equal(t, []int64{3, 1}, registry.TaskSources("7"))
-	registry.Write(func(tasks Writer) { tasks.Delete("7") })
+	registry.write(func(tasks registryWriter) { tasks.Delete("7") })
 	require.Nil(t, registry.TaskSources("7"))
 }
 
 func TestRegistryExistsAndExplorationIDUseExactIDs(t *testing.T) {
 	var r taskRegistry
-	r.Write(func(w Writer) {
+	r.write(func(w registryWriter) {
 		w.Put(fixtureHandle("7"))
 		w.SetActive("7")
 	})
@@ -89,7 +89,7 @@ func TestRegistryExistsAndExplorationIDUseExactIDs(t *testing.T) {
 	require.True(t, ok)
 	require.EqualValues(t, 70, explorationID)
 
-	r.Write(func(w Writer) { w.Delete("7") })
+	r.write(func(w registryWriter) { w.Delete("7") })
 	require.False(t, r.Exists("7"))
 	_, ok = r.ExplorationID("7")
 	require.False(t, ok)
@@ -98,7 +98,7 @@ func TestRegistryExistsAndExplorationIDUseExactIDs(t *testing.T) {
 func TestRegistryLookupExactAndLifecycleStatus(t *testing.T) {
 	var r taskRegistry
 	active := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running"}}
-	r.Write(func(w Writer) {
+	r.write(func(w registryWriter) {
 		w.Put(active)
 		w.SetActive("7")
 	})
@@ -107,8 +107,7 @@ func TestRegistryLookupExactAndLifecycleStatus(t *testing.T) {
 	require.Same(t, active, task)
 	require.Equal(t, "running", r.LifecycleStatus("7"))
 	// Display status is derived independently of the raw lifecycle field.
-	q := &queries{registry: &r}
-	require.Equal(t, "created", q.Get("7").Status)
+	require.Equal(t, "created", r.Get("7").Status)
 	for _, id := range []string{"", "active", "007", "unknown"} {
 		task, ok := r.LookupExact(id)
 		require.False(t, ok)
@@ -134,12 +133,12 @@ func TestRegistryPublicationIsAtomic(t *testing.T) {
 			defer wg.Done()
 			for j := range 100 {
 				handle := fixtureHandle(fmt.Sprintf("%d-%d", i, j))
-				r.Write(func(tasks Writer) {
+				r.write(func(tasks registryWriter) {
 					tasks.Delete(tasks.ActiveID())
 					tasks.Put(handle)
 					tasks.SetActive(handle.TaskID())
 				})
-				r.Read(func(tasks View) {
+				r.read(func(tasks registryView) {
 					items := tasks.List()
 					if len(items) != 1 || tasks.Active() != items[0] {
 						t.Error("reader observed a partially published selection")
@@ -157,16 +156,17 @@ func TestRegistryPublicationIsAtomic(t *testing.T) {
 }
 
 func TestRegistrySelectionAndIsolation(t *testing.T) {
-	first, second := NewRegistry(), NewRegistry()
-	first.Write(func(tasks Writer) {
+	first, second := NewRegistry().(*taskRegistry), NewRegistry()
+	first.write(func(tasks registryWriter) {
 		tasks.Put(fixtureHandle("1"))
 		require.True(t, tasks.SetActive("1"))
 		require.False(t, tasks.SetActive("missing"))
 		require.Equal(t, "1", tasks.ActiveID())
 	})
-	second.Read(func(tasks View) { require.Empty(t, tasks.List()); require.Nil(t, tasks.Active()) })
-	first.Read(func(tasks View) { require.Equal(t, fixtureHandle("1"), tasks.Active()) })
-	first.Write(func(tasks Writer) {
+	require.Empty(t, second.Ordered())
+	require.Nil(t, second.Resolve("active"))
+	first.read(func(tasks registryView) { require.Equal(t, fixtureHandle("1"), tasks.Active()) })
+	first.write(func(tasks registryWriter) {
 		require.True(t, tasks.SetActive(""))
 		require.Nil(t, tasks.Active())
 		require.NotNil(t, tasks.Get("1"))

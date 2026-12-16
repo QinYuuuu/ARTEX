@@ -559,12 +559,6 @@ packages:
           pkgname: mock_runtime
           structname: MockEngine
           filename: engine.go
-      TaskReader:
-        config:
-          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
-          pkgname: mock_runtime
-          structname: MockTaskReader
-          filename: task_reader.go
       CreatedTask:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"

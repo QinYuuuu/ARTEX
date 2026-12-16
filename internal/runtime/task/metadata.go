@@ -27,7 +27,7 @@ func (r *taskRegistry) CommitCategoryChange(id int64, commit func() (*dto.TaskCa
 	if err != nil {
 		return err
 	}
-	r.Read(func(tasks View) {
+	r.read(func(tasks registryView) {
 		for _, task := range tasks.List() {
 			task.UpdateCategory(func(currentID *int64, name string) (*int64, string) {
 				if currentID == nil || *currentID != id {
@@ -54,7 +54,7 @@ func (r *taskRegistry) CommitCategoryAssignment(categoryID *int64, commit func()
 		return err
 	}
 	var handles []Handle
-	r.Read(func(tasks View) {
+	r.read(func(tasks registryView) {
 		for _, id := range ids {
 			if task := tasks.Get(id); task != nil {
 				handles = append(handles, task)
@@ -82,7 +82,7 @@ func (r *taskRegistry) CommitCompanyDeletion(id int64, commit func() (int64, err
 	if err != nil {
 		return 0, err
 	}
-	r.Write(func(tasks Writer) {
+	r.write(func(tasks registryWriter) {
 		for _, task := range tasks.List() {
 			task.UpdateCompanyIDs(func(ids []int64) []int64 {
 				remaining := make([]int64, 0, len(ids))

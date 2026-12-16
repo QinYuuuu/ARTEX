@@ -17,14 +17,14 @@ import (
 
 type service struct {
 	version string
-	runtime taskruntime.TaskReader
+	runtime taskruntime.Registry
 	traffic sqlite.ExchangeReader
 	assets  db.AssetStore
 	store   db.ExplorationNodeStore
 }
 
 func New(cfg *config.Config, version string) (component.Status, error) {
-	_, runtime, err := taskruntime.LookupQueries(cfg)
+	runtime, err := taskruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}

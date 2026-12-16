@@ -34,7 +34,7 @@ func (s *service) Prepare(ctx context.Context, in dto.SideRequestParentRef, with
 		if err != nil {
 			return out, err
 		}
-		if pt == nil || s.queries.IsDeleting(in.TaskKey) {
+		if pt == nil || s.registry.IsDeleting(in.TaskKey) {
 			return out, apperrors.New(apperrors.Conflict, "任务已归档或正在删除")
 		}
 		out.Parent.TaskID, out.Parent.ExplorationID = in.ID, expID

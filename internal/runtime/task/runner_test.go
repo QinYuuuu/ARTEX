@@ -17,7 +17,7 @@ import (
 func runnerFixture(t *testing.T, task Handle) *engine {
 	t.Helper()
 	workers := testWorkers()
-	workers.runState.Registry.Write(func(w Writer) { w.Put(task) })
+	workers.runState.Registry.write(func(w registryWriter) { w.Put(task) })
 	workers.Events = &explorationruntime.Publisher{}
 	return &engine{planner: &planner{loopResources: workers.loopResources}, workers: workers, settings: mockcomponent.NewMockSettings(t)}
 }

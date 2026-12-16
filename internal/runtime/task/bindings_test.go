@@ -13,8 +13,8 @@ import (
 
 func TestBindingsLifecycle(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	registry := NewRegistry()
-	registry.Write(func(tasks Writer) {
+	registry := &taskRegistry{}
+	registry.write(func(tasks registryWriter) {
 		tasks.Put(fixtureHandle("1"))
 		tasks.SetActive("1")
 	})
@@ -39,7 +39,7 @@ func TestBindingsLifecycle(t *testing.T) {
 		resolved, err := Lookup(&copy)
 		require.NoError(t, err)
 		require.Same(t, registry, resolved)
-		resolved.Read(func(tasks View) { require.Equal(t, fixtureHandle("1"), tasks.Active()) })
+		require.Equal(t, fixtureHandle("1"), resolved.Resolve("active"))
 	}
 	_, err = Bind(cfg, NewRegistry(), nil)
 	require.ErrorContains(t, err, "already registered")
@@ -53,7 +53,7 @@ func TestBindingsLifecycle(t *testing.T) {
 	resolved, err := Lookup(cfg)
 	require.NoError(t, err)
 	require.Same(t, registry, resolved)
-	resolved.Read(func(tasks View) { require.Equal(t, fixtureHandle("1"), tasks.Active()) })
+	require.Equal(t, fixtureHandle("1"), resolved.Resolve("active"))
 }
 
 func TestBindingsShareOnlyThePublishedRegistry(t *testing.T) {
@@ -70,8 +70,8 @@ func TestBindingsShareOnlyThePublishedRegistry(t *testing.T) {
 		require.NoError(t, err)
 		require.Same(t, tc.registry, resolved)
 	}
-	first.Write(func(tasks Writer) { tasks.Put(fixtureHandle("1")) })
-	second.Read(func(tasks View) { require.Empty(t, tasks.List()) })
+	first.write(func(tasks registryWriter) { tasks.Put(fixtureHandle("1")) })
+	second.read(func(tasks registryView) { require.Empty(t, tasks.List()) })
 }
 
 func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
@@ -84,17 +84,32 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 	releaseOther, err := Bind(second, r, queryEngine{last: 8})
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
-	firstRegistry, one, err := LookupQueries(first)
+	one, err := Lookup(first)
 	require.NoError(t, err)
-	secondRegistry, two, err := LookupQueries(second)
+	two, err := Lookup(second)
 	require.NoError(t, err)
-	require.Same(t, firstRegistry, secondRegistry)
-	require.EqualValues(t, 7, one.LastActivity("1"))
-	require.EqualValues(t, 8, two.LastActivity("1"))
+	require.NotSame(t, one, two)
+	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
+	require.True(t, one.SelectActive("7"))
+	require.Equal(t, "7", two.ActiveID())
+	require.Zero(t, r.LastActivity("7"))
+	_, err = LookupExecution(first)
+	require.ErrorIs(t, err, errExecutionUnavailable)
+	require.EqualValues(t, 7, one.LastActivity("7"))
+	require.EqualValues(t, 8, two.LastActivity("7"))
+	plain := &config.Config{RuntimeID: t.Name() + "-plain"}
+	unbind, err := Bind(plain, one, nil)
+	require.NoError(t, err)
+	t.Cleanup(unbind)
+	withoutEngine, err := Lookup(plain)
+	require.NoError(t, err)
+	require.Equal(t, "7", withoutEngine.ActiveID())
+	require.Zero(t, withoutEngine.LastActivity("7"), "rebinding must not inherit the source engine")
+	require.EqualValues(t, 7, one.LastActivity("7"))
 	release()
-	_, _, err = LookupQueries(first)
+	_, err = Lookup(first)
 	require.ErrorContains(t, err, "not initialized")
-	_, other, err := LookupQueries(second)
+	other, err := Lookup(second)
 	require.NoError(t, err)
 	require.Same(t, two, other)
 }
@@ -102,7 +117,7 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 func TestExecutionBindingAndRun(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	registry := &taskRegistry{}
-	registry.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.SetActive("7") })
+	registry.write(func(w registryWriter) { w.Put(fixtureHandle("7")); w.SetActive("7") })
 	app, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	runs := 0
@@ -132,7 +147,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Error(t, err)
 	release, err := Bind(cfg, registry, nil)
 	require.NoError(t, err)
-	_, _, err = LookupExecution(cfg)
+	_, err = LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	_, err = LookupGoalDecomposer(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
@@ -142,17 +157,13 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	t.Cleanup(release)
 	_, err = LookupGoalDecomposer(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
-	ops, reader, err := LookupExecution(cfg)
+	ops, err := LookupExecution(cfg)
 	require.NoError(t, err)
 	bound, err := Lookup(cfg)
 	require.NoError(t, err)
 	require.Same(t, bound, ops)
-	reg, q, err := LookupQueries(cfg)
-	require.NoError(t, err)
-	require.Same(t, registry.state(), reg.(*taskRegistry).state())
-	require.Same(t, reader, q)
-	require.Same(t, bound, reg)
-	again, _, err := LookupExecution(cfg)
+	require.Same(t, registry.state(), bound.(*taskRegistry).state())
+	again, err := LookupExecution(cfg)
 	require.NoError(t, err)
 	require.Same(t, ops, again)
 	require.Zero(t, runs)
@@ -197,7 +208,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Equal(t, []dto.GoalInput{{Text: "original"}}, decompose(otherCtx, dto.TaskInfo{Goal: "original"}))
 	_, err = LookupGoalDecomposer(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
-	second, otherReader, err := LookupExecution(otherCfg)
+	second, err := LookupExecution(otherCfg)
 	require.NoError(t, err)
 	require.NotSame(t, ops, second)
 	end, ok := ops.BeginOperation("7")
@@ -215,8 +226,8 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Zero(t, inflight)
 	require.Equal(t, []string{"7"}, started)
 	require.Equal(t, "running", created.Snapshot().Status)
-	require.Equal(t, "running", otherReader.Get("8").Status)
-	require.Equal(t, "created", reader.Get("8").Status)
+	require.Equal(t, "running", second.Get("8").Status)
+	require.Equal(t, "created", ops.Get("8").Status)
 	require.Equal(t, "8", ops.ActiveID())
 	require.Equal(t, "8", registry.ActiveID())
 	ops.RunTask("7")
@@ -225,9 +236,9 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Equal(t, 1, otherRuns)
 	cancel()
 	release()
-	_, _, err = LookupExecution(cfg)
+	_, err = LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	second, _, err = LookupExecution(otherCfg)
+	second, err = LookupExecution(otherCfg)
 	require.NoError(t, err)
 	second.RunTask("7")
 	registry.Forget("7", 7)
@@ -239,12 +250,12 @@ func TestExecutionBindingAndRun(t *testing.T) {
 func TestBindDoesNotInheritExecution(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	source := &taskRegistry{execution: &execution{}}
-	source.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
+	source.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
 	release, err := Bind(cfg, source, nil)
 	require.NoError(t, err)
 	t.Cleanup(release)
 
-	_, _, err = LookupExecution(cfg)
+	_, err = LookupExecution(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
 	r, err := Lookup(cfg)
 	require.NoError(t, err)

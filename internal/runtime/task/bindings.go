@@ -8,7 +8,7 @@ import (
 )
 
 type binding struct {
-	queries  queries
+	registry *taskRegistry
 	archives archiveSignal
 }
 
@@ -19,31 +19,31 @@ var bindings sync.Map
 // Bind publishes a registry from Get, NewRegistry or Lookup with its engine.
 // Registry-only owners can omit the engine by passing nil.
 func Bind(cfg *config.Config, registry Registry, engine Engine) (func(), error) {
-	return bind(cfg, registry, engine, nil)
+	owner, _ := registry.(*taskRegistry)
+	return bind(cfg, owner, engine, nil)
 }
 
 // bindExecution uses the same registry sources as Bind and publishes the
 // lifecycle and its read side as one binding.
-func bindExecution(cfg *config.Config, registry Registry, exec execution) (func(), error) {
+func bindExecution(cfg *config.Config, registry *taskRegistry, exec execution) (func(), error) {
 	if exec.Context == nil || exec.Recovery == nil || exec.Intents == nil ||
 		exec.Admission == nil || exec.Engine == nil || exec.RequestReconcile == nil || exec.EvictAgents == nil ||
 		exec.Drain.Chat == nil || exec.Drain.Runs == nil || exec.Drain.SideQuestions == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}
-	return bind(cfg, registry, exec.Engine, &exec)
+	return bind(cfg, registry, nil, &exec)
 }
 
-func bind(cfg *config.Config, registry Registry, engine Engine, exec *execution) (func(), error) {
+func bind(cfg *config.Config, owner *taskRegistry, engine Engine, exec *execution) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task runtime ID is required")
 	}
 	// Binding shares the owner's membership and locks with the execution view.
-	owner, ok := registry.(*taskRegistry)
-	if !ok || owner == nil {
+	if owner == nil {
 		return nil, errors.New("task runtime registry is required")
 	}
 	id, value := cfg.RuntimeID, &binding{
-		queries:  queries{registry: owner.forBinding(exec), engine: engine},
+		registry: owner.forBinding(engine, exec),
 		archives: archiveSignal{wake: make(chan struct{}, 1)},
 	}
 	if _, loaded := bindings.LoadOrStore(id, value); loaded {
@@ -54,11 +54,11 @@ func bind(cfg *config.Config, registry Registry, engine Engine, exec *execution)
 
 // Never attach application resources to the process registry or inherit
 // them when publishing an existing bound view under another identity.
-func (r *taskRegistry) forBinding(exec *execution) *taskRegistry {
-	if exec == nil && r.execution == nil {
+func (r *taskRegistry) forBinding(engine Engine, exec *execution) *taskRegistry {
+	if engine == nil && exec == nil && r.readEngine == nil && r.execution == nil {
 		return r
 	}
-	return &taskRegistry{data: r.state(), execution: exec}
+	return &taskRegistry{data: r.state(), readEngine: engine, execution: exec}
 }
 
 // Lookup resolves an initialized application registry. Unlike Get, it never
@@ -68,16 +68,7 @@ func Lookup(cfg *config.Config) (Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return b.queries.registry, nil
-}
-
-// LookupQueries obtains both dependencies from the same application binding.
-func LookupQueries(cfg *config.Config) (Registry, TaskReader, error) {
-	b, err := lookupBinding(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	return b.queries.registry, &b.queries, nil
+	return b.registry, nil
 }
 
 func lookupBinding(cfg *config.Config) (*binding, error) {
@@ -91,16 +82,16 @@ func lookupBinding(cfg *config.Config) (*binding, error) {
 	return value.(*binding), nil
 }
 
-// LookupExecution resolves both component interfaces from a single binding.
-func LookupExecution(cfg *config.Config) (Registry, TaskReader, error) {
+// LookupExecution requires a registry with full task execution resources.
+func LookupExecution(cfg *config.Config) (Registry, error) {
 	b, err := lookupBinding(cfg)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	if b.queries.registry.execution == nil {
-		return nil, nil, errExecutionUnavailable
+	if b.registry.execution == nil {
+		return nil, errExecutionUnavailable
 	}
-	return b.queries.registry, &b.queries, nil
+	return b.registry, nil
 }
 
 // LookupGoalDecomposer borrows only the first-round model operation.
@@ -109,7 +100,7 @@ func LookupGoalDecomposer(cfg *config.Config) (GoalDecomposer, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := b.queries.registry
+	r := b.registry
 	if r.execution == nil || r.execution.Goals == nil {
 		return nil, errExecutionUnavailable
 	}
@@ -137,5 +128,5 @@ func LookupArchives(cfg *config.Config) (Registry, ArchiveSignal, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.queries.registry, &b.archives, nil
+	return b.registry, &b.archives, nil
 }

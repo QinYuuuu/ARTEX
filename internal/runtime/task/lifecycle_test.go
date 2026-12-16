@@ -39,7 +39,7 @@ func (r lifecycleRunner) StartDeadline(ctx context.Context, h Handle) { r.deadli
 
 func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	r := &taskRegistry{}
-	r.Write(func(w Writer) { w.Put(fixtureHandle("1")); w.SetActive("1") })
+	r.write(func(w registryWriter) { w.Put(fixtureHandle("1")); w.SetActive("1") })
 	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}}
 	failure := errors.New("insert failed")
 	insertErr := failure
@@ -98,7 +98,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	release, ok := created.BeginOperation()
 	require.True(t, ok)
 	release()
-	r.Write(func(w Writer) { w.Put(restored) })
+	r.write(func(w registryWriter) { w.Put(restored) })
 	_, ok = created.BeginOperation()
 	require.False(t, ok)
 	require.Equal(t, 2, releases)
@@ -109,7 +109,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 
 func TestDeleteDrainAndStop(t *testing.T) {
 	r := &taskRegistry{}
-	r.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.Put(fixtureHandle("8")); w.SetActive("7") })
+	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")); w.Put(fixtureHandle("8")); w.SetActive("7") })
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	wantDeadline, _ := ctx.Deadline()

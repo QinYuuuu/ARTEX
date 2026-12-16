@@ -30,7 +30,7 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 			events = append(events, name)
 		}
 	}
-	r.Write(func(w Writer) { w.Put(fixtureHandle("7")); w.SetActive("7") })
+	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")); w.SetActive("7") })
 	recovery := mockcomponent.NewMockTaskRecovery(t)
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
 		{Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{Status: "running"}},

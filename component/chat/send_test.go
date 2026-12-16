@@ -78,9 +78,9 @@ func (e *fakeExecution) emitted() []chatruntime.Activity {
 	return append([]chatruntime.Activity(nil), e.activities...)
 }
 
-func sendService(reader *mockruntime.MockTaskReader, execution *fakeExecution) *service {
+func sendService(registry *mockruntime.MockTaskRegistry, execution *fakeExecution) *service {
 	return &service{
-		tasks:     reader,
+		registry:  registry,
 		state:     &chatruntime.State{},
 		execution: execution,
 		mentions:  composeFunc(func(_ context.Context, message string) (string, error) { return message, nil }),
@@ -89,23 +89,23 @@ func sendService(reader *mockruntime.MockTaskReader, execution *fakeExecution) *
 
 func TestSendPreservesAdmissionErrors(t *testing.T) {
 	t.Run("missing task", func(t *testing.T) {
-		reader := mockruntime.NewMockTaskReader(t)
-		reader.EXPECT().Get("7").Return(nil).Once()
-		_, err := sendService(reader, &fakeExecution{}).Send(t.Context(), "7", dto.ChatInput{Message: "hi"})
+		registry := mockruntime.NewMockTaskRegistry(t)
+		registry.EXPECT().Get("7").Return(nil).Once()
+		_, err := sendService(registry, &fakeExecution{}).Send(t.Context(), "7", dto.ChatInput{Message: "hi"})
 		require.EqualError(t, err, "任务正在删除，无法发送新消息")
 	})
 	t.Run("deleting task", func(t *testing.T) {
-		reader := mockruntime.NewMockTaskReader(t)
-		reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
-		reader.EXPECT().IsDeleting("7").Return(true).Once()
-		_, err := sendService(reader, &fakeExecution{}).Send(t.Context(), "7", dto.ChatInput{Message: "hi"})
+		registry := mockruntime.NewMockTaskRegistry(t)
+		registry.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+		registry.EXPECT().IsDeleting("7").Return(true).Once()
+		_, err := sendService(registry, &fakeExecution{}).Send(t.Context(), "7", dto.ChatInput{Message: "hi"})
 		require.EqualError(t, err, "任务正在删除，无法发送新消息")
 	})
 	t.Run("busy task", func(t *testing.T) {
-		reader := mockruntime.NewMockTaskReader(t)
-		reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
-		reader.EXPECT().IsDeleting("7").Return(false).Once()
-		s := sendService(reader, &fakeExecution{})
+		registry := mockruntime.NewMockTaskRegistry(t)
+		registry.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+		registry.EXPECT().IsDeleting("7").Return(false).Once()
+		s := sendService(registry, &fakeExecution{})
 		require.NoError(t, s.state.WithLock(func(turns *chatruntime.Locked) error {
 			turns.Start("7", func(error) {})
 			return nil
@@ -114,10 +114,10 @@ func TestSendPreservesAdmissionErrors(t *testing.T) {
 		require.EqualError(t, err, "主 Agent 正在处理上一条消息，请稍候")
 	})
 	t.Run("server stopping", func(t *testing.T) {
-		reader := mockruntime.NewMockTaskReader(t)
-		reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
-		reader.EXPECT().IsDeleting("7").Return(false).Once()
-		s := sendService(reader, &fakeExecution{begin: func() (context.Context, func(), bool) {
+		registry := mockruntime.NewMockTaskRegistry(t)
+		registry.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+		registry.EXPECT().IsDeleting("7").Return(false).Once()
+		s := sendService(registry, &fakeExecution{begin: func() (context.Context, func(), bool) {
 			return nil, nil, false
 		}})
 		_, err := s.Send(t.Context(), "7", dto.ChatInput{Message: "hi"})
@@ -129,9 +129,9 @@ func TestSendPreservesAdmissionErrors(t *testing.T) {
 }
 
 func TestSendRunsMainAgentDetached(t *testing.T) {
-	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
-	reader.EXPECT().IsDeleting("7").Return(false).Once()
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+	registry.EXPECT().IsDeleting("7").Return(false).Once()
 	ran := make(chan struct{})
 	var gotSeg int
 	var gotMessage string
@@ -144,7 +144,7 @@ func TestSendRunsMainAgentDetached(t *testing.T) {
 			return nil
 		}},
 	}
-	s := sendService(reader, execution)
+	s := sendService(registry, execution)
 	attachments := []dto.ChatAttachment{{Name: "a.txt", Path: "uploads/a.txt", Size: 3}}
 	out, err := s.Send(t.Context(), "7", dto.ChatInput{Message: "hi", Attachments: attachments})
 	require.NoError(t, err)
@@ -161,13 +161,13 @@ func TestSendRunsMainAgentDetached(t *testing.T) {
 }
 
 func TestSendReportsMainAgentFailure(t *testing.T) {
-	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
-	reader.EXPECT().IsDeleting("7").Return(false).Once()
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+	registry.EXPECT().IsDeleting("7").Return(false).Once()
 	execution := &fakeExecution{sender: fakeSender{run: func(context.Context, int, string, []dto.ChatAttachment) error {
 		return errTest
 	}}}
-	s := sendService(reader, execution)
+	s := sendService(registry, execution)
 	out, err := s.Send(t.Context(), "7", dto.ChatInput{Message: "hi"})
 	require.NoError(t, err)
 	require.True(t, out.Accepted)
@@ -178,14 +178,13 @@ func TestSendReportsMainAgentFailure(t *testing.T) {
 }
 
 func TestSendUsesFallbackWithoutMainAgent(t *testing.T) {
-	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7", ExplorationID: 11}}).Once()
-	reader.EXPECT().IsDeleting("7").Return(false).Once()
-	execution := &fakeExecution{segment: 2}
-	s := sendService(reader, execution)
 	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7", ExplorationID: 11}}).Once()
+	registry.EXPECT().IsDeleting("7").Return(false).Once()
+	execution := &fakeExecution{segment: 2}
+	s := sendService(registry, execution)
+
 	registry.EXPECT().ExplorationID("7").Return(12, true).Once()
-	s.registry = registry
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	nodes.EXPECT().AddNode(int64(12), db.KindHint, map[string]any{"text": "x"}, 0, "active", "human", []int64(nil)).Return(1, nil).Once()
 	s.nodes = nodes
@@ -202,17 +201,16 @@ func TestSendUsesFallbackWithoutMainAgent(t *testing.T) {
 }
 
 func TestSendReleasesTurnWhenTaskDisappearsBeforeFallback(t *testing.T) {
-	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
-	reader.EXPECT().IsDeleting("7").Return(false).Once()
 	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+	registry.EXPECT().IsDeleting("7").Return(false).Once()
+
 	registry.EXPECT().ExplorationID("7").Return(0, false).Once()
 	released := 0
 	execution := &fakeExecution{begin: func() (context.Context, func(), bool) {
 		return t.Context(), func() { released++ }, true
 	}}
-	s := sendService(reader, execution)
-	s.registry = registry
+	s := sendService(registry, execution)
 	out, err := s.Send(t.Context(), "7", dto.ChatInput{Message: "意图 x"})
 	require.Equal(t, dto.ChatResult{}, out)
 	var app *apperrors.Error

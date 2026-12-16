@@ -18,18 +18,17 @@ func TestTaskQuerySnapshotsOwnValuesWithoutServer(t *testing.T) {
 		ParentRef: "1", CoverageEnabled: true, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600}
 	handle := NewHandle(info, lifecycle, llm, nil)
 	registry := &taskRegistry{}
-	registry.Write(func(w Writer) { w.Put(handle) })
-	queries := queries{registry: registry}
-	before := *queries.Get("7")
+	registry.write(func(w registryWriter) { w.Put(handle) })
+	before := *registry.Get("7")
 	require.Equal(t, info, before.Info)
 	require.Equal(t, at.UnixNano(), before.Lifecycle.QueuedAt)
 	require.Equal(t, at.Unix(), before.Lifecycle.CompletedAt)
 	require.Equal(t, at.Unix(), before.Lifecycle.FirstRunAt)
 	require.Equal(t, at.Unix(), before.Lifecycle.DeadlineAt)
-	for _, snapshot := range []*TaskSnapshot{queries.Get("7"), &queries.List()[0]} {
+	for _, snapshot := range []*TaskSnapshot{registry.Get("7"), &registry.List()[0]} {
 		snapshot.Info.Description = "edited"
 		*snapshot.Lifecycle.CategoryID, *snapshot.LLM.ProfileID, *snapshot.LLM.ActiveID = 99, 99, 99
 		snapshot.Lifecycle.SourceTaskIDs[0], snapshot.Lifecycle.CompanyIDs[0], snapshot.LLM.ProfileIDs[0] = 99, 99, 99
-		require.Equal(t, before, *queries.Get("7"))
+		require.Equal(t, before, *registry.Get("7"))
 	}
 }

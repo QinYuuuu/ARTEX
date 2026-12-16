@@ -300,13 +300,11 @@ func TestNewMainSession(t *testing.T) {
 			}
 			registry := mockruntime.NewMockTaskRegistry(t)
 			registry.EXPECT().ResolveExplorationTask("active").Return(dto.ExplorationTask{ID: "7", ExplorationID: 42}, !tc.missing).Once()
-			queries := mockruntime.NewMockTaskReader(t)
 			if !tc.missing {
-				queries.EXPECT().IsDeleting("7").Return(tc.deleting).Once()
+				registry.EXPECT().IsDeleting("7").Return(tc.deleting).Once()
 			}
 			s := &service{
 				registry: registry,
-				queries:  queries,
 				sessions: store,
 			}
 			out, err := s.NewMainSession(t.Context(), "active")

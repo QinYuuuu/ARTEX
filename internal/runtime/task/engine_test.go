@@ -20,7 +20,7 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	control := &engine{workers: testWorkers()}
 	control.Events = &explorationruntime.Publisher{}
 	registry := control.runState.Registry
-	registry.Write(func(w Writer) { w.Put(task); w.Put(other); w.SetActive("7") })
+	registry.write(func(w registryWriter) { w.Put(task); w.Put(other); w.SetActive("7") })
 	store := mockcomponent.NewMockActivityWriter(t)
 	store.EXPECT().Append(task.Info(), dto.ActivityEvent{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
 	control.Events.Writer = store
@@ -93,17 +93,16 @@ func TestSchedulerSharesEngineWithTaskQueries(t *testing.T) {
 	pool.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }
 	s := &scheduler{engine: &engine{workers: pool}}
 	task := newTestHandle(dto.TaskInfo{ID: "7"})
-	pool.Registry.Write(func(w Writer) { w.Put(task) })
-	pool.Registry.Read(func(v View) {
-		_, writable := v.(Writer)
-		require.False(t, writable)
+	pool.Registry.write(func(w registryWriter) { w.Put(task) })
+	pool.Registry.read(func(v registryView) {
+		require.Same(t, task, v.Get("7"))
 	})
 
 	cfg := &config.Config{RuntimeID: t.Name()}
 	release, err := Bind(cfg, pool.Registry, s.Engine())
 	require.NoError(t, err)
 	t.Cleanup(release)
-	_, reader, err := LookupQueries(cfg)
+	reader, err := Lookup(cfg)
 	require.NoError(t, err)
 	observation, ok := reader.ResolveTask("7")
 	require.True(t, ok)

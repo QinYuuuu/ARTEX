@@ -46,7 +46,7 @@ func (s *service) Submit(ctx context.Context, prepared dto.SideRequestContext, i
 	}
 	unlock := s.runs.LockCommands()
 	defer unlock()
-	if p.TaskID > 0 && s.queries.IsDeleting(strconv.FormatInt(p.TaskID, 10)) {
+	if p.TaskID > 0 && s.registry.IsDeleting(strconv.FormatInt(p.TaskID, 10)) {
 		return out, apperrors.New(apperrors.Conflict, "任务正在归档或删除")
 	}
 	if existing, err := s.store.Existing(ctx, key, in.ClientID); err != nil {

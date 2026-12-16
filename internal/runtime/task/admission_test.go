@@ -28,7 +28,7 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 	settings := mockcomponent.NewMockSettings(t)
 	runs := newRuns()
 	runs.Registry = &taskRegistry{}
-	runs.Registry.Write(func(w Writer) {
+	runs.Registry.write(func(w registryWriter) {
 		for _, task := range tasks {
 			w.Put(task)
 		}
@@ -266,7 +266,7 @@ func TestAdmissionRejectsStaleHandleAfterRestore(t *testing.T) {
 
 func TestBeginTaskDeleteSerializesWithLifecycleLock(t *testing.T) {
 	s, _, _ := admissionFixture(t)
-	unlock := s.Runs.Registry.(*taskRegistry).lockAdmission()
+	unlock := s.Runs.Registry.lockAdmission()
 	done := make(chan bool, 1)
 	go func() { done <- s.BeginDelete("42") }()
 
@@ -306,7 +306,7 @@ func TestTaskAdmissionRechecksDeleteBarrierAfterAdmissionLock(t *testing.T) {
 	task := admissionTask(dto.TaskInfo{ID: "42"}, LifecycleSnapshot{})
 	s, _, _ := admissionFixture(t, task)
 
-	unlock := s.Runs.Registry.(*taskRegistry).lockAdmission()
+	unlock := s.Runs.Registry.lockAdmission()
 	started := make(chan struct{})
 	admitDone := make(chan error, 1)
 	go func() {
@@ -380,7 +380,7 @@ func TestAbortDeleteRestoresCommittedBarrier(t *testing.T) {
 			require.True(t, s.BeginDelete("7"))
 			require.False(t, s.BeginDelete("7"))
 			store.EXPECT().GetTask(int64(7)).Run(func(int64) {
-				require.False(t, s.Runs.Registry.(*taskRegistry).state().admissionMu.TryLock())
+				require.False(t, s.Runs.Registry.state().admissionMu.TryLock())
 				require.True(t, s.Runs.IsDeleting("7"))
 			}).Return(tc.row, tc.err).Once()
 			s.AbortDelete("7")

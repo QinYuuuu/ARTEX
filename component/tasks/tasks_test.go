@@ -35,11 +35,10 @@ func TestListAggregatesAndLiveHeartbeat(t *testing.T) {
 	input := []taskruntime.TaskSnapshot{{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}}, {Info: dto.TaskInfo{ID: "8", ExplorationID: 80}}}
 	registry := mockruntime.NewMockTaskRegistry(t)
 	registry.EXPECT().ActiveID().Return("8")
-	queries := mockruntime.NewMockTaskReader(t)
-	queries.EXPECT().List().Return(input)
-	queries.EXPECT().LastActivity("7").Return(20)
-	queries.EXPECT().LastActivity("8").Return(20)
-	s := &service{tasks: metrics, archives: archives, registry: registry, queries: queries}
+	registry.EXPECT().List().Return(input)
+	registry.EXPECT().LastActivity("7").Return(20)
+	registry.EXPECT().LastActivity("8").Return(20)
+	s := &service{tasks: metrics, archives: archives, registry: registry}
 	out, err := s.List(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "8", out.Active)
@@ -65,12 +64,11 @@ func TestListBestEffortAndEmptyArray(t *testing.T) {
 		archives.EXPECT().TaskArchiveBlockers().Return(nil, errors.New("archives unavailable")).Once()
 		registry := mockruntime.NewMockTaskRegistry(t)
 		registry.EXPECT().ActiveID().Return("")
-		queries := mockruntime.NewMockTaskReader(t)
-		queries.EXPECT().List().Return(list)
+		registry.EXPECT().List().Return(list)
 		if len(list) > 0 {
-			queries.EXPECT().LastActivity("7").Return(42)
+			registry.EXPECT().LastActivity("7").Return(42)
 		}
-		s := &service{tasks: metrics, archives: archives, registry: registry, queries: queries}
+		s := &service{tasks: metrics, archives: archives, registry: registry}
 		out, err := s.List(t.Context())
 		require.NoError(t, err)
 		require.NotNil(t, out.Tasks)
@@ -87,16 +85,16 @@ func TestListBestEffortAndEmptyArray(t *testing.T) {
 func TestGetExactIDAndArchiveBlocker(t *testing.T) {
 	archives := mockdb.NewMockTaskArchiveStore(t)
 	archives.EXPECT().TaskArchiveBlockers().Return(map[int64]int64{7: 11}, nil).Once()
-	queries := mockruntime.NewMockTaskReader(t)
-	queries.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
-	s := &service{archives: archives, queries: queries}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Get("7").Return(&taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}).Once()
+	s := &service{archives: archives, registry: registry}
 	out, err := s.Get(t.Context(), "7")
 	require.NoError(t, err)
 	require.Equal(t, "11", out.ArchiveBlockedBy)
 	require.Zero(t, out.Tokens)
 	require.Zero(t, out.LastActivity)
 	for _, id := range []string{"007", " 7 ", "missing"} {
-		queries.EXPECT().Get(id).Return(nil).Once()
+		registry.EXPECT().Get(id).Return(nil).Once()
 		_, err := s.Get(t.Context(), id)
 		require.EqualError(t, err, "task not found")
 	}
@@ -170,15 +168,14 @@ func TestMetadataPublishesStoreValuesBeforeSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := mockdb.NewMockTaskStore(t)
 			registry := mockruntime.NewMockTaskRegistry(t)
-			queries := mockruntime.NewMockTaskReader(t)
 			after := &taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}, Lifecycle: taskruntime.LifecycleSnapshot{Name: tc.row.Name, PinnedAt: tc.metadata.PinnedAt}, Status: "running"}
 			mock.InOrder(
 				registry.EXPECT().Exists("7").Return(true).Once(),
 				expectMetadataCommit(t, registry, &tc.metadata),
 				store.EXPECT().UpdateTask(int64(7), tc.want).Return(&tc.row, nil).Once(),
-				queries.EXPECT().Get("7").Return(after).Once(),
+				registry.EXPECT().Get("7").Return(after).Once(),
 			)
-			s := &service{tasks: store, queries: queries, registry: registry}
+			s := &service{tasks: store, registry: registry}
 			out, err := s.UpdateMetadata(t.Context(), "7", tc.patch)
 			require.NoError(t, err)
 			require.Equal(t, tc.row.Name, out.Name)

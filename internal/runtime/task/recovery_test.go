@@ -54,7 +54,7 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 		}}},
 	}}
 	existing := NewHandle(fixtureHandle("5").Info(), LifecycleSnapshot{Status: "running"}, LLMState{}, nil)
-	r.Write(func(w Writer) { w.Put(existing); w.SetActive("5") })
+	r.write(func(w registryWriter) { w.Put(existing); w.SetActive("5") })
 	r.restoreOnStartup()
 	require.Equal(t, []string{
 		"reset 1", "clock 1", "reset 2", "pause 2", "clock 2", "reset 3", "clock 3", "reset 4",

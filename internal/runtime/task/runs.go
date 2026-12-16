@@ -12,7 +12,7 @@ import (
 // runState owns execution state shared by task loops, deadlines and request handlers.
 // The scheduler serializes admission separately from these per-operation barriers.
 type runState struct {
-	Registry Registry
+	Registry *taskRegistry
 	Users    *lifecycle.Group
 
 	inflight sync.Map // task ID -> *atomic.Int64

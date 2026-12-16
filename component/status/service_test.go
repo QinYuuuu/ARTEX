@@ -41,10 +41,10 @@ func TestStatsWithoutTask(t *testing.T) {
 			assets.EXPECT().CountsByType().Return(map[string]int{"ip": 2, "app": 3}, nil).Once()
 			traffic := mocksqlite.NewMockExchangeStore(t)
 			traffic.EXPECT().Count().Return(0, errors.New("best effort")).Once()
-			reader := mockruntime.NewMockTaskReader(t)
-			reader.EXPECT().Ready().Return(true).Once()
-			reader.EXPECT().ResolveTask(id).Return(nil, false).Once()
-			s := &service{assets: assets, traffic: traffic, runtime: reader}
+			registry := mockruntime.NewMockTaskRegistry(t)
+			registry.EXPECT().Ready().Return(true).Once()
+			registry.EXPECT().ResolveTask(id).Return(nil, false).Once()
+			s := &service{assets: assets, traffic: traffic, runtime: registry}
 			out, err := s.Stats(context.Background(), id)
 			if id == "missing" {
 				var app *apperrors.Error
@@ -83,14 +83,14 @@ func TestTaskEngineModes(t *testing.T) {
 			store.EXPECT().Stats(int64(17)).Return(map[string]int{"goal": 2}, nil).Once()
 			store.EXPECT().ListByKind(int64(17), db.KindIntent, 100000).Return([]*db.Node{{State: tc.intentState}}, nil).Once()
 			store.EXPECT().ListByKind(int64(17), db.KindGoal, 10000).Return([]*db.Node{{State: "met"}, {State: "open"}}, nil).Once()
-			reader := mockruntime.NewMockTaskReader(t)
-			reader.EXPECT().Ready().Return(true).Once()
-			reader.EXPECT().ResolveTask("42").Return(testTask{
+			registry := mockruntime.NewMockTaskRegistry(t)
+			registry.EXPECT().Ready().Return(true).Once()
+			registry.EXPECT().ResolveTask("42").Return(testTask{
 				info: dto.TaskInfo{ID: "42", Description: "task", Goal: "goal", ExplorationID: 17}, state: tc.state,
 			}, true).Once()
 			s := &service{
 				store:   store,
-				runtime: reader,
+				runtime: registry,
 			}
 			out, err := s.Stats(context.Background(), "42")
 			require.NoError(t, err)
@@ -124,10 +124,10 @@ func TestStatsQueryFailuresPreserveNullAndOmission(t *testing.T) {
 	store.EXPECT().Stats(int64(0)).Return(nil, failure).Once()
 	store.EXPECT().ListByKind(int64(0), db.KindIntent, 100000).Return(nil, failure).Once()
 	store.EXPECT().ListByKind(int64(0), db.KindGoal, 10000).Return(nil, failure).Once()
-	reader := mockruntime.NewMockTaskReader(t)
-	reader.EXPECT().Ready().Return(false).Once()
-	reader.EXPECT().ResolveTask("42").Return(testTask{info: dto.TaskInfo{ID: "42"}}, true).Once()
-	s := &service{assets: assets, store: store, runtime: reader}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Ready().Return(false).Once()
+	registry.EXPECT().ResolveTask("42").Return(testTask{info: dto.TaskInfo{ID: "42"}}, true).Once()
+	s := &service{assets: assets, store: store, runtime: registry}
 	out, err := s.Stats(context.Background(), "42")
 	require.NoError(t, err)
 	body, err := json.Marshal(out)

@@ -100,7 +100,6 @@ func TestPrepareTaskAndWorkerValidation(t *testing.T) {
 				key = "7"
 			}
 			registry := mockruntime.NewMockTaskRegistry(t)
-			queries := mockruntime.NewMockTaskReader(t)
 			tasks := mockdb.NewMockTaskStore(t)
 			nodes := mockdb.NewMockExplorationNodeStore(t)
 			registry.EXPECT().ExplorationID(key).Return(int64(70), !tc.missing).Once()
@@ -111,14 +110,14 @@ func TestPrepareTaskAndWorkerValidation(t *testing.T) {
 				}
 				tasks.EXPECT().GetTask(int64(7)).Return(row, tc.taskErr).Once()
 				if !tc.taskMissing && tc.taskErr == nil {
-					queries.EXPECT().IsDeleting(key).Return(tc.deleting).Once()
+					registry.EXPECT().IsDeleting(key).Return(tc.deleting).Once()
 					if !tc.deleting && tc.worker && tc.intentID > 0 {
 						nodes.EXPECT().GetNode(int64(70), tc.intentID).Return(tc.node, tc.nodeErr).Once()
 					}
 				}
 			}
 			s := &service{
-				store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}, registry: registry, queries: queries, tasks: tasks,
+				store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}, registry: registry, tasks: tasks,
 				nodes: nodes,
 			}
 			kind := "main"

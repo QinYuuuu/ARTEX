@@ -64,10 +64,9 @@ func TestTaskCreateListAndGetAssembleSameSnapshot(t *testing.T) {
 	for _, operation := range []string{"create", "list", "get"} {
 		t.Run(operation, func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
-			queries := mockruntime.NewMockTaskReader(t)
 			store := mockdb.NewMockTaskStore(t)
 			archives := mockdb.NewMockTaskArchiveStore(t)
-			s := &service{registry: registry, queries: queries, tasks: store, archives: archives}
+			s := &service{registry: registry, tasks: store, archives: archives}
 			var out *dto.Task
 			var err error
 			switch operation {
@@ -76,13 +75,13 @@ func TestTaskCreateListAndGetAssembleSameSnapshot(t *testing.T) {
 				store.EXPECT().CreateTaskWithOptions("description", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7}, nil).Once()
 				out, err = s.Create(t.Context(), dto.TaskCreate{Description: "description"})
 			case "get":
-				queries.EXPECT().Get("7").Return(&snapshot).Once()
+				registry.EXPECT().Get("7").Return(&snapshot).Once()
 				archives.EXPECT().TaskArchiveBlockers().Return(nil, nil).Once()
 				out, err = s.Get(t.Context(), "7")
 			case "list":
 				registry.EXPECT().ActiveID().Return("7").Once()
-				queries.EXPECT().List().Return([]taskruntime.TaskSnapshot{snapshot}).Once()
-				queries.EXPECT().LastActivity("7").Return(0).Once()
+				registry.EXPECT().List().Return([]taskruntime.TaskSnapshot{snapshot}).Once()
+				registry.EXPECT().LastActivity("7").Return(0).Once()
 				store.EXPECT().TaskListMetricsAll().Return(nil, nil).Once()
 				archives.EXPECT().TaskArchiveBlockers().Return(nil, nil).Once()
 				var list dto.TaskList

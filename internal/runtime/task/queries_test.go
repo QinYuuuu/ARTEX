@@ -61,7 +61,7 @@ func TestTaskDisplayStatusPrecedence(t *testing.T) {
 			if tc.exhausted {
 				task.llm.FailoverState = "chain_exhausted"
 			}
-			registry.Write(func(w Writer) { w.Put(task) })
+			registry.write(func(w registryWriter) { w.Put(task) })
 			engine := queryEngine{paused: tc.paused, started: tc.started, readyFor: func(h Handle) bool {
 				require.Equal(t, task, h)
 				require.False(t, tc.state.Terminal)
@@ -70,38 +70,37 @@ func TestTaskDisplayStatusPrecedence(t *testing.T) {
 				registry.state().mu.Unlock()
 				return tc.ready
 			}}
-			q := &queries{registry: registry, engine: engine}
-			status, ok := q.TaskStatus("7")
+			registry.readEngine = engine
+			status, ok := registry.TaskStatus("7")
 			require.True(t, ok)
 			require.Equal(t, tc.want, status)
-			require.Equal(t, status, q.Get("7").Status)
-			require.Equal(t, status, q.List()[0].Status)
+			require.Equal(t, status, registry.Get("7").Status)
+			require.Equal(t, status, registry.List()[0].Status)
 		})
 	}
 }
 
 func TestTaskQueriesOrderingAndExactIDs(t *testing.T) {
 	r := &taskRegistry{}
-	q := &queries{registry: r}
-	require.Equal(t, []TaskSnapshot{}, q.List())
-	r.Write(func(w Writer) {
+	require.Equal(t, []TaskSnapshot{}, r.List())
+	r.write(func(w registryWriter) {
 		for id, pin := range map[string]int64{"2": 0, "10": 0, "4": 100, "11": 100, "1": 200} {
 			w.Put(queryHandle{fixtureHandle: fixtureHandle(id), pin: pin})
 		}
 		w.SetActive("1")
 	})
 	var ids []string
-	for _, task := range q.List() {
+	for _, task := range r.List() {
 		ids = append(ids, task.Info.ID)
 	}
 	require.Equal(t, []string{"1", "11", "4", "10", "2"}, ids)
-	require.Equal(t, "1", q.Get("1").Info.ID)
-	_, ok := q.TaskStatus("1")
+	require.Equal(t, "1", r.Get("1").Info.ID)
+	_, ok := r.TaskStatus("1")
 	require.False(t, ok, "keep persisted status when the engine is unavailable")
-	q.engine = queryEngine{readyFor: func(Handle) bool { return true }}
+	r.readEngine = queryEngine{readyFor: func(Handle) bool { return true }}
 	for _, id := range []string{"", "active", "01", " 1 ", "missing"} {
-		require.Nil(t, q.Get(id))
-		_, ok := q.TaskStatus(id)
+		require.Nil(t, r.Get(id))
+		_, ok := r.TaskStatus(id)
 		require.False(t, ok)
 	}
 }
@@ -110,7 +109,7 @@ func TestRegistryOrderedReturnsFreshList(t *testing.T) {
 	var r taskRegistry
 	pinned := queryHandle{fixtureHandle: "1", pin: 42}
 	older, newer := fixtureHandle("9"), fixtureHandle("10")
-	r.Write(func(w Writer) {
+	r.write(func(w registryWriter) {
 		w.Put(older)
 		w.Put(newer)
 		w.Put(pinned)
@@ -125,51 +124,49 @@ func TestRegistryOrderedReturnsFreshList(t *testing.T) {
 
 func TestTaskQueriesReadEngineAfterRemoval(t *testing.T) {
 	r := &taskRegistry{}
-	r.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
-	q := &queries{registry: r}
-	require.False(t, q.IsDeleting("7"))
-	require.Zero(t, q.LastActivity("7"))
+	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
+	require.False(t, r.IsDeleting("7"))
+	require.Zero(t, r.LastActivity("7"))
 
-	q.engine = queryEngine{last: 101}
-	r.Write(func(w Writer) { w.Delete("7") })
-	require.True(t, q.IsDeleting("7"))
-	require.False(t, q.IsDeleting("8"))
-	require.EqualValues(t, 101, q.LastActivity("7"))
+	r.readEngine = queryEngine{last: 101}
+	r.write(func(w registryWriter) { w.Delete("7") })
+	require.True(t, r.IsDeleting("7"))
+	require.False(t, r.IsDeleting("8"))
+	require.EqualValues(t, 101, r.LastActivity("7"))
 }
 
 func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 	r := &taskRegistry{}
-	r.Write(func(w Writer) {
+	r.write(func(w registryWriter) {
 		w.Put(fixtureHandle("7"))
 		w.Put(fixtureHandle("8"))
 		w.SetActive("7")
 	})
-	q := &queries{registry: r, engine: queryEngine{
+	r.readEngine = queryEngine{
 		started: true, last: 101, readyFor: func(h Handle) bool { return h.TaskID() == "7" },
-	}}
-	require.False(t, q.Ready())
-	obs, ok := q.ResolveTask("active")
+	}
+	require.False(t, r.Ready())
+	obs, ok := r.ResolveTask("active")
 	require.True(t, ok)
 	require.True(t, obs.Ready())
-	r.Write(func(w Writer) { w.SetActive("8"); w.Delete("7") })
+	r.write(func(w registryWriter) { w.SetActive("8"); w.Delete("7") })
 	require.Equal(t, "7", obs.TaskID())
 	require.Equal(t, dto.TaskInfo{ID: "7", Description: "7", ExplorationID: 70}, obs.Info())
 	require.Equal(t, EngineState{Ready: true, Started: true, LastActivity: 101, ActiveCalls: 2}, obs.State())
-	next, ok := q.ResolveTask("")
+	next, ok := r.ResolveTask("")
 	require.True(t, ok)
 	require.Equal(t, "8", next.TaskID())
 	require.Equal(t, "8", next.Info().ID)
 	require.False(t, next.Ready())
-	_, ok = q.ResolveTask("7")
+	_, ok = r.ResolveTask("7")
 	require.False(t, ok)
 }
 
 func TestObservationWithoutEngine(t *testing.T) {
 	r := &taskRegistry{}
-	r.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
-	q := &queries{registry: r}
-	require.False(t, q.Ready())
-	obs, ok := q.ResolveTask("7")
+	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
+	require.False(t, r.Ready())
+	obs, ok := r.ResolveTask("7")
 	require.True(t, ok)
 	require.Equal(t, "7", obs.Info().ID)
 	require.False(t, obs.Ready())

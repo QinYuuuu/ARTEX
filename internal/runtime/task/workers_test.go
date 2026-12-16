@@ -20,7 +20,7 @@ func newTestHandle(info dto.TaskInfo) Handle {
 
 func testWorkers() *workers {
 	runs := newRuns()
-	runs.Registry = NewRegistry()
+	runs.Registry = &taskRegistry{}
 	return &workers{loopResources: &loopResources{runState: runs, Deadlines: &deadlines{Runs: runs}}, workControl: &workControl{}}
 }
 
@@ -61,7 +61,7 @@ func TestWorkerLoopSurvivesRolledBackDeletion(t *testing.T) {
 			Handle: newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}),
 			begin:  func() { e.runState.BeginDelete("7") },
 		}
-		e.runState.Registry.Write(func(w Writer) { w.Put(task) })
+		e.runState.Registry.write(func(w registryWriter) { w.Put(task) })
 		intents := mockcomponent.NewMockTaskIntents(t)
 		e.Intents = intents
 		e.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} }

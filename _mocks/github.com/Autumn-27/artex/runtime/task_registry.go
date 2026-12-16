@@ -1212,6 +1212,59 @@ func (_c *MockTaskRegistry_Forget_Call) RunAndReturn(run func(s string, n int64)
 	return _c
 }
 
+// Get provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) Get(s string) *task.TaskSnapshot {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Get")
+	}
+
+	var r0 *task.TaskSnapshot
+	if returnFunc, ok := ret.Get(0).(func(string) *task.TaskSnapshot); ok {
+		r0 = returnFunc(s)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*task.TaskSnapshot)
+		}
+	}
+	return r0
+}
+
+// MockTaskRegistry_Get_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Get'
+type MockTaskRegistry_Get_Call struct {
+	*mock.Call
+}
+
+// Get is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) Get(s any) *MockTaskRegistry_Get_Call {
+	return &MockTaskRegistry_Get_Call{Call: _e.mock.On("Get", s)}
+}
+
+func (_c *MockTaskRegistry_Get_Call) Run(run func(s string)) *MockTaskRegistry_Get_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_Get_Call) Return(taskSnapshot *task.TaskSnapshot) *MockTaskRegistry_Get_Call {
+	_c.Call.Return(taskSnapshot)
+	return _c
+}
+
+func (_c *MockTaskRegistry_Get_Call) RunAndReturn(run func(s string) *task.TaskSnapshot) *MockTaskRegistry_Get_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GoalAdditionTarget provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) GoalAdditionTarget(s string) (int64, func(text string), bool) {
 	ret := _mock.Called(s)
@@ -1416,6 +1469,57 @@ func (_c *MockTaskRegistry_GoalEditTarget_Call) RunAndReturn(run func(s string) 
 	return _c
 }
 
+// IsDeleting provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) IsDeleting(s string) bool {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for IsDeleting")
+	}
+
+	var r0 bool
+	if returnFunc, ok := ret.Get(0).(func(string) bool); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	return r0
+}
+
+// MockTaskRegistry_IsDeleting_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'IsDeleting'
+type MockTaskRegistry_IsDeleting_Call struct {
+	*mock.Call
+}
+
+// IsDeleting is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) IsDeleting(s any) *MockTaskRegistry_IsDeleting_Call {
+	return &MockTaskRegistry_IsDeleting_Call{Call: _e.mock.On("IsDeleting", s)}
+}
+
+func (_c *MockTaskRegistry_IsDeleting_Call) Run(run func(s string)) *MockTaskRegistry_IsDeleting_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_IsDeleting_Call) Return(b bool) *MockTaskRegistry_IsDeleting_Call {
+	_c.Call.Return(b)
+	return _c
+}
+
+func (_c *MockTaskRegistry_IsDeleting_Call) RunAndReturn(run func(s string) bool) *MockTaskRegistry_IsDeleting_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // LLMRecoveryTarget provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) LLMRecoveryTarget(s string) (int64, task.LLMState, bool) {
 	ret := _mock.Called(s)
@@ -1482,6 +1586,57 @@ func (_c *MockTaskRegistry_LLMRecoveryTarget_Call) RunAndReturn(run func(s strin
 	return _c
 }
 
+// LastActivity provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) LastActivity(s string) int64 {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for LastActivity")
+	}
+
+	var r0 int64
+	if returnFunc, ok := ret.Get(0).(func(string) int64); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	return r0
+}
+
+// MockTaskRegistry_LastActivity_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'LastActivity'
+type MockTaskRegistry_LastActivity_Call struct {
+	*mock.Call
+}
+
+// LastActivity is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) LastActivity(s any) *MockTaskRegistry_LastActivity_Call {
+	return &MockTaskRegistry_LastActivity_Call{Call: _e.mock.On("LastActivity", s)}
+}
+
+func (_c *MockTaskRegistry_LastActivity_Call) Run(run func(s string)) *MockTaskRegistry_LastActivity_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_LastActivity_Call) Return(n int64) *MockTaskRegistry_LastActivity_Call {
+	_c.Call.Return(n)
+	return _c
+}
+
+func (_c *MockTaskRegistry_LastActivity_Call) RunAndReturn(run func(s string) int64) *MockTaskRegistry_LastActivity_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // LifecycleStatus provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) LifecycleStatus(s string) string {
 	ret := _mock.Called(s)
@@ -1529,6 +1684,52 @@ func (_c *MockTaskRegistry_LifecycleStatus_Call) Return(s1 string) *MockTaskRegi
 }
 
 func (_c *MockTaskRegistry_LifecycleStatus_Call) RunAndReturn(run func(s string) string) *MockTaskRegistry_LifecycleStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// List provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) List() []task.TaskSnapshot {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for List")
+	}
+
+	var r0 []task.TaskSnapshot
+	if returnFunc, ok := ret.Get(0).(func() []task.TaskSnapshot); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]task.TaskSnapshot)
+		}
+	}
+	return r0
+}
+
+// MockTaskRegistry_List_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'List'
+type MockTaskRegistry_List_Call struct {
+	*mock.Call
+}
+
+// List is a helper method to define mock.On call
+func (_e *MockTaskRegistry_Expecter) List() *MockTaskRegistry_List_Call {
+	return &MockTaskRegistry_List_Call{Call: _e.mock.On("List")}
+}
+
+func (_c *MockTaskRegistry_List_Call) Run(run func()) *MockTaskRegistry_List_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_List_Call) Return(taskSnapshots []task.TaskSnapshot) *MockTaskRegistry_List_Call {
+	_c.Call.Return(taskSnapshots)
+	return _c
+}
+
+func (_c *MockTaskRegistry_List_Call) RunAndReturn(run func() []task.TaskSnapshot) *MockTaskRegistry_List_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1864,43 +2065,47 @@ func (_c *MockTaskRegistry_PromotionCandidates_Call) RunAndReturn(run func() []t
 	return _c
 }
 
-// Read provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) Read(fn func(task.View)) {
-	_mock.Called(fn)
-	return
+// Ready provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) Ready() bool {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for Ready")
+	}
+
+	var r0 bool
+	if returnFunc, ok := ret.Get(0).(func() bool); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	return r0
 }
 
-// MockTaskRegistry_Read_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Read'
-type MockTaskRegistry_Read_Call struct {
+// MockTaskRegistry_Ready_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Ready'
+type MockTaskRegistry_Ready_Call struct {
 	*mock.Call
 }
 
-// Read is a helper method to define mock.On call
-//   - fn func(task.View)
-func (_e *MockTaskRegistry_Expecter) Read(fn any) *MockTaskRegistry_Read_Call {
-	return &MockTaskRegistry_Read_Call{Call: _e.mock.On("Read", fn)}
+// Ready is a helper method to define mock.On call
+func (_e *MockTaskRegistry_Expecter) Ready() *MockTaskRegistry_Ready_Call {
+	return &MockTaskRegistry_Ready_Call{Call: _e.mock.On("Ready")}
 }
 
-func (_c *MockTaskRegistry_Read_Call) Run(run func(fn func(task.View))) *MockTaskRegistry_Read_Call {
+func (_c *MockTaskRegistry_Ready_Call) Run(run func()) *MockTaskRegistry_Ready_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 func(task.View)
-		if args[0] != nil {
-			arg0 = args[0].(func(task.View))
-		}
-		run(
-			arg0,
-		)
+		run()
 	})
 	return _c
 }
 
-func (_c *MockTaskRegistry_Read_Call) Return() *MockTaskRegistry_Read_Call {
-	_c.Call.Return()
+func (_c *MockTaskRegistry_Ready_Call) Return(b bool) *MockTaskRegistry_Ready_Call {
+	_c.Call.Return(b)
 	return _c
 }
 
-func (_c *MockTaskRegistry_Read_Call) RunAndReturn(run func(fn func(task.View))) *MockTaskRegistry_Read_Call {
-	_c.Run(run)
+func (_c *MockTaskRegistry_Ready_Call) RunAndReturn(run func() bool) *MockTaskRegistry_Ready_Call {
+	_c.Call.Return(run)
 	return _c
 }
 
@@ -2106,6 +2311,68 @@ func (_c *MockTaskRegistry_ResolveExplorationTask_Call) Return(explorationTask d
 }
 
 func (_c *MockTaskRegistry_ResolveExplorationTask_Call) RunAndReturn(run func(s string) (dto.ExplorationTask, bool)) *MockTaskRegistry_ResolveExplorationTask_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ResolveTask provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) ResolveTask(s string) (task.Observation, bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ResolveTask")
+	}
+
+	var r0 task.Observation
+	var r1 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (task.Observation, bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) task.Observation); ok {
+		r0 = returnFunc(s)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(task.Observation)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) bool); ok {
+		r1 = returnFunc(s)
+	} else {
+		r1 = ret.Get(1).(bool)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_ResolveTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ResolveTask'
+type MockTaskRegistry_ResolveTask_Call struct {
+	*mock.Call
+}
+
+// ResolveTask is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) ResolveTask(s any) *MockTaskRegistry_ResolveTask_Call {
+	return &MockTaskRegistry_ResolveTask_Call{Call: _e.mock.On("ResolveTask", s)}
+}
+
+func (_c *MockTaskRegistry_ResolveTask_Call) Run(run func(s string)) *MockTaskRegistry_ResolveTask_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_ResolveTask_Call) Return(observation task.Observation, b bool) *MockTaskRegistry_ResolveTask_Call {
+	_c.Call.Return(observation, b)
+	return _c
+}
+
+func (_c *MockTaskRegistry_ResolveTask_Call) RunAndReturn(run func(s string) (task.Observation, bool)) *MockTaskRegistry_ResolveTask_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -2561,6 +2828,66 @@ func (_c *MockTaskRegistry_TaskSources_Call) RunAndReturn(run func(s string) []i
 	return _c
 }
 
+// TaskStatus provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) TaskStatus(s string) (string, bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for TaskStatus")
+	}
+
+	var r0 string
+	var r1 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (string, bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) string); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) bool); ok {
+		r1 = returnFunc(s)
+	} else {
+		r1 = ret.Get(1).(bool)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_TaskStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'TaskStatus'
+type MockTaskRegistry_TaskStatus_Call struct {
+	*mock.Call
+}
+
+// TaskStatus is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskRegistry_Expecter) TaskStatus(s any) *MockTaskRegistry_TaskStatus_Call {
+	return &MockTaskRegistry_TaskStatus_Call{Call: _e.mock.On("TaskStatus", s)}
+}
+
+func (_c *MockTaskRegistry_TaskStatus_Call) Run(run func(s string)) *MockTaskRegistry_TaskStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_TaskStatus_Call) Return(s1 string, b bool) *MockTaskRegistry_TaskStatus_Call {
+	_c.Call.Return(s1, b)
+	return _c
+}
+
+func (_c *MockTaskRegistry_TaskStatus_Call) RunAndReturn(run func(s string) (string, bool)) *MockTaskRegistry_TaskStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Touch provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) Touch(s string) {
 	_mock.Called(s)
@@ -2598,97 +2925,6 @@ func (_c *MockTaskRegistry_Touch_Call) Return() *MockTaskRegistry_Touch_Call {
 
 func (_c *MockTaskRegistry_Touch_Call) RunAndReturn(run func(s string)) *MockTaskRegistry_Touch_Call {
 	_c.Run(run)
-	return _c
-}
-
-// WithAdmission provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) WithAdmission(fn func()) {
-	_mock.Called(fn)
-	return
-}
-
-// MockTaskRegistry_WithAdmission_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WithAdmission'
-type MockTaskRegistry_WithAdmission_Call struct {
-	*mock.Call
-}
-
-// WithAdmission is a helper method to define mock.On call
-//   - fn func()
-func (_e *MockTaskRegistry_Expecter) WithAdmission(fn any) *MockTaskRegistry_WithAdmission_Call {
-	return &MockTaskRegistry_WithAdmission_Call{Call: _e.mock.On("WithAdmission", fn)}
-}
-
-func (_c *MockTaskRegistry_WithAdmission_Call) Run(run func(fn func())) *MockTaskRegistry_WithAdmission_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 func()
-		if args[0] != nil {
-			arg0 = args[0].(func())
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_WithAdmission_Call) Return() *MockTaskRegistry_WithAdmission_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockTaskRegistry_WithAdmission_Call) RunAndReturn(run func(fn func())) *MockTaskRegistry_WithAdmission_Call {
-	_c.Run(run)
-	return _c
-}
-
-// WithStateChange provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) WithStateChange(fn func() error) error {
-	ret := _mock.Called(fn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for WithStateChange")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(func() error) error); ok {
-		r0 = returnFunc(fn)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockTaskRegistry_WithStateChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WithStateChange'
-type MockTaskRegistry_WithStateChange_Call struct {
-	*mock.Call
-}
-
-// WithStateChange is a helper method to define mock.On call
-//   - fn func() error
-func (_e *MockTaskRegistry_Expecter) WithStateChange(fn any) *MockTaskRegistry_WithStateChange_Call {
-	return &MockTaskRegistry_WithStateChange_Call{Call: _e.mock.On("WithStateChange", fn)}
-}
-
-func (_c *MockTaskRegistry_WithStateChange_Call) Run(run func(fn func() error)) *MockTaskRegistry_WithStateChange_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 func() error
-		if args[0] != nil {
-			arg0 = args[0].(func() error)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_WithStateChange_Call) Return(err error) *MockTaskRegistry_WithStateChange_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockTaskRegistry_WithStateChange_Call) RunAndReturn(run func(fn func() error) error) *MockTaskRegistry_WithStateChange_Call {
-	_c.Call.Return(run)
 	return _c
 }
 
@@ -2800,45 +3036,5 @@ func (_c *MockTaskRegistry_WorkerGate_Call) Return(err error) *MockTaskRegistry_
 
 func (_c *MockTaskRegistry_WorkerGate_Call) RunAndReturn(run func(s string) error) *MockTaskRegistry_WorkerGate_Call {
 	_c.Call.Return(run)
-	return _c
-}
-
-// Write provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) Write(fn func(task.Writer)) {
-	_mock.Called(fn)
-	return
-}
-
-// MockTaskRegistry_Write_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Write'
-type MockTaskRegistry_Write_Call struct {
-	*mock.Call
-}
-
-// Write is a helper method to define mock.On call
-//   - fn func(task.Writer)
-func (_e *MockTaskRegistry_Expecter) Write(fn any) *MockTaskRegistry_Write_Call {
-	return &MockTaskRegistry_Write_Call{Call: _e.mock.On("Write", fn)}
-}
-
-func (_c *MockTaskRegistry_Write_Call) Run(run func(fn func(task.Writer))) *MockTaskRegistry_Write_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 func(task.Writer)
-		if args[0] != nil {
-			arg0 = args[0].(func(task.Writer))
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_Write_Call) Return() *MockTaskRegistry_Write_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockTaskRegistry_Write_Call) RunAndReturn(run func(fn func(task.Writer))) *MockTaskRegistry_Write_Call {
-	_c.Run(run)
 	return _c
 }
