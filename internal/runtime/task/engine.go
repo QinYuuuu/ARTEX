@@ -34,40 +34,79 @@ type Activity struct {
 }
 
 type engine struct {
-	*workers
+	resources   *loopResources
 	planner     *planner
+	workers     *workers
+	control     *workControl
 	settings    component.Settings
 	side        *siderequest.State
 	globalReady func() bool
 }
 
-func (e *engine) Ready() bool                  { return e.globalReady() }
-func (e *engine) LastActivity(id string) int64 { return e.Events.LastActivity(id) }
+var _ Engine = (*engine)(nil)
+
+func (e *engine) Ready() bool { return e.globalReady() }
 func (e *engine) ReadyForTask(h Handle) bool {
-	p, w := e.Resolve(h)
+	p, w := e.resources.Resolve(h)
 	return p != nil && w != nil
 }
 
-func (c *engine) Settling(id string) bool { return c.Deadlines.IsSettling(id) }
+func (e *engine) Started(id string) bool         { return e.resources.Runs.Started(id) }
+func (e *engine) IsPaused(id string) bool        { return e.resources.Runs.IsPaused(id) }
+func (e *engine) IsDeleting(id string) bool      { return e.resources.Runs.IsDeleting(id) }
+func (e *engine) ActiveLLMCalls(id string) int64 { return e.resources.Runs.ActiveLLMCalls(id) }
+func (e *engine) LastActivity(id string) int64   { return e.resources.Events.LastActivity(id) }
+func (e *engine) Settling(id string) bool        { return e.resources.Deadlines.IsSettling(id) }
 
-func (c *engine) Pause(id string, cause PauseCause) {
+func (e *engine) BeginTurn(ctx context.Context) (context.Context, func(), bool) {
+	return e.resources.Runs.BeginTurn(ctx)
+}
+
+func (e *engine) LookupExact(id string) (Handle, bool) {
+	return e.resources.Runs.LookupExact(id)
+}
+
+func (e *engine) BeginLLMCall(id string) { e.resources.Runs.BeginLLMCall(id) }
+func (e *engine) EndLLMCall(id string)   { e.resources.Runs.EndLLMCall(id) }
+
+func (e *engine) BeginOperation(id string) (func(), bool) {
+	return e.resources.Runs.BeginOperation(id)
+}
+
+func (e *engine) Pause(id string, cause PauseCause) {
 	switch cause {
 	case PauseOnReload:
-		c.runState.Pause(id, agent.AbortPausedOnReload)
+		e.resources.Runs.Pause(id, agent.AbortPausedOnReload)
 	case PauseByOrchestrator:
-		c.runState.Pause(id, agent.AbortPausedByOrchestrator)
+		e.resources.Runs.Pause(id, agent.AbortPausedByOrchestrator)
 	default:
-		c.runState.Pause(id, agent.AbortPausedByUser)
+		e.resources.Runs.Pause(id, agent.AbortPausedByUser)
 	}
 }
 
-func (c *engine) CancelWorkerSide(taskID string, expID, iid int64) {
-	c.side.CancelWorker(taskID, expID, iid)
+func (e *engine) Resume(t Handle) { e.resources.Runs.Resume(t) }
+
+func (e *engine) KillWork(intentID int64) error { return e.control.KillWork(intentID) }
+
+func (e *engine) SteerWork(intentID int64, message string) error {
+	return e.control.SteerWork(intentID, message)
 }
 
-func (c *engine) Touch(h Handle) { c.Events.Touch(h.TaskID()) }
+func (e *engine) ControlWork(ctx context.Context, intentID int64, action string) error {
+	return e.control.ControlWork(ctx, intentID, action)
+}
 
-func (c *engine) EmitActivity(h Handle, a Activity) dto.Activity {
+func (e *engine) RunDetachedIntent(ctx context.Context, t Handle, intentID int64, requestID, message, agentMessage string) error {
+	return e.workers.RunDetachedIntent(ctx, t, intentID, requestID, message, agentMessage)
+}
+
+func (e *engine) CancelWorkerSide(taskID string, expID, iid int64) {
+	e.side.CancelWorker(taskID, expID, iid)
+}
+
+func (e *engine) Touch(h Handle) { e.resources.Events.Touch(h.TaskID()) }
+
+func (e *engine) EmitActivity(h Handle, a Activity) dto.Activity {
 	record := dto.ActivityEvent{
 		IsError:  a.IsError,
 		Worker:   a.Worker,
@@ -76,37 +115,37 @@ func (c *engine) EmitActivity(h Handle, a Activity) dto.Activity {
 		Detail:   a.Detail,
 		Metadata: a.Metadata,
 	}
-	return activity.FromEvent(c.Events.Emit(h.Info(), record))
+	return activity.FromEvent(e.resources.Events.Emit(h.Info(), record))
 }
 
-func (r *engine) StartDeadline(ctx context.Context, t Handle) {
-	r.Deadlines.Start(ctx, t, r.planner.finalRound)
+func (e *engine) StartDeadline(ctx context.Context, t Handle) {
+	e.resources.Deadlines.Start(ctx, t, e.planner.finalRound)
 }
 
-func (r *engine) StopTask(id string) {
-	r.runState.StopTask(id, func() {
-		r.Events.Forget(id)
-		r.planner.Forget(id)
-		r.Deadlines.Reset(id)
+func (e *engine) StopTask(id string) {
+	e.resources.Runs.StopTask(id, func() {
+		e.resources.Events.Forget(id)
+		e.planner.Forget(id)
+		e.resources.Deadlines.Reset(id)
 	})
 }
 
-func (r *engine) Run(ctx context.Context, t Handle) {
+func (e *engine) Run(ctx context.Context, t Handle) {
 	info := t.Info()
-	workers := r.settings.Workers()
+	workers := e.settings.Workers()
 	loops := make([]func(context.Context), 0, 1+workers)
-	loops = append(loops, func(ctx context.Context) { r.planner.Loop(ctx, t) })
+	loops = append(loops, func(ctx context.Context) { e.planner.Loop(ctx, t) })
 	for i := range workers {
 		name := fmt.Sprintf("work#%d", i+1)
-		loops = append(loops, func(ctx context.Context) { r.workers.Loop(ctx, t, name) })
+		loops = append(loops, func(ctx context.Context) { e.workers.Loop(ctx, t, name) })
 	}
-	if !r.runState.StartLoops(ctx, t, func() { r.Events.Touch(info.ID) }, loops...) {
+	if !e.resources.Runs.StartLoops(ctx, t, func() { e.resources.Events.Touch(info.ID) }, loops...) {
 		return
 	}
-	r.StartDeadline(ctx, t)
+	e.StartDeadline(ctx, t)
 	// Include both open and running intents. A worker may have already claimed
 	// a seed between loop startup and this check.
-	if has, _ := r.Intents.HasActiveIntent(info.ExplorationID); !has {
+	if has, _ := e.resources.Intents.HasActiveIntent(info.ExplorationID); !has {
 		t.Notify()
 	}
 }
@@ -118,7 +157,7 @@ type agentResolver func(Handle) (*agent.Planner, *agent.Worker)
 // loopResources are shared by ordinary planning, deadline settlement, pool workers
 // and detached turns. They borrow the application's existing lifecycle.
 type loopResources struct {
-	*runState
+	Runs      *runState
 	Deadlines *deadlines
 	Events    *explorationruntime.Publisher
 	Intents   component.TaskIntents

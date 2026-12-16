@@ -8,6 +8,7 @@ import (
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,7 +52,8 @@ func TestArchiveNotificationsFollowApplicationBinding(t *testing.T) {
 
 func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	r := &taskRegistry{}
+	s, store, _ := admissionFixture(t)
+	r := s.registry
 	release, err := Bind(cfg, r, nil)
 	require.NoError(t, err)
 	t.Cleanup(release)
@@ -70,27 +72,24 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 		}
 	}
 	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")); w.SetActive("7") })
+	startIdleTask(t, s.Runs, r.exact("7"))
+	store.EXPECT().GetTask(int64(7)).Return(&db.Task{}, nil).Once()
 	recovery := mockcomponent.NewMockTaskRecovery(t)
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
-		{Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
+		{Info: dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
 	}, nil).Once()
 	exec := execution{
 		Recovery: recovery,
 		Context:  app,
-		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{stop: step("stop"), deadline: func(ctx context.Context, h Handle) {
-			require.Same(t, app, ctx)
-			require.Equal(t, "7", h.TaskID())
-			events = append(events, "restore")
-		}}},
-		Scheduler: lifecycleAdmission{
-			begin: func(id string) bool { step("barrier")(id); return true },
-			abort: step("abort"),
-		},
-		Drain: drain{Runs: newRuns(), Chat: drainChat{
+		Engine:   s.engine, Scheduler: s,
+		Drain: drain{Runs: s.Runs, Chat: drainChat{
 			cancel: func(id string, _ error) { step("cancel")(id) },
 			busy:   func(id string) bool { step("idle")(id); return false },
 		}, SideQuestions: func(_ context.Context, id string) error { step("side")(id); return nil }},
-		EvictAgents: step("evict"),
+		EvictAgents: func(id string) {
+			require.False(t, s.engine.Started(id))
+			step("evict")(id)
+		},
 	}
 	release, err = bind(cfg, r, nil, &exec)
 	require.NoError(t, err)
@@ -101,14 +100,19 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, signal, other)
 	require.True(t, worker.BeginArchive("7"))
+	require.True(t, s.engine.IsDeleting("7"))
 	worker.AbortArchive("7")
+	require.False(t, s.engine.IsDeleting("7"))
 	require.True(t, worker.BeginArchive("7"))
 	require.NoError(t, worker.DrainArchive(t.Context(), "7"))
 	worker.ForgetArchived("7", 7)
 	require.False(t, r.Exists("7"))
 	require.Empty(t, r.ActiveID())
 	worker.LoadRestoredTask(7)
-	require.Equal(t, []string{"barrier", "abort", "barrier", "cancel", "idle", "side", "stop", "evict", "restore"}, events)
+	require.True(t, s.Deadlines.Started("7"))
+	require.Equal(t, []string{"cancel", "idle", "side", "evict"}, events)
+	cancel()
+	requireTaskExited(t, s.Runs, "7")
 	release()
 	_, _, err = LookupArchiveWorker(cfg)
 	require.ErrorContains(t, err, "not initialized")

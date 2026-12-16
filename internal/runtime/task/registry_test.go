@@ -6,7 +6,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/hook"
 	"github.com/stretchr/testify/require"
 )
@@ -391,21 +393,6 @@ func (h queryHandle) Snapshot() TaskSnapshot {
 func (h queryHandle) LifecycleState() LifecycleState { return h.state }
 func (h queryHandle) TaskLLMState() LLMState         { return h.llm }
 
-type queryEngine struct {
-	Engine
-	readyFor        func(Handle) bool
-	started, paused bool
-	last            int64
-}
-
-func (e queryEngine) Ready() bool                 { return false }
-func (e queryEngine) ReadyForTask(h Handle) bool  { return e.readyFor != nil && e.readyFor(h) }
-func (e queryEngine) IsDeleting(id string) bool   { return id == "7" }
-func (e queryEngine) IsPaused(string) bool        { return e.paused }
-func (e queryEngine) Started(string) bool         { return e.started }
-func (e queryEngine) ActiveLLMCalls(string) int64 { return 2 }
-func (e queryEngine) LastActivity(string) int64   { return e.last }
-
 func TestTaskDisplayStatusPrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string
@@ -431,14 +418,24 @@ func TestTaskDisplayStatusPrecedence(t *testing.T) {
 				task.llm.FailoverState = "chain_exhausted"
 			}
 			registry.write(func(w registryWriter) { w.Put(task) })
-			engine := queryEngine{paused: tc.paused, started: tc.started, readyFor: func(h Handle) bool {
+			engine := testEngine()
+			if tc.paused {
+				engine.Pause("7", PauseByUser)
+			}
+			if tc.started {
+				startIdleTask(t, engine.resources.Runs, task)
+			}
+			engine.resources.Resolve = func(h Handle) (*agent.Planner, *agent.Worker) {
 				require.Equal(t, task, h)
 				require.False(t, tc.state.Terminal)
 				require.False(t, tc.state.Queued || tc.state.Paused || tc.paused || (tc.exhausted && tc.started))
 				require.True(t, registry.state().mu.TryLock(), "readiness must run outside the membership lock")
 				registry.state().mu.Unlock()
-				return tc.ready
-			}}
+				if tc.ready {
+					return readyForAdmission(h)
+				}
+				return nil, nil
+			}
 			registry.readEngine = engine
 			status, ok := registry.TaskStatus("7")
 			require.True(t, ok)
@@ -466,7 +463,8 @@ func TestTaskQueriesOrderingAndExactIDs(t *testing.T) {
 	require.Equal(t, "1", r.Get("1").Info.ID)
 	_, ok := r.TaskStatus("1")
 	require.False(t, ok, "keep persisted status when the engine is unavailable")
-	r.readEngine = queryEngine{readyFor: func(Handle) bool { return true }}
+	r.readEngine = testEngine()
+	r.readEngine.resources.Resolve = readyForAdmission
 	for _, id := range []string{"", "active", "01", " 1 ", "missing"} {
 		require.Nil(t, r.Get(id))
 		_, ok := r.TaskStatus(id)
@@ -497,11 +495,15 @@ func TestTaskQueriesReadEngineAfterRemoval(t *testing.T) {
 	require.False(t, r.IsDeleting("7"))
 	require.Zero(t, r.LastActivity("7"))
 
-	r.readEngine = queryEngine{last: 101}
+	r.readEngine = testEngine()
+	r.readEngine.Touch(r.exact("7"))
+	last := r.readEngine.LastActivity("7")
+	require.NotZero(t, last)
+	require.True(t, r.readEngine.resources.Runs.BeginDelete("7"))
 	r.write(func(w registryWriter) { w.Delete("7") })
 	require.True(t, r.IsDeleting("7"))
 	require.False(t, r.IsDeleting("8"))
-	require.EqualValues(t, 101, r.LastActivity("7"))
+	require.Equal(t, last, r.LastActivity("7"))
 }
 
 func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
@@ -511,9 +513,18 @@ func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 		w.Put(fixtureHandle("8"))
 		w.SetActive("7")
 	})
-	r.readEngine = queryEngine{
-		started: true, last: 101, readyFor: func(h Handle) bool { return h.TaskID() == "7" },
+	e := testEngine()
+	r.readEngine = e
+	e.resources.Resolve = func(h Handle) (*agent.Planner, *agent.Worker) {
+		if h.TaskID() == "7" {
+			return readyForAdmission(h)
+		}
+		return nil, nil
 	}
+	startIdleTask(t, e.resources.Runs, r.exact("7"))
+	e.Touch(r.exact("7"))
+	e.BeginLLMCall("7")
+	e.BeginLLMCall("7")
 	require.False(t, r.Ready())
 	obs, ok := r.ResolveTask("active")
 	require.True(t, ok)
@@ -521,7 +532,7 @@ func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 	r.write(func(w registryWriter) { w.SetActive("8"); w.Delete("7") })
 	require.Equal(t, "7", obs.TaskID())
 	require.Equal(t, dto.TaskInfo{ID: "7", Description: "7", ExplorationID: 70}, obs.Info())
-	require.Equal(t, EngineState{Ready: true, Started: true, LastActivity: 101, ActiveCalls: 2}, obs.State())
+	require.Equal(t, EngineState{Ready: true, Started: true, LastActivity: e.LastActivity("7"), ActiveCalls: 2}, obs.State())
 	next, ok := r.ResolveTask("")
 	require.True(t, ok)
 	require.Equal(t, "8", next.TaskID())
@@ -619,7 +630,8 @@ func TestGoalDeletionTargetKeepsOriginalHandle(t *testing.T) {
 func (h goalHandle) NotifyGoalEdited(oldText, newText string) { h.edited(oldText, newText) }
 
 func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
-	var registry taskRegistry
+	s, store, settings := admissionFixture(t)
+	registry := s.registry
 	var events []string
 	original := &goalHandle{fixtureHandle: "7", added: func(texts []string) {
 		require.True(t, registry.state().mu.TryLock())
@@ -636,11 +648,12 @@ func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
 	require.False(t, ok)
 	_, _, ok = registry.GoalEditTarget("7")
 	require.False(t, ok)
-	registry.execution = &execution{Scheduler: lifecycleAdmission{admit: func(h Handle, mode string) (bool, error) {
-		require.Same(t, original, h)
-		events = append(events, mode)
-		return false, errors.New("admission failed after commit")
-	}}}
+	registry.execution = &execution{Scheduler: s}
+	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
+	store.EXPECT().ApplyTaskAdmission(int64(7), "", true, "resume", false, "").
+		Run(func(_ int64, _ string, _ bool, mode string, _ bool, _ string) {
+			events = append(events, mode)
+		}).Return(db.TaskAdmissionState{}, errors.New("admission failed after commit")).Twice()
 	for _, id := range []string{"", "active", "007", "8"} {
 		_, add, ok := registry.GoalAdditionTarget(id)
 		require.False(t, ok)
@@ -655,8 +668,11 @@ func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
 	expID, publish, ok := registry.GoalEditTarget("7")
 	require.True(t, ok)
 	require.EqualValues(t, 70, expID)
-	registry.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
 	add("added")
 	publish("old", "new")
 	require.Equal(t, []string{"added", "resume", "old", "new", "resume"}, events)
+	registry.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
+	add("added")
+	publish("old", "new")
+	require.Equal(t, []string{"added", "resume", "old", "new", "resume", "added", "old", "new"}, events)
 }

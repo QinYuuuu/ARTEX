@@ -25,8 +25,8 @@ type execution struct {
 	Recovery    component.TaskRecovery
 	Intents     component.TaskIntents
 	Interceptor component.Intercept
-	Scheduler   Scheduler
-	Engine      Engine
+	Scheduler   *scheduler
+	Engine      *engine
 	Drain       drain
 	EvictAgents func(string)
 	Goals       GoalDecomposer
@@ -63,15 +63,27 @@ func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (S
 	owner, _ := registry.(*taskRegistry)
 	runs := newRuns()
 	runs.Registry, runs.Users = owner, in.Users
-	s := &scheduler{
-		Context: in.Context, Runs: runs, Store: in.Tasks, Settings: in.Settings, Events: in.Events,
-		Deadlines:        &deadlines{Runs: runs, Store: in.Tasks},
-		requestReconcile: in.RequestReconcile,
+
+	// One execution binding shares its operation barriers, timers and live work.
+	resources := &loopResources{
+		Runs: runs, Deadlines: &deadlines{Runs: runs, Store: in.Tasks},
+		Events: in.Events, Intents: in.Intents, Resolve: in.Agents.ResolveTaskAgents,
 	}
-	s.initEngine(in)
+	control := &workControl{}
+	e := &engine{
+		resources: resources, control: control,
+		planner:  &planner{resources: resources, Store: in.Tasks},
+		workers:  &workers{resources: resources, control: control, RetryRules: in.Models.WorkerRetryRules},
+		settings: in.Settings, side: in.Side, globalReady: in.Models.Ready,
+	}
+	s := &scheduler{
+		Context: in.Context, registry: owner, Runs: runs, engine: e,
+		Store: in.Tasks, Settings: in.Settings, Events: in.Events,
+		Deadlines: resources.Deadlines, requestReconcile: in.RequestReconcile,
+	}
 	release, err := bindExecution(cfg, owner, execution{
 		Context: in.Context, Recovery: in.Recovery, Intents: in.Intents, Interceptor: in.Interceptor,
-		Scheduler: s, Engine: s.engine,
+		Scheduler: s, Engine: e,
 		Drain:       drain{Chat: in.Chat, Runs: runs, SideQuestions: in.DrainSide},
 		EvictAgents: in.Models.EvictTask, Goals: in.Agents.DecomposeGoals,
 	})
@@ -90,11 +102,15 @@ type binding struct {
 // binding, even when that binding publishes the same registry again.
 var bindings sync.Map
 
-// Bind publishes a registry from Get, NewRegistry or Lookup with its engine.
-// Registry-only owners can omit the engine by passing nil.
-func Bind(cfg *config.Config, registry Registry, engine Engine) (func(), error) {
+// Bind publishes a registry from Get, NewRegistry or Lookup for queries.
+// Pass the engine returned by Scheduler.Engine, or nil for a registry-only view.
+func Bind(cfg *config.Config, registry Registry, source Engine) (func(), error) {
 	owner, _ := registry.(*taskRegistry)
-	return bind(cfg, owner, engine, nil)
+	e, ok := source.(*engine)
+	if source != nil && (!ok || e == nil) {
+		return nil, errors.New("expected an engine from the task runtime")
+	}
+	return bind(cfg, owner, e, nil)
 }
 
 // bindExecution uses the same registry sources as Bind and publishes the
@@ -108,7 +124,7 @@ func bindExecution(cfg *config.Config, registry *taskRegistry, exec execution) (
 	return bind(cfg, registry, nil, &exec)
 }
 
-func bind(cfg *config.Config, owner *taskRegistry, engine Engine, exec *execution) (func(), error) {
+func bind(cfg *config.Config, owner *taskRegistry, engine *engine, exec *execution) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("task runtime ID is required")
 	}
@@ -128,7 +144,7 @@ func bind(cfg *config.Config, owner *taskRegistry, engine Engine, exec *executio
 
 // Never attach application resources to the process registry or inherit
 // them when publishing an existing bound view under another identity.
-func (r *taskRegistry) forBinding(engine Engine, exec *execution) *taskRegistry {
+func (r *taskRegistry) forBinding(engine *engine, exec *execution) *taskRegistry {
 	if engine == nil && exec == nil && r.readEngine == nil && r.execution == nil {
 		return r
 	}

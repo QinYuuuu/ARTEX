@@ -5,10 +5,78 @@ import (
 	"testing"
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/internal/lifecycle"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/stretchr/testify/require"
 )
+
+type bindingModels struct{}
+
+func (bindingModels) Ready() bool { return false }
+func (bindingModels) WorkerRetryRules() (dto.RetryRule, dto.RetryRule) {
+	return dto.RetryRule{}, dto.RetryRule{}
+}
+func (bindingModels) EvictTask(string)                                             {}
+func (bindingModels) ResolveTaskAgents(Handle) (*agent.Planner, *agent.Worker)     { return nil, nil }
+func (bindingModels) DecomposeGoals(context.Context, dto.TaskInfo) []dto.GoalInput { return nil }
+
+func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
+	registry := NewRegistry()
+	bindApp := func(id string) Scheduler {
+		cfg := &config.Config{RuntimeID: t.Name() + id}
+		users := &lifecycle.Group{}
+		s, release, err := BindExecution(cfg, registry, ExecutionConfig{
+			Context: t.Context(), Users: users, Tasks: mockdb.NewMockTaskStore(t),
+			Settings: mockcomponent.NewMockSettings(t), Recovery: mockcomponent.NewMockTaskRecovery(t),
+			Intents: mockcomponent.NewMockTaskIntents(t), Events: &explorationruntime.Publisher{},
+			Chat: drainChat{}, Side: siderequest.New(t.Context(), users),
+			DrainSide:        func(context.Context, string) error { return nil },
+			RequestReconcile: func(func()) {}, Models: bindingModels{}, Agents: bindingModels{},
+		})
+		require.NoError(t, err)
+		t.Cleanup(release)
+		r, bound, err := LookupExecution(cfg)
+		require.NoError(t, err)
+		require.Same(t, s, bound)
+		e := s.Engine().(*engine)
+		exec := r.(*taskRegistry).execution
+		require.Same(t, registry, exec.Scheduler.registry)
+		require.Same(t, exec.Scheduler.registry, exec.Drain.Runs.Registry)
+		require.Same(t, r.(*taskRegistry).state(), exec.Scheduler.registry.state())
+		require.Same(t, e, exec.Engine)
+		require.Same(t, e.resources, e.planner.resources)
+		require.Same(t, e.resources, e.workers.resources)
+		require.Same(t, e.resources.Runs, exec.Drain.Runs)
+		require.Same(t, e.resources.Deadlines, exec.Scheduler.Deadlines)
+		return s
+	}
+
+	first, second := bindApp("1"), bindApp("2")
+	require.True(t, first.BeginDelete("7"))
+	require.True(t, first.Engine().IsDeleting("7"))
+	_, ok := first.Engine().BeginOperation("7")
+	require.False(t, ok)
+	require.False(t, second.Engine().IsDeleting("7"))
+
+	control := first.Engine().(*engine).workers.control
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	control.RegisterWork(42, cancel)
+	require.Error(t, second.Engine().SteerWork(42, "other"))
+	require.NoError(t, first.Engine().SteerWork(42, "next"))
+	message, ok := control.DrainSteer(42)
+	require.True(t, ok)
+	require.Equal(t, "next", message)
+	require.NoError(t, first.Engine().KillWork(42))
+	require.ErrorIs(t, context.Cause(ctx), agent.AbortKilledByPlanner)
+	_, complete := control.DetachWork(42)
+	complete(nil)
+}
 
 func TestBindingsLifecycle(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
@@ -23,7 +91,10 @@ func TestBindingsLifecycle(t *testing.T) {
 		_, err = Lookup(invalid)
 		require.Error(t, err)
 	}
-	_, err := Bind(cfg, nil, nil)
+	var missingEngine *engine
+	_, err := Bind(cfg, registry, missingEngine)
+	require.ErrorContains(t, err, "engine from the task runtime")
+	_, err = Bind(cfg, nil, nil)
 	require.Error(t, err)
 	var missing *taskRegistry
 	_, err = Bind(cfg, missing, nil)
@@ -77,10 +148,13 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 	r := &taskRegistry{}
 	first := &config.Config{RuntimeID: t.Name() + "1"}
 	second := &config.Config{RuntimeID: t.Name() + "2"}
-	release, err := Bind(first, r, queryEngine{last: 7})
+	firstEngine, secondEngine := testEngine(), testEngine()
+	firstEngine.Touch(fixtureHandle("7"))
+	secondEngine.Touch(fixtureHandle("8"))
+	release, err := Bind(first, r, firstEngine)
 	require.NoError(t, err)
 	t.Cleanup(release)
-	releaseOther, err := Bind(second, r, queryEngine{last: 8})
+	releaseOther, err := Bind(second, r, secondEngine)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
 	one, err := Lookup(first)
@@ -94,8 +168,9 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 	require.Zero(t, r.LastActivity("7"))
 	_, _, err = LookupExecution(first)
 	require.ErrorIs(t, err, errExecutionUnavailable)
-	require.EqualValues(t, 7, one.LastActivity("7"))
-	require.EqualValues(t, 8, two.LastActivity("7"))
+	require.NotZero(t, one.LastActivity("7"))
+	require.Zero(t, two.LastActivity("7"))
+	require.NotZero(t, two.LastActivity("8"))
 	plain := &config.Config{RuntimeID: t.Name() + "-plain"}
 	unbind, err := Bind(plain, one, nil)
 	require.NoError(t, err)
@@ -104,7 +179,7 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "7", withoutEngine.ActiveID())
 	require.Zero(t, withoutEngine.LastActivity("7"), "rebinding must not inherit the source engine")
-	require.EqualValues(t, 7, one.LastActivity("7"))
+	require.NotZero(t, one.LastActivity("7"))
 	release()
 	_, err = Lookup(first)
 	require.ErrorContains(t, err, "not initialized")
@@ -115,29 +190,22 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 
 func TestExecutionBindingAndRun(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	registry := &taskRegistry{}
-	registry.write(func(w registryWriter) { w.Put(fixtureHandle("7")); w.SetActive("7") })
+	first, _, _ := admissionFixture(t, fixtureHandle("7"))
+	registry := first.registry
+	registry.SelectActive("7")
 	app, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	runs := 0
+	intents := first.engine.resources.Intents.(*mockcomponent.MockTaskIntents)
+	intents.EXPECT().HasActiveIntent(int64(70)).Run(func(int64) {
+		require.True(t, registry.state().mu.TryLock())
+		registry.state().mu.Unlock()
+	}).Return(true, nil).Once()
 	exec := execution{
-		Context: app,
-		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{
-			begin: func(string) (func(), bool) { return nil, false },
-			run: func(ctx context.Context, h Handle) {
-				require.Same(t, app, ctx)
-				require.Equal(t, fixtureHandle("7"), h)
-				require.True(t, registry.state().mu.TryLock())
-				registry.state().mu.Unlock()
-				runs++
-			},
-		}},
-		Recovery:    mockcomponent.NewMockTaskRecovery(t),
-		Intents:     mockcomponent.NewMockTaskIntents(t),
-		Scheduler:   &scheduler{},
+		Context: app, Engine: first.engine, Scheduler: first,
+		Recovery: mockcomponent.NewMockTaskRecovery(t), Intents: intents,
 		EvictAgents: func(string) {},
 		Drain: drain{
-			Chat: drainChat{}, Runs: newRuns(),
+			Chat: drainChat{}, Runs: first.Runs,
 			SideQuestions: func(context.Context, string) error { return nil },
 		},
 	}
@@ -165,41 +233,29 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, ops, again)
 	require.Same(t, firstScheduler, sameScheduler)
-	require.Zero(t, runs)
-	for _, id := range []string{"", "active", "007", "7"} {
+	for _, id := range []string{"", "active", "007"} {
 		ops.RunTask(id)
+		require.False(t, first.engine.Started("7"))
 	}
-	require.Equal(t, 1, runs)
+	ops.RunTask("7")
+	require.True(t, first.engine.Started("7"))
 	// A second application shares membership and its locks, but must never
 	// borrow the first application's context, runner or readiness decisions.
 	otherCfg := &config.Config{RuntimeID: t.Name() + "-other"}
 	otherCtx, stop := context.WithCancel(t.Context())
 	defer stop()
-	otherRuns := 0
+	next, _, _ := admissionFixture(t)
+	next.registry, next.Runs.Registry = registry, registry
 	other := exec
-	other.Scheduler = &scheduler{}
+	other.Scheduler, other.Engine, other.Drain.Runs = next, next.engine, next.Runs
 	other.Context = otherCtx
+	other.Intents = next.engine.resources.Intents
+	other.Intents.(*mockcomponent.MockTaskIntents).EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
+	next.engine.resources.Resolve = readyForAdmission
 	other.Goals = func(ctx context.Context, info dto.TaskInfo) []dto.GoalInput {
 		require.Same(t, otherCtx, ctx)
 		return []dto.GoalInput{{Text: info.Goal}}
 	}
-	var started []string
-	inflight := 0
-	runner := lifecycleRunner{
-		begin: func(id string) (func(), bool) {
-			started = append(started, id)
-			inflight++
-			return func() { inflight-- }, true
-		},
-		run: func(ctx context.Context, h Handle) {
-			require.Same(t, otherCtx, ctx)
-			require.NoError(t, ctx.Err())
-			require.Equal(t, "7", h.TaskID())
-			otherRuns++
-		},
-	}
-	engine := queryEngine{started: true, readyFor: func(h Handle) bool { return h.TaskID() == "8" }}
-	other.Engine = &controlEngine{lifecycleRunner: runner, queryEngine: engine}
 	releaseOther, err := bindExecution(otherCfg, registry, other)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
@@ -213,40 +269,45 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.NotSame(t, ops, second)
 	require.Same(t, other.Scheduler, secondScheduler)
 	require.NotSame(t, firstScheduler, secondScheduler)
+	require.True(t, first.BeginDelete("7"))
 	end, ok := ops.BeginOperation("7")
 	require.False(t, ok)
 	require.Nil(t, end)
 	end, ok = second.BeginOperation("7")
 	require.True(t, ok)
-	require.Equal(t, 1, inflight)
+	require.EqualValues(t, 1, next.Runs.InflightCount("7"))
 	end()
-	require.Zero(t, inflight)
+	require.Zero(t, next.Runs.InflightCount("7"))
 	created, err := second.CommitCreation(false, func() (dto.TaskInitialState, error) {
 		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "8"}}, nil
 	})
 	require.NoError(t, err)
-	require.Zero(t, inflight)
-	require.Equal(t, []string{"7"}, started)
+	require.Zero(t, next.Runs.InflightCount("7"))
+	startIdleTask(t, next.Runs, registry.exact("8"))
 	require.Equal(t, "running", created.Snapshot().Status)
 	require.Equal(t, "running", second.Get("8").Status)
 	require.Equal(t, "created", ops.Get("8").Status)
 	require.Equal(t, "8", ops.ActiveID())
 	require.Equal(t, "8", registry.ActiveID())
-	ops.RunTask("7")
+	require.False(t, next.engine.Started("7"))
 	second.RunTask("7")
-	require.Equal(t, 2, runs)
-	require.Equal(t, 1, otherRuns)
+	require.True(t, next.engine.Started("7"))
 	cancel()
+	requireTaskExited(t, first.Runs, "7")
 	release()
 	_, _, err = LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	second, _, err = LookupExecution(otherCfg)
 	require.NoError(t, err)
-	second.RunTask("7")
+	require.True(t, next.engine.Started("7"))
+	next.Runs.runtimeMu.Lock()
+	nextCtx := next.Runs.runtimes["7"].ctx
+	next.Runs.runtimeMu.Unlock()
+	require.NoError(t, nextCtx.Err())
+	next.engine.StopTask("7")
 	registry.Forget("7", 7)
 	second.RunTask("7")
-	require.Equal(t, 2, otherRuns)
-	require.Equal(t, 2, runs)
+	require.False(t, next.engine.Started("7"))
 }
 
 func TestBindDoesNotInheritExecution(t *testing.T) {

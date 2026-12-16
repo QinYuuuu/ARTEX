@@ -6,12 +6,29 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	"github.com/stretchr/testify/require"
 )
+
+// Wait for cancellation of the bound application context to drain all task loops.
+func requireTaskExited(t *testing.T, runs *runState, id string) {
+	t.Helper()
+	runs.runtimeMu.Lock()
+	rt := runs.runtimes[id]
+	runs.runtimeMu.Unlock()
+	if rt == nil {
+		t.Fatalf("task %s has no registered runtime", id)
+	}
+	select {
+	case <-rt.closed:
+	case <-time.After(time.Second):
+		t.Fatalf("task %s did not stop with its application", id)
+	}
+}
 
 func TestRunsAbortDeleteReopensAndWakesOnlyRunningTasks(t *testing.T) {
 	runs := newRuns()

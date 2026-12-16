@@ -10,10 +10,10 @@ import (
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
-	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -26,9 +26,15 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 	t.Helper()
 	store := mockdb.NewMockTaskStore(t)
 	settings := mockcomponent.NewMockSettings(t)
-	runs := newRuns()
-	runs.Registry = &taskRegistry{}
-	runs.Registry.write(func(w registryWriter) {
+	e := testEngine()
+	e.settings = settings
+	e.planner.Store = store
+	e.resources.Deadlines.Store = store
+	e.resources.Intents = mockcomponent.NewMockTaskIntents(t)
+	settings.EXPECT().Workers().Return(0).Maybe()
+	runs := e.resources.Runs
+	registry := runs.Registry
+	registry.write(func(w registryWriter) {
 		for _, task := range tasks {
 			w.Put(task)
 		}
@@ -36,23 +42,19 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 	runs.Users = &lifecycle.Group{}
 	t.Cleanup(func() { runs.Users.Cancel(context.Canceled); runs.Users.Wait() })
 	return &scheduler{
-		Context: t.Context(), Runs: runs, Store: store, Settings: settings,
-		engine: &controlEngine{lifecycleRunner: lifecycleRunner{
-			begin:    runs.BeginOperation,
-			deadline: func(context.Context, Handle) {},
-			run:      func(ctx context.Context, h Handle) { runs.StartLoops(ctx, h, nil) },
-		}},
-		Events:    &explorationruntime.Publisher{},
-		Deadlines: &deadlines{Runs: runs, Store: store},
+		Context: t.Context(), registry: registry, Runs: runs, engine: e,
+		Store: store, Settings: settings, Events: e.resources.Events, Deadlines: e.resources.Deadlines,
 	}, store, settings
 }
 
-func readyForAdmission(Handle) bool { return true }
+func readyForAdmission(Handle) (*agent.Planner, *agent.Worker) {
+	return &agent.Planner{}, &agent.Worker{}
+}
 
 func TestSchedulerRequiresExactTaskID(t *testing.T) {
 	task := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Paused: true})
 	s, _, _ := admissionFixture(t, task)
-	require.True(t, s.Runs.Registry.SelectActive("7"))
+	require.True(t, s.registry.SelectActive("7"))
 	for _, id := range []string{"", "active", "007", "missing"} {
 		_, err := s.Admit(id, "resume")
 		require.EqualError(t, err, "task not found")
@@ -127,7 +129,12 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 	}
 	s, store, settings := admissionFixture(t, tasks...)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Once()
-	s.engine.(*controlEngine).readyFor = func(h Handle) bool { return h.TaskID() != "7" }
+	s.engine.resources.Resolve = func(h Handle) (*agent.Planner, *agent.Worker) {
+		if h.TaskID() == "7" {
+			return nil, nil
+		}
+		return readyForAdmission(h)
+	}
 	for _, task := range tasks {
 		s.Runs.Pause(task.TaskID(), context.Canceled)
 		startIdleTask(t, s.Runs, task)
@@ -156,7 +163,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 	}
 	s, store, settings := admissionFixture(t, tasks...)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
-	s.engine.(*controlEngine).readyFor = readyForAdmission
+	s.engine.resources.Resolve = readyForAdmission
 	for _, task := range tasks {
 		startIdleTask(t, s.Runs, task)
 		s.Runs.Pause(task.TaskID(), context.Canceled)
@@ -268,7 +275,7 @@ func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 	require.True(t, s.Runs.IsPaused("7"))
 	require.Empty(t, task.Wakeups())
 
-	s.engine.(*controlEngine).readyFor = readyForAdmission
+	s.engine.resources.Resolve = readyForAdmission
 	store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, nil).Once()
 	s.ReconcileNow()
 	require.False(t, task.LifecycleState().Queued)
@@ -289,7 +296,7 @@ func TestAdmissionRejectsStaleHandleAfterRestore(t *testing.T) {
 
 func TestBeginTaskDeleteSerializesWithLifecycleLock(t *testing.T) {
 	s, _, _ := admissionFixture(t)
-	unlock := s.Runs.Registry.lockAdmission()
+	unlock := s.registry.lockAdmission()
 	done := make(chan bool, 1)
 	go func() { done <- s.BeginDelete("42") }()
 
@@ -329,7 +336,7 @@ func TestTaskAdmissionRechecksDeleteBarrierAfterAdmissionLock(t *testing.T) {
 	task := admissionTask(dto.TaskInfo{ID: "42"}, LifecycleSnapshot{})
 	s, _, _ := admissionFixture(t, task)
 
-	unlock := s.Runs.Registry.lockAdmission()
+	unlock := s.registry.lockAdmission()
 	started := make(chan struct{})
 	admitDone := make(chan error, 1)
 	go func() {
@@ -354,7 +361,8 @@ func TestTimeoutRevivalWaitsBehindReadyBacklog(t *testing.T) {
 		Status: "timeout", FirstRunAt: 10, DeadlineAt: 70,
 	})
 	s, store, settings := admissionFixture(t, older, task)
-	s.engine.(*controlEngine).readyFor = readyForAdmission
+	s.engine.resources.Resolve = readyForAdmission
+	s.engine.resources.Intents.(*mockcomponent.MockTaskIntents).EXPECT().HasActiveIntent(int64(0)).Return(true, nil).Once()
 	s.Deadlines.markSettling("7")
 	require.EqualValues(t, 70, s.Deadlines.Deadline(task))
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
@@ -403,7 +411,7 @@ func TestAbortDeleteRestoresCommittedBarrier(t *testing.T) {
 			require.True(t, s.BeginDelete("7"))
 			require.False(t, s.BeginDelete("7"))
 			store.EXPECT().GetTask(int64(7)).Run(func(int64) {
-				require.False(t, s.Runs.Registry.state().admissionMu.TryLock())
+				require.False(t, s.registry.state().admissionMu.TryLock())
 				require.True(t, s.Runs.IsDeleting("7"))
 			}).Return(tc.row, tc.err).Once()
 			s.AbortDelete("7")

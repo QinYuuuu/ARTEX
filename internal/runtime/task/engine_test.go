@@ -15,19 +15,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func testEngine() *engine {
+	pool := testWorkers()
+	pool.resources.Events = &explorationruntime.Publisher{}
+	pool.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }
+	return &engine{
+		resources: pool.resources, control: pool.control, globalReady: func() bool { return false },
+		planner: &planner{resources: pool.resources}, workers: pool,
+	}
+}
+
 func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	// A caller can wrap a handle without depending on its private implementation.
 	type wrapped struct{ Handle }
 	task := &wrapped{newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})}
 	other := newTestHandle(dto.TaskInfo{ID: "8", ExplorationID: 80})
-	control := &engine{workers: testWorkers()}
-	control.Events = &explorationruntime.Publisher{}
-	registry := control.runState.Registry
+	control := testEngine()
+	registry := control.resources.Runs.Registry
 	registry.write(func(w registryWriter) { w.Put(task); w.Put(other); w.SetActive("7") })
 	store := mockcomponent.NewMockActivityWriter(t)
 	store.EXPECT().Append(task.Info(), dto.ActivityEvent{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
-	control.Events.Writer = store
-	events, unsubscribe := control.Events.Subscribe("7")
+	control.resources.Events.Writer = store
+	events, unsubscribe := control.resources.Events.Subscribe("7")
 	defer unsubscribe()
 	captured := registry.Resolve("active")
 	require.True(t, registry.SelectActive("8"))
@@ -36,17 +45,18 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	require.EqualValues(t, 42, result.Seq)
 	require.Len(t, events, 1)
 	require.Equal(t, result.Seq, (<-events).ID)
-	require.NotZero(t, control.Events.LastActivity("7"))
-	require.Zero(t, control.Events.LastActivity("8"))
+	require.NotZero(t, control.resources.Events.LastActivity("7"))
+	require.Zero(t, control.resources.Events.LastActivity("8"))
 }
 
 func TestEngineReadyForTaskOverride(t *testing.T) {
 	t.Parallel()
-	e := &engine{workers: testWorkers(), globalReady: func() bool { return false }}
+	e := testEngine()
+	e.globalReady = func() bool { return false }
 	if e.Ready() {
 		t.Fatal("engine without a global provider must not be globally ready")
 	}
-	e.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+	e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	}
 	if !e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
@@ -56,14 +66,15 @@ func TestEngineReadyForTaskOverride(t *testing.T) {
 
 func TestAuthoritativeTaskResolverDoesNotFallBackWhenChainUnavailable(t *testing.T) {
 	t.Parallel()
-	e := &engine{workers: testWorkers(), globalReady: func() bool { return true }}
-	e.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+	e := testEngine()
+	e.globalReady = func() bool { return true }
+	e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	}
 	if !e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
 		t.Fatal("an available authoritative chain should make the task ready")
 	}
-	e.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+	e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
 		return nil, nil
 	}
 	if e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
@@ -80,29 +91,27 @@ func TestControlKeepsPauseCauseAndSharedState(t *testing.T) {
 		{PauseByOrchestrator, agent.AbortPausedByOrchestrator},
 		{PauseOnReload, agent.AbortPausedOnReload},
 	} {
-		workers := testWorkers()
-		control := &engine{workers: workers}
-		ctx := workers.runState.ExecContext(t.Context(), "7")
+		control := testEngine()
+		runs := control.workers.resources.Runs
+		ctx := runs.ExecContext(t.Context(), "7")
 		control.Pause("7", tc.cause)
-		require.True(t, workers.runState.IsPaused("7"))
+		require.True(t, runs.IsPaused("7"))
 		require.ErrorIs(t, context.Cause(ctx), tc.want)
-		require.Same(t, workers.workControl, control.workControl)
 	}
 }
 
 func TestSchedulerSharesEngineWithTaskQueries(t *testing.T) {
-	pool := testWorkers()
-	pool.Events = &explorationruntime.Publisher{}
-	pool.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }
-	s := &scheduler{engine: &engine{workers: pool}}
+	e := testEngine()
+	registry := e.resources.Runs.Registry
+	s := &scheduler{engine: e, registry: registry}
 	task := newTestHandle(dto.TaskInfo{ID: "7"})
-	pool.Registry.write(func(w registryWriter) { w.Put(task) })
-	pool.Registry.read(func(v registryView) {
+	registry.write(func(w registryWriter) { w.Put(task) })
+	registry.read(func(v registryView) {
 		require.Same(t, task, v.Get("7"))
 	})
 
 	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := Bind(cfg, pool.Registry, s.Engine())
+	release, err := Bind(cfg, registry, s.Engine())
 	require.NoError(t, err)
 	t.Cleanup(release)
 	reader, err := Lookup(cfg)
@@ -121,10 +130,10 @@ func TestSchedulerSharesEngineWithTaskQueries(t *testing.T) {
 
 func runnerFixture(t *testing.T, task Handle) *engine {
 	t.Helper()
-	workers := testWorkers()
-	workers.runState.Registry.write(func(w registryWriter) { w.Put(task) })
-	workers.Events = &explorationruntime.Publisher{}
-	return &engine{planner: &planner{loopResources: workers.loopResources}, workers: workers, settings: mockcomponent.NewMockSettings(t)}
+	e := testEngine()
+	e.resources.Runs.Registry.write(func(w registryWriter) { w.Put(task) })
+	e.settings = mockcomponent.NewMockSettings(t)
+	return e
 }
 
 func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
@@ -133,8 +142,8 @@ func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
 		runner := runnerFixture(t, task)
 		runner.settings.(*mockcomponent.MockSettings).EXPECT().Workers().Return(2)
 		intents := mockcomponent.NewMockTaskIntents(t)
-		runner.planner.Intents = intents
-		runner.planner.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+		runner.resources.Intents = intents
+		runner.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
 			return &agent.Planner{}, &agent.Worker{}
 		}
 		intents.EXPECT().HasActiveIntent(int64(70)).Return(false, nil).Once()
@@ -150,15 +159,15 @@ func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
 		}
 		wg.Wait()
 		synctest.Wait()
-		require.True(t, runner.planner.runState.Started("7"))
-		require.True(t, runner.planner.Deadlines.Started("7"))
-		require.NotZero(t, runner.planner.Events.LastActivity("7"))
+		require.True(t, runner.Started("7"))
+		require.True(t, runner.resources.Deadlines.Started("7"))
+		require.NotZero(t, runner.LastActivity("7"))
 		time.Sleep(time.Second)
 		synctest.Wait()
 		runner.StopTask("7")
-		require.False(t, runner.planner.runState.Started("7"))
-		require.False(t, runner.planner.Deadlines.Started("7"))
-		require.Zero(t, runner.planner.Events.LastActivity("7"))
+		require.False(t, runner.Started("7"))
+		require.False(t, runner.resources.Deadlines.Started("7"))
+		require.Zero(t, runner.LastActivity("7"))
 		time.Sleep(2 * time.Second)
 	})
 }
@@ -167,8 +176,8 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 	const taskID = "42"
 	task := newTestHandle(dto.TaskInfo{ID: taskID, TimeoutSeconds: 60})
 	runner := runnerFixture(t, task)
-	e := runner.planner.runState
-	runner.planner.Events.Touch(taskID)
+	e := runner.resources.Runs
+	runner.Touch(task)
 	runner.planner.nextPlannerRound(taskID)
 	e.Pause(taskID, agent.AbortPausedByUser)
 
@@ -180,7 +189,7 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 		t.Fatal("failed to start task")
 	}
 	runner.StartDeadline(t.Context(), task)
-	if !runner.planner.Deadlines.Started(taskID) {
+	if !runner.resources.Deadlines.Started(taskID) {
 		t.Fatal("failed to start coordinator")
 	}
 	runner.StopTask(taskID)
@@ -195,10 +204,10 @@ func TestStopTaskCancelsRuntimeAndClearsLifecycleState(t *testing.T) {
 		t.Fatalf("task lifecycle maps were not cleared: started=%v paused=%v deleting=%v",
 			e.Started(taskID), e.IsPaused(taskID), e.IsDeleting(taskID))
 	}
-	if runner.planner.Events.LastActivity(taskID) != 0 {
+	if runner.LastActivity(taskID) != 0 {
 		t.Fatal("last activity state was retained")
 	}
-	if runner.planner.Deadlines.Started(taskID) {
+	if runner.resources.Deadlines.Started(taskID) {
 		t.Fatal("deadline coordinator state was retained")
 	}
 }
