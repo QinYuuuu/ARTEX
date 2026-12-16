@@ -45,7 +45,7 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 			w.Put(task)
 		}
 	})
-	runs.Users = &lifecycle.Group{}
+	runs.Users = lifecycle.New()
 	t.Cleanup(func() { runs.Users.Cancel(context.Canceled); runs.Users.Wait() })
 	return &scheduler{
 		registry: registry, Runs: runs, engine: e,

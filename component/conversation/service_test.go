@@ -23,16 +23,16 @@ import (
 // testExecution keeps application admission and model resolution injectable
 // without a server or real model.
 type testExecution struct {
-	users   *lifecycle.Group
+	lifecycle.Group
 	runner  convruntime.ChatRunner
 	resolve func(dto.Conversation) error
 }
 
 func (e *testExecution) Begin(parent context.Context) (context.Context, func(), bool) {
-	if e.users == nil {
+	if e.Group == nil {
 		return parent, func() {}, true
 	}
-	return e.users.Begin(parent)
+	return e.Group.Begin(parent)
 }
 
 func (e *testExecution) Runner(c dto.Conversation) (convruntime.ChatRunner, error) {
@@ -378,7 +378,7 @@ func TestRunNewCreatesRecordsAndRunsSynchronously(t *testing.T) {
 	store.EXPECT().TouchConversation(int64(7)).Return(nil).Once()
 
 	started := false
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	runner := testRunner{chat: func(_ context.Context, agentKey, sessionID, message string, attachments []dto.ChatAttachment,
 		maxTurns int, maxDuration time.Duration, webSearch bool, _ func(convruntime.Activity)) error {
 		require.Equal(t, "custom", agentKey)
@@ -391,7 +391,7 @@ func TestRunNewCreatesRecordsAndRunsSynchronously(t *testing.T) {
 		started = true
 		return nil
 	}}
-	s := &service{agents: agents, store: store, turns: &convruntime.State{}, execution: &testExecution{users: users, runner: runner}, ctx: t.Context()}
+	s := &service{agents: agents, store: store, turns: &convruntime.State{}, execution: &testExecution{Group: users, runner: runner}, ctx: t.Context()}
 	require.NoError(t, s.RunNew("custom", title, "body"))
 	require.True(t, started)
 	require.True(t, s.turns.Idle(), "RunNew waits for the turn and its cleanup")
@@ -411,7 +411,7 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 		require.NoError(t, ctx.Err(), "reference preparation must retain the application context")
 		events = append(events, "mentions")
 	}).Return("expanded", nil).Once()
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	runner := testRunner{chat: func(ctx context.Context, agentKey, sessionID, message string, attachments []dto.ChatAttachment,
 		maxTurns int, maxDuration time.Duration, webSearch bool, _ func(convruntime.Activity)) error {
 		// The detached turn keeps the application context, not the request's.
@@ -427,7 +427,7 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 		return nil
 	}}
 	s := &service{agents: agents, store: m, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
-		users:  users,
+		Group:  users,
 		runner: runner,
 		resolve: func(got dto.Conversation) error {
 			require.Equal(t, c, got)
@@ -508,7 +508,7 @@ func TestSendAttachmentsOnly(t *testing.T) {
 	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
 	mentions.EXPECT().Compose(t.Context(), "").Return("", nil).Once()
 	started := false
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	runner := testRunner{chat: func(_ context.Context, _, sessionID, message string, attachments []dto.ChatAttachment,
 		_ int, _ time.Duration, _ bool, _ func(convruntime.Activity)) error {
 		require.Equal(t, "conv-7", sessionID)
@@ -518,7 +518,7 @@ func TestSendAttachmentsOnly(t *testing.T) {
 		return nil
 	}}
 	s := &service{agents: agents, store: store, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
-		users:  users,
+		Group:  users,
 		runner: runner,
 	}}
 	store.EXPECT().AppendConvActivity(c.ID, mock.MatchedBy(func(a db.Activity) bool {
@@ -592,7 +592,7 @@ func TestListEmptyAndRuntimeSnapshot(t *testing.T) {
 
 func newSideRuns(t *testing.T) *sideruntime.State {
 	t.Helper()
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	state := sideruntime.New(t.Context(), users)
 	t.Cleanup(func() {
 		state.CancelWhere(func(dto.SideQuestionParent) bool { return true })

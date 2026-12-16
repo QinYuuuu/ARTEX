@@ -63,7 +63,7 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 		})
 	}
 	ctx := b.ctx
-	side = sideruntime.New(ctx, &life.users)
+	side = sideruntime.New(ctx, life.userGroup())
 	if err := releases.add(sideruntime.Bind(cfg, ctx, side)); err != nil {
 		return err
 	}
@@ -80,7 +80,7 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err != nil {
 		return err
 	}
-	triggerState, err := triggerruntime.New(ctx, &life.users)
+	triggerState, err := triggerruntime.New(ctx, life.userGroup())
 	if err != nil {
 		return err
 	}

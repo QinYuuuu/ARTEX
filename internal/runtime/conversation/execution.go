@@ -6,6 +6,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/internal/lifecycle"
 )
 
 // Activity is the runtime-owned subset of one conversation step. The component
@@ -30,16 +31,11 @@ type ChatRunner interface {
 		maxTurns int, maxDuration time.Duration, webSearch bool, emit func(Activity)) error
 }
 
-// Admission reserves an application-lifecycle slot before a run starts.
-type Admission interface {
-	Begin(context.Context) (context.Context, func(), bool)
-}
-
 // Execution exposes the live effects a conversation turn needs. The runtime
 // module owns admission and turn state. The adapter resolves a cached agent
 // through the model runtime and runs the actual model call.
 type Execution interface {
-	Admission
+	lifecycle.Group
 	// Runner resolves the live runner for a conversation, reusing the owner's
 	// cache. The error is the user-facing reason the model is unavailable.
 	Runner(dto.Conversation) (ChatRunner, error)
@@ -49,7 +45,7 @@ type Execution interface {
 // launching execute. The caller has already marked the conversation busy and
 // must supply the application context, independently of the HTTP request.
 // Rejected work releases the busy marker without invoking execute.
-func (s *State) Start(parent context.Context, admission Admission, id int64, execute func(context.Context)) bool {
+func (s *State) Start(parent context.Context, admission lifecycle.Group, id int64, execute func(context.Context)) bool {
 	ctx, finish, ok := s.begin(parent, admission, id)
 	if !ok {
 		return false
@@ -64,7 +60,7 @@ func (s *State) Start(parent context.Context, admission Admission, id int64, exe
 // Run uses the same registration and cleanup as Start, but returns only after
 // execute and its cleanup finish. Both entry points borrow the owner's
 // admission; neither creates or closes shared application resources.
-func (s *State) Run(parent context.Context, admission Admission, id int64, execute func(context.Context)) bool {
+func (s *State) Run(parent context.Context, admission lifecycle.Group, id int64, execute func(context.Context)) bool {
 	ctx, finish, ok := s.begin(parent, admission, id)
 	if !ok {
 		return false
@@ -74,7 +70,7 @@ func (s *State) Run(parent context.Context, admission Admission, id int64, execu
 	return true
 }
 
-func (s *State) begin(parent context.Context, admission Admission, id int64) (context.Context, func(), bool) {
+func (s *State) begin(parent context.Context, admission lifecycle.Group, id int64) (context.Context, func(), bool) {
 	ctx, cancel := context.WithCancelCause(parent)
 	s.SetCancel(id, cancel)
 	ctx, release, ok := admission.Begin(ctx)

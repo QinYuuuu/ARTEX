@@ -4,17 +4,15 @@ import (
 	"fmt"
 	"strings"
 
-	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
-// Coalesce selects the next run group from the queue per the agent's behavior and
-// assembles its final message. It runs under the runtime queue lock, so it stays
-// pure and never blocks or calls back into the queue.
+// coalesce assembles one run and preserves the order of unselected events.
 //
 //	parallel / none → one head item, no merge
 //	by_task         → head + all queued same-task mergeable fires merged into one
 //	all             → the ENTIRE queue merged into one run (regardless of task/type)
-func (s *service) Coalesce(queue []triggerruntime.Run, behavior triggerruntime.Behavior) (triggerruntime.Run, []triggerruntime.Run) {
+func coalesce(queue []dto.TriggerFire, behavior dto.TriggerBehavior) (dto.TriggerFire, []dto.TriggerFire) {
 	if behavior.RunMode == "parallel" || behavior.MergeMode == "none" {
 		return prepare(queue[0]), queue[1:]
 	}
@@ -26,7 +24,7 @@ func (s *service) Coalesce(queue []triggerruntime.Run, behavior triggerruntime.B
 	if !head.Mergeable || head.TaskID == 0 {
 		return prepare(head), queue[1:]
 	}
-	group := []triggerruntime.Run{head}
+	group := []dto.TriggerFire{head}
 	rest := queue[:0:0] // keep non-matching items in order
 	for _, it := range queue[1:] {
 		if it.Mergeable && it.TaskID == head.TaskID {
@@ -41,7 +39,7 @@ func (s *service) Coalesce(queue []triggerruntime.Run, behavior triggerruntime.B
 // prepare renders the task-context header exactly once. Merged runs already embed
 // their per-task headers and clear taskDesc/taskGoal, so their message is returned
 // unchanged.
-func prepare(run triggerruntime.Run) triggerruntime.Run {
+func prepare(run dto.TriggerFire) dto.TriggerFire {
 	run.Message = finalTriggerMessage(run)
 	return run
 }
@@ -67,7 +65,7 @@ func taskContextHeader(taskID int64, desc, goal string) string {
 // (non-merged) fire: the task-context header (written once) followed by the event
 // body. Merged runs embed their per-task headers inline and clear taskDesc/taskGoal,
 // so this returns their message unchanged.
-func finalTriggerMessage(item triggerruntime.Run) string {
+func finalTriggerMessage(item dto.TriggerFire) string {
 	if h := taskContextHeader(item.TaskID, item.TaskDesc, item.TaskGoal); h != "" {
 		return h + "\n" + item.Message
 	}
@@ -78,7 +76,7 @@ func finalTriggerMessage(item triggerruntime.Run) string {
 // task-context header written ONCE, then each fire's event body, so the agent handles
 // the task's burst in a single conversation without repeating the (possibly long)
 // task description/goal per event.
-func mergeTriggeredRuns(items []triggerruntime.Run) triggerruntime.Run {
+func mergeTriggeredRuns(items []dto.TriggerFire) dto.TriggerFire {
 	if len(items) == 1 {
 		return items[0]
 	}
@@ -91,7 +89,7 @@ func mergeTriggeredRuns(items []triggerruntime.Run) triggerruntime.Run {
 	for i, it := range items {
 		fmt.Fprintf(&b, "\n── 触发 %d ──\n%s\n", i+1, it.Message)
 	}
-	return triggerruntime.Run{
+	return dto.TriggerFire{
 		AgentKey:  first.AgentKey,
 		Title:     fmt.Sprintf("合并触发 · task#%d · %d 条", first.TaskID, len(items)),
 		Message:   b.String(),
@@ -107,13 +105,13 @@ func mergeTriggeredRuns(items []triggerruntime.Run) triggerruntime.Run {
 // its possibly long description/goal — is written exactly ONCE even when fires from
 // different tasks interleave in the queue. Cross-task chronology is not preserved
 // (event bodies carry no timestamps, so per-task grouping reads better for the agent).
-func mergeAllRuns(items []triggerruntime.Run) triggerruntime.Run {
+func mergeAllRuns(items []dto.TriggerFire) dto.TriggerFire {
 	if len(items) == 1 {
 		return items[0]
 	}
 	first := items[0]
 	order := []int64{}
-	groups := map[int64][]triggerruntime.Run{}
+	groups := map[int64][]dto.TriggerFire{}
 	for _, it := range items {
 		if _, seen := groups[it.TaskID]; !seen {
 			order = append(order, it.TaskID)
@@ -133,7 +131,7 @@ func mergeAllRuns(items []triggerruntime.Run) triggerruntime.Run {
 			fmt.Fprintf(&b, "\n── 触发 %d（task#%d）──\n%s\n", seq, tid, it.Message)
 		}
 	}
-	return triggerruntime.Run{
+	return dto.TriggerFire{
 		AgentKey:  first.AgentKey,
 		Title:     fmt.Sprintf("合并触发 · 全部 · %d 条", len(items)),
 		Message:   b.String(),

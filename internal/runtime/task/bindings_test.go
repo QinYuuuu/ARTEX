@@ -24,7 +24,7 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 	registry := NewRegistry()
 	bindApp := func(id string) Scheduler {
 		cfg := &config.Config{RuntimeID: t.Name() + id}
-		users := &lifecycle.Group{}
+		users := lifecycle.New()
 		settings := mockdb.NewMockSettingsStore(t)
 		nodes := mockdb.NewMockExplorationNodeStore(t)
 		pending, err := PrepareExecution(registry, ExecutionConfig{

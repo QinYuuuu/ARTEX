@@ -2,183 +2,146 @@ package trigger
 
 import (
 	"context"
+	"sync"
 	"testing"
-	"testing/synctest"
 
+	mocklife "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/lifecycle"
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	"github.com/stretchr/testify/require"
 )
 
-type popPolicy struct {
-	started chan Run
-	release chan struct{}
-}
-
-func (p *popPolicy) Coalesce(queue []Run, _ Behavior) (Run, []Run) {
-	return queue[0], queue[1:]
-}
-
-func (p *popPolicy) Execute(run Run) {
-	p.started <- run
-	<-p.release
-}
-
-func newTestState(t *testing.T, users *lifecycle.Group) *State {
+func newTestState(t *testing.T, users lifecycle.Group) Queue {
 	t.Helper()
-	state, err := New(t.Context(), users)
+	queue, err := New(t.Context(), users)
 	require.NoError(t, err)
-	return state
+	return queue
 }
 
-func TestSerialQueueRunsOneAtATimeAndDrains(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		users := &lifecycle.Group{}
-		state := newTestState(t, users)
-		policy := &popPolicy{started: make(chan Run, 4), release: make(chan struct{})}
-		state.Submit("a", Behavior{RunMode: "serial"}, Run{AgentKey: "a", Message: "1"}, policy)
-		state.Submit("a", Behavior{RunMode: "serial"}, Run{AgentKey: "a", Message: "2"}, policy)
-		synctest.Wait()
-		require.Len(t, policy.started, 1, "serial must not start the second run before the first ends")
-
-		policy.release <- struct{}{}
-		synctest.Wait()
-		require.Len(t, policy.started, 2)
-
-		policy.release <- struct{}{}
-		users.Wait()
-		require.True(t, state.Idle())
-	})
+func admittedQueue(t *testing.T, count int) Queue {
+	t.Helper()
+	users := mocklife.NewMockGroup(t)
+	users.EXPECT().Begin(t.Context()).Return(t.Context(), func() {}, true).Times(count)
+	return newTestState(t, users)
 }
 
-func TestParallelQueueHonorsLimit(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		users := &lifecycle.Group{}
-		state := newTestState(t, users)
-		policy := &popPolicy{started: make(chan Run, 4), release: make(chan struct{})}
-		behavior := Behavior{RunMode: "parallel", MaxParallel: 2}
-		for _, message := range []string{"1", "2", "3"} {
-			state.Submit("a", behavior, Run{AgentKey: "a", Message: message}, policy)
-		}
-		synctest.Wait()
-		require.Len(t, policy.started, 2)
-
-		policy.release <- struct{}{}
-		synctest.Wait()
-		require.Len(t, policy.started, 3)
-
-		policy.release <- struct{}{}
-		policy.release <- struct{}{}
-		users.Wait()
-		require.True(t, state.Idle())
-	})
-}
-
-func TestCoalesceReceivesBehaviorAndRemainingQueue(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		users := &lifecycle.Group{}
-		state := newTestState(t, users)
-		started := make(chan Run, 3)
-		release := make(chan struct{})
-		policy := &mergePolicy{started: started, release: release}
-		behavior := Behavior{RunMode: "serial", MergeMode: "by_task"}
-		// Occupy the only serial slot so the following fires are actually queued
-		// together and can be coalesced by the policy.
-		state.Submit("a", behavior, Run{AgentKey: "a", TaskID: 99, Message: "hold"}, policy)
-		state.Submit("a", behavior, Run{AgentKey: "a", TaskID: 1, Message: "1"}, policy)
-		state.Submit("a", behavior, Run{AgentKey: "a", TaskID: 1, Message: "2"}, policy)
-		state.Submit("a", behavior, Run{AgentKey: "a", TaskID: 2, Message: "3"}, policy)
-		synctest.Wait()
-		require.Equal(t, "hold", (<-started).Message)
-
-		release <- struct{}{}
-		synctest.Wait()
-		require.Equal(t, "1+2", (<-started).Message)
-		release <- struct{}{}
-		synctest.Wait()
-		require.Equal(t, "3", (<-started).Message)
-		release <- struct{}{}
-		users.Wait()
-		require.True(t, state.Idle())
-		require.Equal(t, behavior, policy.seen)
-	})
-}
-
-type mergePolicy struct {
-	started chan Run
-	release chan struct{}
-	seen    Behavior
-	called  bool
-}
-
-func (p *mergePolicy) Coalesce(queue []Run, behavior Behavior) (Run, []Run) {
-	if !p.called {
-		p.seen = behavior
-		p.called = true
+func noBatch(t *testing.T) func(dto.TriggerBatch, func()) {
+	t.Helper()
+	return func(batch dto.TriggerBatch, finish func()) {
+		t.Helper()
+		require.Empty(t, batch.Events)
+		require.Nil(t, finish)
 	}
-	first := queue[0]
-	if first.TaskID == 0 || len(queue) < 2 || queue[1].TaskID != first.TaskID {
-		return first, queue[1:]
+}
+
+func TestSerialQueuesDrainIndependently(t *testing.T) {
+	q := admittedQueue(t, 3)
+	serial := dto.TriggerBehavior{RunMode: "serial"}
+	first := dto.TriggerFire{AgentKey: "a", Message: "1"}
+	second := dto.TriggerFire{AgentKey: "a", Message: "2"}
+	other := dto.TriggerFire{AgentKey: "b"}
+	batch, finish := q.Submit(first, serial)
+	require.Equal(t, []dto.TriggerFire{first}, batch.Events)
+	noBatch(t)(q.Submit(second, serial))
+	batch, finishB := q.Submit(other, serial)
+	require.Equal(t, []dto.TriggerFire{other}, batch.Events)
+	noBatch(t)(q.Complete("b"))
+	finishB()
+	require.False(t, q.Idle())
+
+	batch, finishNext := q.Complete("a")
+	finish()
+	require.Equal(t, []dto.TriggerFire{second}, batch.Events)
+	noBatch(t)(q.Complete("a"))
+	finishNext()
+	require.True(t, q.Idle())
+}
+
+func TestRestorePreservesOrderAndLatestBehavior(t *testing.T) {
+	q := admittedQueue(t, 4)
+	serial := dto.TriggerBehavior{RunMode: "serial", MergeMode: "by_task"}
+	parallel := dto.TriggerBehavior{RunMode: "parallel", MaxParallel: 2}
+	one := dto.TriggerFire{AgentKey: "a", Message: "1"}
+	two := dto.TriggerFire{AgentKey: "a", Message: "2"}
+	three := dto.TriggerFire{AgentKey: "a", Message: "3"}
+	_, finish := q.Submit(dto.TriggerFire{AgentKey: "a"}, serial)
+	noBatch(t)(q.Submit(one, serial))
+	noBatch(t)(q.Submit(two, serial))
+	batch, finish1 := q.Complete("a")
+	finish()
+	require.Equal(t, dto.TriggerBatch{Events: []dto.TriggerFire{one, two}, Behavior: serial}, batch)
+
+	// New arrivals cannot overtake events being selected, even if the
+	// agent switches to parallel mode while selection is in progress.
+	noBatch(t)(q.Submit(three, parallel))
+	next, finish2 := q.Restore("a", batch.Events[1:])
+	require.Equal(t, dto.TriggerBatch{Events: []dto.TriggerFire{two, three}, Behavior: parallel}, next)
+	noBatch(t)(q.Restore("a", next.Events[1:]))
+	last, finish3 := q.Complete("a")
+	finish1()
+	require.Equal(t, []dto.TriggerFire{three}, last.Events)
+	noBatch(t)(q.Complete("a"))
+	finish2()
+	noBatch(t)(q.Complete("a"))
+	finish3()
+	require.True(t, q.Idle())
+}
+
+func TestConcurrentSubmissionsRespectParallelLimit(t *testing.T) {
+	const total, limit = 32, 3
+	q := admittedQueue(t, limit+1)
+	var wg sync.WaitGroup
+	started := make(chan func(), total)
+	for i := range total {
+		wg.Go(func() {
+			_, finish := q.Submit(dto.TriggerFire{AgentKey: "a", TaskID: int64(i)}, dto.TriggerBehavior{RunMode: "parallel", MaxParallel: limit})
+			if finish != nil {
+				started <- finish
+			}
+		})
 	}
-	merged := first
-	merged.Message = first.Message + "+" + queue[1].Message
-	return merged, queue[2:]
-}
-
-func (p *mergePolicy) Execute(run Run) {
-	p.started <- run
-	<-p.release
-}
-
-func TestPanicReleasesSlotAndKeepsQueueDraining(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		users := &lifecycle.Group{}
-		state := newTestState(t, users)
-		started := make(chan Run, 2)
-		release := make(chan struct{})
-		policy := &panicPolicy{started: started, release: release}
-		state.Submit("a", Behavior{RunMode: "serial"}, Run{AgentKey: "a", Message: "boom"}, policy)
-		state.Submit("a", Behavior{RunMode: "serial"}, Run{AgentKey: "a", Message: "ok"}, policy)
-		synctest.Wait()
-		require.Equal(t, "ok", (<-started).Message)
-		release <- struct{}{}
-		users.Wait()
-		require.True(t, state.Idle())
-	})
-}
-
-type panicPolicy struct {
-	started chan Run
-	release chan struct{}
-}
-
-func (p *panicPolicy) Coalesce(queue []Run, _ Behavior) (Run, []Run) {
-	return queue[0], queue[1:]
-}
-
-func (p *panicPolicy) Execute(run Run) {
-	if run.Message == "boom" {
-		panic("boom")
+	wg.Wait()
+	close(started)
+	require.Len(t, started, limit)
+	batch, release := q.Complete("a")
+	(<-started)()
+	require.Len(t, batch.Events, total-limit)
+	noBatch(t)(q.Restore("a", nil))
+	for finish := range started {
+		noBatch(t)(q.Complete("a"))
+		finish()
 	}
-	p.started <- run
-	<-p.release
+	noBatch(t)(q.Complete("a"))
+	release()
+	require.True(t, q.Idle())
 }
 
 func TestAdmissionRejectionLeavesQueuedRunUnstarted(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		users := &lifecycle.Group{}
-		users.Seal()
-		state := newTestState(t, users)
-		policy := &popPolicy{started: make(chan Run, 1), release: make(chan struct{})}
-		state.Submit("a", Behavior{RunMode: "serial"}, Run{AgentKey: "a", Message: "1"}, policy)
-		synctest.Wait()
-		require.Empty(t, policy.started)
-		require.False(t, state.Idle(), "a rejected admission keeps the fire queued")
-	})
+	users := mocklife.NewMockGroup(t)
+	users.EXPECT().Begin(t.Context()).Return(nil, nil, false).Once()
+	q := newTestState(t, users)
+	noBatch(t)(q.Submit(dto.TriggerFire{AgentKey: "a"}, dto.TriggerBehavior{}))
+	require.False(t, q.Idle())
+}
+
+func TestCanceledContextStopsFurtherAdmission(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	users := mocklife.NewMockGroup(t)
+	users.EXPECT().Begin(ctx).Return(ctx, func() {}, true).Once()
+	q, err := New(ctx, users)
+	require.NoError(t, err)
+	_, finish := q.Submit(dto.TriggerFire{AgentKey: "a"}, dto.TriggerBehavior{})
+	noBatch(t)(q.Submit(dto.TriggerFire{AgentKey: "a"}, dto.TriggerBehavior{}))
+	cancel()
+	noBatch(t)(q.Complete("a"))
+	finish()
+	require.False(t, q.Idle())
 }
 
 func TestBindingPreservesStateAndRejectsInvalid(t *testing.T) {
-	users := &lifecycle.Group{}
+	users := mocklife.NewMockGroup(t)
 	state := newTestState(t, users)
 	cfg := &config.Config{RuntimeID: t.Name()}
 	for _, invalid := range []*config.Config{nil, {}} {
@@ -193,7 +156,7 @@ func TestBindingPreservesStateAndRejectsInvalid(t *testing.T) {
 	require.ErrorContains(t, err, "state is required")
 	release, err := Bind(cfg, state)
 	require.NoError(t, err)
-	_, err = Bind(cfg, &State{})
+	_, err = Bind(cfg, newTestState(t, users))
 	require.ErrorContains(t, err, "already registered")
 	for range 2 {
 		got, err := Lookup(cfg)
@@ -206,8 +169,6 @@ func TestBindingPreservesStateAndRejectsInvalid(t *testing.T) {
 }
 
 func TestNewRejectsMissingDependencies(t *testing.T) {
-	_, err := New(nil, &lifecycle.Group{})
-	require.ErrorContains(t, err, "context is required")
-	_, err = New(context.Background(), nil)
+	_, err := New(context.Background(), nil)
 	require.ErrorContains(t, err, "admission is required")
 }

@@ -8,7 +8,8 @@ import (
 
 // Resources owns registrations and tracks users of a single application.
 type Resources struct {
-	users lifecycle.Group
+	usersOnce sync.Once
+	users     lifecycle.Group
 
 	once        sync.Once
 	mu          sync.Mutex
@@ -18,20 +19,26 @@ type Resources struct {
 	resources   runtimeReleases
 }
 
+// userGroup also handles shutdown before or during initialization.
+func (l *Resources) userGroup() lifecycle.Group {
+	l.usersOnce.Do(func() { l.users = lifecycle.New() })
+	return l.users
+}
+
 // Cancel prevents new bindings and signals all admitted users. Worker
 // cleanup can still use bindings until the owner calls Close.
 func (l *Resources) Cancel(cause error) {
 	l.mu.Lock()
 	l.closed = true
 	l.mu.Unlock()
-	l.users.Cancel(cause)
+	l.userGroup().Cancel(cause)
 }
 
 // Close follows Cancel and worker shutdown. Never hold the registration lock
 // while joining users or running their release callbacks.
 func (l *Resources) Close() {
 	l.once.Do(func() {
-		l.users.Wait()
+		l.userGroup().Wait()
 		l.mu.Lock()
 		closeModels, bindings, resources := l.closeModels, l.bindings, l.resources
 		l.closeModels, l.bindings, l.resources = nil, nil, nil

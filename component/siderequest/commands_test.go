@@ -22,9 +22,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func commandService(t *testing.T) (*service, *lifecycle.Group) {
+func commandService(t *testing.T) (*service, lifecycle.Group) {
 	t.Helper()
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	s := &service{runs: sideruntime.New(t.Context(), users)}
 	t.Cleanup(func() { users.Cancel(nil); users.Wait() })
 	return s, users

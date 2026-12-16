@@ -29,7 +29,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy co
 	}
 	jobs := b.jobs
 	pending, err := taskruntime.PrepareExecution(s.registry, taskruntime.ExecutionConfig{
-		Context: ctx, Users: &s.life.users,
+		Context: ctx, Users: s.life.userGroup(),
 		Tasks: s.taskStore, Settings: s.settingsStore, Nodes: s.nodeStore, Profiles: db.NewLLMStoreWithDB(s.pg),
 		Recovery: tasks.NewRecovery(), Intents: tasks.NewIntents(), Goals: tasks.NewGoals(), Interceptor: policy,
 		Events: events, Chat: turns, Side: side, DrainSide: b.maintenance.DrainTask,
@@ -68,7 +68,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy co
 		return err
 	}
 	if err := releases.add(convruntime.Bind(cfg, ctx, &convruntime.State{}, llmruntime.ConversationExecution{
-		Admission: &s.life.users, Models: models,
+		Group: s.life.userGroup(), Models: models,
 	})); err != nil {
 		return err
 	}

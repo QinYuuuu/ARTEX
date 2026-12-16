@@ -26,7 +26,7 @@ func (life *Resources) Initialize(ctx context.Context, cfg *config.Config) (*Set
 	if pg == nil {
 		return nil, db.ErrDBUninitialized
 	}
-	ctx, finish, ok := life.users.Begin(ctx)
+	ctx, finish, ok := life.userGroup().Begin(ctx)
 	if !ok {
 		return nil, errors.New("server resource owner is stopping")
 	}

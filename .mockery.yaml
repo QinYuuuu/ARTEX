@@ -527,6 +527,22 @@ packages:
           pkgname: mock_runtime
           structname: MockSettingsState
           filename: settings_state.go
+  github.com/Autumn-27/artex/internal/lifecycle:
+    interfaces:
+      Group:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/lifecycle"
+          pkgname: mock_lifecycle
+          structname: MockGroup
+          filename: group.go
+  github.com/Autumn-27/artex/internal/runtime/trigger:
+    interfaces:
+      Queue:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockTriggerQueue
+          filename: trigger_queue.go
   github.com/Autumn-27/artex/internal/runtime/traffic:
     interfaces:
       Proxy:

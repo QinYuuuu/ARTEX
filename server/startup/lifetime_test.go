@@ -16,6 +16,38 @@ func (app *Resources) shutdownForTest() {
 	app.Close()
 }
 
+func TestResourcesFirstUseRacingWithShutdown(t *testing.T) {
+	var app Resources
+	var callers sync.WaitGroup
+	start := make(chan struct{})
+	callers.Go(func() {
+		<-start
+		app.shutdownForTest()
+	})
+	for range 16 {
+		callers.Go(func() {
+			<-start
+			ctx, finish, ok := app.userGroup().Begin(t.Context())
+			if !ok {
+				return
+			}
+			defer finish()
+			select {
+			case <-ctx.Done():
+				if cause := context.Cause(ctx); !errors.Is(cause, agent.AbortShutdown) {
+					t.Errorf("unexpected cancellation cause %v", cause)
+				}
+			case <-time.After(3 * time.Second):
+				t.Error("shutdown missed a user admitted during first use")
+			}
+		})
+	}
+	close(start)
+	callers.Wait()
+	_, _, ok := app.userGroup().Begin(t.Context())
+	require.False(t, ok)
+}
+
 func TestRuntimeReleasesUnwindSuccessfulBindings(t *testing.T) {
 	var releases runtimeReleases
 	var order []string
@@ -48,7 +80,7 @@ func TestResourcesJoinUsersBeforeRelease(t *testing.T) {
 		close(cleaning)
 		<-release
 	}()
-	userCtx, finish, ok := app.users.Begin(context.Background())
+	userCtx, finish, ok := app.userGroup().Begin(context.Background())
 	require.True(t, ok)
 	t.Cleanup(finish)
 	resourcesReleased := make(chan struct{})
@@ -95,9 +127,9 @@ func TestResourcesShutdownOrderAndConcurrentCallers(t *testing.T) {
 		defer app.mu.Unlock()
 		order = append(order, step)
 	}
-	user, finish, ok := app.users.Begin(t.Context())
+	user, finish, ok := app.userGroup().Begin(t.Context())
 	require.True(t, ok)
-	worker, complete, ok := app.users.Begin(t.Context())
+	worker, complete, ok := app.userGroup().Begin(t.Context())
 	require.True(t, ok)
 	go func() {
 		defer complete()
@@ -134,7 +166,7 @@ func TestResourcesShutdownOrderAndConcurrentCallers(t *testing.T) {
 		}
 	}
 	require.Equal(t, []string{"worker", "models", "flush", "bindings", "traffic", "intercept"}, order)
-	_, _, admitted := app.users.Begin(t.Context())
+	_, _, admitted := app.userGroup().Begin(t.Context())
 	require.False(t, admitted)
 	require.Empty(t, app.bindings)
 }

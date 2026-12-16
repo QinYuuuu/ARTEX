@@ -38,7 +38,7 @@ func NewGracefulServer(opt GraceServerOpt, handler http.Handler) *GracefulServer
 	if handler == nil {
 		handler = http.DefaultServeMux
 	}
-	s := &GracefulServer{shutdownTimeout: opt.ShutdownTimeout}
+	s := &GracefulServer{shutdownTimeout: opt.ShutdownTimeout, requests: lifecycle.New()}
 	s.server = &http.Server{
 		Addr: opt.Addr, ReadHeaderTimeout: opt.ReadHeaderTimeout,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

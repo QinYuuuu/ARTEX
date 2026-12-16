@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // A long task goal repeated per event was the dominant bloat. These tests pin the
@@ -13,10 +13,10 @@ import (
 
 const longGoal = "拿到题目 f2-05 的受保护 flag 并通过 submit_flag 提交；本题密文已高度收敛，flag 只能由二进制内嵌数据派生……" // 代表那段几千字的继承事实
 
-func sameTaskFires(n int) []triggerruntime.Run {
-	items := make([]triggerruntime.Run, n)
+func sameTaskFires(n int) []dto.TriggerFire {
+	items := make([]dto.TriggerFire, n)
 	for i := range items {
-		items[i] = triggerruntime.Run{
+		items[i] = dto.TriggerFire{
 			AgentKey: "tec_benchmark", TaskID: 72, TaskDesc: "f2-05 逆向", TaskGoal: longGoal,
 			Message: "【本次由工具调用触发】\n工具: submit_flag\n入参: {...}\n返回: {correct:false}", Mergeable: true,
 		}
@@ -44,10 +44,10 @@ func TestMergeAllRunsWritesTaskGoalOnce(t *testing.T) {
 func TestMergeAllRunsGroupsInterleavedTasks(t *testing.T) {
 	// Fires from two tasks arriving interleaved (A,B,A,B) must still carry each
 	// task's context exactly once — grouping, not per-event repetition.
-	mk := func(id int64, goal string) triggerruntime.Run {
-		return triggerruntime.Run{AgentKey: "a", TaskID: id, TaskDesc: "d", TaskGoal: goal, Message: "body", Mergeable: true}
+	mk := func(id int64, goal string) dto.TriggerFire {
+		return dto.TriggerFire{AgentKey: "a", TaskID: id, TaskDesc: "d", TaskGoal: goal, Message: "body", Mergeable: true}
 	}
-	out := mergeAllRuns([]triggerruntime.Run{mk(1, "GOAL_A"), mk(2, "GOAL_B"), mk(1, "GOAL_A"), mk(2, "GOAL_B")})
+	out := mergeAllRuns([]dto.TriggerFire{mk(1, "GOAL_A"), mk(2, "GOAL_B"), mk(1, "GOAL_A"), mk(2, "GOAL_B")})
 	if got := strings.Count(out.Message, "GOAL_A"); got != 1 {
 		t.Fatalf("task #1 goal should appear once despite interleaving, got %d", got)
 	}
@@ -85,7 +85,7 @@ func TestTaskContextHeaderEmptyForIntervalFire(t *testing.T) {
 		t.Fatalf("interval/none trigger (no task) must produce no header, got %q", h)
 	}
 	// An interval fire's message must pass through untouched.
-	item := triggerruntime.Run{Message: "定时触发正文"}
+	item := dto.TriggerFire{Message: "定时触发正文"}
 	if finalTriggerMessage(item) != "定时触发正文" {
 		t.Fatalf("interval fire message must pass through unchanged")
 	}
@@ -100,9 +100,8 @@ func TestTaskContextHeaderTruncatesLongGoal(t *testing.T) {
 }
 
 func TestCoalesceModes(t *testing.T) {
-	s := &service{}
-	items := func() []triggerruntime.Run {
-		return []triggerruntime.Run{
+	items := func() []dto.TriggerFire {
+		return []dto.TriggerFire{
 			{AgentKey: "a", TaskID: 1, TaskDesc: "d", TaskGoal: "g", Message: "A", Mergeable: true},
 			{AgentKey: "a", TaskID: 2, TaskDesc: "d", TaskGoal: "g", Message: "B", Mergeable: true},
 			{AgentKey: "a", TaskID: 1, TaskDesc: "d", TaskGoal: "g", Message: "C", Mergeable: true},
@@ -111,25 +110,25 @@ func TestCoalesceModes(t *testing.T) {
 	}
 
 	t.Run("none takes one", func(t *testing.T) {
-		got, rest := s.Coalesce(items(), triggerruntime.Behavior{MergeMode: "none"})
+		got, rest := coalesce(items(), dto.TriggerBehavior{MergeMode: "none"})
 		if got.Message != "【任务 #1 d（目标：g）】\nA" || len(rest) != 3 {
 			t.Fatalf("got %q rest=%d", got.Message, len(rest))
 		}
 	})
 	t.Run("by_task groups same task", func(t *testing.T) {
-		got, rest := s.Coalesce(items(), triggerruntime.Behavior{MergeMode: "by_task"})
+		got, rest := coalesce(items(), dto.TriggerBehavior{MergeMode: "by_task"})
 		if !strings.Contains(got.Message, "合并了任务 #1") || len(rest) != 2 {
 			t.Fatalf("got %q rest=%d", got.Message, len(rest))
 		}
 	})
 	t.Run("all groups the queue", func(t *testing.T) {
-		got, rest := s.Coalesce(items(), triggerruntime.Behavior{MergeMode: "all"})
+		got, rest := coalesce(items(), dto.TriggerBehavior{MergeMode: "all"})
 		if !strings.Contains(got.Message, "共 3 个任务") || len(rest) != 0 {
 			t.Fatalf("got %q rest=%d", got.Message, len(rest))
 		}
 	})
 	t.Run("parallel takes one", func(t *testing.T) {
-		got, rest := s.Coalesce(items(), triggerruntime.Behavior{RunMode: "parallel", MergeMode: "all"})
+		got, rest := coalesce(items(), dto.TriggerBehavior{RunMode: "parallel", MergeMode: "all"})
 		if got.Message != "【任务 #1 d（目标：g）】\nA" || len(rest) != 3 {
 			t.Fatalf("got %q rest=%d", got.Message, len(rest))
 		}
