@@ -13,7 +13,6 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -56,40 +55,38 @@ func (f *fakeStore) SetBool(key string, value bool) error {
 	return f.SetSetting(key, strconv.FormatBool(value))
 }
 
-type observedSettingsState struct {
-	settingsruntime.State
-	events *[]string
-}
-
-func (s *observedSettingsState) Publish(in dto.WebSearchUpdate) {
-	*s.events = append(*s.events, "publish:search")
-	s.State.Publish(in)
-}
-
-func (s *observedSettingsState) PublishTraffic(on bool) {
-	*s.events = append(*s.events, "publish:traffic")
-	s.State.PublishTraffic(on)
-}
-
-func (s *observedSettingsState) PublishGlobalProxy(proxy string) {
-	*s.events = append(*s.events, "publish:proxy")
-	s.State.PublishGlobalProxy(proxy)
-}
-
 type fixture struct {
 	s             *service
 	store         *fakeStore
-	settingsState observedSettingsState
+	runtime       dto.SettingsState
+	searchUpdates []dto.WebSearchUpdate
 	events        []string
 	recording     bool
 	rebuildErr    error
 	proxyErr      error
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, snapshots ...dto.WebSearchState) *fixture {
 	t.Helper()
 	f := &fixture{}
-	f.settingsState.events = &f.events
+	state := mockruntime.NewMockSettingsState(t)
+	for _, snapshot := range snapshots {
+		state.EXPECT().Snapshot().Return(snapshot).Once()
+	}
+	state.EXPECT().Snapshot().Return(dto.WebSearchState{}).Maybe()
+	state.EXPECT().RuntimeSnapshot().RunAndReturn(func() dto.SettingsState { return f.runtime }).Maybe()
+	state.EXPECT().Publish(mock.Anything).Run(func(in dto.WebSearchUpdate) {
+		f.events = append(f.events, "publish:search")
+		f.searchUpdates = append(f.searchUpdates, in)
+	}).Maybe()
+	state.EXPECT().PublishTraffic(mock.Anything).Run(func(on bool) {
+		f.events = append(f.events, "publish:traffic")
+		f.runtime.TrafficCapture = on
+	}).Maybe()
+	state.EXPECT().PublishGlobalProxy(mock.Anything).Run(func(proxy string) {
+		f.events = append(f.events, "publish:proxy")
+		f.runtime.GlobalProxy = proxy
+	}).Maybe()
 	f.store = &fakeStore{values: map[string]string{}, events: &f.events}
 	models := mockruntime.NewMockModelRuntime(t)
 	models.EXPECT().InvalidateProfiles().Run(func() { f.events = append(f.events, "invalidate") }).Maybe()
@@ -102,13 +99,14 @@ func newFixture(t *testing.T) *fixture {
 		f.events = append(f.events, "publish:recording")
 		f.recording = on
 	}).Maybe()
-	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: &f.settingsState}, models: models, scheduler: f, proxy: f}
+	scheduler := mockruntime.NewMockTaskScheduler(t)
+	scheduler.EXPECT().Reconcile().Run(func() { f.events = append(f.events, "reconcile") }).Maybe()
+	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: state}, models: models, scheduler: scheduler, proxy: f}
 	return f
 }
 
-func (f *fixture) Reconcile() { f.events = append(f.events, "reconcile") }
 func (f *fixture) Snapshot() (string, string) {
-	return f.settingsState.RuntimeSnapshot().GlobalProxy, ""
+	return f.runtime.GlobalProxy, ""
 }
 func (f *fixture) SetUpstreamProxy(address string) error {
 	f.events = append(f.events, "apply:"+address)
@@ -118,9 +116,8 @@ func (f *fixture) SetUpstreamProxy(address string) error {
 func ptr[T any](v T) *T { return &v }
 
 func TestGetDefaultsAndSecrets(t *testing.T) {
-	f := newFixture(t)
-	f.settingsState.State.PublishGlobalProxy("http://localhost:8080")
-	f.settingsState.State.Publish(dto.WebSearchUpdate{BraveKey: ptr(" secret-brave "), TavilyKey: ptr("\n")})
+	f := newFixture(t, dto.WebSearchState{BraveKey: " secret-brave ", TavilyKey: "\n"})
+	f.runtime.GlobalProxy = "http://localhost:8080"
 	f.store.values[settingPythonInterp] = " /usr/bin/python3 "
 	f.store.values[settingWorkers] = "invalid"
 	f.store.values[settingConcurrencyLimit] = "19" // ignored while disabled
@@ -149,8 +146,10 @@ func TestGetDefaultsAndSecrets(t *testing.T) {
 }
 
 func TestUpdateNormalizesAndKeepsPartialValues(t *testing.T) {
-	f := newFixture(t)
-	f.settingsState.State.Publish(dto.WebSearchUpdate{Enabled: ptr(true), Backend: ptr("tavily"), BraveKey: ptr("saved"), TavilyKey: ptr("saved2"), Proxy: ptr("http://saved:80")})
+	before := dto.WebSearchState{WebSearchEnabled: true, WebSearchBackend: "tavily", BraveKey: "saved", TavilyKey: "saved2", WebSearchProxy: "http://saved:80"}
+	after := before
+	after.BraveKey, after.WebSearchProxy = "", ""
+	f := newFixture(t, before, after)
 	f.store.values[settingConcurrencyOn] = "true"
 	f.store.values[settingConcurrencyLimit] = "9"
 	out, err := f.s.Update(t.Context(), dto.SettingsPatch{
@@ -169,7 +168,9 @@ func TestUpdateNormalizesAndKeepsPartialValues(t *testing.T) {
 	require.False(t, out.BraveKeySet)
 	require.True(t, out.TavilyKeySet)
 	require.Empty(t, out.WebSearchProxy)
-	require.Equal(t, "saved2", f.settingsState.Snapshot().TavilyKey)
+	require.Equal(t, []dto.WebSearchUpdate{
+		{Enabled: ptr(true), Backend: ptr("tavily")}, {BraveKey: ptr("")}, {Proxy: ptr("")},
+	}, f.searchUpdates)
 	require.NotContains(t, f.events, "write:"+settingTavilyKey)
 	require.Equal(t, []string{
 		"write:" + settingNotifyPublicBaseURL, "write:" + settingNotifyDigestMinutes, "write:" + settingWorkers,
@@ -259,10 +260,9 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 		f.store.failKey = settingTavilyKey
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{WebSearchEnabled: ptr(true), WebSearchBackend: ptr(" "), BraveKey: ptr(" raw "), TavilyKey: ptr("new"), WebSearchProxy: ptr("http://proxy:80")})
 		require.Error(t, err)
-		require.Equal(t, "ddgs", f.settingsState.Snapshot().WebSearchBackend)
-		require.True(t, f.settingsState.Snapshot().WebSearchEnabled)
-		require.Equal(t, " raw ", f.settingsState.Snapshot().BraveKey)
-		require.Empty(t, f.settingsState.Snapshot().TavilyKey)
+		require.Equal(t, []dto.WebSearchUpdate{
+			{Enabled: ptr(true), Backend: ptr("ddgs")}, {BraveKey: ptr(" raw ")},
+		}, f.searchUpdates)
 		require.NotContains(t, f.events, "write:"+settingWebSearchProxy)
 		require.NotContains(t, f.events, "rebuild")
 	})
@@ -271,7 +271,7 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 		f.rebuildErr = errors.New("rebuild failed")
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{TrafficCapture: ptr(true)})
 		require.ErrorIs(t, err, f.rebuildErr)
-		require.True(t, f.settingsState.RuntimeSnapshot().TrafficCapture)
+		require.True(t, f.runtime.TrafficCapture)
 		require.Equal(t, "true", f.store.values[settingTrafficCapture])
 	})
 	t.Run("proxy effect failure", func(t *testing.T) {
@@ -279,7 +279,7 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 		f.proxyErr = errors.New("proxy apply failed")
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{GlobalProxy: ptr("http://localhost:80")})
 		require.EqualError(t, err, "proxy apply failed")
-		require.Equal(t, "http://localhost:80", f.settingsState.RuntimeSnapshot().GlobalProxy)
+		require.Equal(t, "http://localhost:80", f.runtime.GlobalProxy)
 		require.NotContains(t, f.events, "rebuild")
 	})
 }
@@ -299,7 +299,7 @@ func TestEmptyUpdateAndUnavailable(t *testing.T) {
 func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
 	f := newFixture(t)
 	models := f.s.models
-	reader := &service{Reader: f.s.Reader, scheduler: f, proxy: f, models: models}
+	reader := &service{Reader: f.s.Reader, scheduler: f.s.scheduler, proxy: f, models: models}
 	// The live recorder state, rather than a persisted or Server snapshot, is authoritative.
 	f.recording = true
 	out, err := reader.Get(t.Context())
@@ -329,19 +329,10 @@ func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
 	require.Equal(t, "false", f.store.values[settingLLMRecord])
 }
 
-func TestRuntimeOperationsRequirePublishedResourcesBeforeWriting(t *testing.T) {
-	s := New(&config.Config{RuntimeID: t.Name()}).(*service)
-	store := &fakeStore{values: map[string]string{}}
-	s.store = store
-	require.Equal(t, defaultWorkers, s.Workers())
-	_, err := s.Get(t.Context())
+func TestNewRequiresPublishedRuntime(t *testing.T) {
+	s, err := New(&config.Config{RuntimeID: t.Name()})
 	require.ErrorContains(t, err, "settings runtime is not initialized")
-	_, err = s.Update(t.Context(), dto.SettingsPatch{Workers: ptr(7)})
-	require.ErrorContains(t, err, "settings runtime is not initialized")
-	require.Empty(t, store.values, "missing resources must be detected before any write")
-	out := s.TestWebSearch(t.Context(), dto.WebSearchTestInput{})
-	require.False(t, out.OK)
-	require.Contains(t, out.Error, "settings runtime is not initialized")
+	require.Nil(t, s)
 }
 
 func TestPublicationPrecedesRuntimeEffects(t *testing.T) {
@@ -350,7 +341,7 @@ func TestPublicationPrecedesRuntimeEffects(t *testing.T) {
 	f.s.mcp = store
 	store.EXPECT().List(mock.Anything).RunAndReturn(func(context.Context) ([]*db.MCPServer, error) {
 		require.Equal(t, "true", f.store.values[settingTrafficCapture])
-		require.True(t, f.settingsState.RuntimeSnapshot().TrafficCapture)
+		require.True(t, f.runtime.TrafficCapture)
 		f.events = append(f.events, "sync")
 		return nil, nil
 	}).Once()
@@ -359,11 +350,11 @@ func TestPublicationPrecedesRuntimeEffects(t *testing.T) {
 	require.EqualError(t, err, "transport failed")
 	require.Equal(t, []string{"write:" + settingTrafficCapture, "publish:traffic", "sync", "write:" + settingGlobalProxy, "publish:proxy", "apply:http://proxy:80"}, f.events)
 	require.Equal(t, "http://proxy:80", f.store.values[settingGlobalProxy])
-	require.Equal(t, "http://proxy:80", f.settingsState.RuntimeSnapshot().GlobalProxy)
+	require.Equal(t, "http://proxy:80", f.runtime.GlobalProxy)
 	f.store.failKey = settingTrafficCapture
 	_, err = f.s.Update(t.Context(), dto.SettingsPatch{TrafficCapture: ptr(false)})
 	require.EqualError(t, err, "write failed")
-	require.True(t, f.settingsState.RuntimeSnapshot().TrafficCapture)
+	require.True(t, f.runtime.TrafficCapture)
 }
 
 func TestFindingTrafficBindingReadsCurrentSetting(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 )
 
 func TestAgentProxyFollowsPublishedSettings(t *testing.T) {
-	state := &settingsruntime.State{}
+	state := settingsruntime.New()
 	proxy := AgentProxy{Settings: state}
 	check := func(addr, cert string) {
 		t.Helper()

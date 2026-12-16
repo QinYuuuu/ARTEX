@@ -19,6 +19,9 @@ func testAssembly(rt *Setup) *Setup {
 	if rt.taskStore == nil {
 		rt.taskStore = &mockdb.MockTaskStore{}
 	}
+	if rt.settingsStore == nil {
+		rt.settingsStore = &mockdb.MockSettingsStore{}
+	}
 	if rt.registry == nil {
 		rt.registry = taskruntime.NewRegistry()
 	}

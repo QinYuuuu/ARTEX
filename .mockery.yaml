@@ -519,6 +519,14 @@ packages:
           pkgname: mock_trafficfile
           structname: MockDeleteStage
           filename: delete_stage.go
+  github.com/Autumn-27/artex/internal/runtime/settings:
+    interfaces:
+      State:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockSettingsState
+          filename: settings_state.go
   github.com/Autumn-27/artex/internal/runtime/traffic:
     interfaces:
       Recorder:

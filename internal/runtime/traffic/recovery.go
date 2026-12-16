@@ -14,7 +14,7 @@ import (
 // Register owns the recorder until release. The listener must be stopped by
 // the caller before the recorder is closed and the binding is removed.
 func Register(cfg *config.Config, dir, address string, tasks db.TaskStore) (AgentProxy, func(), error) {
-	proxy := AgentProxy{Settings: &settingsruntime.State{}}
+	proxy := AgentProxy{Settings: settingsruntime.New()}
 	closeRecorder := func() {}
 	// Opening the optional listener may fail. Once the store opens, pending
 	// stages must resolve before either the binding or the listener is published.

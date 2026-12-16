@@ -647,7 +647,7 @@ func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
 		events = append(events, oldText, newText)
 	}}
 	registry.write(func(w registryWriter) { w.Put(original); w.SetActive("7") })
-	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
+	expectSingleSlot(settings, 2)
 	store.EXPECT().ApplyTaskAdmission(int64(7), "", true, "resume", false, "").
 		Run(func(_ int64, _ string, _ bool, mode string, _ bool, _ string) {
 			events = append(events, mode)

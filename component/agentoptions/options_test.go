@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/config"
@@ -17,13 +18,15 @@ func TestRunOptionsBorrowLiveSettingsBeforeModelRegistration(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	_, err := New(cfg)
 	require.Error(t, err)
-	state := &settingsruntime.State{}
+	state := mockruntime.NewMockSettingsState(t)
+	var snapshot dto.WebSearchState
+	state.EXPECT().Snapshot().RunAndReturn(func() dto.WebSearchState { return snapshot })
 	release, err := settingsruntime.Bind(cfg, state)
 	require.NoError(t, err)
 	t.Cleanup(release)
 	first, err := New(cfg)
 	require.NoError(t, err)
-	state.Publish(dto.WebSearchUpdate{Enabled: new(true), Backend: new("tavily"), TavilyKey: new("test")})
+	snapshot = dto.WebSearchState{WebSearchEnabled: true, WebSearchBackend: "tavily", TavilyKey: "test"}
 	second, err := New(cfg)
 	require.NoError(t, err)
 	search := dto.WebSearchOptions{Enabled: true, Backend: "tavily", TavilyKey: "test"}
@@ -49,7 +52,7 @@ func TestRunOptionsBorrowLiveSettingsBeforeModelRegistration(t *testing.T) {
 	require.Equal(t, fallback, (&runOptions{Reader: reader}).RoleOptions("worker"))
 	require.Equal(t, dto.AgentRunOptions{RunSeconds: 90, WebSearch: search}, read(&db.Agent{RunSecs: 90}, nil))
 	require.True(t, first.CurrentWebSearch().Enabled)
-	state.Publish(dto.WebSearchUpdate{Enabled: new(false)})
+	snapshot.WebSearchEnabled = false
 	require.Equal(t, dto.AgentRunOptions{MaxTurns: 6, WebSearch: search}, read(row, nil))
 }
 

@@ -3,7 +3,6 @@ package startup
 import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/activity"
-	"github.com/Autumn-27/artex/component/settings"
 	"github.com/Autumn-27/artex/component/tasks"
 	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
@@ -25,7 +24,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy co
 	}
 	jobs := b.jobs
 	scheduler, release, err := taskruntime.BindExecution(cfg, s.registry, taskruntime.ExecutionConfig{
-		Context: ctx, Users: &s.life.users, Tasks: s.taskStore, Settings: settings.New(cfg),
+		Context: ctx, Users: &s.life.users, Tasks: s.taskStore, Settings: s.settingsStore,
 		Recovery: tasks.NewRecovery(), Intents: tasks.NewIntents(), Interceptor: policy,
 		Events: events, Chat: turns, Side: side, DrainSide: b.maintenance.DrainTask,
 		Models: s.models, Agents: b.agents,

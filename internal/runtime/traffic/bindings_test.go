@@ -12,7 +12,7 @@ import (
 func TestBindingsShareLiveSettingsAndReleaseIndependently(t *testing.T) {
 	startup := &config.Config{RuntimeID: t.Name() + "/startup"}
 	app := &config.Config{RuntimeID: t.Name() + "/app"}
-	proxy := AgentProxy{Settings: &settingsruntime.State{}, Recorder: &recorder{}, Listener: testListener{}}
+	proxy := AgentProxy{Settings: settingsruntime.New(), Recorder: &recorder{}, Listener: testListener{}}
 	release, err := Bind(startup, proxy)
 	require.NoError(t, err)
 	t.Cleanup(release)
@@ -38,7 +38,7 @@ func TestBindingsShareLiveSettingsAndReleaseIndependently(t *testing.T) {
 	_, err = Lookup(startup)
 	require.NoError(t, err)
 
-	disabled := AgentProxy{Settings: &settingsruntime.State{}}
+	disabled := AgentProxy{Settings: settingsruntime.New()}
 	replacement, err := Bind(app, disabled)
 	require.NoError(t, err)
 	t.Cleanup(replacement)

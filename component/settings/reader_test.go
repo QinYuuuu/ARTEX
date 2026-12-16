@@ -115,7 +115,10 @@ func TestReaderDefaultsBeforePublication(t *testing.T) {
 
 func TestSettingsConstructionDoesNotInitializeDatabase(t *testing.T) {
 	require.Nil(t, db.GetDB())
-	r := New(nil)
+	service, err := New(nil)
+	require.ErrorContains(t, err, "settings runtime ID is required")
+	require.Nil(t, service)
+	var r Reader
 	require.Equal(t, 3, r.Workers())
 	on, limit := r.ConcurrencyLimit()
 	require.False(t, on)

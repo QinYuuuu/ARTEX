@@ -8,6 +8,7 @@ import (
 	"time"
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -135,7 +136,7 @@ func runnerFixture(t *testing.T, task Handle) *engine {
 	e := testEngine()
 	e.appCtx = t.Context()
 	e.resources.Runs.Registry.write(func(w registryWriter) { w.Put(task) })
-	e.settings = mockcomponent.NewMockSettings(t)
+	e.settings = mockdb.NewMockSettingsStore(t)
 	return e
 }
 
@@ -143,7 +144,7 @@ func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70, TimeoutSeconds: 60})
 		runner := runnerFixture(t, task)
-		runner.settings.(*mockcomponent.MockSettings).EXPECT().Workers().Return(2)
+		runner.settings.(*mockdb.MockSettingsStore).EXPECT().GetSetting("workers").Return("2", true, nil)
 		intents := mockcomponent.NewMockTaskIntents(t)
 		runner.resources.Intents = intents
 		runner.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {

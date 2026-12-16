@@ -31,7 +31,7 @@ func (life *Resources) Initialize(ctx context.Context, cfg *config.Config) (*Set
 		return nil, errors.New("server resource owner is stopping")
 	}
 	s := &Setup{
-		life: life, pg: pg, taskStore: db.NewTaskStoreWithDB(pg),
+		life: life, pg: pg, taskStore: db.NewTaskStoreWithDB(pg), settingsStore: db.NewSettingsStoreWithDB(pg),
 		models: llmruntime.Get(), registry: taskruntime.Get(),
 		ctx: ctx, finish: finish,
 	}

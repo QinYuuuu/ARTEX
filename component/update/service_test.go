@@ -6,17 +6,12 @@ import (
 	"testing"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	updateruntime "github.com/Autumn-27/artex/internal/runtime/update"
 	"github.com/stretchr/testify/require"
 )
-
-type fakeSettings struct{ proxy string }
-
-func (f *fakeSettings) RuntimeSnapshot() dto.SettingsState {
-	return dto.SettingsState{GlobalProxy: f.proxy}
-}
 
 type fakeInstaller struct {
 	env      dto.UpdateEnvironment
@@ -63,13 +58,13 @@ func requireKind(t *testing.T, err error, kind apperrors.Kind, message string) {
 
 func TestCheckUsesLiveSettingsEnvironmentAndBoot(t *testing.T) {
 	releases := mocks.NewMockRelease(t)
-	settings := &fakeSettings{proxy: "first"}
+	settings := mockruntime.NewMockSettingsState(t)
 	s := &service{version: "v1.0.0", releases: releases, settings: settings,
 		installer: fakeInstaller{env: dto.UpdateEnvironment{OS: "linux", Arch: "arm64", InDocker: true, HasBackup: true}},
 		runtime:   &fakeRuntime{boot: dto.UpdateBootState{Detail: "rolled back", RolledBack: true}},
 	}
 	for _, proxy := range []string{"first", "changed"} {
-		settings.proxy = proxy
+		settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: proxy}).Once()
 		in := dto.UpdateCheckInput{Current: "v1.0.0", Proxy: proxy, OS: "linux", Arch: "arm64", InDocker: true, HasBackup: true, BootNotice: "rolled back", RolledBack: true}
 		out := dto.UpdateCheckResult{Current: "v1.0.0", Mode: "docker"}
 		releases.EXPECT().Check(t.Context(), in, true).Return(out).Once()
@@ -95,7 +90,9 @@ func TestApplyValidationAndExclusion(t *testing.T) {
 			releases := mocks.NewMockRelease(t)
 			releases.EXPECT().Latest(t.Context(), "proxy", false).Return(&dto.Release{TagName: tc.latest}, tc.fetchErr).Once()
 			runtime := &fakeRuntime{err: tc.runtimeErr}
-			s := &service{version: tc.current, releases: releases, settings: &fakeSettings{proxy: "proxy"}, runtime: runtime}
+			settings := mockruntime.NewMockSettingsState(t)
+			settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: "proxy"}).Once()
+			s := &service{version: tc.current, releases: releases, settings: settings, runtime: runtime}
 			_, err := s.Apply(t.Context())
 			requireKind(t, err, tc.kind, tc.message)
 			require.Nil(t, runtime.work)
@@ -110,7 +107,8 @@ func TestApplyStagesCachedReleaseWithBackgroundContext(t *testing.T) {
 		rel := &dto.Release{TagName: "v2.0.0"}
 		releases.EXPECT().Latest(request, "proxy", false).Return(rel, nil).Once()
 		runtime := &fakeRuntime{}
-		settings := &fakeSettings{proxy: "proxy"}
+		settings := mockruntime.NewMockSettingsState(t)
+		settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: "proxy"}).Once()
 		s := &service{version: "v1.0.0", releases: releases, settings: settings, runtime: runtime,
 			installer: fakeInstaller{stage: func(ctx context.Context, proxy string, got *dto.Release, current string, publish func(string, int, string)) error {
 				require.NoError(t, ctx.Err())
@@ -126,7 +124,6 @@ func TestApplyStagesCachedReleaseWithBackgroundContext(t *testing.T) {
 		require.Equal(t, dto.UpdateApplyResult{OK: true, Target: "v2.0.0"}, out)
 		require.Equal(t, "v2.0.0", runtime.version)
 		cancel()
-		settings.proxy = "changed"
 		published := false
 		err = runtime.work(t.Context(), func(phase string, pct int, msg string) {
 			published = true

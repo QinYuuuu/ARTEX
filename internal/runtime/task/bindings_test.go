@@ -30,9 +30,10 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 	bindApp := func(id string) Scheduler {
 		cfg := &config.Config{RuntimeID: t.Name() + id}
 		users := &lifecycle.Group{}
+		settings := mockdb.NewMockSettingsStore(t)
 		s, release, err := BindExecution(cfg, registry, ExecutionConfig{
 			Context: t.Context(), Users: users, Tasks: mockdb.NewMockTaskStore(t),
-			Settings: mockcomponent.NewMockSettings(t), Recovery: mockcomponent.NewMockTaskRecovery(t),
+			Settings: settings, Recovery: mockcomponent.NewMockTaskRecovery(t),
 			Intents: mockcomponent.NewMockTaskIntents(t), Events: &explorationruntime.Publisher{},
 			Chat: drainChat{}, Side: siderequest.New(t.Context(), users),
 			DrainSide:        func(context.Context, string) error { return nil },
@@ -49,6 +50,8 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 		require.Same(t, exec.Scheduler.registry, e.resources.Runs.Registry)
 		require.Same(t, r.(*taskRegistry).state(), exec.Scheduler.registry.state())
 		require.Same(t, e, exec.Scheduler.engine)
+		require.Same(t, settings, exec.Scheduler.Settings)
+		require.Same(t, settings, e.settings)
 		require.Same(t, e.resources, e.planner.resources)
 		require.Same(t, e.resources, e.workers.resources)
 		require.Same(t, e.resources.Runs, exec.Scheduler.Runs)
