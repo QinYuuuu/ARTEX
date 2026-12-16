@@ -22,7 +22,7 @@ type taskRegistry struct {
 	once       sync.Once
 	data       *registryState
 	execution  *execution
-	readEngine *engine // Only set for bindings without execution resources.
+	readEngine *engine // Optional for queries, independent of execution permissions.
 }
 
 type registryState struct {
@@ -272,14 +272,6 @@ func (r *taskRegistry) TaskQueued(id string) (queued, exists bool) {
 	return task.LifecycleState().Queued, true
 }
 
-// Query-only bindings may observe an engine without granting execution access.
-func (r *taskRegistry) queryEngine() *engine {
-	if r.execution != nil {
-		return r.execution.Engine
-	}
-	return r.readEngine
-}
-
 // Ordered returns the same display order to the runtime and the API. Capture
 // each sort key once so concurrent pin changes cannot change the comparator.
 func (r *taskRegistry) Ordered() []Handle {
@@ -336,7 +328,7 @@ func snapshot(task Handle, engine *engine) TaskSnapshot {
 
 func (r *taskRegistry) List() []TaskSnapshot {
 	tasks := r.Ordered()
-	engine := r.queryEngine()
+	engine := r.readEngine
 	out := make([]TaskSnapshot, 0, len(tasks))
 	for _, task := range tasks {
 		out = append(out, snapshot(task, engine))
@@ -349,19 +341,19 @@ func (r *taskRegistry) Get(id string) *TaskSnapshot {
 	if task == nil {
 		return nil
 	}
-	out := snapshot(task, r.queryEngine())
+	out := snapshot(task, r.readEngine)
 	return &out
 }
 
 // IsDeleting checks the engine barrier directly for an already selected ID.
 func (r *taskRegistry) IsDeleting(id string) bool {
-	engine := r.queryEngine()
+	engine := r.readEngine
 	return engine != nil && engine.IsDeleting(id)
 }
 
 func (r *taskRegistry) TaskStatus(id string) (string, bool) {
 	task := r.exact(id)
-	engine := r.queryEngine()
+	engine := r.readEngine
 	if task == nil || engine == nil {
 		return "", false
 	}
@@ -369,7 +361,7 @@ func (r *taskRegistry) TaskStatus(id string) (string, bool) {
 }
 
 func (r *taskRegistry) LastActivity(id string) int64 {
-	engine := r.queryEngine()
+	engine := r.readEngine
 	if engine == nil {
 		return 0
 	}
@@ -434,7 +426,7 @@ type observation struct {
 }
 
 func (r *taskRegistry) Ready() bool {
-	engine := r.queryEngine()
+	engine := r.readEngine
 	return engine != nil && engine.Ready()
 }
 
@@ -443,7 +435,7 @@ func (r *taskRegistry) ResolveTask(id string) (Observation, bool) {
 	if task == nil {
 		return nil, false
 	}
-	return observation{task: task, engine: r.queryEngine()}, true
+	return observation{task: task, engine: r.readEngine}, true
 }
 
 // TaskID reads identity without collecting report data or accessing storage.

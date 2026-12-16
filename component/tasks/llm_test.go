@@ -83,11 +83,12 @@ func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	tasks := mockdb.NewMockTaskStore(t)
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := registryWithTask(t, "7")
+	engine := mockruntime.NewMockEngine(t)
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	previous, next := int64(4), int64(2)
 	before := taskruntime.LLMState{ActiveID: &previous}
 	after := taskruntime.LLMState{ActiveID: &next}
-	s := &service{registry: registry, scheduler: scheduler, profiles: profiles, tasks: tasks,
+	s := &service{registry: registry, engine: engine, scheduler: scheduler, profiles: profiles, tasks: tasks,
 		nodes: nodes}
 
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, APIKey: "key"}, nil).Once()
@@ -103,7 +104,7 @@ func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	profiles.EXPECT().ProfileByID(int64(4)).Return(&db.LLMProfile{ID: 4, Name: "old", Format: "openai", Model: "m1"}, nil).Once()
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, Name: "new", Format: "openai", Model: "m2"}, nil).Once()
 	emitted := dto.Activity{Seq: 9, Kind: "llm_switch"}
-	registry.EXPECT().EmitActivity("7", mock.Anything).Run(func(_ string, a taskruntime.Activity) {
+	engine.EXPECT().EmitTaskActivity("7", mock.Anything).Run(func(_ string, a taskruntime.Activity) {
 		require.Equal(t, "llm_switch", a.Kind)
 		require.Equal(t, "system", a.Worker)
 		require.False(t, a.IsError)

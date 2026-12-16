@@ -17,7 +17,7 @@ func (s *service) PrepareGoal(ctx context.Context, id, action string) (func(), e
 	if err := s.CheckExists(ctx, id); err != nil {
 		return nil, err
 	}
-	release, ok := s.registry.BeginOperation(id)
+	release, ok := s.engine.BeginOperation(id)
 	if !ok {
 		return nil, apperrors.New(apperrors.Conflict, "任务正在删除,无法"+goalActionVerb(action)+"目标")
 	}
@@ -56,7 +56,7 @@ func (s *service) AddGoal(ctx context.Context, id string, in dto.GoalInput) (dto
 	if text == "" {
 		return dto.Goal{}, apperrors.New(apperrors.Invalid, "目标内容不能为空")
 	}
-	expID, publish, ok := s.registry.GoalAdditionTarget(id)
+	expID, publish, ok := s.scheduler.GoalAdditionTarget(id)
 	if !ok {
 		return dto.Goal{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
@@ -88,7 +88,7 @@ func (s *service) EditGoal(ctx context.Context, id string, gid int64, in dto.Goa
 	if text == "" {
 		return dto.Goal{}, apperrors.New(apperrors.Invalid, "目标内容不能为空")
 	}
-	expID, publish, ok := s.registry.GoalEditTarget(id)
+	expID, publish, ok := s.scheduler.GoalEditTarget(id)
 	if !ok {
 		return dto.Goal{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
@@ -108,7 +108,7 @@ func (s *service) EditGoal(ctx context.Context, id string, gid int64, in dto.Goa
 }
 
 func (s *service) DeleteGoal(ctx context.Context, id string, gid int64) error {
-	expID, notify, ok := s.registry.GoalDeletionTarget(id)
+	expID, notify, ok := s.scheduler.GoalDeletionTarget(id)
 	if !ok {
 		return apperrors.New(apperrors.NotFound, "task not found")
 	}

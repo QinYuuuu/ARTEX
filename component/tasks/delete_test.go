@@ -31,20 +31,22 @@ func TestDeleteLifecycle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			registry := mockruntime.NewMockTaskRegistry(t)
+			scheduler := mockruntime.NewMockTaskScheduler(t)
+			engine := mockruntime.NewMockEngine(t)
 			deletion := mockcomponent.NewMockTaskDeletion(t)
-			s := &service{registry: registry, deletion: deletion}
+			s := &service{registry: registry, scheduler: scheduler, engine: engine, deletion: deletion}
 			opts := dto.TaskDeleteOptions{DeleteFiles: true}
 			want := dto.TaskDeleteResult{Deleted: "7", FilesDeleted: true, AssetsDetached: 2}
-			calls := []*mock.Call{registry.EXPECT().BeginDelete("7").Return(!tc.duplicate).Once()}
+			calls := []*mock.Call{scheduler.EXPECT().BeginDelete("7").Return(!tc.duplicate).Once()}
 			if !tc.duplicate {
-				calls = append(calls, registry.EXPECT().DrainTask(ctx, "7", busy).Return(tc.drainErr).Once())
+				calls = append(calls, engine.EXPECT().DrainTask(ctx, "7", busy).Return(tc.drainErr).Once())
 				if tc.drainErr == nil {
 					calls = append(calls, deletion.EXPECT().Delete("7", opts).Return(want, tc.storeErr).Once())
 				}
 				if tc.wantErr != nil {
-					calls = append(calls, registry.EXPECT().AbortDelete("7").Once())
+					calls = append(calls, scheduler.EXPECT().AbortDelete("7").Once())
 				} else {
-					calls = append(calls, registry.EXPECT().Forget("7", int64(7)).Once(), registry.EXPECT().StopExecution("7").Once())
+					calls = append(calls, registry.EXPECT().Forget("7", int64(7)).Once(), engine.EXPECT().StopTask("7").Once())
 				}
 			}
 			mock.InOrder(calls...)

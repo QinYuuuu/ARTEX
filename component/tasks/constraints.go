@@ -15,7 +15,7 @@ func (s *service) PrepareConstraint(ctx context.Context, id, action string) (fun
 	if err := s.CheckExists(ctx, id); err != nil {
 		return nil, err
 	}
-	release, ok := s.registry.BeginOperation(id)
+	release, ok := s.engine.BeginOperation(id)
 	if !ok {
 		return nil, apperrors.New(apperrors.Conflict, "任务正在删除,无法"+constraintActionVerb(action)+"约束")
 	}

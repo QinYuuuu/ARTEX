@@ -20,13 +20,14 @@ func TestSetActiveSelectionAndExecution(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
+			engine := mockruntime.NewMockEngine(t)
 			selected := registry.EXPECT().SelectActive("7").Return(true).Once()
 			checked := registry.EXPECT().TaskQueued("7").Return(tc.queued, tc.exists).Once()
 			mock.InOrder(selected, checked)
 			if tc.exists && !tc.queued {
-				registry.EXPECT().RunTask("7").Once().NotBefore(checked)
+				engine.EXPECT().RunTask("7").Once().NotBefore(checked)
 			}
-			s := &service{registry: registry}
+			s := &service{registry: registry, engine: engine}
 			require.NoError(t, s.SetActive(t.Context(), "7"))
 		})
 	}

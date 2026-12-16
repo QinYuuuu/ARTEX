@@ -269,6 +269,69 @@ func (_c *MockTaskScheduler_BeginDelete_Call) RunAndReturn(run func(s string) bo
 	return _c
 }
 
+// CommitPause provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) CommitPause(id string, cause task.PauseCause, validate func(task.LifecycleState) error) error {
+	ret := _mock.Called(id, cause, validate)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CommitPause")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(string, task.PauseCause, func(task.LifecycleState) error) error); ok {
+		r0 = returnFunc(id, cause, validate)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTaskScheduler_CommitPause_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CommitPause'
+type MockTaskScheduler_CommitPause_Call struct {
+	*mock.Call
+}
+
+// CommitPause is a helper method to define mock.On call
+//   - id string
+//   - cause task.PauseCause
+//   - validate func(task.LifecycleState) error
+func (_e *MockTaskScheduler_Expecter) CommitPause(id any, cause any, validate any) *MockTaskScheduler_CommitPause_Call {
+	return &MockTaskScheduler_CommitPause_Call{Call: _e.mock.On("CommitPause", id, cause, validate)}
+}
+
+func (_c *MockTaskScheduler_CommitPause_Call) Run(run func(id string, cause task.PauseCause, validate func(task.LifecycleState) error)) *MockTaskScheduler_CommitPause_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 task.PauseCause
+		if args[1] != nil {
+			arg1 = args[1].(task.PauseCause)
+		}
+		var arg2 func(task.LifecycleState) error
+		if args[2] != nil {
+			arg2 = args[2].(func(task.LifecycleState) error)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_CommitPause_Call) Return(err error) *MockTaskScheduler_CommitPause_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTaskScheduler_CommitPause_Call) RunAndReturn(run func(id string, cause task.PauseCause, validate func(task.LifecycleState) error) error) *MockTaskScheduler_CommitPause_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Engine provides a mock function for the type MockTaskScheduler
 func (_mock *MockTaskScheduler) Engine() task.Engine {
 	ret := _mock.Called()
@@ -311,6 +374,210 @@ func (_c *MockTaskScheduler_Engine_Call) Return(engine task.Engine) *MockTaskSch
 }
 
 func (_c *MockTaskScheduler_Engine_Call) RunAndReturn(run func() task.Engine) *MockTaskScheduler_Engine_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GoalAdditionTarget provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) GoalAdditionTarget(s string) (int64, func(text string), bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GoalAdditionTarget")
+	}
+
+	var r0 int64
+	var r1 func(text string)
+	var r2 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (int64, func(text string), bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) int64); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) func(text string)); ok {
+		r1 = returnFunc(s)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(func(text string))
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(string) bool); ok {
+		r2 = returnFunc(s)
+	} else {
+		r2 = ret.Get(2).(bool)
+	}
+	return r0, r1, r2
+}
+
+// MockTaskScheduler_GoalAdditionTarget_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GoalAdditionTarget'
+type MockTaskScheduler_GoalAdditionTarget_Call struct {
+	*mock.Call
+}
+
+// GoalAdditionTarget is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskScheduler_Expecter) GoalAdditionTarget(s any) *MockTaskScheduler_GoalAdditionTarget_Call {
+	return &MockTaskScheduler_GoalAdditionTarget_Call{Call: _e.mock.On("GoalAdditionTarget", s)}
+}
+
+func (_c *MockTaskScheduler_GoalAdditionTarget_Call) Run(run func(s string)) *MockTaskScheduler_GoalAdditionTarget_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_GoalAdditionTarget_Call) Return(explorationID int64, publish func(text string), ok bool) *MockTaskScheduler_GoalAdditionTarget_Call {
+	_c.Call.Return(explorationID, publish, ok)
+	return _c
+}
+
+func (_c *MockTaskScheduler_GoalAdditionTarget_Call) RunAndReturn(run func(s string) (int64, func(text string), bool)) *MockTaskScheduler_GoalAdditionTarget_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GoalDeletionTarget provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) GoalDeletionTarget(s string) (int64, func(string), bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GoalDeletionTarget")
+	}
+
+	var r0 int64
+	var r1 func(string)
+	var r2 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (int64, func(string), bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) int64); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) func(string)); ok {
+		r1 = returnFunc(s)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(func(string))
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(string) bool); ok {
+		r2 = returnFunc(s)
+	} else {
+		r2 = ret.Get(2).(bool)
+	}
+	return r0, r1, r2
+}
+
+// MockTaskScheduler_GoalDeletionTarget_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GoalDeletionTarget'
+type MockTaskScheduler_GoalDeletionTarget_Call struct {
+	*mock.Call
+}
+
+// GoalDeletionTarget is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskScheduler_Expecter) GoalDeletionTarget(s any) *MockTaskScheduler_GoalDeletionTarget_Call {
+	return &MockTaskScheduler_GoalDeletionTarget_Call{Call: _e.mock.On("GoalDeletionTarget", s)}
+}
+
+func (_c *MockTaskScheduler_GoalDeletionTarget_Call) Run(run func(s string)) *MockTaskScheduler_GoalDeletionTarget_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_GoalDeletionTarget_Call) Return(explorationID int64, notify func(string), ok bool) *MockTaskScheduler_GoalDeletionTarget_Call {
+	_c.Call.Return(explorationID, notify, ok)
+	return _c
+}
+
+func (_c *MockTaskScheduler_GoalDeletionTarget_Call) RunAndReturn(run func(s string) (int64, func(string), bool)) *MockTaskScheduler_GoalDeletionTarget_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GoalEditTarget provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) GoalEditTarget(s string) (int64, func(oldText string, newText string), bool) {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GoalEditTarget")
+	}
+
+	var r0 int64
+	var r1 func(oldText string, newText string)
+	var r2 bool
+	if returnFunc, ok := ret.Get(0).(func(string) (int64, func(oldText string, newText string), bool)); ok {
+		return returnFunc(s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string) int64); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string) func(oldText string, newText string)); ok {
+		r1 = returnFunc(s)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(func(oldText string, newText string))
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(string) bool); ok {
+		r2 = returnFunc(s)
+	} else {
+		r2 = ret.Get(2).(bool)
+	}
+	return r0, r1, r2
+}
+
+// MockTaskScheduler_GoalEditTarget_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GoalEditTarget'
+type MockTaskScheduler_GoalEditTarget_Call struct {
+	*mock.Call
+}
+
+// GoalEditTarget is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskScheduler_Expecter) GoalEditTarget(s any) *MockTaskScheduler_GoalEditTarget_Call {
+	return &MockTaskScheduler_GoalEditTarget_Call{Call: _e.mock.On("GoalEditTarget", s)}
+}
+
+func (_c *MockTaskScheduler_GoalEditTarget_Call) Run(run func(s string)) *MockTaskScheduler_GoalEditTarget_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_GoalEditTarget_Call) Return(explorationID int64, publish func(oldText string, newText string), ok bool) *MockTaskScheduler_GoalEditTarget_Call {
+	_c.Call.Return(explorationID, publish, ok)
+	return _c
+}
+
+func (_c *MockTaskScheduler_GoalEditTarget_Call) RunAndReturn(run func(s string) (int64, func(oldText string, newText string), bool)) *MockTaskScheduler_GoalEditTarget_Call {
 	_c.Call.Return(run)
 	return _c
 }

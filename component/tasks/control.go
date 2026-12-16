@@ -52,7 +52,7 @@ func (s *service) PauseByOrchestrator(id string) error {
 }
 
 func (s *service) pause(id string, cause taskruntime.PauseCause) (dto.TaskControlResult, error) {
-	err := s.registry.CommitPause(id, cause, func(state taskruntime.LifecycleState) error {
+	err := s.scheduler.CommitPause(id, cause, func(state taskruntime.LifecycleState) error {
 		switch {
 		case state.Terminal:
 			return errors.New("终态任务不能执行暂停")
@@ -60,7 +60,7 @@ func (s *service) pause(id string, cause taskruntime.PauseCause) (dto.TaskContro
 			return errors.New("任务已经暂停")
 		}
 		return nil
-	}, s.tasks.ApplyTaskPause)
+	})
 	if err != nil {
 		return dto.TaskControlResult{}, err
 	}
@@ -123,7 +123,7 @@ func (s *service) PrepareControlIntent(ctx context.Context, id string) (func(), 
 	if err := s.CheckExists(ctx, id); err != nil {
 		return nil, err
 	}
-	release, ok := s.registry.BeginOperation(id)
+	release, ok := s.engine.BeginOperation(id)
 	if !ok {
 		return nil, apperrors.New(apperrors.Conflict, "任务正在删除，无法控制意图")
 	}
@@ -169,7 +169,7 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 		if node.State != "running" {
 			return out, fmt.Errorf("仅运行中的意图可以暂停")
 		}
-		if err := s.registry.ControlWork(ctx, iid, "pause"); err != nil {
+		if err := s.engine.ControlWork(ctx, iid, "pause"); err != nil {
 			return out, err
 		}
 		out.State = "paused"
@@ -197,7 +197,7 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 			return out, fmt.Errorf("请填写删除原因")
 		}
 		if node.State == "running" {
-			if err := s.registry.ControlWork(ctx, iid, "cancel"); err != nil {
+			if err := s.engine.ControlWork(ctx, iid, "cancel"); err != nil {
 				return out, err
 			}
 		}
@@ -207,8 +207,8 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 			if err != nil {
 				return out, err
 			}
-			s.registry.CancelWorkerSide(id, expID, iid)
-			s.registry.NotifyCancelled(id, iid, summary, reason)
+			s.engine.CancelWorkerSide(id, expID, iid)
+			s.engine.NotifyCancelled(id, iid, summary, reason)
 			out.Deleted = &dto.IntentCleanup{
 				Intents: cleanup.Intents, Facts: cleanup.Facts,
 				Findings: cleanup.Findings, Activities: cleanup.Activities,
@@ -218,8 +218,8 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 			if _, err := s.nodes.SoftDeleteIntent(expID, iid, reason); err != nil {
 				return out, err
 			}
-			s.registry.CancelWorkerSide(id, expID, iid)
-			s.registry.NotifyCancelled(id, iid, summary, reason)
+			s.engine.CancelWorkerSide(id, expID, iid)
+			s.engine.NotifyCancelled(id, iid, summary, reason)
 			out.State = db.StateIntentDeleted
 		}
 	default:
@@ -253,7 +253,7 @@ func (s *service) RerunIntent(ctx context.Context, id, iidRaw string) (dto.Inten
 	if err != nil {
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Invalid, "bad intent id")
 	}
-	release, ok := s.registry.BeginOperation(id)
+	release, ok := s.engine.BeginOperation(id)
 	if !ok {
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
@@ -289,7 +289,7 @@ func (s *service) RerunBlocked(ctx context.Context, id string) (dto.IntentRerunR
 	if err := s.CheckExists(ctx, id); err != nil {
 		return dto.IntentRerunResult{}, err
 	}
-	release, ok := s.registry.BeginOperation(id)
+	release, ok := s.engine.BeginOperation(id)
 	if !ok {
 		return dto.IntentRerunResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法重跑意图")
 	}
@@ -362,7 +362,7 @@ func (s *service) SendWorkerMessage(ctx context.Context, id string, iid int64, i
 	if !requestid.Valid(requestID) {
 		return dto.WorkerMessageResult{}, apperrors.New(apperrors.Invalid, "request_id 必须是 1-128 位字母、数字、-、_、. 或 :")
 	}
-	if err := s.registry.WorkerGate(id); err != nil {
+	if err := s.engine.WorkerGate(id); err != nil {
 		return dto.WorkerMessageResult{}, err
 	}
 	expID, ok := s.registry.ExplorationID(id)
@@ -399,7 +399,7 @@ func (s *service) SendWorkerMessage(ctx context.Context, id string, iid int64, i
 			return dto.WorkerMessageResult{}, err
 		}
 	}
-	if err := s.registry.RunDetachedIntent(ctx, id, iid, requestID, message, agentMessage); err != nil {
+	if err := s.engine.RunDetachedIntent(ctx, id, iid, requestID, message, agentMessage); err != nil {
 		if errors.Is(err, db.ErrIntentStateConflict) {
 			return dto.WorkerMessageResult{}, apperrors.New(apperrors.Conflict, err.Error())
 		}

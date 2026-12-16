@@ -27,6 +27,9 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 	store := mockdb.NewMockTaskStore(t)
 	settings := mockcomponent.NewMockSettings(t)
 	e := testEngine()
+	e.appCtx = t.Context()
+	e.chat = drainChat{}
+	e.drainSide = func(context.Context, string) error { return nil }
 	e.settings = settings
 	e.planner.Store = store
 	e.resources.Deadlines.Store = store
@@ -42,7 +45,7 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 	runs.Users = &lifecycle.Group{}
 	t.Cleanup(func() { runs.Users.Cancel(context.Canceled); runs.Users.Wait() })
 	return &scheduler{
-		Context: t.Context(), registry: registry, Runs: runs, engine: e,
+		registry: registry, Runs: runs, engine: e,
 		Store: store, Settings: settings, Events: e.resources.Events, Deadlines: e.resources.Deadlines,
 	}, store, settings
 }
@@ -56,6 +59,7 @@ func TestSchedulerRequiresExactTaskID(t *testing.T) {
 	s, _, _ := admissionFixture(t, task)
 	require.True(t, s.registry.SelectActive("7"))
 	for _, id := range []string{"", "active", "007", "missing"} {
+		require.EqualError(t, s.CommitPause(id, PauseByUser, allowControl), "task not found")
 		_, err := s.Admit(id, "resume")
 		require.EqualError(t, err, "task not found")
 		_, err = s.ResumePaused(id, allowControl)
@@ -533,7 +537,7 @@ func TestBootstrapStopsWhenDeletedDuringInitialization(t *testing.T) {
 		require.NoError(t, ctx.Err())
 		require.True(t, s.BeginDelete(info.ID))
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
-		require.NoError(t, s.Context.Err())
+		require.NoError(t, s.engine.appCtx.Err())
 		return []string{"discarded"}
 	}).Once().NotBefore(round)
 
@@ -560,7 +564,7 @@ func TestBootstrapPublishesSummariesBeforeWakingPlanner(t *testing.T) {
 	}
 	mock.InOrder(
 		expect("round", "第 0 轮目标拆解"),
-		goals.EXPECT().Initialize(s.Runs.ExecContext(s.Context, info.ID), info).Return([]string{"first", "[class] second"}).Once(),
+		goals.EXPECT().Initialize(s.Runs.ExecContext(s.engine.appCtx, info.ID), info).Return([]string{"first", "[class] second"}).Once(),
 		expect("text", "first"),
 		expect("text", "[class] second"),
 	)
@@ -573,7 +577,7 @@ func TestBootstrapAdmissionClearsQueuedPauseBarrier(t *testing.T) {
 	s, _, _ := admissionFixture(t, task)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	s.Context = ctx
+	s.engine.appCtx = ctx
 	s.Runs.Pause(task.TaskID(), context.Canceled)
 	s.startAdmittedTask(task, "bootstrap")
 	s.Runs.Users.Wait()
@@ -618,4 +622,18 @@ func TestPromotedBootstrapHoldsOperationUntilInitializationStops(t *testing.T) {
 	s.Runs.Users.Wait()
 	require.Zero(t, s.Runs.InflightCount("7"))
 	require.False(t, s.Runs.Started("7"))
+}
+
+func TestPauseRespectsDeleteBarrier(t *testing.T) {
+	task := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "running"})
+	s, _, _ := admissionFixture(t, task)
+	require.True(t, s.BeginDelete("7"))
+	err := s.CommitPause("7", PauseByUser, func(LifecycleState) error {
+		t.Fatal("pause validation ran after deletion started")
+		return nil
+	})
+	require.EqualError(t, err, "任务正在删除，无法控制")
+	require.True(t, s.engine.IsDeleting("7"))
+	require.Zero(t, s.Runs.InflightCount("7"))
+	require.False(t, task.LifecycleState().Paused)
 }

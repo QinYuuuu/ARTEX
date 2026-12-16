@@ -33,7 +33,10 @@ func LookupArchives(cfg *config.Config) (Registry, ArchiveSignal, error) {
 
 // archiveWorker is available only from a binding with execution resources.
 // Read-only registries cannot use archive operations.
-type archiveWorker struct{ registry *taskRegistry }
+type archiveWorker struct {
+	registry  *taskRegistry
+	scheduler *scheduler
+}
 
 func LookupArchiveWorker(cfg *config.Config) (ArchiveLifecycle, ArchiveSignal, error) {
 	b, err := lookupBinding(cfg)
@@ -44,30 +47,29 @@ func LookupArchiveWorker(cfg *config.Config) (ArchiveLifecycle, ArchiveSignal, e
 	if r.execution == nil {
 		return nil, nil, errExecutionUnavailable
 	}
-	return archiveWorker{registry: r}, &b.archives, nil
+	return archiveWorker{registry: r, scheduler: r.execution.Scheduler}, &b.archives, nil
 }
 
 func (w archiveWorker) BeginArchive(id string) bool {
-	return w.registry.BeginDelete(id)
+	return w.scheduler.BeginDelete(id)
 }
 
 func (w archiveWorker) AbortArchive(id string) {
-	w.registry.AbortDelete(id)
+	w.scheduler.AbortDelete(id)
 }
 
 func (w archiveWorker) DrainArchive(ctx context.Context, id string) error {
-	return w.registry.DrainTask(ctx, id, "任务仍有运行中的 Agent，请先暂停后重试归档")
+	return w.scheduler.engine.DrainTask(ctx, id, "任务仍有运行中的 Agent，请先暂停后重试归档")
 }
 
 // ForgetArchived runs after the archive commits. Unlike permanent deletion,
 // archiving stops execution and evicts cached agents before removing the handle.
 func (w archiveWorker) ForgetArchived(id string, numericID int64) {
-	w.registry.StopExecution(id)
+	w.scheduler.engine.StopTask(id)
 	w.registry.Forget(id, numericID)
 }
 
 func (w archiveWorker) LoadRestoredTask(id int64) {
-	exec := w.registry.execution
 	// A refresh may load several tasks. Restore barriers only for the requested
 	// ID, including when a previous refresh already published its handle.
 	key := strconv.FormatInt(id, 10)
@@ -82,6 +84,6 @@ func (w archiveWorker) LoadRestoredTask(id int64) {
 		restored = w.registry.exact(key)
 	}
 	if restored != nil {
-		exec.restoreState(restored, restored.LifecycleState())
+		w.scheduler.engine.restoreState(restored, restored.LifecycleState())
 	}
 }

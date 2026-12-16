@@ -15,8 +15,9 @@ import (
 
 func TestPrepareGoalMessages(t *testing.T) {
 	registry := registryWithTask(t, "7")
-	registry.EXPECT().BeginOperation("7").Return(nil, false).Times(3)
-	s := &service{registry: registry}
+	engine := mockruntime.NewMockEngine(t)
+	engine.EXPECT().BeginOperation("7").Return(nil, false).Times(3)
+	s := &service{registry: registry, engine: engine}
 	for action, want := range map[string]string{
 		"add": "任务正在删除,无法新增目标", "edit": "任务正在删除,无法修改目标", "delete": "任务正在删除,无法删除目标",
 	} {
@@ -83,12 +84,12 @@ func TestListGoalsRequiresExactTaskAndStore(t *testing.T) {
 }
 
 func TestDeleteGoalOnlyNotifiesAfterSuccess(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
 	var events []string
 	notify := func(text string) { events = append(events, "notify "+text) }
-	s := &service{registry: registry, nodes: store}
-	registry.EXPECT().GoalDeletionTarget("7").Return(70, notify, true).Times(2)
+	s := &service{scheduler: scheduler, nodes: store}
+	scheduler.EXPECT().GoalDeletionTarget("7").Return(70, notify, true).Times(2)
 	node := &db.Node{Kind: db.KindGoal, Payload: []byte(`{"text":"original"}`)}
 	store.EXPECT().GetNode(int64(70), int64(42)).Return(node, nil).Times(2)
 	failure := errors.New("delete failed")
@@ -105,12 +106,12 @@ func TestDeleteGoalOnlyNotifiesAfterSuccess(t *testing.T) {
 }
 
 func TestDeleteGoalRejectsMissingTaskOrInvalidNode(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
-	s := &service{registry: registry}
-	registry.EXPECT().GoalDeletionTarget("7").Return(0, nil, false).Once()
+	scheduler := mockruntime.NewMockTaskScheduler(t)
+	s := &service{scheduler: scheduler}
+	scheduler.EXPECT().GoalDeletionTarget("7").Return(0, nil, false).Once()
 	require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), s.DeleteGoal(t.Context(), "7", 42))
 
-	registry.EXPECT().GoalDeletionTarget("7").Return(70, func(string) { t.Fatal("unexpected notification") }, true).Times(4)
+	scheduler.EXPECT().GoalDeletionTarget("7").Return(70, func(string) { t.Fatal("unexpected notification") }, true).Times(4)
 	s.nodes = nil
 	var app *apperrors.Error
 	require.ErrorAs(t, s.DeleteGoal(t.Context(), "7", 42), &app)
@@ -128,16 +129,16 @@ func TestDeleteGoalRejectsMissingTaskOrInvalidNode(t *testing.T) {
 }
 
 func TestEditGoalPublishesBeforeReadback(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
-	s := &service{registry: registry, nodes: store}
+	s := &service{scheduler: scheduler, nodes: store}
 	var events []string
 	publish := func(oldText, newText string) {
 		require.Equal(t, "original", oldText)
 		require.Equal(t, "edited", newText)
 		events = append(events, "publish")
 	}
-	registry.EXPECT().GoalEditTarget("7").Return(70, publish, true).Times(3)
+	scheduler.EXPECT().GoalEditTarget("7").Return(70, publish, true).Times(3)
 	original := &db.Node{Kind: db.KindGoal, Payload: []byte(`{"text":"original"}`)}
 	in := dto.GoalInput{Text: " edited ", VulnClass: " authz "}
 	failure := errors.New("write failed")
@@ -175,25 +176,25 @@ func TestEditGoalPublishesBeforeReadback(t *testing.T) {
 }
 
 func TestEditGoalRejectsMissingTaskAndNonGoal(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
-	s := &service{registry: registry, nodes: store}
+	s := &service{scheduler: scheduler, nodes: store}
 	in := dto.GoalInput{Text: "change"}
-	registry.EXPECT().GoalEditTarget("7").Return(0, nil, false).Once()
+	scheduler.EXPECT().GoalEditTarget("7").Return(0, nil, false).Once()
 	_, err := s.EditGoal(t.Context(), "7", 42, in)
 	require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
-	registry.EXPECT().GoalEditTarget("7").Return(70, nil, true).Once()
+	scheduler.EXPECT().GoalEditTarget("7").Return(70, nil, true).Once()
 	store.EXPECT().GetNode(int64(70), int64(42)).Return(&db.Node{Kind: db.KindFact}, nil).Once()
 	_, err = s.EditGoal(t.Context(), "7", 42, in)
 	require.Equal(t, apperrors.New(apperrors.NotFound, "目标不存在"), err)
 }
 
 func TestAddGoalLinksBeforePublishingAndReadingBack(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
-	s := &service{registry: registry, nodes: store}
+	s := &service{scheduler: scheduler, nodes: store}
 	var events []string
-	registry.EXPECT().GoalAdditionTarget("7").Return(70, func(text string) {
+	scheduler.EXPECT().GoalAdditionTarget("7").Return(70, func(text string) {
 		require.Equal(t, "goal", text)
 		events = append(events, "publish")
 	}, true).Once()
@@ -228,15 +229,15 @@ func TestAddGoalLinksBeforePublishingAndReadingBack(t *testing.T) {
 }
 
 func TestAddGoalFailureBoundaries(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
-	s := &service{registry: registry}
+	scheduler := mockruntime.NewMockTaskScheduler(t)
+	s := &service{scheduler: scheduler}
 	in := dto.GoalInput{Text: " goal ", VulnClass: " "}
-	registry.EXPECT().GoalAdditionTarget("7").Return(0, nil, false).Once()
+	scheduler.EXPECT().GoalAdditionTarget("7").Return(0, nil, false).Once()
 	_, err := s.AddGoal(t.Context(), "7", in)
 	require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
 
 	var published []string
-	registry.EXPECT().GoalAdditionTarget("7").Return(70, func(text string) {
+	scheduler.EXPECT().GoalAdditionTarget("7").Return(70, func(text string) {
 		published = append(published, text)
 	}, true).Times(3)
 	s.nodes = nil

@@ -25,6 +25,7 @@ type service struct {
 	nodes     db.ExplorationNodeStore
 	assets    db.AssetStore
 	registry  taskruntime.Registry
+	engine    taskruntime.Engine
 	state     *chatruntime.State
 	execution chatruntime.Execution
 	mentions  component.ChatMentions
@@ -35,7 +36,7 @@ var _ component.Chat = (*service)(nil)
 
 // New constructs chat stores and borrows the shared chat/task runtimes.
 func New(cfg *config.Config, workDir string) (component.Chat, error) {
-	registry, err := taskruntime.Lookup(cfg)
+	registry, scheduler, err := taskruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create chat component: %w", err)
 	}
@@ -56,6 +57,7 @@ func New(cfg *config.Config, workDir string) (component.Chat, error) {
 		nodes:     db.NewExplorationNodeStore(),
 		assets:    db.NewAssetStore(),
 		registry:  registry,
+		engine:    scheduler.Engine(),
 		state:     state,
 		execution: execution,
 		mentions:  mentions,
@@ -104,7 +106,7 @@ func (s *service) PrepareUpload(ctx context.Context, scope, id string) (dto.Chat
 		if _, ok := s.registry.ResolveTask(id); !ok {
 			return dto.ChatUploadTarget{}, apperrors.New(apperrors.NotFound, "task not found")
 		}
-		release, ok := s.registry.BeginOperation(id)
+		release, ok := s.engine.BeginOperation(id)
 		if !ok {
 			return dto.ChatUploadTarget{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法上传附件")
 		}

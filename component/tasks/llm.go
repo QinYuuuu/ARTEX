@@ -86,7 +86,7 @@ func (s *service) replaceLLM(id string, ids []int64, active int64) (dto.TaskLLMU
 		ReopenedIntents:    reopened,
 	}
 	if !sameOptionalID(before.ActiveID, after.ActiveID) {
-		event, emitErr := s.registry.EmitActivity(id, llmruntime.ManualSwitchActivity(s.profiles, before.ActiveID, after.ActiveID))
+		event, emitErr := s.engine.EmitTaskActivity(id, llmruntime.ManualSwitchActivity(s.profiles, before.ActiveID, after.ActiveID))
 		if emitErr == nil {
 			out.SwitchEvent = &event
 		}

@@ -386,6 +386,69 @@ func (_c *MockEngine_ControlWork_Call) RunAndReturn(run func(context1 context.Co
 	return _c
 }
 
+// DrainTask provides a mock function for the type MockEngine
+func (_mock *MockEngine) DrainTask(ctx context.Context, id string, busyMessage string) error {
+	ret := _mock.Called(ctx, id, busyMessage)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DrainTask")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = returnFunc(ctx, id, busyMessage)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockEngine_DrainTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DrainTask'
+type MockEngine_DrainTask_Call struct {
+	*mock.Call
+}
+
+// DrainTask is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - busyMessage string
+func (_e *MockEngine_Expecter) DrainTask(ctx any, id any, busyMessage any) *MockEngine_DrainTask_Call {
+	return &MockEngine_DrainTask_Call{Call: _e.mock.On("DrainTask", ctx, id, busyMessage)}
+}
+
+func (_c *MockEngine_DrainTask_Call) Run(run func(ctx context.Context, id string, busyMessage string)) *MockEngine_DrainTask_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockEngine_DrainTask_Call) Return(err error) *MockEngine_DrainTask_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockEngine_DrainTask_Call) RunAndReturn(run func(ctx context.Context, id string, busyMessage string) error) *MockEngine_DrainTask_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // EmitActivity provides a mock function for the type MockEngine
 func (_mock *MockEngine) EmitActivity(handle task.Handle, activity task.Activity) dto.Activity {
 	ret := _mock.Called(handle, activity)
@@ -439,6 +502,72 @@ func (_c *MockEngine_EmitActivity_Call) Return(activity1 dto.Activity) *MockEngi
 }
 
 func (_c *MockEngine_EmitActivity_Call) RunAndReturn(run func(handle task.Handle, activity task.Activity) dto.Activity) *MockEngine_EmitActivity_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// EmitTaskActivity provides a mock function for the type MockEngine
+func (_mock *MockEngine) EmitTaskActivity(s string, activity task.Activity) (dto.Activity, error) {
+	ret := _mock.Called(s, activity)
+
+	if len(ret) == 0 {
+		panic("no return value specified for EmitTaskActivity")
+	}
+
+	var r0 dto.Activity
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(string, task.Activity) (dto.Activity, error)); ok {
+		return returnFunc(s, activity)
+	}
+	if returnFunc, ok := ret.Get(0).(func(string, task.Activity) dto.Activity); ok {
+		r0 = returnFunc(s, activity)
+	} else {
+		r0 = ret.Get(0).(dto.Activity)
+	}
+	if returnFunc, ok := ret.Get(1).(func(string, task.Activity) error); ok {
+		r1 = returnFunc(s, activity)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockEngine_EmitTaskActivity_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'EmitTaskActivity'
+type MockEngine_EmitTaskActivity_Call struct {
+	*mock.Call
+}
+
+// EmitTaskActivity is a helper method to define mock.On call
+//   - s string
+//   - activity task.Activity
+func (_e *MockEngine_Expecter) EmitTaskActivity(s any, activity any) *MockEngine_EmitTaskActivity_Call {
+	return &MockEngine_EmitTaskActivity_Call{Call: _e.mock.On("EmitTaskActivity", s, activity)}
+}
+
+func (_c *MockEngine_EmitTaskActivity_Call) Run(run func(s string, activity task.Activity)) *MockEngine_EmitTaskActivity_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 task.Activity
+		if args[1] != nil {
+			arg1 = args[1].(task.Activity)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockEngine_EmitTaskActivity_Call) Return(activity1 dto.Activity, err error) *MockEngine_EmitTaskActivity_Call {
+	_c.Call.Return(activity1, err)
+	return _c
+}
+
+func (_c *MockEngine_EmitTaskActivity_Call) RunAndReturn(run func(s string, activity task.Activity) (dto.Activity, error)) *MockEngine_EmitTaskActivity_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -749,48 +878,60 @@ func (_c *MockEngine_LookupExact_Call) RunAndReturn(run func(s string) (task.Han
 	return _c
 }
 
-// Pause provides a mock function for the type MockEngine
-func (_mock *MockEngine) Pause(s string, pauseCause task.PauseCause) {
-	_mock.Called(s, pauseCause)
+// NotifyCancelled provides a mock function for the type MockEngine
+func (_mock *MockEngine) NotifyCancelled(s string, n int64, s1 string, s2 string) {
+	_mock.Called(s, n, s1, s2)
 	return
 }
 
-// MockEngine_Pause_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Pause'
-type MockEngine_Pause_Call struct {
+// MockEngine_NotifyCancelled_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NotifyCancelled'
+type MockEngine_NotifyCancelled_Call struct {
 	*mock.Call
 }
 
-// Pause is a helper method to define mock.On call
+// NotifyCancelled is a helper method to define mock.On call
 //   - s string
-//   - pauseCause task.PauseCause
-func (_e *MockEngine_Expecter) Pause(s any, pauseCause any) *MockEngine_Pause_Call {
-	return &MockEngine_Pause_Call{Call: _e.mock.On("Pause", s, pauseCause)}
+//   - n int64
+//   - s1 string
+//   - s2 string
+func (_e *MockEngine_Expecter) NotifyCancelled(s any, n any, s1 any, s2 any) *MockEngine_NotifyCancelled_Call {
+	return &MockEngine_NotifyCancelled_Call{Call: _e.mock.On("NotifyCancelled", s, n, s1, s2)}
 }
 
-func (_c *MockEngine_Pause_Call) Run(run func(s string, pauseCause task.PauseCause)) *MockEngine_Pause_Call {
+func (_c *MockEngine_NotifyCancelled_Call) Run(run func(s string, n int64, s1 string, s2 string)) *MockEngine_NotifyCancelled_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
 			arg0 = args[0].(string)
 		}
-		var arg1 task.PauseCause
+		var arg1 int64
 		if args[1] != nil {
-			arg1 = args[1].(task.PauseCause)
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
 		}
 		run(
 			arg0,
 			arg1,
+			arg2,
+			arg3,
 		)
 	})
 	return _c
 }
 
-func (_c *MockEngine_Pause_Call) Return() *MockEngine_Pause_Call {
+func (_c *MockEngine_NotifyCancelled_Call) Return() *MockEngine_NotifyCancelled_Call {
 	_c.Call.Return()
 	return _c
 }
 
-func (_c *MockEngine_Pause_Call) RunAndReturn(run func(s string, pauseCause task.PauseCause)) *MockEngine_Pause_Call {
+func (_c *MockEngine_NotifyCancelled_Call) RunAndReturn(run func(s string, n int64, s1 string, s2 string)) *MockEngine_NotifyCancelled_Call {
 	_c.Run(run)
 	return _c
 }
@@ -890,103 +1031,17 @@ func (_c *MockEngine_ReadyForTask_Call) RunAndReturn(run func(handle task.Handle
 	return _c
 }
 
-// Resume provides a mock function for the type MockEngine
-func (_mock *MockEngine) Resume(handle task.Handle) {
-	_mock.Called(handle)
-	return
-}
-
-// MockEngine_Resume_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Resume'
-type MockEngine_Resume_Call struct {
-	*mock.Call
-}
-
-// Resume is a helper method to define mock.On call
-//   - handle task.Handle
-func (_e *MockEngine_Expecter) Resume(handle any) *MockEngine_Resume_Call {
-	return &MockEngine_Resume_Call{Call: _e.mock.On("Resume", handle)}
-}
-
-func (_c *MockEngine_Resume_Call) Run(run func(handle task.Handle)) *MockEngine_Resume_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 task.Handle
-		if args[0] != nil {
-			arg0 = args[0].(task.Handle)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockEngine_Resume_Call) Return() *MockEngine_Resume_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockEngine_Resume_Call) RunAndReturn(run func(handle task.Handle)) *MockEngine_Resume_Call {
-	_c.Run(run)
-	return _c
-}
-
-// Run provides a mock function for the type MockEngine
-func (_mock *MockEngine) Run(context1 context.Context, handle task.Handle) {
-	_mock.Called(context1, handle)
-	return
-}
-
-// MockEngine_Run_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Run'
-type MockEngine_Run_Call struct {
-	*mock.Call
-}
-
-// Run is a helper method to define mock.On call
-//   - context1 context.Context
-//   - handle task.Handle
-func (_e *MockEngine_Expecter) Run(context1 any, handle any) *MockEngine_Run_Call {
-	return &MockEngine_Run_Call{Call: _e.mock.On("Run", context1, handle)}
-}
-
-func (_c *MockEngine_Run_Call) Run(run func(context1 context.Context, handle task.Handle)) *MockEngine_Run_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 task.Handle
-		if args[1] != nil {
-			arg1 = args[1].(task.Handle)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockEngine_Run_Call) Return() *MockEngine_Run_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockEngine_Run_Call) RunAndReturn(run func(context1 context.Context, handle task.Handle)) *MockEngine_Run_Call {
-	_c.Run(run)
-	return _c
-}
-
 // RunDetachedIntent provides a mock function for the type MockEngine
-func (_mock *MockEngine) RunDetachedIntent(context1 context.Context, handle task.Handle, n int64, s string, s1 string, s2 string) error {
-	ret := _mock.Called(context1, handle, n, s, s1, s2)
+func (_mock *MockEngine) RunDetachedIntent(context1 context.Context, s string, n int64, s1 string, s2 string, s3 string) error {
+	ret := _mock.Called(context1, s, n, s1, s2, s3)
 
 	if len(ret) == 0 {
 		panic("no return value specified for RunDetachedIntent")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, task.Handle, int64, string, string, string) error); ok {
-		r0 = returnFunc(context1, handle, n, s, s1, s2)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, string, string, string) error); ok {
+		r0 = returnFunc(context1, s, n, s1, s2, s3)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -1000,24 +1055,24 @@ type MockEngine_RunDetachedIntent_Call struct {
 
 // RunDetachedIntent is a helper method to define mock.On call
 //   - context1 context.Context
-//   - handle task.Handle
-//   - n int64
 //   - s string
+//   - n int64
 //   - s1 string
 //   - s2 string
-func (_e *MockEngine_Expecter) RunDetachedIntent(context1 any, handle any, n any, s any, s1 any, s2 any) *MockEngine_RunDetachedIntent_Call {
-	return &MockEngine_RunDetachedIntent_Call{Call: _e.mock.On("RunDetachedIntent", context1, handle, n, s, s1, s2)}
+//   - s3 string
+func (_e *MockEngine_Expecter) RunDetachedIntent(context1 any, s any, n any, s1 any, s2 any, s3 any) *MockEngine_RunDetachedIntent_Call {
+	return &MockEngine_RunDetachedIntent_Call{Call: _e.mock.On("RunDetachedIntent", context1, s, n, s1, s2, s3)}
 }
 
-func (_c *MockEngine_RunDetachedIntent_Call) Run(run func(context1 context.Context, handle task.Handle, n int64, s string, s1 string, s2 string)) *MockEngine_RunDetachedIntent_Call {
+func (_c *MockEngine_RunDetachedIntent_Call) Run(run func(context1 context.Context, s string, n int64, s1 string, s2 string, s3 string)) *MockEngine_RunDetachedIntent_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 task.Handle
+		var arg1 string
 		if args[1] != nil {
-			arg1 = args[1].(task.Handle)
+			arg1 = args[1].(string)
 		}
 		var arg2 int64
 		if args[2] != nil {
@@ -1052,40 +1107,29 @@ func (_c *MockEngine_RunDetachedIntent_Call) Return(err error) *MockEngine_RunDe
 	return _c
 }
 
-func (_c *MockEngine_RunDetachedIntent_Call) RunAndReturn(run func(context1 context.Context, handle task.Handle, n int64, s string, s1 string, s2 string) error) *MockEngine_RunDetachedIntent_Call {
+func (_c *MockEngine_RunDetachedIntent_Call) RunAndReturn(run func(context1 context.Context, s string, n int64, s1 string, s2 string, s3 string) error) *MockEngine_RunDetachedIntent_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
-// Settling provides a mock function for the type MockEngine
-func (_mock *MockEngine) Settling(s string) bool {
-	ret := _mock.Called(s)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Settling")
-	}
-
-	var r0 bool
-	if returnFunc, ok := ret.Get(0).(func(string) bool); ok {
-		r0 = returnFunc(s)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	return r0
+// RunTask provides a mock function for the type MockEngine
+func (_mock *MockEngine) RunTask(s string) {
+	_mock.Called(s)
+	return
 }
 
-// MockEngine_Settling_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Settling'
-type MockEngine_Settling_Call struct {
+// MockEngine_RunTask_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunTask'
+type MockEngine_RunTask_Call struct {
 	*mock.Call
 }
 
-// Settling is a helper method to define mock.On call
+// RunTask is a helper method to define mock.On call
 //   - s string
-func (_e *MockEngine_Expecter) Settling(s any) *MockEngine_Settling_Call {
-	return &MockEngine_Settling_Call{Call: _e.mock.On("Settling", s)}
+func (_e *MockEngine_Expecter) RunTask(s any) *MockEngine_RunTask_Call {
+	return &MockEngine_RunTask_Call{Call: _e.mock.On("RunTask", s)}
 }
 
-func (_c *MockEngine_Settling_Call) Run(run func(s string)) *MockEngine_Settling_Call {
+func (_c *MockEngine_RunTask_Call) Run(run func(s string)) *MockEngine_RunTask_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
@@ -1098,58 +1142,12 @@ func (_c *MockEngine_Settling_Call) Run(run func(s string)) *MockEngine_Settling
 	return _c
 }
 
-func (_c *MockEngine_Settling_Call) Return(b bool) *MockEngine_Settling_Call {
-	_c.Call.Return(b)
-	return _c
-}
-
-func (_c *MockEngine_Settling_Call) RunAndReturn(run func(s string) bool) *MockEngine_Settling_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// StartDeadline provides a mock function for the type MockEngine
-func (_mock *MockEngine) StartDeadline(context1 context.Context, handle task.Handle) {
-	_mock.Called(context1, handle)
-	return
-}
-
-// MockEngine_StartDeadline_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StartDeadline'
-type MockEngine_StartDeadline_Call struct {
-	*mock.Call
-}
-
-// StartDeadline is a helper method to define mock.On call
-//   - context1 context.Context
-//   - handle task.Handle
-func (_e *MockEngine_Expecter) StartDeadline(context1 any, handle any) *MockEngine_StartDeadline_Call {
-	return &MockEngine_StartDeadline_Call{Call: _e.mock.On("StartDeadline", context1, handle)}
-}
-
-func (_c *MockEngine_StartDeadline_Call) Run(run func(context1 context.Context, handle task.Handle)) *MockEngine_StartDeadline_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 task.Handle
-		if args[1] != nil {
-			arg1 = args[1].(task.Handle)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockEngine_StartDeadline_Call) Return() *MockEngine_StartDeadline_Call {
+func (_c *MockEngine_RunTask_Call) Return() *MockEngine_RunTask_Call {
 	_c.Call.Return()
 	return _c
 }
 
-func (_c *MockEngine_StartDeadline_Call) RunAndReturn(run func(context1 context.Context, handle task.Handle)) *MockEngine_StartDeadline_Call {
+func (_c *MockEngine_RunTask_Call) RunAndReturn(run func(s string)) *MockEngine_RunTask_Call {
 	_c.Run(run)
 	return _c
 }
@@ -1303,8 +1301,8 @@ func (_c *MockEngine_StopTask_Call) RunAndReturn(run func(s string)) *MockEngine
 }
 
 // Touch provides a mock function for the type MockEngine
-func (_mock *MockEngine) Touch(handle task.Handle) {
-	_mock.Called(handle)
+func (_mock *MockEngine) Touch(s string) {
+	_mock.Called(s)
 	return
 }
 
@@ -1314,16 +1312,16 @@ type MockEngine_Touch_Call struct {
 }
 
 // Touch is a helper method to define mock.On call
-//   - handle task.Handle
-func (_e *MockEngine_Expecter) Touch(handle any) *MockEngine_Touch_Call {
-	return &MockEngine_Touch_Call{Call: _e.mock.On("Touch", handle)}
+//   - s string
+func (_e *MockEngine_Expecter) Touch(s any) *MockEngine_Touch_Call {
+	return &MockEngine_Touch_Call{Call: _e.mock.On("Touch", s)}
 }
 
-func (_c *MockEngine_Touch_Call) Run(run func(handle task.Handle)) *MockEngine_Touch_Call {
+func (_c *MockEngine_Touch_Call) Run(run func(s string)) *MockEngine_Touch_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 task.Handle
+		var arg0 string
 		if args[0] != nil {
-			arg0 = args[0].(task.Handle)
+			arg0 = args[0].(string)
 		}
 		run(
 			arg0,
@@ -1337,7 +1335,58 @@ func (_c *MockEngine_Touch_Call) Return() *MockEngine_Touch_Call {
 	return _c
 }
 
-func (_c *MockEngine_Touch_Call) RunAndReturn(run func(handle task.Handle)) *MockEngine_Touch_Call {
+func (_c *MockEngine_Touch_Call) RunAndReturn(run func(s string)) *MockEngine_Touch_Call {
 	_c.Run(run)
+	return _c
+}
+
+// WorkerGate provides a mock function for the type MockEngine
+func (_mock *MockEngine) WorkerGate(s string) error {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for WorkerGate")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(string) error); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockEngine_WorkerGate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WorkerGate'
+type MockEngine_WorkerGate_Call struct {
+	*mock.Call
+}
+
+// WorkerGate is a helper method to define mock.On call
+//   - s string
+func (_e *MockEngine_Expecter) WorkerGate(s any) *MockEngine_WorkerGate_Call {
+	return &MockEngine_WorkerGate_Call{Call: _e.mock.On("WorkerGate", s)}
+}
+
+func (_c *MockEngine_WorkerGate_Call) Run(run func(s string)) *MockEngine_WorkerGate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockEngine_WorkerGate_Call) Return(err error) *MockEngine_WorkerGate_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockEngine_WorkerGate_Call) RunAndReturn(run func(s string) error) *MockEngine_WorkerGate_Call {
+	_c.Call.Return(run)
 	return _c
 }
