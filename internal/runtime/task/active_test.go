@@ -17,7 +17,7 @@ func (h queueHandle) LifecycleState() LifecycleState { return LifecycleState{Que
 func TestActiveSelectionAndQueueLookup(t *testing.T) {
 	var registry taskRegistry
 	require.Empty(t, registry.ActiveID())
-	registry.Write(func(tasks Writer) {
+	registry.write(func(tasks registryWriter) {
 		tasks.Put(queueHandle{fixtureHandle: "7", queued: func() bool {
 			require.True(t, registry.state().mu.TryLock(), "queue lookup must release the registry lock before reading the handle")
 			registry.state().mu.Unlock()
@@ -33,7 +33,7 @@ func TestActiveSelectionAndQueueLookup(t *testing.T) {
 	require.True(t, exists)
 	require.True(t, queued)
 
-	registry.Write(func(tasks Writer) { tasks.Delete("7") })
+	registry.write(func(tasks registryWriter) { tasks.Delete("7") })
 	require.Empty(t, registry.ActiveID(), "a missing handle must not be reported as active")
 	queued, exists = registry.TaskQueued("7")
 	require.False(t, exists)
@@ -53,7 +53,7 @@ func (h explorationHandle) Snapshot() TaskSnapshot {
 func TestResolveExplorationTaskKeepsSelectedHandle(t *testing.T) {
 	var registry taskRegistry
 	first := dto.ExplorationTask{ID: "7", ExplorationID: 17, Description: "first", SourceTaskIDs: []int64{3}}
-	registry.Write(func(tasks Writer) {
+	registry.write(func(tasks registryWriter) {
 		tasks.Put(explorationHandle{fixtureHandle: "7", snapshot: func() dto.ExplorationTask {
 			require.True(t, registry.state().mu.TryLock(), "snapshot must run outside the registry lock")
 			registry.state().mu.Unlock()
@@ -75,7 +75,7 @@ func TestResolveExplorationTaskKeepsSelectedHandle(t *testing.T) {
 		require.False(t, ok)
 		require.Zero(t, task)
 	}
-	registry.Write(func(tasks Writer) { tasks.SetActive("") })
+	registry.write(func(tasks registryWriter) { tasks.SetActive("") })
 	for _, id := range []string{"", "active"} {
 		_, ok = registry.ResolveExplorationTask(id)
 		require.False(t, ok)
@@ -87,7 +87,7 @@ func TestResolveExplorationTaskKeepsSelectedHandle(t *testing.T) {
 
 func TestReportSourceSelection(t *testing.T) {
 	var registry taskRegistry
-	registry.Write(func(tasks Writer) {
+	registry.write(func(tasks registryWriter) {
 		tasks.Put(fixtureHandle("7"))
 		tasks.Put(fixtureHandle("8"))
 		tasks.SetActive("7")
@@ -102,7 +102,7 @@ func TestReportSourceSelection(t *testing.T) {
 		require.False(t, ok)
 		require.Zero(t, source)
 	}
-	registry.Write(func(tasks Writer) { tasks.SetActive("") })
+	registry.write(func(tasks registryWriter) { tasks.SetActive("") })
 	for _, id := range []string{"", "active"} {
 		_, ok := registry.ReportSource(id)
 		require.False(t, ok)
@@ -126,7 +126,7 @@ func TestReportSourceRetainsSelectedHandleDuringSwitch(t *testing.T) {
 	var registry taskRegistry
 	first := dto.TaskReportSource{Description: "first", Goal: "original", ExplorationID: 17}
 	reading, resume := make(chan struct{}), make(chan struct{})
-	registry.Write(func(tasks Writer) {
+	registry.write(func(tasks registryWriter) {
 		tasks.Put(reportHandle{fixtureHandle: "7", read: func() dto.TaskReportSource {
 			close(reading)
 			<-resume
@@ -165,7 +165,7 @@ func (h auditHandle) AuditSnapshot() (dto.TaskAudit, bool) { return h.snapshot()
 func TestAuditSnapshotKeepsSelectionAndReleasesRegistryLock(t *testing.T) {
 	var registry taskRegistry
 	want := dto.TaskAudit{Entries: []dto.TaskAuditEntry{{TS: 1}}, Attributions: map[string]int{"ok": 1}}
-	registry.Write(func(tasks Writer) {
+	registry.write(func(tasks registryWriter) {
 		tasks.Put(auditHandle{fixtureHandle: "7", snapshot: func() (dto.TaskAudit, bool) {
 			require.True(t, registry.state().mu.TryLock(), "audit must run outside the registry lock")
 			registry.state().mu.Unlock()
@@ -190,7 +190,7 @@ func TestNotifyActiveReleasesLockAndFollowsSelection(t *testing.T) {
 	var registry taskRegistry
 	var notified []string
 	registry.NotifyActive()
-	registry.Write(func(tasks Writer) {
+	registry.write(func(tasks registryWriter) {
 		for _, id := range []string{"7", "8"} {
 			tasks.Put(workspaceHandle{fixtureHandle: fixtureHandle(id), notify: func() {
 				require.True(t, registry.state().mu.TryLock())
@@ -203,7 +203,7 @@ func TestNotifyActiveReleasesLockAndFollowsSelection(t *testing.T) {
 	registry.NotifyActive()
 	require.True(t, registry.SelectActive("8"))
 	registry.NotifyActive()
-	registry.Write(func(tasks Writer) { tasks.Delete("8") })
+	registry.write(func(tasks registryWriter) { tasks.Delete("8") })
 	registry.NotifyActive()
 	require.Equal(t, []string{"7", "8"}, notified)
 }

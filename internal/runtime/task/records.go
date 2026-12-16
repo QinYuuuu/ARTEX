@@ -21,7 +21,7 @@ func (r *taskRegistry) loadExisting() []Handle {
 		return nil
 	}
 	var loaded []Handle
-	r.Write(func(tasks Writer) {
+	r.write(func(tasks registryWriter) {
 		for _, initial := range states {
 			if tasks.Get(initial.Info.ID) != nil {
 				continue

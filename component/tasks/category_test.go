@@ -41,15 +41,14 @@ func TestCategoryAssignmentReturnsPublishedSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := mockdb.NewMockTaskCategoryStore(t)
 			registry := mockruntime.NewMockTaskRegistry(t)
-			queries := mockruntime.NewMockTaskReader(t)
-			s := &service{queries: queries, registry: registry, categories: store}
+			s := &service{registry: registry, categories: store}
 
 			after := &taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}, Lifecycle: taskruntime.LifecycleSnapshot{CategoryID: tc.id, CategoryName: tc.wantName}, Status: "running"}
 			mock.InOrder(
 				registry.EXPECT().Exists("7").Return(true).Once(),
 				expectCategoryCommit(t, registry, tc.id, []string{"7"}, tc.wantName),
 				store.EXPECT().SetTask(t.Context(), int64(7), tc.id).Return(tc.row, nil).Once(),
-				queries.EXPECT().Get("7").Return(after).Once(),
+				registry.EXPECT().Get("7").Return(after).Once(),
 			)
 			out, err := s.UpdateCategory(t.Context(), "7", dto.TaskCategoryPatch{Present: true, CategoryID: tc.id})
 			require.NoError(t, err)
@@ -64,8 +63,7 @@ func TestCategoryAssignmentFailureDoesNotPublish(t *testing.T) {
 	for _, batch := range []bool{false, true} {
 		store := mockdb.NewMockTaskCategoryStore(t)
 		registry := mockruntime.NewMockTaskRegistry(t)
-		queries := mockruntime.NewMockTaskReader(t)
-		s := &service{queries: queries, registry: registry, categories: store}
+		s := &service{registry: registry, categories: store}
 		expectCategoryCommit(t, registry, nil, nil, "")
 		failure := errors.New("database write failed")
 		var err error

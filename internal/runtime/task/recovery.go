@@ -13,7 +13,7 @@ func RestoreOnStartup(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	r := b.queries.registry
+	r := b.registry
 	if r.execution == nil {
 		return errExecutionUnavailable
 	}

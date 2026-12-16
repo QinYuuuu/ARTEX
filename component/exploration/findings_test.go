@@ -104,10 +104,10 @@ func TestFindingGroupsUseLiveStatusAndStatisticsIncludeArchives(t *testing.T) {
 	archives := mockdb.NewMockTaskArchiveStore(t)
 	archives.EXPECT().ArchivedTaskAggregates().Return(nil, nil).Once()
 	id, unloaded := int64(1), int64(2)
-	queries := mockruntime.NewMockTaskReader(t)
-	queries.EXPECT().TaskStatus("1").Return("running", true).Once()
-	queries.EXPECT().TaskStatus("2").Return("", false).Once()
-	s := &service{findings: store, statistics: stats, archives: archives, queries: queries}
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().TaskStatus("1").Return("running", true).Once()
+	registry.EXPECT().TaskStatus("2").Return("", false).Once()
+	s := &service{findings: store, statistics: stats, archives: archives, registry: registry}
 	store.EXPECT().ListFindingGroups(db.FindingFilter{}, 1, 10).Return([]db.FindingGroup{
 		{TaskID: &id, TaskStatus: "paused"},
 		{TaskID: nil, TaskStatus: "deleted"},

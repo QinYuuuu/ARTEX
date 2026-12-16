@@ -3,10 +3,10 @@ package task
 import "github.com/Autumn-27/artex/common/dto"
 
 // Resolve selects one handle under a single read lock. Only callers supporting
-// the active-task alias use this lookup. Exact-ID operations still use View.Get.
+// the active-task alias use this lookup. Exact-ID operations still use registryView.Get.
 func (r *taskRegistry) Resolve(id string) Handle {
 	var task Handle
-	r.Read(func(tasks View) {
+	r.read(func(tasks registryView) {
 		if id == "" || id == "active" {
 			task = tasks.Active()
 		} else {
@@ -65,14 +65,14 @@ func (r *taskRegistry) SelectActive(id string) bool {
 		return false
 	}
 	var selected bool
-	r.Write(func(tasks Writer) { selected = tasks.SetActive(id) })
+	r.write(func(tasks registryWriter) { selected = tasks.SetActive(id) })
 	return selected
 }
 
 // ActiveID returns an empty ID when the selected handle is no longer present.
 func (r *taskRegistry) ActiveID() string {
 	var id string
-	r.Read(func(tasks View) {
+	r.read(func(tasks registryView) {
 		if task := tasks.Active(); task != nil {
 			id = task.TaskID()
 		}

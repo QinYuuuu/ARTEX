@@ -8,17 +8,19 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// queries pairs a registry with its application's engine. It owns no task state.
-type queries struct {
-	registry *taskRegistry
-	engine   Engine
+// Query-only bindings may observe an engine without granting execution access.
+func (r *taskRegistry) queryEngine() Engine {
+	if r.execution != nil {
+		return r.execution.Engine
+	}
+	return r.readEngine
 }
 
 // Ordered returns the same display order to the runtime and the API. Capture
 // each sort key once so concurrent pin changes cannot change the comparator.
 func (r *taskRegistry) Ordered() []Handle {
 	var tasks []Handle
-	r.Read(func(v View) { tasks = v.List() })
+	r.read(func(v registryView) { tasks = v.List() })
 	type item struct {
 		task    Handle
 		pin, id int64
@@ -68,42 +70,46 @@ func snapshot(task Handle, engine Engine) TaskSnapshot {
 	return out
 }
 
-func (q *queries) List() []TaskSnapshot {
-	tasks := q.registry.Ordered()
+func (r *taskRegistry) List() []TaskSnapshot {
+	tasks := r.Ordered()
+	engine := r.queryEngine()
 	out := make([]TaskSnapshot, 0, len(tasks))
 	for _, task := range tasks {
-		out = append(out, snapshot(task, q.engine))
+		out = append(out, snapshot(task, engine))
 	}
 	return out
 }
 
-func (q *queries) Get(id string) *TaskSnapshot {
-	task := q.registry.exact(id)
+func (r *taskRegistry) Get(id string) *TaskSnapshot {
+	task := r.exact(id)
 	if task == nil {
 		return nil
 	}
-	out := snapshot(task, q.engine)
+	out := snapshot(task, r.queryEngine())
 	return &out
 }
 
 // IsDeleting checks the engine barrier directly for an already selected ID.
-func (q *queries) IsDeleting(id string) bool {
-	return q.engine != nil && q.engine.IsDeleting(id)
+func (r *taskRegistry) IsDeleting(id string) bool {
+	engine := r.queryEngine()
+	return engine != nil && engine.IsDeleting(id)
 }
 
-func (q *queries) TaskStatus(id string) (string, bool) {
-	task := q.registry.exact(id)
-	if task == nil || q.engine == nil {
+func (r *taskRegistry) TaskStatus(id string) (string, bool) {
+	task := r.exact(id)
+	engine := r.queryEngine()
+	if task == nil || engine == nil {
 		return "", false
 	}
-	return resolvedStatus(task, q.engine), true
+	return resolvedStatus(task, engine), true
 }
 
-func (q *queries) LastActivity(id string) int64 {
-	if q.engine == nil {
+func (r *taskRegistry) LastActivity(id string) int64 {
+	engine := r.queryEngine()
+	if engine == nil {
 		return 0
 	}
-	return q.engine.LastActivity(id)
+	return engine.LastActivity(id)
 }
 
 type EngineState struct {
@@ -119,14 +125,17 @@ type observation struct {
 	engine Engine
 }
 
-func (q *queries) Ready() bool { return q.engine != nil && q.engine.Ready() }
+func (r *taskRegistry) Ready() bool {
+	engine := r.queryEngine()
+	return engine != nil && engine.Ready()
+}
 
-func (q *queries) ResolveTask(id string) (Observation, bool) {
-	task := q.registry.Resolve(id)
+func (r *taskRegistry) ResolveTask(id string) (Observation, bool) {
+	task := r.Resolve(id)
 	if task == nil {
 		return nil, false
 	}
-	return observation{task: task, engine: q.engine}, true
+	return observation{task: task, engine: r.queryEngine()}, true
 }
 
 // TaskID reads identity without collecting report data or accessing storage.

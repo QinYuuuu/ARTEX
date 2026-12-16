@@ -38,15 +38,16 @@ func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (S
 		in.Agents == nil || in.Models == nil || in.Side == nil {
 		return nil, nil, errors.New("task execution resources are incomplete")
 	}
+	owner, _ := registry.(*taskRegistry)
 	runs := newRuns()
-	runs.Registry, runs.Users = registry, in.Users
+	runs.Registry, runs.Users = owner, in.Users
 	s := &scheduler{
 		Context: in.Context, Runs: runs, Store: in.Tasks, Settings: in.Settings, Events: in.Events,
 		Deadlines: &deadlines{Runs: runs, Store: in.Tasks},
 	}
 	s.initEngine(in)
 	request := in.RequestReconcile
-	release, err := bindExecution(cfg, registry, execution{
+	release, err := bindExecution(cfg, owner, execution{
 		Context: in.Context, Recovery: in.Recovery, Intents: in.Intents, Interceptor: in.Interceptor,
 		Admission: s, Engine: s.engine, RequestReconcile: func() { request(s.Reconcile) },
 		Drain:       drain{Chat: in.Chat, Runs: runs, SideQuestions: in.DrainSide},

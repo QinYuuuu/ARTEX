@@ -15,7 +15,7 @@ func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 	first := NewHandle(dto.TaskInfo{ID: "1"}, LifecycleSnapshot{Name: "live"}, LLMState{}, nil)
 	first.NotifyGoal([]string{"pending goal"})
 	wakeups := first.Wakeups()
-	registry.Write(func(w Writer) { w.Put(first); w.SetActive("1") })
+	registry.write(func(w registryWriter) { w.Put(first); w.SetActive("1") })
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
 		{Info: dto.TaskInfo{ID: "1"}, Lifecycle: dto.TaskLifecycle{Name: "stale persisted value"}},
 		{Info: dto.TaskInfo{ID: "2", CreatedAt: 100}, Lifecycle: dto.TaskLifecycle{Name: "newer"}},
@@ -39,7 +39,7 @@ func TestTaskRestoreIsolatesExecution(t *testing.T) {
 	old := registry.newHandle(initial)
 	old.NotifyHint([]string{"old hint"})
 	old.Hooks().PreToolUse(t.Context(), "Read", nil)
-	registry.Write(func(w Writer) { w.Put(old); w.SetActive("7") })
+	registry.write(func(w registryWriter) { w.Put(old); w.SetActive("7") })
 	registry.Forget("7", 7)
 
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{initial}, nil).Once()

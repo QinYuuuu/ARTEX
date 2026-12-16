@@ -16,7 +16,7 @@ func LookupArchiveWorker(cfg *config.Config) (ArchiveLifecycle, ArchiveSignal, e
 	if err != nil {
 		return nil, nil, err
 	}
-	r := b.queries.registry
+	r := b.registry
 	if r.execution == nil {
 		return nil, nil, errExecutionUnavailable
 	}

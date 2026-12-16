@@ -204,7 +204,7 @@ func (r *taskRegistry) TaskLLMState(id string) (LLMState, bool) {
 // It returns false when the task was removed while the commit was running.
 func (r *taskRegistry) CommitTaskLLMState(id string, state LLMState) bool {
 	published := false
-	r.Write(func(tasks Writer) {
+	r.write(func(tasks registryWriter) {
 		if task := tasks.Get(id); task != nil {
 			task.SetTaskLLMState(state)
 			published = true

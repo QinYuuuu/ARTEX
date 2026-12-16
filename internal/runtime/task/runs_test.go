@@ -18,7 +18,7 @@ func TestRunsAbortDeleteReopensAndWakesOnlyRunningTasks(t *testing.T) {
 	task := NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, LLMState{}, nil)
 	id := task.TaskID()
 	runs.Registry = &taskRegistry{}
-	runs.Registry.Write(func(w Writer) { w.Put(task) })
+	runs.Registry.write(func(w registryWriter) { w.Put(task) })
 	exec := runs.ExecContext(t.Context(), id)
 	require.True(t, runs.BeginDelete(id))
 	require.ErrorIs(t, context.Cause(exec), apperrors.AbortTaskDeleted)

@@ -98,7 +98,7 @@ func (s *scheduler) admit(t Handle, mode string, validate func(LifecycleState) e
 	if mode != "bootstrap" {
 		mode = "resume"
 	}
-	s.Runs.Registry.WithAdmission(func() {
+	s.Runs.Registry.withAdmission(func() {
 		queued, err = s.admitLocked(t, id, mode, validate)
 	})
 	return queued, err
@@ -208,7 +208,7 @@ func (s *scheduler) hasReadyQueuedTask(excludeID string) bool {
 // the admission lock, so none can commit a contradictory state once this returns.
 func (s *scheduler) BeginDelete(taskID string) bool {
 	var started bool
-	s.Runs.Registry.WithAdmission(func() { started = s.Runs.BeginDelete(taskID) })
+	s.Runs.Registry.withAdmission(func() { started = s.Runs.BeginDelete(taskID) })
 	return started
 }
 
@@ -217,7 +217,7 @@ func (s *scheduler) BeginDelete(taskID string) bool {
 // paused on an unreadable row is conservative: a later explicit resume can
 // safely recover it without allowing work to escape an uncertain delete.
 func (s *scheduler) AbortDelete(taskID string) {
-	s.Runs.Registry.WithAdmission(func() { s.abortDeleteLocked(taskID) })
+	s.Runs.Registry.withAdmission(func() { s.abortDeleteLocked(taskID) })
 }
 
 func (s *scheduler) abortDeleteLocked(taskID string) {

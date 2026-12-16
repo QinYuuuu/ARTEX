@@ -9,9 +9,18 @@ import (
 	"github.com/Autumn-27/norma/hook"
 )
 
-// Registry manages task membership, live handles and state publication.
-// Use TaskReader for detached task snapshots.
+// Registry manages task membership, queries, live handles and state publication.
 type Registry interface {
+	// Detached snapshots and live engine observations. Among these queries,
+	// only ResolveTask accepts "" and "active" for the selected task.
+	List() []TaskSnapshot
+	Get(string) *TaskSnapshot
+	LastActivity(string) int64
+	IsDeleting(string) bool
+	TaskStatus(string) (string, bool)
+	Ready() bool
+	ResolveTask(string) (Observation, bool)
+
 	BeginOperation(string) (release func(), ok bool)
 	Admit(string, string) (queued bool, err error)
 	RunTask(string)
@@ -79,31 +88,9 @@ type Registry interface {
 	NotifyActive()
 	Forget(string, int64)
 	PromotionCandidates() []Handle
-	Read(func(View))
-	Write(func(Writer))
-
-	// The callbacks run synchronously under the registry's shared locks.
-	// Acquire admission before state changes, then membership via Read or Write.
-	WithAdmission(func())
-	WithStateChange(func() error) error
 }
 
 var _ Registry = (*taskRegistry)(nil)
-
-// TaskReader provides detached runtime snapshots and live engine observations.
-// Task response DTOs are assembled by component/tasks.
-// Only ResolveTask accepts "" and "active" as aliases for the selected task.
-type TaskReader interface {
-	List() []TaskSnapshot
-	Get(string) *TaskSnapshot
-	LastActivity(string) int64
-	IsDeleting(string) bool
-	TaskStatus(string) (string, bool)
-	Ready() bool
-	ResolveTask(string) (Observation, bool)
-}
-
-var _ TaskReader = (*queries)(nil)
 
 // Engine provides live task state, agent operations and execution control
 // for one application. All methods share the same task lifetime.
@@ -140,22 +127,6 @@ type Engine interface {
 	Touch(Handle)
 }
 
-// View is valid only during Read or Write. A read view cannot mutate membership.
-type View interface {
-	Get(string) Handle
-	ActiveID() string
-	Active() Handle
-	List() []Handle
-}
-
-// Writer publishes changes atomically during Write. Do not re-enter the registry.
-type Writer interface {
-	View
-	Put(Handle)
-	Delete(string)
-	SetActive(string) bool
-}
-
 // ArchiveSignal coalesces wakeups for one application's archive worker.
 type ArchiveSignal interface {
 	NotifyWorker()
@@ -172,7 +143,7 @@ type Scheduler interface {
 }
 
 // Handle identifies a live task and exposes detached values and synchronized
-// state publication. Components read detached snapshots through TaskReader.
+// state publication. Components read detached snapshots through Registry.
 type Handle interface {
 	TaskID() string
 	// Info returns identity and creation-time configuration by value.

@@ -16,7 +16,7 @@ import (
 func writesRegistry(id string, initial LifecycleSnapshot) (*taskRegistry, Handle) {
 	handle := NewHandle(dto.TaskInfo{ID: id}, initial, LLMState{}, nil)
 	registry := &taskRegistry{}
-	registry.Write(func(w Writer) { w.Put(handle); w.SetActive(id) })
+	registry.write(func(w registryWriter) { w.Put(handle); w.SetActive(id) })
 	return registry, handle
 }
 

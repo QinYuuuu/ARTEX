@@ -14,7 +14,7 @@ import (
 type GoalDecomposer func(context.Context, dto.TaskInfo) []dto.GoalInput
 
 // execution provides access to the existing execution and storage owners.
-// The registry and engine are shared with queries for the same application.
+// The bound registry uses this engine for both execution and queries.
 type execution struct {
 	Context     context.Context
 	Recovery    component.TaskRecovery
@@ -104,7 +104,7 @@ func (r *taskRegistry) CommitCreation(withCompanies bool, commit func() (dto.Tas
 		return nil, err
 	}
 	task := r.newHandle(initial)
-	r.Write(func(w Writer) {
+	r.write(func(w registryWriter) {
 		w.Put(task)
 		w.SetActive(task.TaskID())
 	})
@@ -151,7 +151,7 @@ func (r *taskRegistry) StopExecution(id string) {
 // Forget atomically removes a task, its source references and its selection.
 // Archiving and deletion share this publication step.
 func (r *taskRegistry) Forget(id string, numericID int64) {
-	r.Write(func(w Writer) {
+	r.write(func(w registryWriter) {
 		w.Delete(id)
 		remaining := w.List()
 		for _, task := range remaining {

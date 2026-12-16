@@ -22,7 +22,7 @@ func deadlineFixture(t *testing.T, deadline time.Time) (*deadlines, Handle, *moc
 	}, LLMState{}, nil)
 	runs := newRuns()
 	runs.Registry = &taskRegistry{}
-	runs.Registry.Write(func(w Writer) { w.Put(task) })
+	runs.Registry.write(func(w registryWriter) { w.Put(task) })
 	store := mockdb.NewMockTaskStore(t)
 	t.Cleanup(func() { runs.StopTask(task.TaskID(), nil) })
 	return &deadlines{Runs: runs, Store: store}, task, store

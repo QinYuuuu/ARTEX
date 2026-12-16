@@ -37,11 +37,10 @@ type service struct {
 	providers   llmruntime.ModelRuntime
 	mentions    component.ChatMentions
 	registry    taskruntime.Registry
-	queries     taskruntime.TaskReader
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
-	registry, queries, err := taskruntime.LookupExecution(cfg)
+	registry, err := taskruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -72,13 +71,12 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		providers:   providers,
 		mentions:    mentions,
 		registry:    registry,
-		queries:     queries,
 	}, nil
 }
 
 func (s *service) List(ctx context.Context) (dto.TaskList, error) {
 	active := s.registry.ActiveID()
-	list := s.queries.List()
+	list := s.registry.List()
 	metrics, _ := s.tasks.TaskListMetricsAll()
 	blockers, _ := s.archives.TaskArchiveBlockers()
 	out := dto.TaskList{Tasks: make([]dto.Task, 0, len(list)), Active: active}
@@ -88,7 +86,7 @@ func (s *service) List(ctx context.Context) (dto.TaskList, error) {
 		metric := metrics[task.ExplorationID]
 		task.Tokens = dto.ExplorationTokenTotal{InputTokens: metric.Tokens.InputTokens, OutputTokens: metric.Tokens.OutputTokens, CacheReadTokens: metric.Tokens.CacheReadTokens, CacheWriteTokens: metric.Tokens.CacheWriteTokens}
 		task.LastActivity = metric.LastActivity
-		if live := s.queries.LastActivity(task.ID); live > task.LastActivity {
+		if live := s.registry.LastActivity(task.ID); live > task.LastActivity {
 			task.LastActivity = live
 		}
 		task.GoalsTotal, task.GoalsMet, task.InFlight = metric.Goals.Total, metric.Goals.Met, metric.RunningIntents
@@ -124,7 +122,7 @@ func (s *service) requireNodes() error {
 
 // Writes return the live snapshot without the archive lookup used by GET.
 func (s *service) snapshot(id string) (*dto.Task, error) {
-	task := s.queries.Get(id)
+	task := s.registry.Get(id)
 	if task == nil {
 		return nil, apperrors.New(apperrors.NotFound, "task not found")
 	}

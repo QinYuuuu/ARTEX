@@ -36,7 +36,6 @@ type service struct {
 	bindingEvidence func() (evidenceBinder, error)
 	downloads       explorationruntime.Downloads
 	registry        taskruntime.Registry
-	queries         taskruntime.TaskReader
 	activities      explorationruntime.Stream
 	ctx             context.Context
 	chat            explorationruntime.ChatAvailability
@@ -53,7 +52,7 @@ type service struct {
 }
 
 func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
-	registry, queries, err := taskruntime.LookupQueries(cfg)
+	registry, err := taskruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +77,6 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		downloads:       explorationruntime.Get(),
 		evidence:        evidence,
 		registry:        registry,
-		queries:         queries,
 		activities:      runtime.Activities,
 		ctx:             runtime.Context,
 		chat:            runtime.Chat,

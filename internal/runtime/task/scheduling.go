@@ -85,7 +85,7 @@ func (r *taskRegistry) PromotionCandidates() []Handle {
 	// Capture membership under the registry lock and release it before
 	// reading individual lifecycles. Display order and pinning are irrelevant.
 	var tasks []Handle
-	r.Read(func(v View) { tasks = v.List() })
+	r.read(func(v registryView) { tasks = v.List() })
 	type entry struct {
 		task Handle
 		id   string

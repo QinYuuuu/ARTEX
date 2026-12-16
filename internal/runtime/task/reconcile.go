@@ -9,7 +9,7 @@ import (
 // Reconcile parks unavailable tasks and fills free slots in FIFO order.
 // Call it outside the admission lock, including when reacting to a pause.
 func (s *scheduler) Reconcile() {
-	s.Runs.Registry.WithAdmission(s.reconcileLocked)
+	s.Runs.Registry.withAdmission(s.reconcileLocked)
 }
 
 func (s *scheduler) reconcileLocked() {

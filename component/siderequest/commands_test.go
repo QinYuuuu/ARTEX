@@ -54,10 +54,10 @@ func TestSubmitValidationAndIdempotency(t *testing.T) {
 			if tc.stopping {
 				users.Seal()
 			}
-			queries := mockruntime.NewMockTaskReader(t)
-			s.queries = queries
+			registry := mockruntime.NewMockTaskRegistry(t)
+			s.registry = registry
 			if !tc.invalid && !tc.stopping {
-				queries.EXPECT().IsDeleting("42").Return(tc.deleting).Once()
+				registry.EXPECT().IsDeleting("42").Return(tc.deleting).Once()
 			}
 			parent := dto.SideQuestionParent{TaskID: 42, ExplorationID: 8}
 			store := mockdb.NewMockSideRequestStore(t)

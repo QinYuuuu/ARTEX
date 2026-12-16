@@ -28,7 +28,7 @@ func TestWorkspaceUsesExactIDsAndNotifiesAfterUnlock(t *testing.T) {
 		registry.state().mu.Unlock()
 		notifications++
 	}}
-	registry.Write(func(tasks Writer) {
+	registry.write(func(tasks registryWriter) {
 		tasks.Put(task)
 		tasks.SetActive("7")
 	})
@@ -45,7 +45,7 @@ func TestWorkspaceUsesExactIDsAndNotifiesAfterUnlock(t *testing.T) {
 	registry.Notify("7")
 	require.Equal(t, 1, notifications)
 
-	registry.Write(func(tasks Writer) { tasks.Delete("7") })
+	registry.write(func(tasks registryWriter) { tasks.Delete("7") })
 	registry.Notify("7")
 	require.Equal(t, 1, notifications, "removed handles must not be notified")
 }
@@ -68,7 +68,7 @@ func TestGoalDeletionTargetKeepsOriginalHandle(t *testing.T) {
 		registry.state().mu.Unlock()
 		deleted = append(deleted, text)
 	}}
-	registry.Write(func(w Writer) { w.Put(original); w.SetActive("7") })
+	registry.write(func(w registryWriter) { w.Put(original); w.SetActive("7") })
 	for _, id := range []string{"", "active", "007", " 7 ", "8"} {
 		_, notify, ok := registry.GoalDeletionTarget(id)
 		require.False(t, ok)
@@ -77,7 +77,7 @@ func TestGoalDeletionTargetKeepsOriginalHandle(t *testing.T) {
 	expID, notify, ok := registry.GoalDeletionTarget("7")
 	require.True(t, ok)
 	require.EqualValues(t, 70, expID)
-	registry.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
+	registry.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
 	notify("first")
 	require.Equal(t, []string{"first"}, deleted)
 }
@@ -97,7 +97,7 @@ func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
 		registry.state().mu.Unlock()
 		events = append(events, oldText, newText)
 	}}
-	registry.Write(func(w Writer) { w.Put(original); w.SetActive("7") })
+	registry.write(func(w registryWriter) { w.Put(original); w.SetActive("7") })
 	_, _, ok := registry.GoalAdditionTarget("7")
 	require.False(t, ok)
 	_, _, ok = registry.GoalEditTarget("7")
@@ -121,7 +121,7 @@ func TestGoalWritesNotifyBeforeResumingOriginalTask(t *testing.T) {
 	expID, publish, ok := registry.GoalEditTarget("7")
 	require.True(t, ok)
 	require.EqualValues(t, 70, expID)
-	registry.Write(func(w Writer) { w.Put(fixtureHandle("7")) })
+	registry.write(func(w registryWriter) { w.Put(fixtureHandle("7")) })
 	add("added")
 	publish("old", "new")
 	require.Equal(t, []string{"added", "resume", "old", "new", "resume"}, events)

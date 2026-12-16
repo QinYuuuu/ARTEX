@@ -35,7 +35,7 @@
 
 - **规划**　[规划循环](internal/runtime/task/planner.go) 处理事件唤醒和心跳，普通规划与超时终局判定共用轮次计数。终局判定使用超时协调器的上下文，暂停不会中断它。
 - **工作**　[工作循环](internal/runtime/task/workers.go) 统一处理池内领取和用户消息续跑，两条路径共用重试、取消和结果写回逻辑。
-- **模型与控制**　[模型运行时](internal/runtime/llm/task_agents.go) 每次按任务当前模型链解析 Agent。[启动绑定](internal/runtime/task/startup.go) 创建调度器和引擎，调度器、宿主工具和 Agent 通过同一份 `Engine` 接口读取状态、管理模型调用和控制任务执行。组件通过 [Registry 和 TaskReader](internal/runtime/task/interface.go) 使用同一份任务状态。
+- **模型与控制**　[模型运行时](internal/runtime/llm/task_agents.go) 每次按任务当前模型链解析 Agent。[启动绑定](internal/runtime/task/startup.go) 创建调度器和引擎，调度器、宿主工具和 Agent 通过同一份 `Engine` 接口读取状态、管理模型调用和控制任务执行。[Registry](internal/runtime/task/interface.go) 统一提供任务快照、引擎状态查询和任务状态变更。
 
 - **对话和宿主工具**　[主对话](internal/runtime/llm/task_chat.go) 固定当前任务句柄和对话段，新增目标通过同一调度器请求准入。[任务工具](internal/runtime/hosttool/task_actions.go) 通过任务组件创建和暂停任务，暂停时保留编排器专用的取消原因。
 - **活动发布**　[Publisher](internal/runtime/exploration/publisher.go) 为聊天、任务准入和执行循环提供同一条写入与广播路径。写入失败只更新心跳和丢弃计数。任务停止后清理这两项状态。
