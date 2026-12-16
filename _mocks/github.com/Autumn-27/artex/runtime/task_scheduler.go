@@ -5,6 +5,7 @@
 package mock_runtime
 
 import (
+	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/internal/runtime/task"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -43,6 +44,46 @@ type MockTaskScheduler_Expecter struct {
 
 func (_m *MockTaskScheduler) EXPECT() *MockTaskScheduler_Expecter {
 	return &MockTaskScheduler_Expecter{mock: &_m.Mock}
+}
+
+// AbortDelete provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) AbortDelete(s string) {
+	_mock.Called(s)
+	return
+}
+
+// MockTaskScheduler_AbortDelete_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AbortDelete'
+type MockTaskScheduler_AbortDelete_Call struct {
+	*mock.Call
+}
+
+// AbortDelete is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskScheduler_Expecter) AbortDelete(s any) *MockTaskScheduler_AbortDelete_Call {
+	return &MockTaskScheduler_AbortDelete_Call{Call: _e.mock.On("AbortDelete", s)}
+}
+
+func (_c *MockTaskScheduler_AbortDelete_Call) Run(run func(s string)) *MockTaskScheduler_AbortDelete_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_AbortDelete_Call) Return() *MockTaskScheduler_AbortDelete_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockTaskScheduler_AbortDelete_Call) RunAndReturn(run func(s string)) *MockTaskScheduler_AbortDelete_Call {
+	_c.Run(run)
+	return _c
 }
 
 // Admit provides a mock function for the type MockTaskScheduler
@@ -111,6 +152,169 @@ func (_c *MockTaskScheduler_Admit_Call) RunAndReturn(run func(id string, mode st
 	return _c
 }
 
+// AdmitHandle provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) AdmitHandle(handle task.Handle, s string) (bool, error) {
+	ret := _mock.Called(handle, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AdmitHandle")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(task.Handle, string) (bool, error)); ok {
+		return returnFunc(handle, s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(task.Handle, string) bool); ok {
+		r0 = returnFunc(handle, s)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(task.Handle, string) error); ok {
+		r1 = returnFunc(handle, s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskScheduler_AdmitHandle_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AdmitHandle'
+type MockTaskScheduler_AdmitHandle_Call struct {
+	*mock.Call
+}
+
+// AdmitHandle is a helper method to define mock.On call
+//   - handle task.Handle
+//   - s string
+func (_e *MockTaskScheduler_Expecter) AdmitHandle(handle any, s any) *MockTaskScheduler_AdmitHandle_Call {
+	return &MockTaskScheduler_AdmitHandle_Call{Call: _e.mock.On("AdmitHandle", handle, s)}
+}
+
+func (_c *MockTaskScheduler_AdmitHandle_Call) Run(run func(handle task.Handle, s string)) *MockTaskScheduler_AdmitHandle_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 task.Handle
+		if args[0] != nil {
+			arg0 = args[0].(task.Handle)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_AdmitHandle_Call) Return(queued bool, err error) *MockTaskScheduler_AdmitHandle_Call {
+	_c.Call.Return(queued, err)
+	return _c
+}
+
+func (_c *MockTaskScheduler_AdmitHandle_Call) RunAndReturn(run func(handle task.Handle, s string) (bool, error)) *MockTaskScheduler_AdmitHandle_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// BeginDelete provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) BeginDelete(s string) bool {
+	ret := _mock.Called(s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BeginDelete")
+	}
+
+	var r0 bool
+	if returnFunc, ok := ret.Get(0).(func(string) bool); ok {
+		r0 = returnFunc(s)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	return r0
+}
+
+// MockTaskScheduler_BeginDelete_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BeginDelete'
+type MockTaskScheduler_BeginDelete_Call struct {
+	*mock.Call
+}
+
+// BeginDelete is a helper method to define mock.On call
+//   - s string
+func (_e *MockTaskScheduler_Expecter) BeginDelete(s any) *MockTaskScheduler_BeginDelete_Call {
+	return &MockTaskScheduler_BeginDelete_Call{Call: _e.mock.On("BeginDelete", s)}
+}
+
+func (_c *MockTaskScheduler_BeginDelete_Call) Run(run func(s string)) *MockTaskScheduler_BeginDelete_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_BeginDelete_Call) Return(b bool) *MockTaskScheduler_BeginDelete_Call {
+	_c.Call.Return(b)
+	return _c
+}
+
+func (_c *MockTaskScheduler_BeginDelete_Call) RunAndReturn(run func(s string) bool) *MockTaskScheduler_BeginDelete_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Engine provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) Engine() task.Engine {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for Engine")
+	}
+
+	var r0 task.Engine
+	if returnFunc, ok := ret.Get(0).(func() task.Engine); ok {
+		r0 = returnFunc()
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(task.Engine)
+		}
+	}
+	return r0
+}
+
+// MockTaskScheduler_Engine_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Engine'
+type MockTaskScheduler_Engine_Call struct {
+	*mock.Call
+}
+
+// Engine is a helper method to define mock.On call
+func (_e *MockTaskScheduler_Expecter) Engine() *MockTaskScheduler_Engine_Call {
+	return &MockTaskScheduler_Engine_Call{Call: _e.mock.On("Engine")}
+}
+
+func (_c *MockTaskScheduler_Engine_Call) Run(run func()) *MockTaskScheduler_Engine_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_Engine_Call) Return(engine task.Engine) *MockTaskScheduler_Engine_Call {
+	_c.Call.Return(engine)
+	return _c
+}
+
+func (_c *MockTaskScheduler_Engine_Call) RunAndReturn(run func() task.Engine) *MockTaskScheduler_Engine_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Reconcile provides a mock function for the type MockTaskScheduler
 func (_mock *MockTaskScheduler) Reconcile() {
 	_mock.Called()
@@ -140,6 +344,39 @@ func (_c *MockTaskScheduler_Reconcile_Call) Return() *MockTaskScheduler_Reconcil
 }
 
 func (_c *MockTaskScheduler_Reconcile_Call) RunAndReturn(run func()) *MockTaskScheduler_Reconcile_Call {
+	_c.Run(run)
+	return _c
+}
+
+// ReconcileNow provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) ReconcileNow() {
+	_mock.Called()
+	return
+}
+
+// MockTaskScheduler_ReconcileNow_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReconcileNow'
+type MockTaskScheduler_ReconcileNow_Call struct {
+	*mock.Call
+}
+
+// ReconcileNow is a helper method to define mock.On call
+func (_e *MockTaskScheduler_Expecter) ReconcileNow() *MockTaskScheduler_ReconcileNow_Call {
+	return &MockTaskScheduler_ReconcileNow_Call{Call: _e.mock.On("ReconcileNow")}
+}
+
+func (_c *MockTaskScheduler_ReconcileNow_Call) Run(run func()) *MockTaskScheduler_ReconcileNow_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_ReconcileNow_Call) Return() *MockTaskScheduler_ReconcileNow_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockTaskScheduler_ReconcileNow_Call) RunAndReturn(run func()) *MockTaskScheduler_ReconcileNow_Call {
 	_c.Run(run)
 	return _c
 }
@@ -206,6 +443,90 @@ func (_c *MockTaskScheduler_ResumePaused_Call) Return(queued bool, err error) *M
 }
 
 func (_c *MockTaskScheduler_ResumePaused_Call) RunAndReturn(run func(id string, validate func(task.LifecycleState) error) (bool, error)) *MockTaskScheduler_ResumePaused_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetGoals provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) SetGoals(taskGoals component.TaskGoals) {
+	_mock.Called(taskGoals)
+	return
+}
+
+// MockTaskScheduler_SetGoals_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetGoals'
+type MockTaskScheduler_SetGoals_Call struct {
+	*mock.Call
+}
+
+// SetGoals is a helper method to define mock.On call
+//   - taskGoals component.TaskGoals
+func (_e *MockTaskScheduler_Expecter) SetGoals(taskGoals any) *MockTaskScheduler_SetGoals_Call {
+	return &MockTaskScheduler_SetGoals_Call{Call: _e.mock.On("SetGoals", taskGoals)}
+}
+
+func (_c *MockTaskScheduler_SetGoals_Call) Run(run func(taskGoals component.TaskGoals)) *MockTaskScheduler_SetGoals_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 component.TaskGoals
+		if args[0] != nil {
+			arg0 = args[0].(component.TaskGoals)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_SetGoals_Call) Return() *MockTaskScheduler_SetGoals_Call {
+	_c.Call.Return()
+	return _c
+}
+
+func (_c *MockTaskScheduler_SetGoals_Call) RunAndReturn(run func(taskGoals component.TaskGoals)) *MockTaskScheduler_SetGoals_Call {
+	_c.Run(run)
+	return _c
+}
+
+// WorkerCount provides a mock function for the type MockTaskScheduler
+func (_mock *MockTaskScheduler) WorkerCount() int {
+	ret := _mock.Called()
+
+	if len(ret) == 0 {
+		panic("no return value specified for WorkerCount")
+	}
+
+	var r0 int
+	if returnFunc, ok := ret.Get(0).(func() int); ok {
+		r0 = returnFunc()
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+	return r0
+}
+
+// MockTaskScheduler_WorkerCount_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WorkerCount'
+type MockTaskScheduler_WorkerCount_Call struct {
+	*mock.Call
+}
+
+// WorkerCount is a helper method to define mock.On call
+func (_e *MockTaskScheduler_Expecter) WorkerCount() *MockTaskScheduler_WorkerCount_Call {
+	return &MockTaskScheduler_WorkerCount_Call{Call: _e.mock.On("WorkerCount")}
+}
+
+func (_c *MockTaskScheduler_WorkerCount_Call) Run(run func()) *MockTaskScheduler_WorkerCount_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run()
+	})
+	return _c
+}
+
+func (_c *MockTaskScheduler_WorkerCount_Call) Return(n int) *MockTaskScheduler_WorkerCount_Call {
+	_c.Call.Return(n)
+	return _c
+}
+
+func (_c *MockTaskScheduler_WorkerCount_Call) RunAndReturn(run func() int) *MockTaskScheduler_WorkerCount_Call {
 	_c.Call.Return(run)
 	return _c
 }

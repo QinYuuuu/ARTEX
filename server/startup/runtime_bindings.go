@@ -133,7 +133,7 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 
 func (b *runtimeBindings) bindChats(s *Setup, turns *chatruntime.State, releases *runtimeReleases) error {
 	if err := releases.add(chatruntime.Bind(s.runtimeConfig, turns, llmruntime.TaskChatExecution{
-		Context: b.ctx, Models: b.agents, Admission: s.scheduler, Sessions: db.NewMainSessionStoreWithDB(s.pg),
+		Context: b.ctx, Models: b.agents, Scheduler: s.scheduler, Sessions: db.NewMainSessionStoreWithDB(s.pg),
 	})); err != nil {
 		return err
 	}

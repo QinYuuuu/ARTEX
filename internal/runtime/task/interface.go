@@ -129,21 +129,20 @@ type ArchiveSignal interface {
 	Wake() <-chan struct{}
 }
 
-// Scheduler handles component requests against exact task IDs.
+// Scheduler coordinates task admission, deletion barriers and queue reconciliation.
 type Scheduler interface {
+	// Admit requires an exact task ID.
 	Admit(id, mode string) (queued bool, err error)
+	// AdmitHandle keeps creation and agent callbacks bound to the original instance.
+	AdmitHandle(Handle, string) (queued bool, err error)
 	// ResumePaused validates the current handle under the admission lock.
 	ResumePaused(id string, validate func(LifecycleState) error) (queued bool, err error)
-	// Reconcile requests an asynchronous pass, including from inside the admission lock.
-	Reconcile()
-}
-
-// RuntimeScheduler adds operations reserved for startup and task execution.
-type RuntimeScheduler interface {
-	Scheduler
-	Admission
 	BeginDelete(string) bool
 	AbortDelete(string)
+
+	// Reconcile requests an asynchronous pass, including from inside the admission lock.
+	Reconcile()
+	// ReconcileNow runs a synchronous pass for startup and periodic jobs.
 	ReconcileNow()
 	WorkerCount() int
 	SetGoals(component.TaskGoals)
@@ -214,11 +213,6 @@ type Observation interface {
 	Info() dto.TaskInfo
 	Ready() bool
 	State() EngineState
-}
-
-// Admission keeps creation and agent callbacks bound to the original instance.
-type Admission interface {
-	AdmitHandle(Handle, string) (queued bool, err error)
 }
 
 // ChatTurns keeps a cancelled turn busy until its final writes finish.

@@ -330,11 +330,11 @@ func (s *scheduler) abortDeleteLocked(taskID string) {
 }
 
 // Revive is best effort because the goal write has already committed.
-func Revive(a Admission, task Handle) {
+func Revive(s Scheduler, task Handle) {
 	if task == nil {
 		return
 	}
-	if _, err := a.AdmitHandle(task, "resume"); err != nil {
+	if _, err := s.AdmitHandle(task, "resume"); err != nil {
 		log.Printf("[revive] task %s 恢复失败: %v", task.TaskID(), err)
 	}
 }

@@ -18,7 +18,7 @@ import (
 )
 
 type lifecycleAdmission struct {
-	RuntimeScheduler
+	Scheduler
 	admit func(Handle, string) (bool, error)
 	begin func(string) bool
 	abort func(string)
@@ -374,7 +374,7 @@ func (e *controlEngine) EmitActivity(Handle, Activity) dto.Activity {
 func (e *controlEngine) Touch(Handle) {}
 
 type controlScheduler struct {
-	RuntimeScheduler
+	Scheduler
 	reconciled int
 }
 

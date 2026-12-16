@@ -8,6 +8,7 @@ import (
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
@@ -17,16 +18,6 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
-
-type chatAdmission struct {
-	admitted taskruntime.Handle
-	mode     string
-}
-
-func (a *chatAdmission) AdmitHandle(h taskruntime.Handle, mode string) (bool, error) {
-	a.admitted, a.mode = h, mode
-	return false, nil
-}
 
 type chatResponder struct {
 	message string
@@ -59,8 +50,8 @@ func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	current := task
 	engine.LookupExact("7").RunAndReturn(func(string) (taskruntime.Handle, bool) { return current, true })
 	sessions := mockdb.NewMockMainSessionStore(t)
-	admission := &chatAdmission{}
-	chat := TaskChatExecution{Context: t.Context(), Models: &models, Admission: admission, Sessions: sessions}
+	scheduler := mockruntime.NewMockTaskScheduler(t)
+	chat := TaskChatExecution{Context: t.Context(), Models: &models, Scheduler: scheduler, Sessions: sessions}
 	require.Zero(t, chat.MainSegment("active"))
 	_, ok := chat.MainAgent("7")
 	require.False(t, ok)
@@ -81,6 +72,9 @@ func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	engine.EndLLMCall("7").Run(func(string) { active = false }).Once()
 	responder := &chatResponder{onCall: func() { require.True(t, active) }}
 	turn.main = responder
+	scheduler.EXPECT().AdmitHandle(task, "resume").Run(func(h taskruntime.Handle, _ string) {
+		require.Same(t, task, h)
+	}).Return(false, nil).Once()
 	writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "main", Kind: "text", Summary: "reply", MainSeg: &seg}).Return(2, nil).Once()
 	ctx, finish, ok := chat.BeginTurn()
 	require.True(t, ok)
@@ -91,8 +85,6 @@ func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	require.EqualValues(t, 7, responder.id)
 	require.Equal(t, seg, responder.seg)
 	require.Contains(t, responder.message, filepath.Join(models.Dir, "tasks", "7", "uploads/a.txt"))
-	require.Same(t, task, admission.admitted)
-	require.Equal(t, "resume", admission.mode)
 	require.Len(t, task.DrainTriggers(), 2)
 	require.Empty(t, replacement.Wakeups())
 	finish()
