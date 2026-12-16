@@ -23,7 +23,7 @@ type Setup struct {
 	ctx           context.Context
 	finish        func()
 	proxy         trafficruntime.AgentProxy
-	reviews       *llmruntime.ReviewModels
+	intercepts    *interceptruntime.State
 	agents        *llmruntime.Execution
 	life          *Resources
 	pg            *db.DB
@@ -73,7 +73,7 @@ func (r *Setup) initRuntimeResources(cfg *config.Config) (err error) {
 	}
 
 	r.models.Initialize()
-	r.reviews = &llmruntime.ReviewModels{}
+	r.intercepts = &interceptruntime.State{}
 	app := componentConfig(cfg)
 	app.DataDir = dir
 	var releases runtimeReleases
@@ -82,10 +82,7 @@ func (r *Setup) initRuntimeResources(cfg *config.Config) (err error) {
 			releases.release()
 		}
 	}()
-	if err := releases.add(interceptruntime.Register(app)); err != nil {
-		return err
-	}
-	if err := releases.add(llmruntime.BindReviewModels(app, r.reviews)); err != nil {
+	if err := releases.add(interceptruntime.Bind(app, r.intercepts)); err != nil {
 		return err
 	}
 	proxy, release, err := trafficruntime.Register(app, dir, cfg.ProxyAddr, r.taskStore)

@@ -13,39 +13,35 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 )
 
 type service struct {
 	store         db.InterceptStore
 	conversations db.ConversationStore
-	engine        *engine
+	settings      db.SettingsStore
+	runtime       interceptruntime.Control
 }
 
 var _ component.Intercept = (*service)(nil)
 
 func New(cfg *config.Config) (component.Intercept, error) {
-	state, err := interceptruntime.Get(cfg)
+	control, err := interceptruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
-	models, err := llmruntime.NewReviewClient(cfg)
-	if err != nil {
-		return nil, err
-	}
-	s := &service{store: db.NewInterceptStore(), conversations: db.NewConversationStore()}
-	s.engine = &engine{
-		store: s.store, conversations: s.conversations, profiles: db.NewLLMStore(),
-		settings: db.NewSettingsStore(), state: state, models: models,
-	}
-	return s, nil
+	return &service{
+		store: db.NewInterceptStore(), conversations: db.NewConversationStore(),
+		settings: db.NewSettingsStore(), runtime: control,
+	}, nil
 }
+
 func (s *service) Ready(context.Context) error {
 	if s.store == nil {
 		return apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
 	}
 	return nil
 }
+
 func invalid(message string) error { return apperrors.New(apperrors.Invalid, message) }
 func (s *service) ListRules(ctx context.Context) ([]dto.InterceptRule, error) {
 	if err := s.Ready(ctx); err != nil {
@@ -61,6 +57,7 @@ func (s *service) ListRules(ctx context.Context) ([]dto.InterceptRule, error) {
 	}
 	return out, nil
 }
+
 func (s *service) CreateRule(ctx context.Context, in dto.InterceptRuleInput) (dto.InterceptRule, error) {
 	if err := s.Ready(ctx); err != nil {
 		return dto.InterceptRule{}, err
@@ -70,10 +67,11 @@ func (s *service) CreateRule(ctx context.Context, in dto.InterceptRuleInput) (dt
 	}
 	row, err := s.store.CreateInterceptRule(in.Name, in.MatchTarget, in.MatchType, in.Pattern, in.Action, in.Message, in.Priority, in.Enabled, in.TimeoutEnabled, in.TimeoutSeconds, in.TimeoutAction)
 	if err == nil {
-		s.engine.Invalidate()
+		s.runtime.Invalidate()
 	}
 	return dto.InterceptRule(row), err
 }
+
 func (s *service) UpdateRule(ctx context.Context, id int64, in dto.InterceptRuleInput) (dto.InterceptRule, error) {
 	if err := s.Ready(ctx); err != nil {
 		return dto.InterceptRule{}, err
@@ -83,10 +81,11 @@ func (s *service) UpdateRule(ctx context.Context, id int64, in dto.InterceptRule
 	}
 	row, err := s.store.UpdateInterceptRule(id, in.Name, in.MatchTarget, in.MatchType, in.Pattern, in.Action, in.Message, in.Priority, in.Enabled, in.TimeoutEnabled, in.TimeoutSeconds, in.TimeoutAction)
 	if err == nil {
-		s.engine.Invalidate()
+		s.runtime.Invalidate()
 	}
 	return dto.InterceptRule(row), err
 }
+
 func (s *service) DeleteRule(ctx context.Context, id int64) error {
 	if err := s.Ready(ctx); err != nil {
 		return err
@@ -94,9 +93,10 @@ func (s *service) DeleteRule(ctx context.Context, id int64) error {
 	if err := s.store.DeleteInterceptRule(id); err != nil {
 		return err
 	}
-	s.engine.Invalidate()
+	s.runtime.Invalidate()
 	return nil
 }
+
 func (s *service) ToggleRule(ctx context.Context, id int64, enabled bool) error {
 	if err := s.Ready(ctx); err != nil {
 		return err
@@ -104,9 +104,10 @@ func (s *service) ToggleRule(ctx context.Context, id int64, enabled bool) error 
 	if err := s.store.ToggleInterceptRule(id, enabled); err != nil {
 		return err
 	}
-	s.engine.Invalidate()
+	s.runtime.Invalidate()
 	return nil
 }
+
 func (s *service) ListPending(ctx context.Context) ([]dto.InterceptPending, error) {
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
@@ -121,6 +122,7 @@ func (s *service) ListPending(ctx context.Context) ([]dto.InterceptPending, erro
 	}
 	return out, nil
 }
+
 func (s *service) GetOne(ctx context.Context, id int64) (*dto.InterceptPending, error) {
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
@@ -135,9 +137,11 @@ func (s *service) GetOne(ctx context.Context, id int64) (*dto.InterceptPending, 
 	out := dto.InterceptPending(*row)
 	return &out, nil
 }
+
 func approval(r db.InterceptApprovalRow) dto.InterceptApprovalRow {
 	return dto.InterceptApprovalRow{InterceptPending: dto.InterceptPending(r.InterceptPending), ConvTitle: r.ConvTitle, ConvAgentKey: r.ConvAgentKey, RuleName: r.RuleName}
 }
+
 func (s *service) History(ctx context.Context, q dto.InterceptQuery) (dto.InterceptPage, error) {
 	out := dto.InterceptPage{Items: []dto.InterceptApprovalRow{}}
 	if err := s.Ready(ctx); err != nil {
@@ -187,6 +191,7 @@ func (s *service) History(ctx context.Context, q dto.InterceptQuery) (dto.Interc
 	}
 	return out, nil
 }
+
 func (s *service) Detail(ctx context.Context, id int64) (*dto.InterceptDetail, error) {
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
@@ -204,6 +209,7 @@ func (s *service) Detail(ctx context.Context, id int64) (*dto.InterceptDetail, e
 	}
 	return out, nil
 }
+
 func (s *service) Execution(ctx context.Context, id, conversation int64) (*dto.InterceptExecution, error) {
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
@@ -246,18 +252,20 @@ func (s *service) Decide(ctx context.Context, id int64, decision string) error {
 	if err := s.Ready(ctx); err != nil {
 		return err
 	}
-	err := s.engine.Decide(id, decision == "allowed")
+	err := s.decide(id, decision == "allowed")
 	if errors.Is(err, errAlreadyDecided) {
 		return apperrors.New(apperrors.Conflict, err.Error())
 	}
 	return err
 }
+
 func (s *service) GetToolConfig(ctx context.Context) ([]string, error) {
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
 	}
-	return s.engine.GetEnabledTools()
+	return s.runtime.GetEnabledTools()
 }
+
 func (s *service) SetToolConfig(ctx context.Context, tools []string) error {
 	if tools == nil {
 		tools = []string{}
@@ -265,14 +273,16 @@ func (s *service) SetToolConfig(ctx context.Context, tools []string) error {
 	if err := s.Ready(ctx); err != nil {
 		return err
 	}
-	return s.engine.SetEnabledTools(tools)
+	return s.setEnabledTools(tools)
 }
+
 func (s *service) GetJudgeConfig(ctx context.Context) (dto.InterceptJudgeConfig, error) {
 	if err := s.Ready(ctx); err != nil {
 		return dto.InterceptJudgeConfig{}, err
 	}
-	return s.engine.GetJudgeConfig(), nil
+	return s.runtime.GetJudgeConfig(), nil
 }
+
 func (s *service) SetJudgeConfig(ctx context.Context, in dto.InterceptJudgeConfig) error {
 	switch in.FailAction {
 	case "allow", "ask", "deny":
@@ -287,8 +297,9 @@ func (s *service) SetJudgeConfig(ctx context.Context, in dto.InterceptJudgeConfi
 	if err := s.Ready(ctx); err != nil {
 		return err
 	}
-	return s.engine.SetJudgeConfig(in)
+	return s.setJudgeConfig(in)
 }
+
 func (s *service) JudgeUsage(_ context.Context, days int) (dto.JudgeUsage, error) {
 	if s.store == nil {
 		return dto.JudgeUsage{Daily: []dto.JudgeDayUsage{}}, nil
@@ -306,6 +317,7 @@ func (s *service) JudgeUsage(_ context.Context, days int) (dto.JudgeUsage, error
 	}
 	return out, nil
 }
+
 func validateRule(req dto.InterceptRuleInput) error {
 	if req.Name == "" {
 		return fmt.Errorf("name 不能为空")

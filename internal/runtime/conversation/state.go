@@ -25,7 +25,7 @@ func (s *State) put(id int64, t turn) {
 	s.turns[id] = t
 }
 
-func (s *State) Acquire(id int64) bool {
+func (s *State) acquire(id int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.turns[id]
@@ -37,8 +37,8 @@ func (s *State) Acquire(id int64) bool {
 	return true
 }
 
-// MarkBusy preserves the background runners' unconditional busy publication.
-func (s *State) MarkBusy(id int64) {
+// markBusy preserves the background runners' unconditional busy publication.
+func (s *State) markBusy(id int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.turns[id]
@@ -56,7 +56,7 @@ func (s *State) Running(ids []int64) map[int64]bool {
 	return out
 }
 
-func (s *State) Idle() bool {
+func (s *State) idle() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range s.turns {
@@ -67,8 +67,8 @@ func (s *State) Idle() bool {
 	return true
 }
 
-// SetCancel publishes cancellation before the caller starts the background run.
-func (s *State) SetCancel(id int64, cancel context.CancelCauseFunc) {
+// setCancel publishes cancellation before the caller starts the background run.
+func (s *State) setCancel(id int64, cancel context.CancelCauseFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.turns[id]
@@ -88,7 +88,7 @@ func (s *State) Cancel(id int64, cause error) bool {
 	return true
 }
 
-func (s *State) Finish(id int64, cancel context.CancelCauseFunc, cause error) {
+func (s *State) finishTurn(id int64, cancel context.CancelCauseFunc, cause error) {
 	cancel(cause)
 	s.mu.Lock()
 	delete(s.turns, id)

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/internal/runtime/intercept"
 	"github.com/Autumn-27/norma/hook"
 )
 
@@ -28,7 +28,7 @@ type Guard struct {
 	audit       []AuditEntry
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
-	interceptor component.Intercept // optional; nil disables user-configured rules
+	interceptor intercept.Policy // optional; nil disables user-configured rules
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -36,9 +36,9 @@ type Guard struct {
 func New() *Guard { return newGuard(nil) }
 
 // NewWithInterceptor creates a Guard with user-configured intercept rules.
-func NewWithInterceptor(ic component.Intercept) *Guard { return newGuard(ic) }
+func NewWithInterceptor(ic intercept.Policy) *Guard { return newGuard(ic) }
 
-func newGuard(ic component.Intercept) *Guard {
+func newGuard(ic intercept.Policy) *Guard {
 	g := &Guard{attrib: map[string]int{}, interceptor: ic}
 	g.reg = hook.NewRegistry().
 		On(hook.PreToolUse, g.preToolUse).

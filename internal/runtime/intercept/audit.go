@@ -5,11 +5,10 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 )
 
 func auditFor(ctx context.Context, dec dto.InterceptDecision, input []byte, status string) *db.InterceptAudit {
-	a := interceptruntime.Snapshot(ctx, input)
+	a := Snapshot(ctx, input)
 	a.InitialAction, a.InitialReason = dec.Action, dec.Message
 	a.ModelFallback = dec.ModelFallback
 	a.ModelInput, a.ModelInputDigest = dec.ModelInput, dec.ModelInputDigest
@@ -36,7 +35,7 @@ func (i *engine) bindResult(ctx context.Context, id int64, audit *db.InterceptAu
 	if audit.Correlation != "exact" || audit.ToolUseID == "" {
 		return
 	}
-	interceptruntime.BindResult(ctx, audit.ToolUseID, func(status, output string, cut bool) {
+	bindResult(ctx, audit.ToolUseID, func(status, output string, cut bool) {
 		_ = i.store.CompleteIntercept(id, audit.RunID, audit.ToolUseID, status, output, cut)
 	})
 }

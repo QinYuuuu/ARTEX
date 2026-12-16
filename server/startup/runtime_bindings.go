@@ -8,8 +8,9 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/exploration"
-	"github.com/Autumn-27/artex/component/intercept"
+	"github.com/Autumn-27/artex/component/skillsync"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
+	"github.com/Autumn-27/artex/internal/runtime/intercept"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	notifyruntime "github.com/Autumn-27/artex/internal/runtime/notify"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
@@ -21,14 +22,15 @@ import (
 // runtimeBindings exists only during startup. Published callbacks retain
 // their own dependencies, never the whole assembly.
 type runtimeBindings struct {
-	jobs     Reconciler
-	once     sync.Once
-	err      error
-	ctx      context.Context
-	skills   component.SkillSync
-	side     *sideruntime.State
-	evidence component.FindingEvidence
-	agents   *llmruntime.Execution
+	jobs        Reconciler
+	once        sync.Once
+	err         error
+	ctx         context.Context
+	skills      component.SkillSync
+	skillWorker *skillsyncruntime.Worker
+	side        *sideruntime.State
+	evidence    component.FindingEvidence
+	agents      *llmruntime.Execution
 }
 
 func (b *runtimeBindings) bind(s *Setup) error {
@@ -70,7 +72,7 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 		return err
 	}
 
-	policy, err := intercept.New(cfg)
+	policy, err := intercept.LookupPolicy(cfg)
 	if err != nil {
 		return err
 	}
@@ -81,8 +83,14 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err := releases.add(triggerruntime.Bind(cfg, triggerState)); err != nil {
 		return err
 	}
-	if err := releases.add(skillsyncruntime.Bind(cfg, ctx, b.skills)); err != nil {
+	if err := releases.add(skillsyncruntime.Bind(cfg, ctx, b.skillWorker)); err != nil {
 		return err
+	}
+	if b.skillWorker != nil {
+		b.skills, err = skillsync.New(cfg)
+		if err != nil {
+			return err
+		}
 	}
 	runner, err := hosttool.NewCustomRunner(cfg)
 	if err != nil {

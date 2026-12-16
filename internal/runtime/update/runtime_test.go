@@ -8,9 +8,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/builder/updateclient"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/require"
 )
+
+type testInstaller struct {
+	updateclient.Installer
+	stage    func(context.Context, func(string, int, string)) error
+	rollback func() error
+}
+
+func (i testInstaller) Stage(ctx context.Context, proxy string, rel *dto.Release, current string, publish func(string, int, string)) error {
+	if proxy != "proxy" || current != "v1" || rel.TagName == "" {
+		return errors.New("unexpected installation")
+	}
+	return i.stage(ctx, publish)
+}
+
+func (i testInstaller) Rollback() error { return i.rollback() }
+func install(version string) Installation {
+	return Installation{Current: "v1", Proxy: "proxy", Release: dto.Release{TagName: version}}
+}
 
 func testRuntime(t *testing.T) *runtime {
 	t.Helper()
@@ -35,16 +54,17 @@ func TestApplyExclusionFailureAndRetry(t *testing.T) {
 	require.Equal(t, dto.UpdateProgress{Phase: "idle", Percent: -1}, stream.Current)
 	finish := make(chan struct{})
 	t.Cleanup(func() { close(finish) })
-	require.NoError(t, r.Apply("v2.0.0", func(ctx context.Context, publish func(string, int, string)) error {
+	r.installer = testInstaller{stage: func(ctx context.Context, publish func(string, int, string)) error {
 		publish("verifying", -1, "校验中")
 		select {
 		case <-finish:
 		case <-ctx.Done():
 		}
 		return errors.New("checksum mismatch")
-	}))
-	require.ErrorIs(t, r.Apply("v3.0.0", nil), ErrBusy)
-	require.ErrorIs(t, r.Rollback(func() error { t.Fatal("rollback ran during update"); return nil }), ErrBusy)
+	}}
+	require.NoError(t, r.Apply(install("v2.0.0")))
+	require.ErrorIs(t, r.Apply(install("v3.0.0")), ErrBusy)
+	require.ErrorIs(t, r.Rollback(), ErrBusy)
 	require.Equal(t, "downloading", next(t, r, stream.ID).Phase)
 	require.Equal(t, "verifying", next(t, r, stream.ID).Phase)
 	finish <- struct{}{}
@@ -56,7 +76,8 @@ func TestApplyExclusionFailureAndRetry(t *testing.T) {
 	default:
 	}
 	r.applyDelay = 0 // The failed worker never reads the delay.
-	require.NoError(t, r.Apply("v2.0.0", func(context.Context, func(string, int, string)) error { return nil }))
+	r.installer = testInstaller{stage: func(context.Context, func(string, int, string)) error { return nil }}
+	require.NoError(t, r.Apply(install("v2.0.0")))
 	require.Equal(t, "downloading", next(t, r, stream.ID).Phase)
 	require.Equal(t, "staged", next(t, r, stream.ID).Phase)
 	select {
@@ -70,19 +91,20 @@ func TestStopCancelsAndWaitsForWorker(t *testing.T) {
 	r := testRuntime(t)
 	stream := r.Open()
 	workerDone := make(chan struct{})
-	require.NoError(t, r.Apply("v2", func(ctx context.Context, _ func(string, int, string)) error {
+	r.installer = testInstaller{stage: func(ctx context.Context, _ func(string, int, string)) error {
 		<-ctx.Done()
 		defer close(workerDone)
 		return ctx.Err()
-	}))
+	}}
+	require.NoError(t, r.Apply(install("v2")))
 	r.stop()
 	select {
 	case <-workerDone:
 	default:
 		t.Fatal("stop returned before worker")
 	}
-	require.ErrorIs(t, r.Apply("v3", nil), ErrStopped)
-	require.ErrorIs(t, r.Rollback(nil), ErrStopped)
+	require.ErrorIs(t, r.Apply(install("v3")), ErrStopped)
+	require.ErrorIs(t, r.Rollback(), ErrStopped)
 	_, err := r.Next(t.Context(), stream.ID)
 	require.ErrorIs(t, err, io.EOF)
 	select {
@@ -97,7 +119,8 @@ func TestRestartDelayCanceledAndBootNotReset(t *testing.T) {
 	r.start(t.Context(), dto.UpdateBootState{})
 	require.Equal(t, dto.UpdateBootState{Detail: "boot", RolledBack: true}, r.Boot())
 	r.rollbackDelay = time.Hour
-	require.NoError(t, r.Rollback(func() error { return nil }))
+	r.installer = testInstaller{rollback: func() error { return nil }}
+	require.NoError(t, r.Rollback())
 	r.stop()
 	select {
 	case <-r.restart:
@@ -108,14 +131,16 @@ func TestRestartDelayCanceledAndBootNotReset(t *testing.T) {
 
 func TestRollbackFailureAndRestart(t *testing.T) {
 	r := testRuntime(t)
-	require.EqualError(t, r.Rollback(func() error { return errors.New("no backup") }), "no backup")
+	r.installer = testInstaller{rollback: func() error { return errors.New("no backup") }}
+	require.EqualError(t, r.Rollback(), "no backup")
 	select {
 	case <-r.restart:
 		t.Fatal("failed rollback requested restart")
 	default:
 	}
 	r.rollbackDelay = 0
-	require.NoError(t, r.Rollback(func() error { return nil }))
+	r.installer = testInstaller{rollback: func() error { return nil }}
+	require.NoError(t, r.Rollback())
 	select {
 	case <-r.restart:
 	case <-time.After(time.Second):
@@ -150,9 +175,10 @@ func TestSlowSubscribersAndConcurrentClose(t *testing.T) {
 func TestStopRacingWithApply(t *testing.T) {
 	for range 30 {
 		r := testRuntime(t)
+		r.installer = testInstaller{stage: func(ctx context.Context, _ func(string, int, string)) error { <-ctx.Done(); return ctx.Err() }}
 		var wg sync.WaitGroup
 		wg.Go(func() {
-			err := r.Apply("v2", func(ctx context.Context, _ func(string, int, string)) error { <-ctx.Done(); return ctx.Err() })
+			err := r.Apply(install("v2"))
 			if err != nil {
 				require.ErrorIs(t, err, ErrStopped)
 			}

@@ -3,14 +3,14 @@ package guard
 import (
 	"testing"
 
-	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime/intercept"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/require"
 )
 
 func TestHookDelegatesPolicyAndPreservesBlockReason(t *testing.T) {
 	for _, allowed := range []bool{true, false} {
-		policy := mocks.NewMockIntercept(t)
+		policy := mocks.NewMockInterceptPolicy(t)
 		ctx := t.Context()
 		input := []byte(`{"path":"fixture.txt"}`)
 		policy.EXPECT().Check(ctx, "Read", input).Return(dto.InterceptCheck{Allowed: allowed, Reason: "需要人工确认"}).Once()

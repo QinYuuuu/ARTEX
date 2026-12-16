@@ -9,48 +9,62 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
-// syncer is the business interface used by the management API. The published
-// object is the same service used by cron; it contains no Server callbacks.
-type syncer interface {
-	Root() string
-	Status() dto.SkillSyncStatus
-	Start(context.Context) error
+type Runtime interface {
+	Directory() string
+	Available() bool
+	Snapshot() dto.SkillSyncStatus
+	Due(dto.SkillGitSource) bool
+	Begin(dto.SkillGitSource) error
+	BeginPush() (func(), error)
+	Stop()
 }
 
-// Source keeps manual synchronization tied to the application lifetime.
-// It borrows the service; only its lifecycle owner may stop that service.
-type Source struct {
+type source struct {
 	ctx    context.Context
 	root   string
-	syncer syncer
+	worker *Worker
 }
 
-func (s *Source) Root() string {
-	if s.syncer == nil {
-		return s.root
+func (s *source) Available() bool { return s.worker != nil }
+func (s *source) Directory() string {
+	if s.worker != nil {
+		return s.worker.root
 	}
-	return s.syncer.Root()
+	return s.root
 }
 
-func (s *Source) Status() (dto.SkillSyncStatus, bool) {
-	if s.syncer == nil {
-		return dto.SkillSyncStatus{}, false
+func (s *source) Snapshot() dto.SkillSyncStatus {
+	if s.worker == nil {
+		return dto.SkillSyncStatus{}
 	}
-	return s.syncer.Status(), true
+	return s.worker.state.Snapshot()
 }
 
-func (s *Source) Start() error {
-	if s.syncer == nil {
+func (s *source) Due(c dto.SkillGitSource) bool { return s.worker != nil && s.worker.state.Due(c) }
+func (s *source) Begin(c dto.SkillGitSource) error {
+	if s.worker == nil {
 		return errors.New("Skill Git 同步未初始化")
 	}
-	return s.syncer.Start(s.ctx)
+	return s.worker.state.start(s.ctx, c, func(ctx context.Context) error { return s.worker.sync(ctx, c) })
+}
+
+func (s *source) BeginPush() (func(), error) {
+	if s.worker == nil {
+		return nil, errors.New("Skill Git 同步未初始化")
+	}
+	return s.worker.state.BeginPush()
+}
+
+func (s *source) Stop() {
+	if s.worker != nil {
+		s.worker.state.Stop()
+	}
 }
 
 var sources sync.Map
 
-// Bind publishes an existing service without constructing or starting another
-// one. Release removes access after the owner has stopped its resource users.
-func Bind(cfg *config.Config, ctx context.Context, syncer syncer) (func(), error) {
+// Bind shares one application context and worker between manual and scheduled syncs.
+func Bind(cfg *config.Config, ctx context.Context, worker *Worker) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("skill runtime ID is required")
 	}
@@ -58,14 +72,18 @@ func Bind(cfg *config.Config, ctx context.Context, syncer syncer) (func(), error
 		return nil, errors.New("skill application context is required")
 	}
 	id := cfg.RuntimeID
-	source := &Source{ctx: ctx, root: cfg.SkillDir, syncer: syncer}
-	if _, loaded := sources.LoadOrStore(id, source); loaded {
+	owner := &source{ctx: ctx, root: cfg.SkillDir, worker: worker}
+	if _, loaded := sources.LoadOrStore(id, owner); loaded {
 		return nil, errors.New("skill runtime is already registered")
 	}
-	return func() { sources.CompareAndDelete(id, source) }, nil
+	return func() {
+		if sources.CompareAndDelete(id, owner) {
+			owner.Stop()
+		}
+	}, nil
 }
 
-func Get(cfg *config.Config) (*Source, error) {
+func Get(cfg *config.Config) (Runtime, error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("skill runtime ID is required")
 	}
@@ -73,5 +91,5 @@ func Get(cfg *config.Config) (*Source, error) {
 	if !ok {
 		return nil, errors.New("skill runtime is not initialized")
 	}
-	return value.(*Source), nil
+	return value.(*source), nil
 }

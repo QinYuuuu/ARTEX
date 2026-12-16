@@ -5,7 +5,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/internal/runtime/intercept"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -58,7 +58,7 @@ type Execution struct {
 	Proxy       trafficruntime.AgentProxy
 	Options     agent.AgentOptions
 	Assembler   agent.ToolAssembler
-	Interceptor component.Intercept
+	Interceptor intercept.Policy
 	OnApplied   func()
 }
 

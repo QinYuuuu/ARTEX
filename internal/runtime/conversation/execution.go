@@ -9,7 +9,7 @@ import (
 	"github.com/Autumn-27/artex/internal/lifecycle"
 )
 
-// Activity is the runtime-owned subset of one conversation step. The component
+// Activity is the runtime-owned subset of one conversation step. The turn worker
 // converts it to the persistence representation.
 type Activity struct {
 	Worker           string
@@ -41,11 +41,11 @@ type Execution interface {
 	Runner(dto.Conversation) (ChatRunner, error)
 }
 
-// Start registers cancellation and reserves an application-lifecycle slot before
+// start registers cancellation and reserves an application-lifecycle slot before
 // launching execute. The caller has already marked the conversation busy and
 // must supply the application context, independently of the HTTP request.
 // Rejected work releases the busy marker without invoking execute.
-func (s *State) Start(parent context.Context, admission lifecycle.Group, id int64, execute func(context.Context)) bool {
+func (s *State) start(parent context.Context, admission lifecycle.Group, id int64, execute func(context.Context)) bool {
 	ctx, finish, ok := s.begin(parent, admission, id)
 	if !ok {
 		return false
@@ -57,10 +57,10 @@ func (s *State) Start(parent context.Context, admission lifecycle.Group, id int6
 	return true
 }
 
-// Run uses the same registration and cleanup as Start, but returns only after
+// run uses the same registration and cleanup as start, but returns only after
 // execute and its cleanup finish. Both entry points borrow the owner's
 // admission; neither creates or closes shared application resources.
-func (s *State) Run(parent context.Context, admission lifecycle.Group, id int64, execute func(context.Context)) bool {
+func (s *State) run(parent context.Context, admission lifecycle.Group, id int64, execute func(context.Context)) bool {
 	ctx, finish, ok := s.begin(parent, admission, id)
 	if !ok {
 		return false
@@ -72,16 +72,16 @@ func (s *State) Run(parent context.Context, admission lifecycle.Group, id int64,
 
 func (s *State) begin(parent context.Context, admission lifecycle.Group, id int64) (context.Context, func(), bool) {
 	ctx, cancel := context.WithCancelCause(parent)
-	s.SetCancel(id, cancel)
+	s.setCancel(id, cancel)
 	ctx, release, ok := admission.Begin(ctx)
 	if !ok {
-		s.Finish(id, cancel, apperrors.AbortChatTurnFinished)
+		s.finishTurn(id, cancel, apperrors.AbortChatTurnFinished)
 		return nil, nil, false
 	}
 	return ctx, func() {
 		// The application may release shared resources as soon as release returns.
 		// Clear admission only after execute's final writes and deferred cleanup.
 		defer release()
-		s.Finish(id, cancel, apperrors.AbortChatTurnFinished)
+		s.finishTurn(id, cancel, apperrors.AbortChatTurnFinished)
 	}, true
 }

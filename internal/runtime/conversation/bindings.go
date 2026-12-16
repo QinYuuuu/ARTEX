@@ -6,10 +6,14 @@ import (
 	"sync"
 
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 )
 
 type binding struct {
-	state     *State
+	*State
+	store     db.ConversationStore
+	agents    db.AgentStore
+	retests   db.FindingRetestStore
 	execution Execution
 	ctx       context.Context
 }
@@ -32,29 +36,23 @@ func Bind(cfg *config.Config, ctx context.Context, state *State, execution Execu
 	if execution == nil {
 		return nil, errors.New("conversation execution is required")
 	}
-	id, value := cfg.RuntimeID, &binding{state: state, execution: execution, ctx: ctx}
+	id, value := cfg.RuntimeID, &binding{
+		State: state, execution: execution, ctx: ctx,
+		store: db.NewConversationStore(), agents: db.NewAgentStore(),
+		retests: db.NewFindingRetestStore(),
+	}
 	if _, loaded := bindings.LoadOrStore(id, value); loaded {
 		return nil, errors.New("conversation state is already registered")
 	}
 	return func() { bindings.CompareAndDelete(id, value) }, nil
 }
 
-// Lookup borrows the published turn state without changing its lifecycle.
-func Lookup(cfg *config.Config) (*State, error) {
-	value, err := lookup(cfg)
+func Lookup(cfg *config.Config) (Runtime, error) {
+	b, err := lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return value.state, nil
-}
-
-// LookupExecution borrows the execution effects registered with the same state.
-func LookupExecution(cfg *config.Config) (Execution, error) {
-	value, err := lookup(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return value.execution, nil
+	return b, nil
 }
 
 // LookupContext borrows the application context registered with the same state.

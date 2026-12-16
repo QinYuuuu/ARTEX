@@ -1,4 +1,4 @@
-// Package update owns update validation and installation orchestration.
+// Package update validates releases and submits installation requests.
 package update
 
 import (
@@ -57,16 +57,7 @@ func (s *service) Apply(ctx context.Context) (dto.UpdateApplyResult, error) {
 	if cmp >= 0 {
 		return dto.UpdateApplyResult{}, apperrors.New(apperrors.Invalid, fmt.Sprintf("当前已是最新版本 %s", s.version))
 	}
-	err = s.runtime.Apply(rel.TagName, func(background context.Context, publish func(string, int, string)) error {
-		// The runtime supplies the application context, independent of the request.
-		err := s.installer.Stage(background, proxy, rel, s.version, publish)
-		if err != nil {
-			log.Printf("[update] 更新失败：%v", err)
-		} else {
-			log.Printf("[update] %s → %s 已暂存，即将退出以完成换装", s.version, rel.TagName)
-		}
-		return err
-	})
+	err = s.runtime.Apply(updateruntime.Installation{Current: s.version, Proxy: proxy, Release: *rel})
 	if err != nil {
 		return dto.UpdateApplyResult{}, operationError(err, "已有一个更新正在进行中")
 	}
@@ -74,7 +65,7 @@ func (s *service) Apply(ctx context.Context) (dto.UpdateApplyResult, error) {
 }
 
 func (s *service) Rollback(_ context.Context) error {
-	err := s.runtime.Rollback(s.installer.Rollback)
+	err := s.runtime.Rollback()
 	if err != nil {
 		return operationError(err, "更新正在进行中，无法回滚")
 	}

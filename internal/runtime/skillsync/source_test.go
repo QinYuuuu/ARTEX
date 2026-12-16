@@ -9,19 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type sourceFixture struct {
-	state State
-	ctx   context.Context
-}
-
-func (s *sourceFixture) Root() string                    { return s.state.Snapshot().Current.Directory }
-func (s *sourceFixture) Status() dto.SkillSyncStatus     { return s.state.Snapshot() }
-func (s *sourceFixture) Start(ctx context.Context) error { s.ctx = ctx; return ctx.Err() }
-
 func TestSourceSharesOwnerAndReleaseDoesNotRemoveReplacement(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	owner := &sourceFixture{}
-	require.NoError(t, owner.state.Publish(dto.SkillSnapshot{Directory: "snapshot-one"}, nil))
+	owner := &Worker{root: t.TempDir()}
+	require.NoError(t, owner.state.publish(dto.SkillSnapshot{Directory: "snapshot-one"}, nil))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	release, err := Bind(cfg, ctx, owner)
@@ -33,22 +24,21 @@ func TestSourceSharesOwnerAndReleaseDoesNotRemoveReplacement(t *testing.T) {
 	second, err := Get(cfg)
 	require.NoError(t, err)
 	require.Same(t, first, second)
-	require.Nil(t, owner.ctx, "lookup must not start background work")
-	require.Equal(t, "snapshot-one", first.Root())
-	_, err = Bind(cfg, ctx, &sourceFixture{})
+	require.False(t, first.Snapshot().Running)
+	require.Equal(t, "snapshot-one", first.Snapshot().Current.Directory)
+	_, err = Bind(cfg, ctx, &Worker{})
 	require.ErrorContains(t, err, "already registered")
-	require.NoError(t, owner.state.Publish(dto.SkillSnapshot{Directory: "snapshot-two"}, nil))
-	status, ok := second.Status()
-	require.True(t, ok)
+	require.NoError(t, owner.state.publish(dto.SkillSnapshot{Directory: "snapshot-two"}, nil))
+	status := second.Snapshot()
+	require.True(t, second.Available())
 	require.Equal(t, "snapshot-two", status.Current.Directory)
-	require.NoError(t, first.Start())
-	require.Equal(t, ctx, owner.ctx)
+
 	cancel()
-	require.ErrorIs(t, second.Start(), context.Canceled)
+	require.ErrorIs(t, second.Begin(dto.SkillGitSource{}), context.Canceled)
 	release()
 	_, err = Get(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	releaseNew, err := Bind(cfg, t.Context(), owner)
+	releaseNew, err := Bind(cfg, t.Context(), &Worker{root: t.TempDir()})
 	require.NoError(t, err)
 	t.Cleanup(releaseNew)
 	release()
@@ -65,10 +55,9 @@ func TestMissingSyncKeepsLocalRootAndApplicationsAreIsolated(t *testing.T) {
 		t.Cleanup(release)
 		source, err := Get(cfg)
 		require.NoError(t, err)
-		require.Equal(t, cfg.SkillDir, source.Root())
-		_, ok := source.Status()
-		require.False(t, ok)
-		require.EqualError(t, source.Start(), "Skill Git 同步未初始化")
+		require.Equal(t, cfg.SkillDir, source.Directory())
+		require.False(t, source.Available())
+		require.EqualError(t, source.Begin(dto.SkillGitSource{}), "Skill Git 同步未初始化")
 	}
 	_, err := Get(nil)
 	require.ErrorContains(t, err, "ID is required")

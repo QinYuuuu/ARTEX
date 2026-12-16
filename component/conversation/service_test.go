@@ -12,50 +12,10 @@ import (
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/internal/lifecycle"
-	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
-
-// testExecution keeps application admission and model resolution injectable
-// without a server or real model.
-type testExecution struct {
-	lifecycle.Group
-	runner  convruntime.ChatRunner
-	resolve func(dto.Conversation) error
-}
-
-func (e *testExecution) Begin(parent context.Context) (context.Context, func(), bool) {
-	if e.Group == nil {
-		return parent, func() {}, true
-	}
-	return e.Group.Begin(parent)
-}
-
-func (e *testExecution) Runner(c dto.Conversation) (convruntime.ChatRunner, error) {
-	if e.resolve != nil {
-		if err := e.resolve(c); err != nil {
-			return nil, err
-		}
-	}
-	return e.runner, nil
-}
-
-type testRunner struct {
-	chat func(context.Context, string, string, string, []dto.ChatAttachment, int, time.Duration, bool, func(convruntime.Activity)) error
-}
-
-func (r testRunner) Chat(ctx context.Context, agentKey, sessionID, message string, attachments []dto.ChatAttachment,
-	maxTurns int, maxDuration time.Duration, webSearch bool, emit func(convruntime.Activity)) error {
-	if r.chat == nil {
-		return nil
-	}
-	return r.chat(ctx, agentKey, sessionID, message, attachments, maxTurns, maxDuration, webSearch, emit)
-}
 
 func TestCreateValidationAndDefaults(t *testing.T) {
 	profileID := int64(9)
@@ -161,12 +121,13 @@ func TestRenameAndPin(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, normalized, got.Title)
 }
+
 func TestDeleteBatchValidationOrderAndMissing(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
 	var events []string
-	turns := &convruntime.State{}
+	turns := mockruntime.NewMockConversationRuntime(t)
 	for _, id := range []int64{7, 8, 9} {
-		turns.SetCancel(id, func(error) { events = append(events, "cancel") })
+		turns.EXPECT().Cancel(id, apperrors.AbortChatStoppedByUser).Run(func(int64, error) { events = append(events, "cancel") }).Return(true).Once()
 	}
 	s := &service{store: m, turns: turns}
 	for _, ids := range [][]int64{nil, {0}, {-1}} {
@@ -187,6 +148,7 @@ func TestDeleteBatchValidationOrderAndMissing(t *testing.T) {
 	m.On("DeleteConversation", int64(9)).Run(func(mock.Arguments) { require.Len(t, events, 3) }).Return(errors.New("delete failed")).Once()
 	require.EqualError(t, s.Delete(t.Context(), dto.Conversation{ID: 9}), "delete failed")
 }
+
 func TestDeleteCancelsOnlySelectedSideRequestsBeforePersistence(t *testing.T) {
 	for _, batch := range []bool{false, true} {
 		for _, fail := range []bool{false, true} {
@@ -209,9 +171,12 @@ func TestDeleteCancelsOnlySelectedSideRequestsBeforePersistence(t *testing.T) {
 				}
 				var canceled []int64
 				store := mocks.NewMockConversationStore(t)
-				turns := &convruntime.State{}
+				turns := mockruntime.NewMockConversationRuntime(t)
 				for _, id := range []int64{7, 8} {
-					turns.SetCancel(id, func(cause error) {
+					if !batch && id == 8 {
+						continue
+					}
+					turns.EXPECT().Cancel(id, apperrors.AbortChatStoppedByUser).Run(func(_ int64, cause error) {
 						require.ErrorIs(t, cause, apperrors.AbortChatStoppedByUser)
 						canceled = append(canceled, id)
 						if id == 7 {
@@ -220,7 +185,7 @@ func TestDeleteCancelsOnlySelectedSideRequestsBeforePersistence(t *testing.T) {
 							require.ErrorIs(t, first.Err(), context.Canceled)
 							require.NoError(t, second.Err())
 						}
-					})
+					}).Return(true).Once()
 				}
 				s := &service{store: store, sideRuns: state, turns: turns}
 				if batch {
@@ -257,27 +222,18 @@ func TestDeleteCancelsOnlySelectedSideRequestsBeforePersistence(t *testing.T) {
 	}
 }
 
-func TestStopKeepsConversationBusyUntilRunnerFinishes(t *testing.T) {
-	turns := &convruntime.State{}
+func TestStopReportsCancellation(t *testing.T) {
+	turns := mockruntime.NewMockConversationRuntime(t)
 	s := &service{turns: turns}
-	c := dto.Conversation{ID: 7}
-	status, err := s.Stop(t.Context(), c)
-	require.NoError(t, err)
-	require.Equal(t, "idle", status)
-	require.True(t, turns.Acquire(c.ID))
-	ctx, cancel := context.WithCancelCause(t.Context())
-	defer cancel(nil)
-	turns.SetCancel(c.ID, cancel)
-	status, err = s.Stop(t.Context(), c)
-	require.NoError(t, err)
-	require.Equal(t, "stopping", status)
-	require.ErrorIs(t, context.Cause(ctx), apperrors.AbortChatStoppedByUser)
-	require.True(t, turns.Running([]int64{c.ID})[c.ID])
-	require.False(t, turns.Acquire(c.ID))
-	turns.Finish(c.ID, cancel, apperrors.AbortChatTurnFinished)
-	status, err = s.Stop(t.Context(), c)
-	require.NoError(t, err)
-	require.Equal(t, "idle", status)
+	for _, tc := range []struct {
+		active bool
+		status string
+	}{{false, "idle"}, {true, "stopping"}} {
+		turns.EXPECT().Cancel(int64(7), apperrors.AbortChatStoppedByUser).Return(tc.active).Once()
+		status, err := s.Stop(t.Context(), dto.Conversation{ID: 7})
+		require.NoError(t, err)
+		require.Equal(t, tc.status, status)
+	}
 }
 
 func TestDeletingIdleConversationStillCancelsSideRequests(t *testing.T) {
@@ -286,7 +242,9 @@ func TestDeletingIdleConversationStillCancelsSideRequests(t *testing.T) {
 	defer cancel()
 	state.EXPECT().CancelConversation(int64(7)).Run(func(int64) { cancel() }).Once()
 	store := mocks.NewMockConversationStore(t)
-	s := &service{store: store, turns: &convruntime.State{}, sideRuns: state}
+	turns := mockruntime.NewMockConversationRuntime(t)
+	turns.EXPECT().Cancel(int64(7), apperrors.AbortChatStoppedByUser).Return(false).Once()
+	s := &service{store: store, turns: turns, sideRuns: state}
 	store.EXPECT().DeleteConversation(int64(7)).Run(func(int64) {
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 	}).Return(nil).Once()
@@ -296,8 +254,9 @@ func TestDeletingIdleConversationStillCancelsSideRequests(t *testing.T) {
 func TestMessagesPaginationAndValues(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
 	c := dto.Conversation{ID: 7}
-	s := &service{store: m, turns: &convruntime.State{}}
-	s.turns.MarkBusy(7)
+	turns := mockruntime.NewMockConversationRuntime(t)
+	turns.EXPECT().Running([]int64{7}).Return(map[int64]bool{7: true}).Times(3)
+	s := &service{store: m, turns: turns}
 	since := int64(12)
 	now := time.Date(2026, 1, 2, 3, 4, 5, 123, time.UTC)
 	zero := 0
@@ -321,91 +280,24 @@ func TestMessagesPaginationAndValues(t *testing.T) {
 	require.NotNil(t, out.Items)
 	require.Empty(t, out.Items)
 }
-func TestRunTurnExecutesRetestAndWritesResults(t *testing.T) {
-	store := mocks.NewMockConversationStore(t)
-	agents := mocks.NewMockAgentStore(t)
-	retests := mocks.NewMockFindingRetestStore(t)
-	c := dto.Conversation{ID: 7, AgentKey: db.FindingRetestAgentKey}
-	retests.EXPECT().FindingRetestForConversation(mock.Anything, c.ID).
-		Return(&db.FindingRetest{ID: 11, Status: "pending"}, nil).Once()
-	retests.EXPECT().StartFindingRetest(mock.Anything, int64(11)).Return(true, nil).Once()
-	retests.EXPECT().FinishFindingRetest(int64(11), "completed", "").Return(nil).Once()
-	agents.EXPECT().GetAgentByKey(c.AgentKey).
-		Return(&db.Agent{MaxTurns: 2, RunSecs: 30, WebSearch: true}, nil).Once()
-	emitted := false
-	store.EXPECT().AppendConvActivity(c.ID, mock.MatchedBy(func(a db.Activity) bool {
-		return a.Kind == "text" && a.Summary == "step"
-	})).Run(func(int64, db.Activity) { emitted = true }).Return(int64(1), nil).Once()
-	store.EXPECT().TouchConversation(c.ID).Return(nil).Once()
-	runner := testRunner{chat: func(_ context.Context, agentKey, sessionID, message string, attachments []dto.ChatAttachment,
-		maxTurns int, maxDuration time.Duration, webSearch bool, emit func(convruntime.Activity)) error {
-		require.Equal(t, c.AgentKey, agentKey)
-		require.Equal(t, "conv-7", sessionID)
-		require.Equal(t, "do it", message)
-		require.Empty(t, attachments)
-		require.Equal(t, 2, maxTurns)
-		require.Equal(t, 30*time.Second, maxDuration)
-		require.True(t, webSearch)
-		emit(convruntime.Activity{Kind: "text", Summary: "step"})
-		return nil
-	}}
-	s := &service{agents: agents, store: store, retests: retests, turns: &convruntime.State{}, execution: &testExecution{runner: runner}, ctx: t.Context()}
-	s.RunTurn(c, dto.ConversationTurn{Message: "do it"})
-	require.True(t, emitted)
-	require.True(t, s.turns.Idle(), "a synchronous turn releases its busy marker")
-}
-
-func TestRetestTurnSealsFailedWhenModelUnavailable(t *testing.T) {
-	store := mocks.NewMockConversationStore(t)
-	retests := mocks.NewMockFindingRetestStore(t)
-	c := dto.Conversation{ID: 7, AgentKey: db.FindingRetestAgentKey}
-	retests.EXPECT().FindingRetestForConversation(mock.Anything, c.ID).
-		Return(&db.FindingRetest{ID: 11, Status: "pending"}, nil).Once()
-	retests.EXPECT().StartFindingRetest(mock.Anything, int64(11)).Return(true, nil).Once()
-	retests.EXPECT().FinishFindingRetest(int64(11), "failed", "no model").Return(nil).Once()
-	s := &service{store: store, retests: retests, turns: &convruntime.State{}, execution: &testExecution{
-		resolve: func(dto.Conversation) error { return errors.New("no model") },
-	}, ctx: t.Context()}
-	s.RunTurn(c, dto.ConversationTurn{Message: "do it"})
-	require.True(t, s.turns.Idle())
-}
 
 func TestRunNewCreatesRecordsAndRunsSynchronously(t *testing.T) {
 	store := mocks.NewMockConversationStore(t)
-	agents := mocks.NewMockAgentStore(t)
 	row := &db.Conversation{ID: 7, AgentKey: "custom", Title: "title"}
 	title := strings.Repeat("会", 61)
 	store.EXPECT().CreateConversation("custom", strings.Repeat("会", 60)+"…", (*int64)(nil)).Return(row, nil).Once()
 	store.EXPECT().AppendConvActivity(int64(7), mock.MatchedBy(func(a db.Activity) bool {
 		return a.Worker == "custom" && a.Kind == "user" && a.Summary == "body" && a.Detail == "body"
 	})).Return(int64(1), nil).Once()
-	agents.EXPECT().GetAgentByKey("custom").Return(&db.Agent{MaxTurns: 1, RunSecs: 2}, nil).Once()
-	store.EXPECT().TouchConversation(int64(7)).Return(nil).Once()
-
-	started := false
-	users := lifecycle.New()
-	runner := testRunner{chat: func(_ context.Context, agentKey, sessionID, message string, attachments []dto.ChatAttachment,
-		maxTurns int, maxDuration time.Duration, webSearch bool, _ func(convruntime.Activity)) error {
-		require.Equal(t, "custom", agentKey)
-		require.Equal(t, "conv-7", sessionID)
-		require.Equal(t, "body", message)
-		require.Empty(t, attachments)
-		require.Equal(t, 1, maxTurns)
-		require.Equal(t, 2*time.Second, maxDuration)
-		require.False(t, webSearch)
-		started = true
-		return nil
-	}}
-	s := &service{agents: agents, store: store, turns: &convruntime.State{}, execution: &testExecution{Group: users, runner: runner}, ctx: t.Context()}
+	turns := mockruntime.NewMockConversationRuntime(t)
+	turns.EXPECT().RunTurn(conversation(row), dto.ConversationTurn{Message: "body"}).Once()
+	s := &service{store: store, turns: turns}
 	require.NoError(t, s.RunNew("custom", title, "body"))
-	require.True(t, started)
-	require.True(t, s.turns.Idle(), "RunNew waits for the turn and its cleanup")
-	users.Wait()
 }
 
 func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
-	agents := mocks.NewMockAgentStore(t)
+	turns := mockruntime.NewMockConversationRuntime(t)
 	mentions := mockcomponent.NewMockChatMentions(t)
 	var events []string
 	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
@@ -416,30 +308,9 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 		require.NoError(t, ctx.Err(), "reference preparation must retain the application context")
 		events = append(events, "mentions")
 	}).Return("expanded", nil).Once()
-	users := lifecycle.New()
-	runner := testRunner{chat: func(ctx context.Context, agentKey, sessionID, message string, attachments []dto.ChatAttachment,
-		maxTurns int, maxDuration time.Duration, webSearch bool, _ func(convruntime.Activity)) error {
-		// The detached turn keeps the application context, not the request's.
-		require.NoError(t, ctx.Err())
-		require.Equal(t, "auto", agentKey)
-		require.Equal(t, "conv-7", sessionID)
-		require.Equal(t, "expanded", message)
-		require.Equal(t, atts, attachments)
-		require.Equal(t, 3, maxTurns)
-		require.Equal(t, 9*time.Second, maxDuration)
-		require.True(t, webSearch)
-		events = append(events, "run")
-		return nil
-	}}
-	s := &service{agents: agents, store: m, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
-		Group:  users,
-		runner: runner,
-		resolve: func(got dto.Conversation) error {
-			require.Equal(t, c, got)
-			events = append(events, "model")
-			return nil
-		},
-	}}
+	turns.EXPECT().Reserve(c).Run(func(dto.Conversation) { events = append(events, "model") }).Return(true, nil).Once()
+	turns.EXPECT().StartUser(c, dto.ConversationTurn{Message: "expanded", Attachments: atts}, "hello\nworld").Run(func(dto.Conversation, dto.ConversationTurn, string) { events = append(events, "submit") }).Once()
+	s := &service{store: m, mentions: mentions, ctx: t.Context(), turns: turns}
 	m.On("AppendConvActivity", int64(7), mock.MatchedBy(func(a db.Activity) bool {
 		require.Equal(t, "hello", a.Summary)
 		require.Equal(t, "user", a.Kind)
@@ -447,16 +318,16 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 		require.JSONEq(t, `{"text":"hello\nworld","attachments":[{"name":"x","path":"uploads/x","size":1}]}`, a.Detail)
 		return true
 	})).Run(func(mock.Arguments) {
-		require.True(t, s.turns.Running([]int64{c.ID})[c.ID])
 		events = append(events, "append")
 	}).Return(int64(0), errors.New("write failed")).Once()
 	m.On("RenameConversation", int64(7), "hello").Run(func(mock.Arguments) { events = append(events, "title") }).Return(errors.New("write failed")).Once()
 	m.On("TouchConversation", int64(7)).Run(func(mock.Arguments) { events = append(events, "touch") }).Return(nil)
-	agents.On("GetAgentByKey", "auto").Return(&db.Agent{MaxTurns: 3, RunSecs: 9, WebSearch: true}, nil).Once()
+
 	require.NoError(t, s.Send(request, c, dto.ChatInput{Message: " hello\nworld ", Attachments: atts}))
-	users.Wait()
-	require.Equal(t, []string{"mentions", "model", "append", "title", "touch", "model", "run", "touch"}, events)
+
+	require.Equal(t, []string{"mentions", "model", "append", "title", "touch", "submit"}, events)
 }
+
 func TestRejectedSendHasNoWrites(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -481,18 +352,15 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 					events = append(events, "mentions")
 				}).Return("expanded", composeErr).Once()
 			}
-			s := &service{store: m, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
-				resolve: func(dto.Conversation) error {
-					events = append(events, "model")
-					if tc.name == "model" {
-						return tc.want
-					}
-					return nil
-				},
-			}}
-			if tc.name == "busy" {
-				s.turns.MarkBusy(7)
+			turns := mockruntime.NewMockConversationRuntime(t)
+			if tc.name == "model" || tc.name == "busy" {
+				var modelErr error
+				if tc.name == "model" {
+					modelErr = tc.want
+				}
+				turns.EXPECT().Reserve(dto.Conversation{ID: 7}).Run(func(dto.Conversation) { events = append(events, "model") }).Return(false, modelErr).Once()
 			}
+			s := &service{store: m, mentions: mentions, ctx: t.Context(), turns: turns}
 			msg := "hello"
 			if tc.name == "empty" {
 				msg = " "
@@ -500,32 +368,20 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 			err := s.Send(t.Context(), dto.Conversation{ID: 7}, dto.ChatInput{Message: msg})
 			require.Equal(t, tc.want, err)
 			require.Equal(t, tc.events, events)
-			require.Equal(t, tc.name == "busy", s.turns.Running([]int64{7})[7])
 		})
 	}
 }
 
 func TestSendAttachmentsOnly(t *testing.T) {
 	store := mocks.NewMockConversationStore(t)
-	agents := mocks.NewMockAgentStore(t)
+	turns := mockruntime.NewMockConversationRuntime(t)
 	mentions := mockcomponent.NewMockChatMentions(t)
 	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
 	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
 	mentions.EXPECT().Compose(t.Context(), "").Return("", nil).Once()
-	started := false
-	users := lifecycle.New()
-	runner := testRunner{chat: func(_ context.Context, _, sessionID, message string, attachments []dto.ChatAttachment,
-		_ int, _ time.Duration, _ bool, _ func(convruntime.Activity)) error {
-		require.Equal(t, "conv-7", sessionID)
-		require.Empty(t, message)
-		require.Equal(t, atts, attachments)
-		started = true
-		return nil
-	}}
-	s := &service{agents: agents, store: store, mentions: mentions, ctx: t.Context(), turns: &convruntime.State{}, execution: &testExecution{
-		Group:  users,
-		runner: runner,
-	}}
+	turns.EXPECT().Reserve(c).Return(true, nil).Once()
+	turns.EXPECT().StartUser(c, dto.ConversationTurn{Attachments: atts}, "").Once()
+	s := &service{store: store, mentions: mentions, ctx: t.Context(), turns: turns}
 	store.EXPECT().AppendConvActivity(c.ID, mock.MatchedBy(func(a db.Activity) bool {
 		require.Empty(t, a.Summary)
 		require.JSONEq(t, `{"text":"","attachments":[{"name":"x","path":"uploads/x","size":1}]}`, a.Detail)
@@ -533,51 +389,15 @@ func TestSendAttachmentsOnly(t *testing.T) {
 	})).Return(int64(1), nil).Once()
 	store.EXPECT().RenameConversation(c.ID, "附件消息").Return(nil).Once()
 	store.EXPECT().TouchConversation(c.ID).Return(nil)
-	agents.EXPECT().GetAgentByKey("auto").Return(&db.Agent{}, nil).Once()
 	require.NoError(t, s.Send(t.Context(), c, dto.ChatInput{Message: " \n", Attachments: atts}))
-	users.Wait()
-	require.True(t, started)
 }
 
-func TestNewBorrowsApplicationContextWithoutInitializingDatabase(t *testing.T) {
-	require.Nil(t, db.GetDB())
-	cfg := &config.Config{RuntimeID: t.Name()}
-	_, err := New(cfg)
-	require.ErrorContains(t, err, "conversation runtime is not initialized")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	turns := &convruntime.State{}
-	turns.MarkBusy(7)
-	execution := &testExecution{}
-	releaseState, err := convruntime.Bind(cfg, ctx, turns, execution)
-	require.NoError(t, err)
-	t.Cleanup(releaseState)
-	_, err = New(cfg)
-	require.ErrorContains(t, err, "side request runtime is not initialized")
-	state := &sideruntime.State{}
-	registerSideRuns(t, cfg, state)
-	for range 2 {
-		component, err := New(cfg)
-		require.NoError(t, err)
-		s := component.(*service)
-		require.Same(t, ctx, s.ctx)
-		require.Same(t, state, s.sideRuns)
-		require.Same(t, turns, s.turns)
-		require.Same(t, execution, s.execution)
-		require.True(t, s.turns.Running([]int64{7})[7])
-		require.NotNil(t, s.mentions)
-		require.Nil(t, db.GetDB())
-		cancel()
-		require.ErrorIs(t, s.ctx.Err(), context.Canceled)
-	}
-	releaseState()
-	_, err = New(cfg)
-	require.ErrorContains(t, err, "conversation runtime is not initialized")
-}
 func TestListEmptyAndRuntimeSnapshot(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
-	s := &service{store: m, turns: &convruntime.State{}}
-	s.turns.MarkBusy(2)
+	turns := mockruntime.NewMockConversationRuntime(t)
+	turns.EXPECT().Running([]int64{}).Return(nil).Once()
+	turns.EXPECT().Running([]int64{1, 2}).Return(map[int64]bool{2: true}).Once()
+	s := &service{store: m, turns: turns}
 	m.On("ListConversations").Return([]*db.Conversation{}, nil).Once()
 	items, err := s.List(t.Context())
 	require.NoError(t, err)
@@ -589,11 +409,4 @@ func TestListEmptyAndRuntimeSnapshot(t *testing.T) {
 	require.False(t, items[0].Running)
 	require.True(t, items[1].Running)
 	require.Error(t, (&service{}).Ready(t.Context()))
-}
-
-func registerSideRuns(t *testing.T, cfg *config.Config, state *sideruntime.State) {
-	t.Helper()
-	release, err := sideruntime.Bind(cfg, t.Context(), state)
-	require.NoError(t, err)
-	t.Cleanup(release)
 }

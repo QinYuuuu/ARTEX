@@ -13,13 +13,15 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
+	"github.com/Autumn-27/artex/builder/gitclient"
 	"github.com/Autumn-27/artex/common/dto"
 )
 
 var ErrConflict = errors.New("Skill 仓库分支已变化，请读取最新版本并重新处理改动")
 
 func validateChanges(change dto.SkillChangeSet) error {
-	if !commitPattern.MatchString(change.BaseCommit) {
+	if !gitclient.ValidCommit(change.BaseCommit) {
 		return errors.New("base_commit 必须是完整的小写 Git commit")
 	}
 	if strings.TrimSpace(change.Message) == "" || len(change.Message) > 4096 || strings.ContainsRune(change.Message, 0) {
@@ -81,7 +83,7 @@ func (s *service) branchHead(ctx context.Context, c dto.SkillGitSource) (string,
 		return "", err
 	}
 	fields := strings.Fields(out)
-	if len(fields) != 2 || !commitPattern.MatchString(fields[0]) || fields[1] != "refs/heads/"+c.Branch {
+	if len(fields) != 2 || !gitclient.ValidCommit(fields[0]) || fields[1] != "refs/heads/"+c.Branch {
 		return "", errors.New("仓库没有返回指定分支的有效版本")
 	}
 	return fields[0], nil
@@ -178,7 +180,7 @@ func (s *service) PushChanges(ctx context.Context, change dto.SkillChangeSet) (r
 			return result, err
 		}
 	}
-	if err = validateTree(repo); err != nil {
+	if err = skillfiles.ValidateTree(repo); err != nil {
 		return result, err
 	}
 	if _, err = s.git.Run(ctx, auth.URL, auth.TokenEnv, repo, "add", "--all"); err != nil {

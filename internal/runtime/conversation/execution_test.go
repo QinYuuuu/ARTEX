@@ -16,27 +16,27 @@ var executionModes = []struct {
 	async bool
 	run   func(*State, context.Context, lifecycle.Group, int64, func(context.Context)) bool
 }{
-	{name: "start", async: true, run: (*State).Start},
-	{name: "run", run: (*State).Run},
+	{name: "start", async: true, run: (*State).start},
+	{name: "run", run: (*State).run},
 }
 
 func TestStartPublishesCancellationBeforeReturning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		state, users := &State{}, lifecycle.New()
-		require.True(t, state.Acquire(7))
+		require.True(t, state.acquire(7))
 		started := make(chan context.Context, 1)
 		cleanup := make(chan struct{})
-		require.True(t, state.Start(t.Context(), users, 7, func(ctx context.Context) {
+		require.True(t, state.start(t.Context(), users, 7, func(ctx context.Context) {
 			started <- ctx
 			<-cleanup
 		}))
 		// No wait for the goroutine to start: cancellation must already be visible.
 		require.True(t, state.Cancel(7, apperrors.AbortChatStoppedByUser))
 		require.ErrorIs(t, context.Cause(<-started), apperrors.AbortChatStoppedByUser)
-		require.False(t, state.Acquire(7))
+		require.False(t, state.acquire(7))
 		close(cleanup)
 		users.Wait()
-		require.True(t, state.Idle())
+		require.True(t, state.idle())
 		require.False(t, state.Cancel(7, apperrors.AbortChatStoppedByUser))
 	})
 }
@@ -49,7 +49,7 @@ func TestExecutionWaitsForCleanupBeforeReleasingStateAndResources(t *testing.T) 
 					owner, cancelOwner := context.WithCancelCause(t.Context())
 					defer cancelOwner(nil)
 					state, users := &State{}, lifecycle.New()
-					require.True(t, state.Acquire(7))
+					require.True(t, state.acquire(7))
 					started := make(chan context.Context, 1)
 					cleaning, cleanup := make(chan struct{}), make(chan struct{})
 					returned := make(chan bool, 1)
@@ -84,7 +84,7 @@ func TestExecutionWaitsForCleanupBeforeReleasingStateAndResources(t *testing.T) 
 					<-cleaning
 					require.ErrorIs(t, context.Cause(runCtx), cause)
 					require.True(t, state.Running([]int64{7})[7])
-					require.False(t, state.Acquire(7), "cancellation must not reopen admission during cleanup")
+					require.False(t, state.acquire(7), "cancellation must not reopen admission during cleanup")
 					joined := make(chan struct{})
 					go func() { users.Wait(); close(joined) }()
 					synctest.Wait()
@@ -98,9 +98,9 @@ func TestExecutionWaitsForCleanupBeforeReleasingStateAndResources(t *testing.T) 
 					if !mode.async {
 						require.True(t, <-returned)
 					}
-					require.True(t, state.Idle())
+					require.True(t, state.idle())
 					require.False(t, state.Cancel(7, cause))
-					require.True(t, state.Acquire(7))
+					require.True(t, state.acquire(7))
 				})
 			})
 		}
@@ -112,14 +112,14 @@ func TestExecutionRejectionReleasesStateWithoutCallingExecutor(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			state, users := &State{}, lifecycle.New()
 			users.Seal()
-			state.MarkBusy(7)
+			state.markBusy(7)
 			require.False(t, mode.run(state, t.Context(), users, 7, func(context.Context) {
 				t.Error("sealed lifecycle invoked the executor")
 			}))
 			users.Wait()
-			require.True(t, state.Idle())
+			require.True(t, state.idle())
 			require.False(t, state.Cancel(7, apperrors.AbortChatStoppedByUser))
-			require.True(t, state.Acquire(7))
+			require.True(t, state.acquire(7))
 		})
 	}
 }
@@ -130,7 +130,7 @@ func TestExecutionCompletionPreservesContextAndFinishesTurn(t *testing.T) {
 			state, users := &State{}, lifecycle.New()
 			type contextKey struct{}
 			owner := context.WithValue(t.Context(), contextKey{}, "conversation metadata")
-			state.MarkBusy(7)
+			state.markBusy(7)
 			observed := make(chan context.Context, 1)
 			require.True(t, mode.run(state, owner, users, 7, func(ctx context.Context) {
 				observed <- ctx
@@ -140,18 +140,18 @@ func TestExecutionCompletionPreservesContextAndFinishesTurn(t *testing.T) {
 			require.Equal(t, "conversation metadata", ctx.Value(contextKey{}))
 			require.ErrorIs(t, context.Cause(ctx), apperrors.AbortChatTurnFinished)
 			require.NoError(t, owner.Err())
-			require.True(t, state.Idle())
+			require.True(t, state.idle())
 		})
 	}
 }
 
 func TestRunPanicStillReleasesStateAndLifecycle(t *testing.T) {
 	state, users := &State{}, lifecycle.New()
-	state.MarkBusy(7)
+	state.markBusy(7)
 	require.PanicsWithValue(t, "execution failed", func() {
-		state.Run(t.Context(), users, 7, func(context.Context) { panic("execution failed") })
+		state.run(t.Context(), users, 7, func(context.Context) { panic("execution failed") })
 	})
 	users.Wait()
-	require.True(t, state.Idle())
+	require.True(t, state.idle())
 	require.False(t, state.Cancel(7, apperrors.AbortChatStoppedByUser))
 }

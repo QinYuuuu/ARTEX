@@ -114,7 +114,7 @@ func WithCall(ctx context.Context, tool string, input []byte) context.Context {
 	return context.WithValue(ctx, callKey{}, a)
 }
 
-func (t *Trace) Bind(id string, f completion) {
+func (t *Trace) bind(id string, f completion) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if c := t.calls[id]; c != nil {
@@ -185,9 +185,9 @@ func Snapshot(ctx context.Context, input []byte) dto.InterceptAudit {
 	return a
 }
 
-// BindResult retains only the completion callback for an exact recorded call.
-func BindResult(ctx context.Context, id string, f func(string, string, bool)) {
+// bindResult retains only the completion callback for an exact recorded call.
+func bindResult(ctx context.Context, id string, f func(string, string, bool)) {
 	if t, ok := ctx.Value(traceKey{}).(*Trace); ok {
-		t.Bind(id, f)
+		t.bind(id, f)
 	}
 }

@@ -13,11 +13,11 @@ import (
 )
 
 func TestPublicationKeepsCommittedSnapshotAndReturnsOwnedValues(t *testing.T) {
-	var state State
+	var state syncState
 	before := dto.SkillSnapshot{Commit: "before", Directory: "snapshot-before"}
-	require.NoError(t, state.Publish(before, nil))
+	require.NoError(t, state.publish(before, nil))
 	failure := errors.New("checkpoint write failed")
-	require.ErrorIs(t, state.Publish(dto.SkillSnapshot{Commit: "after"}, func() error { return failure }), failure)
+	require.ErrorIs(t, state.publish(dto.SkillSnapshot{Commit: "after"}, func() error { return failure }), failure)
 	out := state.Snapshot()
 	require.Equal(t, before, *out.Current)
 	require.True(t, out.Managed)
@@ -27,7 +27,7 @@ func TestPublicationKeepsCommittedSnapshotAndReturnsOwnedValues(t *testing.T) {
 	entered, finish := make(chan struct{}), make(chan struct{})
 	committed := make(chan error, 1)
 	go func() {
-		committed <- state.Publish(dto.SkillSnapshot{Commit: "after"}, func() error {
+		committed <- state.publish(dto.SkillSnapshot{Commit: "after"}, func() error {
 			close(entered)
 			<-finish
 			return nil
@@ -48,10 +48,10 @@ func TestPublicationKeepsCommittedSnapshotAndReturnsOwnedValues(t *testing.T) {
 }
 
 func TestConcurrentAdmissionAndStopShareOneOwner(t *testing.T) {
-	var state State
+	var state syncState
 	cfg := dto.SkillGitSource{IntervalSeconds: 60}
 	entered, cancelled, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	require.NoError(t, state.Start(t.Context(), cfg, func(ctx context.Context) error {
+	require.NoError(t, state.start(t.Context(), cfg, func(ctx context.Context) error {
 		close(entered)
 		<-ctx.Done()
 		close(cancelled)
@@ -62,7 +62,7 @@ func TestConcurrentAdmissionAndStopShareOneOwner(t *testing.T) {
 	var attempts sync.WaitGroup
 	for range 20 {
 		attempts.Go(func() {
-			err := state.Start(t.Context(), cfg, func(context.Context) error {
+			err := state.start(t.Context(), cfg, func(context.Context) error {
 				t.Error("overlapping sync was admitted")
 				return nil
 			})
@@ -92,17 +92,17 @@ func TestConcurrentAdmissionAndStopShareOneOwner(t *testing.T) {
 	}
 	require.False(t, state.Snapshot().Running)
 	require.Equal(t, context.Canceled.Error(), state.Snapshot().LastError)
-	require.ErrorIs(t, state.Start(t.Context(), cfg, nil), context.Canceled)
+	require.ErrorIs(t, state.start(t.Context(), cfg, nil), context.Canceled)
 	state.Stop()
 }
 
 func TestPushAdmissionIsIndependentOfSync(t *testing.T) {
-	var state State
+	var state syncState
 	release, err := state.BeginPush()
 	require.NoError(t, err)
 	_, err = state.BeginPush()
 	require.ErrorIs(t, err, apperrors.ErrSkillSyncBusy)
-	require.NoError(t, state.Start(t.Context(), dto.SkillGitSource{}, func(context.Context) error { return nil }))
+	require.NoError(t, state.start(t.Context(), dto.SkillGitSource{}, func(context.Context) error { return nil }))
 	state.Stop()
 	status := state.Snapshot()
 	require.NotNil(t, status.LastSuccess)

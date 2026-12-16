@@ -7,16 +7,16 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	"github.com/Autumn-27/artex/internal/runtime/intercept"
 )
 
 // execution binds task creation and recovery to the application scheduler.
 type execution struct {
-	Interceptor component.Intercept
+	Interceptor intercept.Policy
 	Scheduler   *scheduler
 }
 
@@ -31,7 +31,7 @@ type ExecutionConfig struct {
 	Settings         db.SettingsStore
 	Nodes            db.ExplorationNodeStore
 	Edges            db.ExplorationEdgeStore
-	Interceptor      component.Intercept
+	Interceptor      intercept.Policy
 	Events           *explorationruntime.Publisher
 	RequestReconcile func(func())
 	Models           Models

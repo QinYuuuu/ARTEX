@@ -1,5 +1,5 @@
 // Package skillsync owns skill synchronization state and its locks.
-// Git operations, validation and snapshot persistence belong to the component.
+// It commits a checkpoint before publishing the active directory.
 package skillsync
 
 import (
@@ -11,9 +11,9 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
-// State is shared by every reader and operation of one skill sync service.
+// syncState is shared by every reader and operation of one skill sync service.
 // The zero value is ready for use; it starts no background work.
-type State struct {
+type syncState struct {
 	mu         sync.Mutex
 	pushMu     sync.Mutex
 	status     dto.SkillSyncStatus
@@ -23,7 +23,7 @@ type State struct {
 	syncDone   chan struct{}
 }
 
-func (s *State) Snapshot() dto.SkillSyncStatus {
+func (s *syncState) Snapshot() dto.SkillSyncStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.status
@@ -42,9 +42,9 @@ func (s *State) Snapshot() dto.SkillSyncStatus {
 	return out
 }
 
-// Publish keeps the checkpoint commit and in-memory publication ordered. A nil
+// publish keeps the checkpoint commit and in-memory publication ordered. A nil
 // commit restores an already validated checkpoint during service initialization.
-func (s *State) Publish(snapshot dto.SkillSnapshot, commit func() error) error {
+func (s *syncState) publish(snapshot dto.SkillSnapshot, commit func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if commit != nil {
@@ -57,15 +57,14 @@ func (s *State) Publish(snapshot dto.SkillSnapshot, commit func() error) error {
 	return nil
 }
 
-func (s *State) Due(c dto.SkillGitSource) bool {
+func (s *syncState) Due(c dto.SkillGitSource) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.status.Running && (c != s.lastConfig || s.status.LastAttempt == nil || time.Since(*s.status.LastAttempt) >= time.Duration(c.IntervalSeconds)*time.Second)
 }
 
-// Start admits one manual or scheduled sync, using the caller's application
-// lifetime. The component supplies a single operation, not a polling loop.
-func (s *State) Start(ctx context.Context, c dto.SkillGitSource, run func(context.Context) error) error {
+// start admits a single operation under the bound application lifetime.
+func (s *syncState) start(ctx context.Context, c dto.SkillGitSource, run func(context.Context) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -106,7 +105,7 @@ func (s *State) Start(ctx context.Context, c dto.SkillGitSource, run func(contex
 
 // Stop rejects further syncs, cancels the admitted operation and joins it.
 // The polling lifecycle calls this before releasing shared resources.
-func (s *State) Stop() {
+func (s *syncState) Stop() {
 	s.mu.Lock()
 	s.stopped = true
 	cancel, done := s.syncCancel, s.syncDone
@@ -119,7 +118,7 @@ func (s *State) Stop() {
 
 // BeginPush preserves the independent exclusion of explicit Git pushes.
 // Pushes continue to follow their request context, separately from syncs.
-func (s *State) BeginPush() (func(), error) {
+func (s *syncState) BeginPush() (func(), error) {
 	if !s.pushMu.TryLock() {
 		return nil, apperrors.ErrSkillSyncBusy
 	}

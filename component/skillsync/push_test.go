@@ -43,10 +43,7 @@ func TestValidateChanges(t *testing.T) {
 	c := dto.SkillGitSource{URL: "https://example.invalid/repo.git", Branch: "main", IntervalSeconds: 60, PushEnabled: true}
 	client := mockgit.NewMockClient(t)
 	client.EXPECT().ValidateRemoteURL(c.URL).Return(nil).Once()
-	s, err := newService(t.TempDir(), func() (dto.SkillGitSource, error) { return c, nil }, client)
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := testService(t, c, client)
 	if _, err := s.PushChanges(ctx, skillChange(base, "x")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel=%v", err)
 	}

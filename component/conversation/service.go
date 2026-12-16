@@ -24,23 +24,17 @@ const maxAgentKeyRunes = 120
 const maxDeleteBatch = 100
 
 type service struct {
-	store     db.ConversationStore
-	agents    db.AgentStore
-	retests   db.FindingRetestStore
-	profiles  llmprofile.Reader
-	execution convruntime.Execution
-	turns     *convruntime.State
-	sideRuns  sideruntime.Runtime
-	mentions  component.ChatMentions
-	ctx       context.Context
+	store    db.ConversationStore
+	agents   db.AgentStore
+	profiles llmprofile.Reader
+	turns    convruntime.Runtime
+	sideRuns sideruntime.Runtime
+	mentions component.ChatMentions
+	ctx      context.Context
 }
 
 func New(cfg *config.Config) (component.Conversation, error) {
 	turns, err := convruntime.Lookup(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create conversation component: %w", err)
-	}
-	execution, err := convruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
@@ -57,15 +51,13 @@ func New(cfg *config.Config) (component.Conversation, error) {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
 	return &service{
-		store:     db.NewConversationStore(),
-		agents:    db.NewAgentStore(),
-		retests:   db.NewFindingRetestStore(),
-		profiles:  db.NewLLMStore(),
-		execution: execution,
-		turns:     turns,
-		sideRuns:  requests,
-		mentions:  mentions,
-		ctx:       appCtx,
+		store:    db.NewConversationStore(),
+		agents:   db.NewAgentStore(),
+		profiles: db.NewLLMStore(),
+		turns:    turns,
+		sideRuns: requests,
+		mentions: mentions,
+		ctx:      appCtx,
 	}, nil
 }
 

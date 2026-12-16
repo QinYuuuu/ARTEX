@@ -1,4 +1,4 @@
-package llm
+package intercept
 
 import (
 	"context"
@@ -37,86 +37,66 @@ func (p *reviewStream) Stream(ctx context.Context, request llm.CompletionRequest
 		yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "second"}, nil)
 	}
 }
+
 func (p *reviewStream) Complete(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 	panic("unexpected non-streaming request")
 }
+
+type testProfiles func(int64) (llm.Provider, bool)
+
+func (f testProfiles) ProviderForProfile(id int64) (llm.Provider, dto.ModelConfig, bool) {
+	p, ok := f(id)
+	return p, dto.ModelConfig{}, ok
+}
+
 func TestReviewClientSharesPublishedProviders(t *testing.T) {
 	cfg := &appconfig.Config{RuntimeID: t.Name()}
-	_, err := NewReviewClient(cfg)
-	require.Error(t, err)
-	models := &ReviewModels{}
-	release, err := BindReviewModels(cfg, models)
+	release, err := Register(cfg)
 	require.NoError(t, err)
 	defer release()
-	_, err = BindReviewModels(cfg, &ReviewModels{})
-	require.Error(t, err)
-	first, err := NewReviewClient(cfg)
+	bound, err := lookup(cfg)
 	require.NoError(t, err)
-	second, err := NewReviewClient(cfg)
+	first, err := LookupPolicy(cfg)
 	require.NoError(t, err)
-	require.False(t, first.Ready())
-	_, err = first.Complete(t.Context(), 7, "policy", dto.InterceptReviewInput{})
+	second, err := LookupPolicy(cfg)
+	require.NoError(t, err)
+	client := first.(*engine).models
+	require.False(t, client.Ready())
+	_, err = client.Complete(t.Context(), 7, "policy", dto.InterceptReviewInput{})
 	require.ErrorIs(t, err, llmclient.ErrReviewModelUnavailable)
 	provider := &reviewStream{}
 	lookups := 0
-	models.SetResolver(func(id int64) (llm.Provider, bool) {
+	bound.state.ConnectReviews(testProfiles(func(id int64) (llm.Provider, bool) {
 		lookups++
 		require.Equal(t, int64(7), id)
 		return provider, true
-	})
-	require.True(t, first.Ready())
-	require.True(t, second.Ready())
+	}))
 	require.Zero(t, lookups)
-	for _, client := range []llmclient.ReviewClient{first, second} {
-		text, err := client.Complete(t.Context(), 7, "policy", dto.InterceptReviewInput{})
+	for _, policy := range []Policy{first, second} {
+		c := policy.(*engine).models
+		require.True(t, c.Ready())
+		text, err := c.Complete(t.Context(), 7, "policy", dto.InterceptReviewInput{})
 		require.NoError(t, err)
 		require.Equal(t, "firstsecond", text)
 	}
 	require.Equal(t, 2, provider.calls)
 	require.Equal(t, 2, lookups)
-	release()
-	_, err = NewReviewClient(cfg)
-	require.Error(t, err)
-	// A stale cleanup cannot unpublish a later owner with the same identity.
-	replacement := &ReviewModels{}
-	cleanup, err := BindReviewModels(cfg, replacement)
-	require.NoError(t, err)
-	defer cleanup()
-	release()
-	_, err = NewReviewClient(cfg)
-	require.NoError(t, err)
 }
 
 func TestReviewClientUnavailableAndCancellation(t *testing.T) {
-	models := &ReviewModels{}
-	client := &reviewClient{models: models}
+	state := &State{}
+	client := &state.reviews
 	for _, found := range []bool{true, false} {
-		models.SetResolver(func(int64) (llm.Provider, bool) { return nil, found })
+		state.ConnectReviews(testProfiles(func(int64) (llm.Provider, bool) { return nil, found }))
 		_, err := client.Complete(t.Context(), 8, "policy", dto.InterceptReviewInput{})
 		require.ErrorIs(t, err, llmclient.ErrReviewModelUnavailable)
 	}
 	provider := &reviewStream{err: context.Canceled}
-	models.SetResolver(func(int64) (llm.Provider, bool) { return provider, true })
+	state.ConnectReviews(testProfiles(func(int64) (llm.Provider, bool) { return provider, true }))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	text, err := client.Complete(ctx, 8, "policy", dto.InterceptReviewInput{})
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, provider.ctx.Err(), context.Canceled)
 	require.Empty(t, text)
-}
-
-func TestReviewModelsConnectUsesSharedProvider(t *testing.T) {
-	e, _, _ := agentFixture(t)
-	m := &ReviewModels{}
-	require.Nil(t, m.resolver())
-	m.Connect(e.Runtime)
-	resolve := m.resolver()
-	require.NotNil(t, resolve)
-	shared, _, ok := e.ProviderForProfile(1)
-	require.True(t, ok)
-	got, ok := resolve(1)
-	require.True(t, ok)
-	require.Same(t, shared, got)
-	_, ok = resolve(999)
-	require.False(t, ok)
 }
