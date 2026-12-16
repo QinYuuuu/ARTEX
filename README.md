@@ -464,6 +464,12 @@ server {
 - 运行后端测试用 `make test`（含 PostgreSQL 容器测试，需要 Docker），跳过容器测试用 `make test TEST_FLAGS=-short`。
 - Mock 预览（无后端）：`cd web && NEXT_PUBLIC_MOCK=1 npm run dev`
 
+### 交互查看 Go 调用图
+
+在仓库根目录运行 `make graph`，等终端显示 `http serving at` 后打开 [go-callvis](http://127.0.0.1:7878/)。默认从程序入口 `cmd/artex` 的 `main` 包开始，点击图中其他包的名称可切换到该包，用浏览器后退键返回。按 Ctrl+C 停止服务。
+
+要跳到图中未显示的包，可以在地址栏用 `?f=` 指定完整导入路径，例如 [component/auth](http://127.0.0.1:7878/?f=github.com/Autumn-27/artex/component/auth)。也可以用 `make graph FOCUS=component/auth` 指定起始包。修改 Go 代码后需重启服务以更新调用图。
+
 ---
 
 ## 系统技术架构
