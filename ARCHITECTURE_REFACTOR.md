@@ -1,6 +1,44 @@
 # ARTEX 后端分层重构
 
-截至 2026 年 12 月 16 日，HTTP 入口已迁至 [api/](api/)，任务执行已切换到[任务运行模块](internal/runtime/task/)内的运行句柄和执行循环。`server.Server`、`server.Runtime`、`server.Manager`、`server.Orchestrator`、`server.Engine` 和 `internal/compat/` 已移除。剩余工作集中在存储边界和 CI。
+截至 2026 年 12 月 16 日，HTTP 入口已迁至 [api/](api/)，任务执行已切换到[任务运行模块](internal/runtime/task/)内的运行句柄和执行循环。`server.Server`、`server.Runtime`、`server.Manager`、`server.Orchestrator`、`server.Engine` 和 `internal/compat/` 已移除。后续重点是后台执行的职责划分、存储边界和 CI。
+
+## 后台执行的目标设计
+
+**Runtime 成功受理后，Component 即可返回。** 同步请求仍由 Component 调用 Store 或客户端完成。后台工作按以下方向交接，具体入口可以沿用业务名称。
+
+```text
+API / 应用级定时调度 → Component → Runtime → Agent / Store / 外部客户端
+```
+
+| 阶段 | 责任方 | 契约 |
+| --- | --- | --- |
+| 提交前 | Component | 校验权限和业务参数，准备可独立使用的执行数据，按原有顺序完成必要的初始写入。 |
+| 受理 | Runtime | 在并发控制下检查重复提交、删除屏障和应用关闭状态。成功时已登记运行状态和取消能力，并接管排队或执行。拒绝时释放本次预留，调用方按原有语义处理提交失败。 |
+| 返回 | Component | 将受理结果或同步错误映射为业务结果。需要追踪时返回 ID 或状态，运行句柄、执行函数和清理职责留在 Runtime。 |
+| 执行与结束 | Runtime | 使用应用上下文运行，按既有策略处理超时、重试、进度和错误。最终写入及清理完成后才释放占用，通知等待方。应用退出时等待已受理的工作收尾。 |
+
+`Begin` 成功表示已受理，执行仍可能失败。请求结束不取消已受理的后台工作。查询、停止、删除和归档通过独立操作访问同一份运行状态。要求同步返回结果的路径继续同步完成，保留原有 HTTP、SSE 和错误语义。
+
+Runtime 不导入 Component，也不保存组件接口、方法值或闭包来执行业务。换用 Runtime 包内定义的接口仍需检查实现来源。组件在受理前确定业务规则，Runtime 执行期间需要的能力由所属运行模块、Agent、Store 或基础设施客户端提供。涉及并发校验的写操作须保留锁内复核、提交后发布及失败恢复顺序。
+
+### 迁移示例
+
+- **任务主对话**　[聊天组件](component/chat/service.go) 准备原始消息、展开后的消息、附件和指定对话段。目标是一次提交后由 Runtime 固定任务句柄、登记忙碌状态、写入用户活动并启动模型执行。模型回复和错误记录沿用同一对话段。组件无需启动 goroutine、获取 Agent 或调用 `Finish`。无可用模型时保留[规则模式](component/chat/fallback.go)的同步回复，避免重复写入用户消息。
+- **旁路提问**　[旁路运行模块](internal/runtime/siderequest/) 独立于任务包，接管回答执行、取消、快照缓存和刷盘。将[快照持久化](component/siderequest/maintenance.go)交给该模块调用 Store，保留最新版本、失败重试和退出前最终刷新。保留[每 250 毫秒触发一次](server/cron/snapshots.go)的频率，避免重复启动定时任务。删除和归档由相应组件依次等待任务和旁路提问结束，共用原有 10 秒等待预算，避免任务引擎通过 `DrainSide` 回调组件。
+
+### 待迁移的反向依赖
+
+当前有 5 个 Runtime 包直接导入组件包。下表记录现有调用，供逐项迁移时核对。
+
+| Runtime 包 | 当前依赖 |
+| --- | --- |
+| [task](internal/runtime/task/) | 任务恢复、意图、目标、Agent 选项、拦截和活动转换 |
+| [llm](internal/runtime/llm/) | Agent 选项和拦截 |
+| [guard](internal/runtime/guard/) | 拦截规则判定 |
+| [exploration](internal/runtime/exploration/publisher.go) | 活动写入 |
+| [hosttool](internal/runtime/hosttool/) | Agent 选项、Skill、同步、流量查询和证据处理 |
+
+还需检查跨包回调，尤其是[旁路回答](internal/runtime/siderequest/state.go)、[独立会话](internal/runtime/conversation/execution.go)、[Skill 同步](internal/runtime/skillsync/source.go)、[更新执行](internal/runtime/update/runtime.go)、[规则加载](internal/runtime/intercept/state.go)及[任务提交](internal/runtime/task/registry_lifecycle.go)。检查范围包括经 Agent 或启动装配间接调用组件的路径。
 
 ## 当前架构
 
@@ -30,7 +68,7 @@
 - **任务启动**　[调度器](internal/runtime/task/scheduler.go) 在恢复时按需查询已有目标，查询失败时避免重复拆解。[第 0 轮](internal/runtime/task/goals.go) 沿用任务的取消上下文和模型链执行拆解。[目标组件](component/tasks/goals.go) 整理拆解结果，仅在没有有效结果时补写非空的原始目标。
 - **执行存储**　[意图组件](component/tasks/intents.go) 封装领取和条件状态更新。[活动组件](component/activity/writer.go) 处理写入重试和失败诊断，提交成功后由活动发布器广播。[工作循环](internal/runtime/task/workers.go) 通过 `db.LLMStore` 读取当前全局重试配置。任务组件通过 [db.TaskStore](db/tasks.go) 创建和加载任务，运行模块通过同一 Store 接口提交暂停、准入、排队、规划和超时收尾的状态。Store 接口统一定义在 db 包。
 - **写入与恢复**　跨 Store 事务由 `db` 协调，复用当前事务执行器并保持锁顺序。[生命周期写入](internal/runtime/task/writes.go) 提交后，在句柄锁内一次更新本次写入涉及的字段，保留元数据和继承范围。首次运行时间、截止时间和完成时间均取自 PostgreSQL 同一次写入的 `RETURNING` 结果。文件单独暂存，失败时逆序恢复，提交后清理。
-- **删除与归档**　共用[准入屏障](internal/runtime/task/scheduler.go)，[等待任务、聊天和旁路提问结束](internal/runtime/task/engine_lifecycle.go)的总时限为 10 秒，支持取消。提交前失败恢复屏障。[任务组件](component/tasks/delete.go) 调用[跨存储删除操作](component/tasks/deletion.go) 协调文件、流量和数据库写入。删除提交后先移除句柄和引用，再停止执行并清缓存。提交后清理失败时返回告警，继续完成运行状态清理。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。
+- **删除与归档**　共用[准入屏障](internal/runtime/task/scheduler.go)，[等待任务、聊天和旁路提问结束](internal/runtime/task/engine_lifecycle.go)的总时限为 10 秒，支持取消。提交前失败恢复屏障。[任务组件](component/tasks/delete.go) 协调文件、流量和数据库写入。删除提交后先移除句柄和引用，再停止执行并清缓存。提交后清理失败时返回告警，继续完成运行状态清理。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。
 
 ## 任务执行循环
 
@@ -40,7 +78,8 @@
 - **工作**　[工作循环](internal/runtime/task/workers.go) 统一处理池内领取和用户消息续跑，两条路径共用重试、取消和结果写回逻辑。
 - **模型与控制**　[模型运行时](internal/runtime/llm/runtime.go) 按配置管理 Provider、限流与健康状态。[任务引擎](internal/runtime/task/task_agents.go) 按任务缓存 Agent，模型配置或 Agent 选项变更后按新版本重建。[任务模型路由](internal/runtime/task/task_router.go) 在每次调用时解析角色绑定、任务模型链和全局配置，负责故障转移。[启动绑定](internal/runtime/task/bindings.go) 在工具装配完成后发布调度器和引擎，组件通过 `Scheduler.Engine()` 获取同一应用的引擎，登记在途操作、控制 Worker 并发布活动。引擎使用应用上下文启动任务循环和超时计时，停止时等待循环退出后清理 Agent 缓存。[Registry](internal/runtime/task/interface.go) 管理任务成员、选中项、快照查询和已提交状态的发布。
 
-- **对话和宿主工具**　[主对话](internal/runtime/chat/task_chat.go) 固定当前任务句柄和对话段，新增目标通过同一调度器请求准入。[任务工具](component/agenttool/task_actions.go) 在调用时获取任务组件，避免在调度器绑定前查找运行实例。暂停时保留编排器专用的取消原因。
+- **任务主对话**　[聊天组件](component/chat/service.go) 目前仍负责选择对话段、启动模型协程和在最后一次写入后通知运行模块释放占用。取消后保持忙碌直到收尾完成。新增目标通过同一调度器请求准入。
+- **宿主工具**　[任务工具](component/agenttool/task_actions.go) 在调用时获取任务组件，避免在调度器绑定前查找运行实例。暂停时保留编排器专用的取消原因。
 - **活动发布**　[Publisher](internal/runtime/exploration/publisher.go) 为聊天、任务准入和执行循环提供同一条写入与广播路径。写入失败只更新心跳和丢弃计数。任务停止后清理这两项状态。
 - **任务生命周期**　[运行状态](internal/runtime/task/runs.go) 管理执行上下文、暂停与删除屏障、在途操作、模型调用计数和任务协程。删除失败时保留原有暂停状态或唤醒运行中的任务。删除成功后先取消并等待循环退出，再清理状态并释放屏障。
 - **工作控制**　[工作控制器](internal/runtime/task/work.go) 按单次执行管理取消、收尾等待和消息队列。工作结束时移除队列，完成状态写入后再通知等待方。
@@ -50,9 +89,10 @@
 
 按业务功能逐项迁移，路由与装配一起切换或回退，每条写路径只保留一个实现。保持 HTTP、SSE、配置和归档格式兼容，目录迁移不改变 schema、存储格式或调度策略。详细规范见 [AGENTS.md](AGENTS.md)。
 
-1. 复核剩余原生 SQL，保留迁移专用连接、事务锁和保存点的会话语义。
-2. CI 分开检查短测试、容器集成、竞态、依赖方向和 Mock 一致性，补齐前端、Docker 与发布构建验证。
-3. 评估是否移除更新功能，暂不扩展。
+1. 按业务消除 Runtime 对组件的反向调用。组件测试用 mock Runtime 验证参数和受理结果。运行模块测试覆盖重复提交、请求取消后继续执行、停止与最终写入并发、退出等待和失败清理。
+2. 复核剩余原生 SQL，保留迁移专用连接、事务锁和保存点的会话语义。
+3. CI 分开检查短测试、容器集成、竞态、依赖方向和 Mock 一致性，补齐前端、Docker 与发布构建验证。
+4. 评估是否移除更新功能，暂不扩展。
 
 ## 验证入口
 
@@ -62,6 +102,10 @@ Handler 使用 mock Component，组件和 Agent 使用 mock 或 fake Store。Pos
 go test -short ./...
 go test -race -short ./...
 go test -race ./db
+
+# 列出 Runtime 对 Component 的直接导入。迁移完成后应无输出，另需审查接口实现和回调来源。
+go list -f '{{range .Imports}}{{$.ImportPath}} {{.}}{{"\n"}}{{end}}' ./internal/runtime/... |
+  awk '$2 ~ /\/artex\/component(\/|$)/'
 
 # 两种构建下，server 与 api 互不依赖，startup 与 cron 互不依赖，task 不依赖 server 或 api
 set -o pipefail
