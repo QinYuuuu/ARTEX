@@ -200,12 +200,6 @@ type TaskArchiveWorker interface {
 	RunOne(context.Context) error
 }
 
-// TaskDeletion coordinates staged file/traffic removal and the database commit.
-// Live task publication stays with the runtime owner after this operation.
-type TaskDeletion interface {
-	Delete(string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
-}
-
 // TaskArchives manages archive queries and queues work for the existing worker.
 type TaskArchives interface {
 	List(context.Context, dto.TaskArchiveQuery) (dto.TaskArchivePage, error)

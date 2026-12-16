@@ -183,11 +183,6 @@ packages:
           pkgname: mock_component
           structname: MockTaskArchive
           filename: task_archive.go
-      TaskDeletion:
-        config:
-          pkgname: mock_component
-          structname: MockTaskDeletion
-          filename: task_deletion.go
       TaskRecovery:
         config:
           pkgname: mock_component
@@ -531,6 +526,18 @@ packages:
           filename: delete_stage.go
   github.com/Autumn-27/artex/internal/runtime/traffic:
     interfaces:
+      Recorder:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockTrafficRecorder
+          filename: traffic_recorder.go
+      DeleteStage:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockTrafficDeleteStage
+          filename: traffic_delete_stage.go
       Recording:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
