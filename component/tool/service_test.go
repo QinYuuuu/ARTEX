@@ -94,23 +94,10 @@ func TestPrepareUpdateAndUnavailable(t *testing.T) {
 	kind(t, err, apperrors.Invalid)
 }
 
-type testCatalog map[string]dto.ToolDefaults
-
-func (c testCatalog) Defaults(key string) (dto.ToolDefaults, bool) {
-	d, ok := c[key]
-	return d, ok
-}
-
-type testExecutor func(context.Context, dto.ToolTestInput) dto.ToolTestResult
-
-func (f testExecutor) Test(ctx context.Context, in dto.ToolTestInput) dto.ToolTestResult {
-	return f(ctx, in)
-}
-
 func TestUpdateResetAndDetection(t *testing.T) {
 	store := mockdb.NewMockToolStore(t)
 	settings := mockdb.NewMockSettingsStore(t)
-	s := &service{store: store, settings: settings, catalog: testCatalog{"builtin": {Key: "builtin", Description: "default", Agents: []string{"auto"}}}}
+	s := &service{store: store, settings: settings, catalog: []dto.ToolDefaults{{Key: "builtin", Description: "default", Agents: []string{"auto"}}}}
 	store.EXPECT().UpdateTool(mock.Anything, "demo", "edited", json.RawMessage(nil), json.RawMessage("null"), false).Return(nil).Once()
 	require.NoError(t, s.Update(t.Context(), dto.Tool{Key: "demo"}, dto.ToolUpdate{Description: "edited"}))
 	store.EXPECT().UpsertToolForce(mock.Anything, "builtin", "default", json.RawMessage(nil), json.RawMessage(`["auto"]`)).Return(nil).Once()
@@ -135,8 +122,7 @@ func TestCustomTestUsesRequestContextAndDeadline(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	// Mock the existing runtime; this test never executes a command or makes an external request.
-	s.tester = testExecutor(func(got context.Context, in dto.ToolTestInput) dto.ToolTestResult {
+	s.testCustom = func(got context.Context, in dto.ToolTestInput) dto.ToolTestResult {
 		require.ErrorIs(t, got.Err(), context.Canceled)
 		deadline, ok := got.Deadline()
 		require.True(t, ok)
@@ -144,8 +130,26 @@ func TestCustomTestUsesRequestContextAndDeadline(t *testing.T) {
 		require.NotNil(t, in.Params)
 		require.Equal(t, "http", in.Kind)
 		return dto.ToolTestResult{Output: "runtime result", IsError: true}
-	})
+	}
 	out, err := s.TestCustom(ctx, dto.ToolTestInput{Kind: "http"})
 	require.NoError(t, err)
 	require.Equal(t, dto.ToolTestResult{Output: "runtime result", IsError: true}, out)
+}
+
+func TestResetPreservesCatalogOrderAndAgentEncoding(t *testing.T) {
+	store := mockdb.NewMockToolStore(t)
+	s := &service{store: store, catalog: []dto.ToolDefaults{
+		{Key: "shared", Description: "builtin", Schema: json.RawMessage("{}"), Agents: []string{}},
+		{Key: "shared", Description: "host"},
+		{Key: "unassigned"},
+	}}
+	store.EXPECT().UpsertToolForce(mock.Anything, "shared", "builtin", json.RawMessage("{}"), json.RawMessage("[]")).
+		Run(func(_ context.Context, _, _ string, schema, _ json.RawMessage) {
+			schema[0] = '!'
+		}).Return(nil).Twice()
+	for range 2 {
+		require.NoError(t, s.Reset(t.Context(), "shared"))
+	}
+	store.EXPECT().UpsertToolForce(mock.Anything, "unassigned", "", json.RawMessage(nil), json.RawMessage("null")).Return(nil).Once()
+	require.NoError(t, s.Reset(t.Context(), "unassigned"))
 }

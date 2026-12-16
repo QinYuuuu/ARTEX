@@ -5,7 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/Autumn-27/artex/agent"
-	toolcomponent "github.com/Autumn-27/artex/component/tool"
+	"github.com/Autumn-27/artex/builder/python"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -38,5 +38,5 @@ func SeedBuiltins(pg *db.DB) {
 
 // SeedInterpreter runs after evidence collection has been scheduled.
 func SeedInterpreter() {
-	toolcomponent.NewInterpreter().Seed()
+	python.NewInterpreter().Seed()
 }

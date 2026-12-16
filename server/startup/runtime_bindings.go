@@ -17,8 +17,6 @@ import (
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	skillsyncruntime "github.com/Autumn-27/artex/internal/runtime/skillsync"
-	toolruntime "github.com/Autumn-27/artex/internal/runtime/tool"
-	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
 )
 
@@ -92,15 +90,11 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err := releases.add(skillsyncruntime.Bind(cfg, ctx, b.skills)); err != nil {
 		return err
 	}
-	proxy, err := trafficruntime.Lookup(cfg)
+	runner, err := hosttool.NewCustomRunner(cfg)
 	if err != nil {
 		return err
 	}
-	runner := hosttool.CustomRunner{Dir: s.dir, Proxy: proxy}
-	if err := releases.add(toolruntime.Bind(cfg, hosttool.Catalog(), runner)); err != nil {
-		return err
-	}
-	if err := releases.add(settingsruntime.Bind(cfg, proxy.Settings)); err != nil {
+	if err := releases.add(settingsruntime.Bind(cfg, runner.Proxy.Settings)); err != nil {
 		return err
 	}
 	b.evidence, err = exploration.NewFindingEvidence(cfg, s.dir)

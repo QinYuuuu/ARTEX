@@ -1,26 +1,32 @@
-package tool
+package python
 
 import (
 	"log/slog"
 	"strings"
 
-	"github.com/Autumn-27/artex/builder/python"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 )
+
+const InterpreterSetting = "python_interpreter"
+
+// Interpreter resolves and seeds the configured script interpreter.
+type Interpreter interface {
+	Resolve() string
+	Seed()
+}
 
 type interpreter struct {
 	settings db.SettingsStore
 	detect   func() string
 }
 
-func NewInterpreter() component.PythonInterpreter {
-	return &interpreter{settings: db.NewSettingsStore(), detect: python.Detect}
+func NewInterpreter() Interpreter {
+	return &interpreter{settings: db.NewSettingsStore(), detect: Detect}
 }
 
 func (i *interpreter) configured() string {
 	if i.settings != nil {
-		if value, ok, _ := i.settings.GetSetting(pythonSetting); ok {
+		if value, ok, _ := i.settings.GetSetting(InterpreterSetting); ok {
 			return strings.TrimSpace(value)
 		}
 	}
@@ -41,7 +47,7 @@ func (i *interpreter) Seed() {
 		return
 	}
 	if path := i.detect(); path != "" {
-		_ = i.settings.SetSetting(pythonSetting, path)
+		_ = i.settings.SetSetting(InterpreterSetting, path)
 		slog.Info("detected Python interpreter", "path", path)
 	}
 }

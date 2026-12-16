@@ -1,6 +1,9 @@
 package settings
 
-import settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+import (
+	"github.com/Autumn-27/artex/builder/python"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+)
 
 const (
 	defaultConcurrencyLimit         = settingsruntime.DefaultConcurrencyLimit
@@ -24,5 +27,5 @@ const (
 	settingNotifyEnabled            = "notify_enabled"
 	settingNotifyPublicBaseURL      = "notify_public_base_url"
 	settingNotifyDigestMinutes      = "notify_digest_interval_min"
-	settingPythonInterp             = "python_interpreter"
+	settingPythonInterp             = python.InterpreterSetting
 )

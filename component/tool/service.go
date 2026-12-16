@@ -6,45 +6,43 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/builder/python"
+	tooldef "github.com/Autumn-27/artex/builder/tool"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	toolruntime "github.com/Autumn-27/artex/internal/runtime/tool"
+	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 )
-
-const pythonSetting = "python_interpreter"
-
-var toolKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-
-type defaultCatalog interface {
-	Defaults(string) (dto.ToolDefaults, bool)
-}
 
 type service struct {
 	store        db.ToolStore
 	settings     db.SettingsStore
 	statistics   db.StatisticsStore
 	archives     db.TaskArchiveStore
-	catalog      defaultCatalog
-	tester       toolruntime.Tester
+	catalog      []dto.ToolDefaults
+	testCustom   func(context.Context, dto.ToolTestInput) dto.ToolTestResult
 	detectPython func() string
 }
 
 func New(cfg *config.Config) (component.Tool, error) {
-	catalog, tester, err := toolruntime.Lookup(cfg)
+	runner, err := hosttool.NewCustomRunner(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create tool component: %w", err)
 	}
 	return &service{
-		store: db.NewToolStore(), settings: db.NewSettingsStore(), statistics: db.NewStatisticsStore(), archives: db.NewTaskArchiveStore(),
-		catalog: catalog, tester: tester, detectPython: python.Detect,
+		store:        db.NewToolStore(),
+		settings:     db.NewSettingsStore(),
+		statistics:   db.NewStatisticsStore(),
+		archives:     db.NewTaskArchiveStore(),
+		catalog:      hosttool.Catalog(),
+		testCustom:   runner.Test,
+		detectPython: python.Detect,
 	}, nil
 }
 
@@ -109,34 +107,14 @@ func (s *service) Update(ctx context.Context, current dto.Tool, in dto.ToolUpdat
 	return s.store.UpdateTool(ctx, current.Key, in.Description, in.Schema, agents, in.Enabled)
 }
 
-// ValidCustomKey checks the normalized key shared by the API and host tools.
-func ValidCustomKey(key string) bool { return toolKey.MatchString(key) }
-
-func ValidCustomKind(kind string) bool {
-	switch kind {
-	case "command", "script", "http", "shell":
-		return true
-	}
-	return false
-}
-
 func validateCustom(in dto.CustomToolInput) error {
-	if !ValidCustomKind(in.Kind) {
+	if !tooldef.ValidCustomKind(in.Kind) {
 		return apperrors.New(apperrors.Invalid, "kind 需为 command / script / http / shell")
 	}
-	if in.Kind == "http" && !HasSchemaProps(in.Schema) {
+	if !tooldef.ValidCustomSchema(in.Kind, in.Schema) {
 		return apperrors.New(apperrors.Invalid, "http 工具必须提供参数 JSON Schema(不能留空)")
 	}
 	return nil
-}
-
-func HasSchemaProps(raw json.RawMessage) bool {
-	var schema map[string]any
-	if json.Unmarshal(raw, &schema) != nil {
-		return false
-	}
-	props, _ := schema["properties"].(map[string]any)
-	return len(props) > 0
 }
 
 func customRecord(key string, in dto.CustomToolInput) *db.Tool {
@@ -148,7 +126,7 @@ func (s *service) CreateCustom(ctx context.Context, in dto.CustomToolInput) (str
 		return "", err
 	}
 	in.Key = strings.TrimSpace(in.Key)
-	if !ValidCustomKey(in.Key) {
+	if !tooldef.ValidCustomKey(in.Key) {
 		return "", apperrors.New(apperrors.Invalid, "key 需小写字母开头，仅含小写字母/数字/下划线")
 	}
 	if err := validateCustom(in); err != nil {
@@ -188,12 +166,14 @@ func (s *service) Reset(ctx context.Context, key string) error {
 	if err := s.Ready(ctx); err != nil {
 		return err
 	}
-	defaults, ok := s.catalog.Defaults(key)
-	if !ok {
-		return apperrors.New(apperrors.NotFound, "非内置工具或不存在: "+key)
+	// Built-in definitions precede host tools. The first match wins.
+	for _, defaults := range s.catalog {
+		if defaults.Key == key {
+			agents, _ := json.Marshal(defaults.Agents)
+			return s.store.UpsertToolForce(ctx, key, defaults.Description, slices.Clone(defaults.Schema), agents)
+		}
 	}
-	agents, _ := json.Marshal(defaults.Agents)
-	return s.store.UpsertToolForce(ctx, defaults.Key, defaults.Description, defaults.Schema, agents)
+	return apperrors.New(apperrors.NotFound, "非内置工具或不存在: "+key)
 }
 
 func (s *service) DetectPython(ctx context.Context) (string, error) {
@@ -204,7 +184,7 @@ func (s *service) DetectPython(ctx context.Context) (string, error) {
 	if err := s.Ready(ctx); err != nil {
 		return "", err
 	}
-	if err := s.settings.SetSetting(pythonSetting, path); err != nil {
+	if err := s.settings.SetSetting(python.InterpreterSetting, path); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -226,7 +206,7 @@ func (s *service) TestCustom(ctx context.Context, in dto.ToolTestInput) (dto.Too
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	return s.tester.Test(ctx, in), nil
+	return s.testCustom(ctx, in), nil
 }
 
 func (s *service) toolUsageCounts() (map[string]int, error) {

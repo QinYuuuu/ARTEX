@@ -9,8 +9,7 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-// Defaults builds only metadata. None of the tool closures escape, so startup
-// can register the catalog before execution resources are bound.
+// Defaults builds only metadata. None of the tool closures escape.
 func Defaults() []dto.ToolDefaults {
 	return defaults("auto", Tasks{}.Tools(), Findings{}.Tools(), Skills{}.Tools(), Platform{}.Tools())
 }
