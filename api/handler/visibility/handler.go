@@ -10,18 +10,18 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	visibilitycomponent "github.com/Autumn-27/artex/component/visibility"
+	"github.com/Autumn-27/artex/component/agentconfigs"
 	"github.com/Autumn-27/artex/config"
 )
 
-type Handler struct{ visibility component.Visibility }
+type Handler struct{ agents component.AgentConfigs }
 
 func New(cfg *config.Config) (*Handler, error) {
-	service, err := visibilitycomponent.New(cfg)
+	service, err := agentconfigs.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Handler{visibility: service}, nil
+	return &Handler{agents: service}, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -49,17 +49,17 @@ func decode(w http.ResponseWriter, r *http.Request, out any) bool {
 }
 
 func (h *Handler) Agent(w http.ResponseWriter, r *http.Request) {
-	id, err := h.visibility.PrepareAgent(r.Context(), r.PathValue("key"))
+	id, err := h.agents.PrepareAgentVisibility(r.Context(), r.PathValue("key"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	out, err := h.visibility.Agent(r.Context(), id)
+	out, err := h.agents.AgentVisibility(r.Context(), id)
 	respond(w, out, err)
 }
 
 func (h *Handler) SetAgent(w http.ResponseWriter, r *http.Request) {
-	id, err := h.visibility.PrepareAgent(r.Context(), r.PathValue("key"))
+	id, err := h.agents.PrepareAgentVisibility(r.Context(), r.PathValue("key"))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -68,7 +68,7 @@ func (h *Handler) SetAgent(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	err = h.visibility.SetAgent(r.Context(), id, in)
+	err = h.agents.SetAgentVisibility(r.Context(), id, in)
 	respond(w, map[string]bool{"ok": true}, err)
 }
 
@@ -76,12 +76,12 @@ func (h *Handler) MCP(w http.ResponseWriter, r *http.Request) {
 	// Preserve legacy parsing, including zero for malformed IDs and saturation
 	// on overflow; this migration does not introduce new request validation.
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	out, err := h.visibility.MCP(r.Context(), id)
+	out, err := h.agents.MCPVisibility(r.Context(), id)
 	respond(w, map[string]any{"agents": out}, err)
 }
 
 func (h *Handler) SetMCP(w http.ResponseWriter, r *http.Request) {
-	if err := h.visibility.Ready(r.Context()); err != nil {
+	if err := h.agents.Ready(r.Context()); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -93,17 +93,17 @@ func (h *Handler) SetMCP(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	err := h.visibility.SetMCP(r.Context(), dto.MCPVisibilityChange{AgentID: in.AgentID, ResourceID: in.ResourceID, Visible: in.Visible})
+	err := h.agents.SetMCPVisibility(r.Context(), dto.MCPVisibilityChange{AgentID: in.AgentID, ResourceID: in.ResourceID, Visible: in.Visible})
 	respond(w, map[string]bool{"ok": true}, err)
 }
 
 func (h *Handler) Skill(w http.ResponseWriter, r *http.Request) {
-	out, err := h.visibility.Skill(r.Context(), r.PathValue("name"))
+	out, err := h.agents.SkillVisibility(r.Context(), r.PathValue("name"))
 	respond(w, map[string]any{"agents": out}, err)
 }
 
 func (h *Handler) SetSkill(w http.ResponseWriter, r *http.Request) {
-	if err := h.visibility.Ready(r.Context()); err != nil {
+	if err := h.agents.Ready(r.Context()); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -115,6 +115,6 @@ func (h *Handler) SetSkill(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	err := h.visibility.SetSkill(r.Context(), dto.SkillVisibilityChange{AgentID: in.AgentID, SkillName: in.SkillName, Visible: in.Visible})
+	err := h.agents.SetSkillVisibility(r.Context(), dto.SkillVisibilityChange{AgentID: in.AgentID, SkillName: in.SkillName, Visible: in.Visible})
 	respond(w, map[string]bool{"ok": true}, err)
 }

@@ -27,8 +27,8 @@ func TestMutationProtocol(t *testing.T) {
 			{"omitted fields", `{}`, 200},
 		} {
 			t.Run(tc.name+map[bool]string{false: "/mcp", true: "/skill"}[skill], func(t *testing.T) {
-				c := mocks.NewMockVisibility(t)
-				h := &Handler{visibility: c}
+				c := mocks.NewMockAgentConfigs(t)
+				h := &Handler{agents: c}
 				c.EXPECT().Ready(mock.Anything).Return(nil).Once()
 				if tc.status == 200 {
 					var agentID, resourceID int64
@@ -38,9 +38,9 @@ func TestMutationProtocol(t *testing.T) {
 						agentID, resourceID, name = 7, 9, "123"
 					}
 					if skill {
-						c.EXPECT().SetSkill(mock.Anything, dto.SkillVisibilityChange{AgentID: agentID, SkillName: name, Visible: on}).Return(nil).Once()
+						c.EXPECT().SetSkillVisibility(mock.Anything, dto.SkillVisibilityChange{AgentID: agentID, SkillName: name, Visible: on}).Return(nil).Once()
 					} else {
-						c.EXPECT().SetMCP(mock.Anything, dto.MCPVisibilityChange{AgentID: agentID, ResourceID: resourceID, Visible: on}).Return(nil).Once()
+						c.EXPECT().SetMCPVisibility(mock.Anything, dto.MCPVisibilityChange{AgentID: agentID, ResourceID: resourceID, Visible: on}).Return(nil).Once()
 					}
 				}
 				w := httptest.NewRecorder()
@@ -61,10 +61,10 @@ func TestMutationProtocol(t *testing.T) {
 		}
 	}
 	// Resource IDs remain JSON numbers, unlike the Agent ID.
-	c := mocks.NewMockVisibility(t)
+	c := mocks.NewMockAgentConfigs(t)
 	c.EXPECT().Ready(mock.Anything).Return(nil).Once()
 	w := httptest.NewRecorder()
-	(&Handler{visibility: c}).SetMCP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"resource_id":"9"}`)))
+	(&Handler{agents: c}).SetMCP(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"resource_id":"9"}`)))
 	require.Equal(t, 400, w.Code)
 }
 
@@ -78,10 +78,10 @@ func TestAvailabilityAndAgentLookupBeforeDecoding(t *testing.T) {
 			{apperrors.New(apperrors.NotFound, "agent not found"), 404},
 			{errors.New("storage failure"), 500},
 		} {
-			c := mocks.NewMockVisibility(t)
-			h := &Handler{visibility: c}
+			c := mocks.NewMockAgentConfigs(t)
+			h := &Handler{agents: c}
 			if method == "agent" {
-				c.EXPECT().PrepareAgent(mock.Anything, "missing").Return(int64(0), tc.err).Once()
+				c.EXPECT().PrepareAgentVisibility(mock.Anything, "missing").Return(int64(0), tc.err).Once()
 			} else {
 				c.EXPECT().Ready(mock.Anything).Return(tc.err).Once()
 			}
@@ -108,30 +108,30 @@ func TestReadPathsAndResponseShapes(t *testing.T) {
 	}{
 		{"9", 9}, {"bad", 0}, {"-1", -1}, {"999999999999999999999999", math.MaxInt64},
 	} {
-		c := mocks.NewMockVisibility(t)
-		h := &Handler{visibility: c}
+		c := mocks.NewMockAgentConfigs(t)
+		h := &Handler{agents: c}
 		r := httptest.NewRequest("GET", "/", nil)
 		r.SetPathValue("id", tc.path)
-		c.EXPECT().MCP(r.Context(), tc.id).Return([]string{}, nil).Once()
+		c.EXPECT().MCPVisibility(r.Context(), tc.id).Return([]string{}, nil).Once()
 		w := httptest.NewRecorder()
 		h.MCP(w, r)
 		require.JSONEq(t, `{"agents":[]}`, w.Body.String())
 	}
-	c := mocks.NewMockVisibility(t)
-	h := &Handler{visibility: c}
+	c := mocks.NewMockAgentConfigs(t)
+	h := &Handler{agents: c}
 	r := httptest.NewRequest("GET", "/", nil)
 	r.SetPathValue("name", "123")
-	c.EXPECT().Skill(r.Context(), "123").Return([]string{"9007199254740993"}, nil).Once()
+	c.EXPECT().SkillVisibility(r.Context(), "123").Return([]string{"9007199254740993"}, nil).Once()
 	w := httptest.NewRecorder()
 	h.Skill(w, r)
 	require.JSONEq(t, `{"agents":["9007199254740993"]}`, w.Body.String())
 	r.SetPathValue("key", "planner")
-	c.EXPECT().PrepareAgent(r.Context(), "planner").Return(int64(7), nil).Once()
-	c.EXPECT().Agent(r.Context(), int64(7)).Return(dto.AgentVisibility{Skill: []string{}}, nil).Once()
+	c.EXPECT().PrepareAgentVisibility(r.Context(), "planner").Return(int64(7), nil).Once()
+	c.EXPECT().AgentVisibility(r.Context(), int64(7)).Return(dto.AgentVisibility{Skill: []string{}}, nil).Once()
 	w = httptest.NewRecorder()
 	h.Agent(w, r)
 	require.JSONEq(t, `{"mcp":null,"skill":[]}`, w.Body.String())
-	c.EXPECT().MCP(mock.Anything, int64(0)).Return(nil, errors.New("read failed")).Once()
+	c.EXPECT().MCPVisibility(mock.Anything, int64(0)).Return(nil, errors.New("read failed")).Once()
 	w = httptest.NewRecorder()
 	h.MCP(w, r)
 	require.Equal(t, 500, w.Code)
@@ -140,11 +140,11 @@ func TestReadPathsAndResponseShapes(t *testing.T) {
 
 func TestAgentReplacementProtocol(t *testing.T) {
 	for _, body := range []string{`{"mcp":[1,2],"skill":["123","demo"]}`, `{}`, `{"skill":[123]}`} {
-		c := mocks.NewMockVisibility(t)
-		h := &Handler{visibility: c}
+		c := mocks.NewMockAgentConfigs(t)
+		h := &Handler{agents: c}
 		r := httptest.NewRequest(http.MethodPut, "/", strings.NewReader(body))
 		r.SetPathValue("key", "planner")
-		c.EXPECT().PrepareAgent(r.Context(), "planner").Return(int64(7), nil).Once()
+		c.EXPECT().PrepareAgentVisibility(r.Context(), "planner").Return(int64(7), nil).Once()
 		status := 200
 		if body == `{"skill":[123]}` {
 			status = 400
@@ -153,7 +153,7 @@ func TestAgentReplacementProtocol(t *testing.T) {
 			if body != `{}` {
 				in = dto.AgentVisibility{MCP: []int64{1, 2}, Skill: []string{"123", "demo"}}
 			}
-			c.EXPECT().SetAgent(r.Context(), int64(7), in).Return(nil).Once()
+			c.EXPECT().SetAgentVisibility(r.Context(), int64(7), in).Return(nil).Once()
 		}
 		w := httptest.NewRecorder()
 		h.SetAgent(w, r)

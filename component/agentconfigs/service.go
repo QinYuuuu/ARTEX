@@ -1,4 +1,4 @@
-// Package agentconfigs owns Agent configuration and prompt management use cases.
+// Package agentconfigs owns Agent configuration, prompts, triggers and resource visibility.
 package agentconfigs
 
 import (
@@ -172,10 +172,9 @@ func (s *service) Get(ctx context.Context, key string) (dto.AgentDetail, error) 
 	if vers == nil {
 		vers = []db.PromptVersion{}
 	}
-	mcp, _ := s.visibility.AgentVisible(ctx, a.ID, "mcp")
-	skills, _ := s.visibility.AgentSkillNames(ctx, a.ID)
-	if skills == nil {
-		skills = []string{}
+	visibility, err := s.AgentVisibility(ctx, a.ID)
+	if err != nil {
+		return dto.AgentDetail{}, err
 	}
 	profiles, _ := s.profiles.ListProfiles()
 	choices := make([]dto.AgentProfileChoice, 0, len(profiles))
@@ -183,7 +182,7 @@ func (s *service) Get(ctx context.Context, key string) (dto.AgentDetail, error) 
 		choices = append(choices, dto.AgentProfileChoice{ID: p.ID, Name: p.Name, Model: p.Model, IsDefault: p.IsDefault})
 	}
 	return dto.AgentDetail{Agent: agentDTO(a), Prompt: cur, Variables: promptVarsDTO(withGlobalVars(vars)), Versions: promptVersionsDTO(vers),
-		Visibility: dto.AgentVisibility{MCP: mcp, Skill: skills}, LLMProfiles: choices,
+		Visibility: visibility, LLMProfiles: choices,
 		WrapupPrompt: a.WrapupPrompt, WrapupDefault: agent.WrapupDefault(a.Key), WrapupMaxTurns: a.WrapupMaxTurns, WrapupMaxTurnsDefault: agent.WrapupTurnsDefault(a.Key),
 		TaskTimeoutWrapupSupported: agent.TaskTimeoutWrapupDefault(a.Key) != "", TaskTimeoutWrapupPrompt: a.TaskTimeoutWrapupPrompt,
 		TaskTimeoutWrapupDefault: agent.TaskTimeoutWrapupDefault(a.Key), TaskTimeoutWrapupMaxTurns: a.TaskTimeoutWrapupMaxTurns, TaskTimeoutWrapupMaxTurnsDefault: agent.WrapupTurnsDefault(a.Key)}, nil

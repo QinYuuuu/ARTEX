@@ -58,11 +58,6 @@ packages:
           pkgname: mock_component
           structname: MockIntercept
           filename: intercept.go
-      Visibility:
-        config:
-          pkgname: mock_component
-          structname: MockVisibility
-          filename: visibility.go
       Workspace:
         config:
           pkgname: mock_component
