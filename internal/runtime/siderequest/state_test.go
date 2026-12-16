@@ -12,7 +12,7 @@ import (
 )
 
 func TestCancellationWaitsForExecutionCleanup(t *testing.T) {
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	state := New(t.Context(), users)
 	parent, finish, ok := state.Begin()
 	require.True(t, ok)
@@ -61,7 +61,7 @@ func TestRuntimePreservesLifecycleContextAndTimeout(t *testing.T) {
 	type contextKey struct{}
 	owner, cancel := context.WithCancel(context.WithValue(t.Context(), contextKey{}, "publisher"))
 	defer cancel()
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	state := New(owner, users)
 	parent, finish, ok := state.Begin()
 	require.True(t, ok)
@@ -188,7 +188,7 @@ func TestConcurrentSnapshotPublicationAndFlush(t *testing.T) {
 }
 
 func TestCancelWorkerMatchesWholeParent(t *testing.T) {
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	state := New(t.Context(), users)
 	defer func() { users.Cancel(nil); users.Wait() }()
 	parents := []dto.SideQuestionParent{

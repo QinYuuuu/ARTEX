@@ -32,6 +32,7 @@ type Runtime struct {
 	store         db.ModelRuntimeStore
 	profiles      db.LLMStore
 	settings      db.SettingsStore
+	jobsOnce      sync.Once
 	jobs          lifecycle.Group
 	recording     atomic.Bool
 
@@ -100,8 +101,14 @@ func (r *Runtime) forgetHealth(id int64) {
 		r.submit(func() { _ = r.store.ClearLLMHealth(id) })
 	}
 }
+
+func (r *Runtime) jobGroup() lifecycle.Group {
+	r.jobsOnce.Do(func() { r.jobs = lifecycle.New() })
+	return r.jobs
+}
+
 func (r *Runtime) submit(run func()) {
-	_, finish, ok := r.jobs.Begin(context.Background())
+	_, finish, ok := r.jobGroup().Begin(context.Background())
 	if !ok {
 		return
 	}
@@ -110,7 +117,7 @@ func (r *Runtime) submit(run func()) {
 
 // Close is called after model users exit and before the shared pool closes.
 func (r *Runtime) Close() {
-	r.jobs.Wait()
+	r.jobGroup().Wait()
 	// The process owner outlives application bindings. Drop agents holding
 	// engine, guard and settings references once their users have stopped.
 	r.currentMu.Lock()

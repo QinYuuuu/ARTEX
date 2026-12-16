@@ -38,7 +38,7 @@ func (r *chatResponder) Chat(_ context.Context, id int64, seg int, _ *agent.Blac
 
 func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	taskEngine := mockruntime.NewMockEngine(t)
-	var users lifecycle.Group
+	users := lifecycle.New()
 	engine := taskEngine.EXPECT()
 	engine.BeginTurn(t.Context()).RunAndReturn(users.Begin).Twice()
 	writer := mockcomponent.NewMockActivityWriter(t)

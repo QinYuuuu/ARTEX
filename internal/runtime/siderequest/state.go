@@ -24,11 +24,11 @@ type State struct {
 	mu        sync.Mutex
 	runs      map[string]run
 	ctx       context.Context
-	users     *lifecycle.Group
+	users     lifecycle.Group
 	snapshots snapshotState
 }
 
-func New(ctx context.Context, users *lifecycle.Group) *State {
+func New(ctx context.Context, users lifecycle.Group) *State {
 	return &State{ctx: ctx, users: users, runs: make(map[string]run)}
 }
 

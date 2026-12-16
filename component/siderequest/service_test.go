@@ -26,7 +26,7 @@ func TestNewRequiresInitializedRuntime(t *testing.T) {
 
 func TestNewBorrowsExistingTaskRegistryAndSnapshotState(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	runs := sideruntime.New(t.Context(), &lifecycle.Group{})
+	runs := sideruntime.New(t.Context(), lifecycle.New())
 	snapshot := &dto.SideQuestionSnapshot{RunID: 1}
 	runs.PublishSnapshot(*snapshot)
 	release, err := sideruntime.Bind(cfg, t.Context(), runs)

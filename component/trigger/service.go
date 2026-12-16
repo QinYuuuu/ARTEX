@@ -16,30 +16,19 @@ import (
 	triggerruntime "github.com/Autumn-27/artex/internal/runtime/trigger"
 )
 
-// agentReader is the narrow agent-config surface needed for behavior snapshots.
-type agentReader interface {
-	GetAgentByKey(key string) (*db.Agent, error)
-}
-
-// queue is the runtime surface the component submits fires to.
-type queue interface {
-	Submit(agentKey string, behavior triggerruntime.Behavior, run triggerruntime.Run, policy triggerruntime.Policy)
-}
-
 type service struct {
 	store   db.TriggerStore
-	agents  agentReader
+	agents  db.AgentStore
 	run     component.Conversation
-	runtime queue
+	runtime triggerruntime.Queue
 	models  llmruntime.ModelRuntime
 }
 
 var _ component.Trigger = (*service)(nil)
-var _ triggerruntime.Policy = (*service)(nil)
 
 // New borrows the published queue owner and constructs the business surfaces.
 func New(cfg *config.Config) (component.Trigger, error) {
-	state, err := triggerruntime.Lookup(cfg)
+	queue, err := triggerruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create trigger component: %w", err)
 	}
@@ -55,7 +44,7 @@ func New(cfg *config.Config) (component.Trigger, error) {
 		store:   db.NewTriggerStore(),
 		agents:  db.NewAgentStore(),
 		run:     run,
-		runtime: state,
+		runtime: queue,
 		models:  models,
 	}, nil
 }
@@ -66,21 +55,13 @@ func (s *service) Fire(in dto.TriggerFire) {
 	if s.runtime == nil || s.store == nil || (s.models != nil && !s.models.ChatReady()) {
 		return
 	}
-	s.runtime.Submit(in.AgentKey, s.behavior(in.AgentKey), triggerruntime.Run{
-		AgentKey:  in.AgentKey,
-		Title:     in.Title,
-		Message:   in.Message,
-		TaskID:    in.TaskID,
-		TaskDesc:  in.TaskDesc,
-		TaskGoal:  in.TaskGoal,
-		Mergeable: in.Mergeable,
-	}, s)
+	s.dispatch(s.runtime.Submit(in, s.behavior(in.AgentKey)))
 }
 
 // behavior loads and validates an agent's trigger policy, falling back to the
 // safe defaults (serial / all / 5) on any error or unknown enum value.
-func (s *service) behavior(agentKey string) triggerruntime.Behavior {
-	b := triggerruntime.Behavior{RunMode: "serial", MergeMode: "all", MaxParallel: 5}
+func (s *service) behavior(agentKey string) dto.TriggerBehavior {
+	b := dto.TriggerBehavior{RunMode: "serial", MergeMode: "all", MaxParallel: 5}
 	if s.agents == nil {
 		return b
 	}
@@ -99,9 +80,29 @@ func (s *service) behavior(agentKey string) triggerruntime.Behavior {
 	return b
 }
 
-// Execute delegates the new conversation, its user record and the synchronous
-// turn to the conversation component, which keeps that path in one place.
-func (s *service) Execute(run triggerruntime.Run) {
+// dispatch selects one run outside the queue lock. Restore the remaining
+// events before starting the run so even a fast completion sees them in order.
+func (s *service) dispatch(batch dto.TriggerBatch, finish func()) {
+	for len(batch.Events) > 0 {
+		run, rest := coalesce(batch.Events, batch.Behavior)
+		if len(batch.Events) == 1 {
+			go s.runOne(run, finish)
+			return
+		}
+		next, release := s.runtime.Restore(run.AgentKey, rest)
+		go s.runOne(run, finish)
+		batch, finish = next, release
+	}
+}
+
+func (s *service) runOne(run dto.TriggerFire, finish func()) {
+	defer finish()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[trigger] run for %s panicked: %v", run.AgentKey, r)
+		}
+		s.dispatch(s.runtime.Complete(run.AgentKey))
+	}()
 	if s.run == nil {
 		log.Printf("[trigger] run for %s unavailable: conversation component is not initialized", run.AgentKey)
 		return

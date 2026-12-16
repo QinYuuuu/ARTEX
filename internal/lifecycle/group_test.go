@@ -8,9 +8,24 @@ import (
 	"testing/synctest"
 )
 
+func TestNewCreatesIndependentGroups(t *testing.T) {
+	first, second := New(), New()
+	first.Cancel(context.Canceled)
+	first.Wait()
+	if _, _, ok := first.Begin(t.Context()); ok {
+		t.Fatal("stopped group accepted new work")
+	}
+	ctx, finish, ok := second.Begin(t.Context())
+	if !ok || ctx.Err() != nil {
+		t.Fatal("stopping one group affected another")
+	}
+	finish()
+	second.Wait()
+}
+
 func TestCancelWaitsForCleanupAndRejectsNewWork(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var group Group
+		group := New()
 		ctx, finish, ok := group.Begin(context.Background())
 		if !ok {
 			t.Fatal("work rejected before shutdown")
@@ -44,7 +59,7 @@ func TestCancelWaitsForCleanupAndRejectsNewWork(t *testing.T) {
 
 func TestWaitSealsAdmissionAndJoinsEveryUser(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var group Group
+		group := New()
 		first, finishFirst, ok := group.Begin(t.Context())
 		if !ok {
 			t.Fatal("first user rejected")
@@ -81,7 +96,7 @@ func TestWaitSealsAdmissionAndJoinsEveryUser(t *testing.T) {
 }
 
 func TestSealPreservesAcceptedContextAndParentCause(t *testing.T) {
-	var group Group
+	group := New()
 	parent, cancel := context.WithCancelCause(context.Background())
 	ctx, finish, ok := group.Begin(parent)
 	if !ok {
@@ -107,7 +122,7 @@ func TestConcurrentAdmissionAndShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cause := errors.New("application stopping")
 		for round := range 30 {
-			var group Group
+			group := New()
 			var callers sync.WaitGroup
 			start := make(chan struct{})
 			const workers = 30

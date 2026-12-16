@@ -28,7 +28,7 @@ var errExecutionUnavailable = apperrors.New(apperrors.Unavailable, "task executi
 // scheduling, loop and cancellation state is allocated inside the task package.
 type ExecutionConfig struct {
 	Context          context.Context
-	Users            *lifecycle.Group
+	Users            lifecycle.Group
 	Tasks            db.TaskStore
 	Recovery         component.TaskRecovery
 	Settings         db.SettingsStore

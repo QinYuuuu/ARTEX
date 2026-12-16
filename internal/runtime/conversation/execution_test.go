@@ -14,7 +14,7 @@ import (
 var executionModes = []struct {
 	name  string
 	async bool
-	run   func(*State, context.Context, Admission, int64, func(context.Context)) bool
+	run   func(*State, context.Context, lifecycle.Group, int64, func(context.Context)) bool
 }{
 	{name: "start", async: true, run: (*State).Start},
 	{name: "run", run: (*State).Run},
@@ -22,7 +22,7 @@ var executionModes = []struct {
 
 func TestStartPublishesCancellationBeforeReturning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		state, users := &State{}, &lifecycle.Group{}
+		state, users := &State{}, lifecycle.New()
 		require.True(t, state.Acquire(7))
 		started := make(chan context.Context, 1)
 		cleanup := make(chan struct{})
@@ -48,7 +48,7 @@ func TestExecutionWaitsForCleanupBeforeReleasingStateAndResources(t *testing.T) 
 				synctest.Test(t, func(t *testing.T) {
 					owner, cancelOwner := context.WithCancelCause(t.Context())
 					defer cancelOwner(nil)
-					state, users := &State{}, &lifecycle.Group{}
+					state, users := &State{}, lifecycle.New()
 					require.True(t, state.Acquire(7))
 					started := make(chan context.Context, 1)
 					cleaning, cleanup := make(chan struct{}), make(chan struct{})
@@ -110,7 +110,7 @@ func TestExecutionWaitsForCleanupBeforeReleasingStateAndResources(t *testing.T) 
 func TestExecutionRejectionReleasesStateWithoutCallingExecutor(t *testing.T) {
 	for _, mode := range executionModes {
 		t.Run(mode.name, func(t *testing.T) {
-			state, users := &State{}, &lifecycle.Group{}
+			state, users := &State{}, lifecycle.New()
 			users.Seal()
 			state.MarkBusy(7)
 			require.False(t, mode.run(state, t.Context(), users, 7, func(context.Context) {
@@ -127,7 +127,7 @@ func TestExecutionRejectionReleasesStateWithoutCallingExecutor(t *testing.T) {
 func TestExecutionCompletionPreservesContextAndFinishesTurn(t *testing.T) {
 	for _, mode := range executionModes {
 		t.Run(mode.name, func(t *testing.T) {
-			state, users := &State{}, &lifecycle.Group{}
+			state, users := &State{}, lifecycle.New()
 			type contextKey struct{}
 			owner := context.WithValue(t.Context(), contextKey{}, "conversation metadata")
 			state.MarkBusy(7)
@@ -146,7 +146,7 @@ func TestExecutionCompletionPreservesContextAndFinishesTurn(t *testing.T) {
 }
 
 func TestRunPanicStillReleasesStateAndLifecycle(t *testing.T) {
-	state, users := &State{}, &lifecycle.Group{}
+	state, users := &State{}, lifecycle.New()
 	state.MarkBusy(7)
 	require.PanicsWithValue(t, "execution failed", func() {
 		state.Run(t.Context(), users, 7, func(context.Context) { panic("execution failed") })

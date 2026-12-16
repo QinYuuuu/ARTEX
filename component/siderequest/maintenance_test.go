@@ -20,7 +20,7 @@ import (
 )
 
 func TestSideTaskDrainRejectsPendingSnapshots(t *testing.T) {
-	users := &lifecycle.Group{}
+	users := lifecycle.New()
 	state := sideruntime.New(t.Context(), users)
 	s := &maintenance{runs: state}
 	snap := dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{TaskID: 42}, RunID: 1}
@@ -36,7 +36,7 @@ func TestSideTaskDrainRejectsPendingSnapshots(t *testing.T) {
 func TestFlushRetriesNewestSnapshotAndDiscardsGoneParent(t *testing.T) {
 	for _, failure := range []error{errors.New("storage failure"), db.ErrSideParentGone, nil} {
 		t.Run(fmt.Sprint(failure), func(t *testing.T) {
-			runs := sideruntime.New(t.Context(), &lifecycle.Group{})
+			runs := sideruntime.New(t.Context(), lifecycle.New())
 			first := dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{TaskID: 42}, RunID: 1, Version: 1}
 			next := first
 			next.Version++
@@ -80,7 +80,7 @@ func TestDrainWaitsForAnswerPersistenceAndHonorsCallerCancellation(t *testing.T)
 	for _, abandon := range []bool{false, true} {
 		t.Run(fmt.Sprint(abandon), func(t *testing.T) {
 			execution, store, e, snap := executionFixture(t)
-			users := &lifecycle.Group{}
+			users := lifecycle.New()
 			runs := sideruntime.New(t.Context(), users)
 			providerStarted := make(chan struct{})
 			finalWrite := make(chan struct{})

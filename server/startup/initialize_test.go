@@ -28,7 +28,7 @@ func TestFinishReleasesStartupOnlyAfterBothCancellationAndReturn(t *testing.T) {
 	for _, cancelFirst := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
 			var life Resources
-			ctx, finish, ok := life.users.Begin(t.Context())
+			ctx, finish, ok := life.userGroup().Begin(t.Context())
 			require.True(t, ok)
 			setup := &Setup{ctx: ctx, finish: finish}
 			first, second := setup.Finish, func() { life.Cancel(context.Canceled) }

@@ -203,7 +203,7 @@ func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
 func TestTaskCancellationWaitsForRegisteredLoops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runs := newRuns()
-		runs.Users = &lifecycle.Group{}
+		runs.Users = lifecycle.New()
 		task := newTestHandle(dto.TaskInfo{ID: "7"})
 		release := make(chan struct{})
 		require.True(t, runs.StartLoops(t.Context(), task, nil, func(ctx context.Context) {

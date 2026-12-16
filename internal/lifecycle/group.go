@@ -6,10 +6,24 @@ import (
 	"sync"
 )
 
-// Group admits work until sealed. Cancellation and waiting are separate so an
-// owner can cancel all of its users before waiting for any of them. The zero
-// value is ready to use; a stopped Group cannot be restarted.
-type Group struct {
+// Group tracks work owned by one application or subsystem. A stopped group
+// cannot be restarted.
+type Group interface {
+	// Begin reserves work before launch. Call finish after all cleanup.
+	// It is safe to call finish more than once.
+	Begin(parent context.Context) (ctx context.Context, finish func(), ok bool)
+	// Seal rejects new work without interrupting accepted users.
+	Seal()
+	// Cancel seals admission and signals accepted users without waiting.
+	Cancel(cause error)
+	// Wait seals admission and waits for all users to finish cleanup.
+	Wait()
+}
+
+// New creates an independent group that accepts work immediately.
+func New() Group { return &group{} }
+
+type group struct {
 	mu       sync.Mutex
 	sealed   bool
 	canceled bool
@@ -19,9 +33,7 @@ type Group struct {
 
 type user struct{ marker byte }
 
-// Begin reserves work before it is launched. finish must run after all cleanup,
-// including child goroutines, has completed. It is safe to call more than once.
-func (g *Group) Begin(parent context.Context) (ctx context.Context, finish func(), ok bool) {
+func (g *group) Begin(parent context.Context) (ctx context.Context, finish func(), ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.sealed {
@@ -46,8 +58,7 @@ func (g *Group) Begin(parent context.Context) (ctx context.Context, finish func(
 	}, true
 }
 
-// Seal rejects new work without interrupting accepted users.
-func (g *Group) Seal() {
+func (g *group) Seal() {
 	g.mu.Lock()
 	g.sealed = true
 	g.mu.Unlock()
@@ -55,7 +66,7 @@ func (g *Group) Seal() {
 
 // Cancel seals admission and signals every accepted user. It does not wait for
 // them to exit and never calls cancellation functions while holding the lock.
-func (g *Group) Cancel(cause error) {
+func (g *group) Cancel(cause error) {
 	g.mu.Lock()
 	g.sealed = true
 	if g.canceled {
@@ -75,7 +86,7 @@ func (g *Group) Cancel(cause error) {
 
 // Wait seals admission and joins accepted users, including their final writes.
 // Call Cancel first when those users require cancellation to exit.
-func (g *Group) Wait() {
+func (g *group) Wait() {
 	g.Seal()
 	g.wg.Wait()
 }

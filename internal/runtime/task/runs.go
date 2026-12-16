@@ -13,7 +13,7 @@ import (
 // The scheduler serializes admission separately from these per-operation barriers.
 type runState struct {
 	Registry *taskRegistry
-	Users    *lifecycle.Group
+	Users    lifecycle.Group
 
 	inflight sync.Map // task ID -> *atomic.Int64
 	started  sync.Map // taskID -> bool, so Run is idempotent per task
@@ -59,7 +59,7 @@ type taskRuntime struct {
 	wg       sync.WaitGroup
 }
 
-func newTaskRuntime(parent context.Context, users *lifecycle.Group, count int) *taskRuntime {
+func newTaskRuntime(parent context.Context, users lifecycle.Group, count int) *taskRuntime {
 	finish := func() {}
 	if users != nil {
 		var ok bool

@@ -9,6 +9,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/internal/lifecycle"
 	"github.com/stretchr/testify/require"
 )
 
@@ -66,7 +67,7 @@ func TestCancelInvokesHandleOutsideLock(t *testing.T) {
 
 func TestBindingPreservesStateAndIsolatesOwners(t *testing.T) {
 	state := &State{}
-	execution := stubExecution{}
+	execution := stubExecution{Group: lifecycle.New()}
 	appCtx := t.Context()
 	cfg := &config.Config{RuntimeID: t.Name()}
 	for _, invalid := range []*config.Config{nil, {}} {
@@ -123,10 +124,6 @@ func TestBindingPreservesStateAndIsolatesOwners(t *testing.T) {
 	require.True(t, state.Running([]int64{7})[7], "binding release must not clear active runs")
 }
 
-type stubExecution struct{}
-
-func (stubExecution) Begin(parent context.Context) (context.Context, func(), bool) {
-	return parent, func() {}, true
-}
+type stubExecution struct{ lifecycle.Group }
 
 func (stubExecution) Runner(dto.Conversation) (ChatRunner, error) { return nil, nil }

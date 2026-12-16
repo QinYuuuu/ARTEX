@@ -9,12 +9,13 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/lifecycle"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 )
 
 // ConversationExecution borrows the shared model execution and application admission.
 type ConversationExecution struct {
-	convruntime.Admission
+	lifecycle.Group
 	Models *Execution
 }
 

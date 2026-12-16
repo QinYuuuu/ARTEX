@@ -16,9 +16,9 @@ import (
 )
 
 func TestConversationExecutionReadsLiveModelsAndSharesCache(t *testing.T) {
-	var owner lifecycle.Group
+	owner := lifecycle.New()
 	models := Execution{Runtime: &Runtime{}}
-	execution := ConversationExecution{Admission: &owner, Models: &models}
+	execution := ConversationExecution{Group: owner, Models: &models}
 	_, err := execution.Runner(dto.Conversation{})
 	var unavailable *apperrors.Error
 	require.ErrorAs(t, err, &unavailable)
@@ -38,8 +38,8 @@ func TestConversationExecutionReadsLiveModelsAndSharesCache(t *testing.T) {
 }
 
 func TestConversationExecutionBorrowsApplicationAdmission(t *testing.T) {
-	var owner lifecycle.Group
-	execution := ConversationExecution{Admission: &owner}
+	owner := lifecycle.New()
+	execution := ConversationExecution{Group: owner}
 	parent, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ctx, finish, ok := execution.Begin(parent)
