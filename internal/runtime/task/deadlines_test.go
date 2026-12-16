@@ -12,17 +12,18 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
 )
 
-func deadlineFixture(t *testing.T, deadline time.Time) (*deadlines, Handle, *mockdb.MockTaskStore) {
+func deadlineFixture(t *testing.T, deadline time.Time) (*deadlines, taskstate.Handle, *mockdb.MockTaskStore) {
 	t.Helper()
-	task := NewHandle(dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, LifecycleSnapshot{
+	task := taskstate.NewHandle(dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, LifecycleSnapshot{
 		Status: "running", DeadlineAt: dto.TaskUnixSeconds(&deadline),
 	}, LLMState{}, nil)
 	runs := newRuns()
-	runs.Registry = &taskRegistry{}
-	runs.Registry.write(func(w registryWriter) { w.Put(task) })
+	runs.Index = &taskstate.Index{}
+	runs.Index.Write(func(w taskstate.Writer) { w.Put(task) })
 	store := mockdb.NewMockTaskStore(t)
 	t.Cleanup(func() { runs.StopTask(task.TaskID(), nil) })
 	return &deadlines{Runs: runs, Store: store}, task, store
@@ -38,7 +39,7 @@ func TestDeadlinePauseDuringDrainKeepsFinalRoundIndependent(t *testing.T) {
 		require.True(t, runs.BeginTaskOperation(id))
 		calls := 0
 		var finalErr error
-		final := func(ctx context.Context, _ Handle) (bool, bool) {
+		final := func(ctx context.Context, _ taskstate.Handle) (bool, bool) {
 			calls++
 			finalErr = ctx.Err()
 			return true, true
@@ -82,7 +83,7 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 		store.AssertNumberOfCalls(t, "StampFirstRun", 2)
 		exec := timers.Runs.ExecContext(t.Context(), id)
 		require.True(t, timers.Runs.BeginTaskOperation(id))
-		final := func(context.Context, Handle) (bool, bool) { return false, true }
+		final := func(context.Context, taskstate.Handle) (bool, bool) { return false, true }
 		timers.Start(t.Context(), task, final)
 		time.Sleep(settleDrainGrace + time.Second)
 		synctest.Wait()
@@ -93,7 +94,7 @@ func TestDeadlineHardDrainAndRevival(t *testing.T) {
 		synctest.Wait()
 		require.Equal(t, "timeout", task.LifecycleState().Status)
 		require.True(t, timers.IsSettling(id))
-		require.NoError(t, applyAdmission(timers.Runs.Registry, store, id, "timeout", "running", false, "resume", false))
+		require.NoError(t, applyAdmission(timers.Runs.Index, store, id, "timeout", "running", false, "resume", false))
 		timers.Reset(id)
 		require.False(t, timers.IsSettling(id))
 		require.False(t, timers.Started(id))
@@ -120,7 +121,7 @@ func TestDeadlineStopWhileDraining(t *testing.T) {
 		id := task.TaskID()
 		require.True(t, timers.Runs.BeginTaskOperation(id))
 		called := false
-		timers.Start(t.Context(), task, func(context.Context, Handle) (bool, bool) { called = true; return false, true })
+		timers.Start(t.Context(), task, func(context.Context, taskstate.Handle) (bool, bool) { called = true; return false, true })
 		synctest.Wait()
 		require.True(t, timers.IsSettling(id))
 		timers.Runs.BeginDelete(id)
@@ -138,7 +139,7 @@ func TestDeadlineWaitsForDeleteRollbackWithoutRepeatingFinalRound(t *testing.T) 
 		id := task.TaskID()
 		store.EXPECT().SetTerminalStatusGuarded(int64(7), "done").Return(true, time.Now(), nil).Once()
 		var attempts atomic.Int32
-		timers.Start(t.Context(), task, func(context.Context, Handle) (bool, bool) {
+		timers.Start(t.Context(), task, func(context.Context, taskstate.Handle) (bool, bool) {
 			if attempts.Add(1) == 1 {
 				return false, false
 			}

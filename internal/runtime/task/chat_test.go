@@ -15,11 +15,12 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func chatFixture(t *testing.T) (*scheduler, Handle) {
+func chatFixture(t *testing.T) (*scheduler, taskstate.Handle) {
 	t.Helper()
 	task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})
 	s, _, _ := admissionFixture(t, task)
@@ -31,7 +32,7 @@ func chatFixture(t *testing.T) (*scheduler, Handle) {
 func TestChatAdmissionAndCancellation(t *testing.T) {
 	s, _ := chatFixture(t)
 	chat := s.engine.chat.(*taskChat)
-	require.True(t, s.registry.SelectActive("7"))
+	require.True(t, s.Runs.Index.SelectActive("7"))
 	for _, id := range []string{"", "active", "missing"} {
 		_, err := chat.reserve(id)
 		require.EqualError(t, err, "任务正在删除，无法发送新消息")
@@ -200,7 +201,7 @@ func TestChatStartsModelOnApplicationLifetime(t *testing.T) {
 		_, err = chat.BeginTurn("7", submission)
 		require.EqualError(t, err, "主 Agent 正在处理上一条消息，请稍候")
 		replacement := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 71})
-		s.registry.write(func(w registryWriter) { w.Put(replacement) })
+		s.Runs.Index.Write(func(w taskstate.Writer) { w.Put(replacement) })
 		close(wait)
 		synctest.Wait()
 		require.ErrorIs(t, context.Cause(responder.ctx), apperrors.AbortChatTurnFinished)
@@ -339,7 +340,7 @@ func TestChatReleasesTurnWhenTaskDisappearsBeforeRuleReply(t *testing.T) {
 	writer := mockcomponent.NewMockActivityWriter(t)
 	s.Events.Writer = writer
 	writer.EXPECT().Append(task.Info(), dto.ActivityEvent{Worker: "mainagent", Kind: "user", Summary: "hi", MainSeg: new(0)}).Run(func(dto.TaskInfo, dto.ActivityEvent) {
-		s.registry.Forget("7", 7)
+		s.Runs.Index.Forget("7", 7)
 	}).Return(1, nil).Once()
 	out, err := chat.BeginTurn("7", dto.ChatSubmission{Input: dto.ChatInput{Message: "hi"}})
 	require.Empty(t, out)

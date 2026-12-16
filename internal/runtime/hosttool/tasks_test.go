@@ -6,7 +6,10 @@ import (
 	"errors"
 	"testing"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
+	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
 
@@ -50,4 +53,53 @@ func TestSpawnTaskForwardsValidationError(t *testing.T) {
 	raw, err := json.Marshal(result)
 	require.NoError(t, err)
 	require.Contains(t, string(raw), "invalid input")
+}
+
+type toolEngine struct {
+	taskruntime.Engine
+	index    taskstate.Reader
+	readyFor taskstate.Handle
+}
+
+func (e *toolEngine) Tasks() taskstate.Reader              { return e.index }
+func (e *toolEngine) ReadyForTask(h taskstate.Handle) bool { return h == e.readyFor }
+func (e *toolEngine) IsPaused(string) bool                 { return false }
+func (e *toolEngine) Started(string) bool                  { return true }
+func (e *toolEngine) LastActivity(string) int64            { return 0 }
+
+func TestTaskToolsUseBoundEngineMembership(t *testing.T) {
+	activities := mockdb.NewMockActivityStore(t)
+	profiles := mockdb.NewMockLLMStore(t)
+	tools := Tasks{Activities: activities, Profiles: profiles}
+	require.Error(t, tools.Bind(nil))
+	require.Error(t, tools.Bind(&toolEngine{}))
+	index := &taskstate.Index{}
+	engine := &toolEngine{index: index}
+	require.NoError(t, tools.Bind(engine))
+	activities.EXPECT().LastActivityAll().Return(nil, nil).Twice()
+	profiles.EXPECT().ListProfiles().Return(nil, nil).Twice()
+	list := tools.toolListTasks()
+	check := func(status string) {
+		t.Helper()
+		result, err := list.Call(t.Context(), nil, nil)
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+		var rows []struct{ ID, Status string }
+		require.NoError(t, json.Unmarshal([]byte(result.Flatten()), &rows))
+		require.Len(t, rows, 1)
+		require.Equal(t, "7", rows[0].ID)
+		require.Equal(t, status, rows[0].Status)
+	}
+	info := dto.TaskInfo{ID: "7"}
+	original := taskstate.NewHandle(info, dto.TaskLifecycle{}, dto.TaskLLMState{}, nil)
+	engine.readyFor = original
+	index.Write(func(w taskstate.Writer) { w.Put(original); w.SetActive("7") })
+	check("running")
+	result, err := tools.toolPauseTask().Call(t.Context(), json.RawMessage(`{"task_id":"active"}`), nil)
+	require.NoError(t, err)
+	require.True(t, result.IsError, "mutations require a literal ID")
+	index.Forget("7", 7)
+	replacement := taskstate.NewHandle(info, dto.TaskLifecycle{}, dto.TaskLLMState{}, nil)
+	index.Write(func(w taskstate.Writer) { w.Put(replacement) })
+	check("created")
 }

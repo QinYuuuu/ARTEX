@@ -53,3 +53,20 @@ type TaskLLMState struct {
 	FailoverState  string
 	FailoverReason string
 }
+
+// TaskLifecycleState contains the control flags from a single lifecycle read.
+type TaskLifecycleState struct {
+	Status   string
+	Paused   bool
+	Queued   bool
+	Terminal bool
+}
+
+// TaskSnapshot is a detached read of one task. The runtime resolves Status
+// for queries. Lifecycle timestamps use the same units as TaskInitialState.
+type TaskSnapshot struct {
+	Info      TaskInfo
+	Lifecycle TaskLifecycle
+	LLM       TaskLLMState
+	Status    string
+}

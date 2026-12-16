@@ -10,13 +10,14 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
 )
 
-func writesRegistry(id string, initial LifecycleSnapshot) (*taskRegistry, Handle) {
-	handle := NewHandle(dto.TaskInfo{ID: id}, initial, LLMState{}, nil)
-	registry := &taskRegistry{}
-	registry.write(func(w registryWriter) { w.Put(handle); w.SetActive(id) })
+func writesRegistry(id string, initial LifecycleSnapshot) (*taskstate.Index, taskstate.Handle) {
+	handle := taskstate.NewHandle(dto.TaskInfo{ID: id}, initial, LLMState{}, nil)
+	registry := &taskstate.Index{}
+	registry.Write(func(w taskstate.Writer) { w.Put(handle); w.SetActive(id) })
 	return registry, handle
 }
 
@@ -32,7 +33,7 @@ func TestApplyAdmissionCommitsThenPublishes(t *testing.T) {
 	store := mockdb.NewMockTaskStore(t)
 	store.EXPECT().ApplyTaskAdmission(int64(7), "running", true, "resume", true, "created").Run(func(int64, string, bool, string, bool, string) {
 		require.Equal(t, initial, handle.SnapshotLifecycle())
-		require.False(t, registry.state().stateMu.TryLock())
+		requireLockHeld(t, registry.LockStateChange)
 	}).Return(db.TaskAdmissionState{
 		QueueMode: "bootstrap", QueuedAt: &queued, CompletedAt: &completed, FirstRunAt: &first, DeadlineAt: &deadline,
 	}, nil).Once()

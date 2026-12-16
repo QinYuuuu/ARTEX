@@ -8,6 +8,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -17,21 +18,21 @@ type taskRouter struct {
 	models           Models
 	store            db.TaskStore
 	profiles         db.LLMStore
-	registry         Registry
-	emit             func(Handle, Activity) dto.Activity
+	registry         *taskstate.Index
+	emit             func(taskstate.Handle, Activity) dto.Activity
 	taskID, agentKey string
 }
 
 func (e *agentCache) router(id, role string) *taskRouter {
 	return &taskRouter{
 		models: e.models, store: e.store, profiles: e.profiles,
-		registry: e.resources.Runs.Registry, emit: e.resources.emitActivity,
+		registry: e.resources.Runs.Index, emit: e.resources.emitActivity,
 		taskID: id, agentKey: role,
 	}
 }
 
 type taskLLMSelection struct {
-	task      Handle
+	task      taskstate.Handle
 	profileID int64
 	revision  int64
 	provider  llm.Provider

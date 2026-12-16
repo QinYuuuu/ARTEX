@@ -48,6 +48,7 @@ type ExecutionConfig struct {
 // PreparedExecution exposes the engine to host tool construction before any
 // application lookup can reach it. Bind installs the tools and publishes once.
 type PreparedExecution struct {
+	owner *taskRegistry
 	exec  execution
 	bound bool // protected by the engine agent cache lock
 }
@@ -61,7 +62,7 @@ func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution
 		return nil, errors.New("task execution resources are incomplete")
 	}
 	runs := newRuns()
-	runs.Registry, runs.Users = owner, in.Users
+	runs.Index, runs.Users = owner.state(), in.Users
 
 	// One execution binding shares its operation barriers, timers and live work.
 	resources := &loopResources{
@@ -84,12 +85,12 @@ func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution
 	resources.Resolve = e.agents.resolve
 	s := &scheduler{
 		Goals: in.Goals, decompose: e.agents.decomposeGoals,
-		registry: owner, Runs: runs, engine: e,
+		Runs: runs, engine: e,
 		Store: in.Tasks, Settings: in.Settings, Nodes: in.Nodes, Events: in.Events,
 		Deadlines: resources.Deadlines, requestReconcile: in.RequestReconcile,
 	}
 	e.chat = newTaskChat(s)
-	return &PreparedExecution{exec: execution{
+	return &PreparedExecution{owner: owner, exec: execution{
 		Recovery: in.Recovery, Interceptor: in.Interceptor, Scheduler: s,
 	}}, nil
 }
@@ -104,7 +105,7 @@ func (p *PreparedExecution) Bind(cfg *config.Config, tools agent.ToolAssembler) 
 	}
 	cache.assembler = tools
 	cache.tasks = nil
-	release, err := bindExecution(cfg, s.registry, p.exec)
+	release, err := bindExecution(cfg, p.owner, p.exec)
 	if err != nil {
 		cache.assembler = nil
 		return nil, nil, err
@@ -148,6 +149,9 @@ func bindExecution(cfg *config.Config, registry *taskRegistry, exec execution) (
 	if e.appCtx == nil || e.resources == nil || e.resources.Intents == nil || e.resources.Runs == nil ||
 		e.evictAgents == nil || e.chat == nil {
 		return nil, errors.New("task execution resources are incomplete")
+	}
+	if registry == nil || exec.Scheduler.Runs != e.resources.Runs || e.resources.Runs.Index != registry.state() {
+		return nil, errors.New("task execution must share the registry index and application run state")
 	}
 	return bind(cfg, registry, e, &exec)
 }

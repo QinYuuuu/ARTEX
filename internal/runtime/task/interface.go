@@ -4,11 +4,17 @@ import (
 	"context"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/norma/hook"
 	"github.com/Autumn-27/norma/llm"
 )
 
-// Registry manages task membership, queries, live handles and state publication.
+// Only detached values cross the task runtime boundary.
+type TaskSnapshot = dto.TaskSnapshot
+type LifecycleState = dto.TaskLifecycleState
+type LifecycleSnapshot = dto.TaskLifecycle
+type LLMState = dto.TaskLLMState
+
+// Registry exposes task queries and committed changes without giving callers
+// access to the live handles or the membership index.
 type Registry interface {
 	// Detached snapshots and live engine observations. Among these queries,
 	// only ResolveTask accepts "" and "active" for the selected task.
@@ -48,11 +54,6 @@ type Registry interface {
 	CommitCategoryAssignment(*int64, func() ([]string, string, error)) error
 	CommitCompanyDeletion(int64, func() (int64, error)) (int64, error)
 
-	// Live handles and membership.
-	LookupExact(string) (Handle, bool)
-	Resolve(string) Handle
-	Ordered() []Handle
-	LifecycleStatus(string) string
 	NotifyActive()
 	Forget(string, int64)
 }
@@ -62,15 +63,6 @@ var _ Registry = (*taskRegistry)(nil)
 // Engine provides live task state, agent operations and execution control
 // for one application. All methods share the same task lifetime.
 type Engine interface {
-	// Runtime state.
-	Ready() bool
-	ReadyForTask(Handle) bool
-	Started(string) bool
-	IsPaused(string) bool
-	IsDeleting(string) bool
-	ActiveLLMCalls(string) int64
-	LastActivity(string) int64
-
 	// Chat shares the engine's deletion barrier and application lifetime.
 	Chat() Chat
 
@@ -118,55 +110,6 @@ type Scheduler interface {
 	ReconcileNow()
 	WorkerCount() int
 	Engine() Engine
-}
-
-// Handle identifies a live task and exposes detached values and synchronized
-// state publication. Components read detached snapshots through Registry.
-type Handle interface {
-	TaskID() string
-	// Info returns identity and creation-time configuration by value.
-	Info() dto.TaskInfo
-	// Snapshot returns detached values; handles never assemble API results.
-	Snapshot() TaskSnapshot
-	// LifecycleState returns the live pause/queue/terminal flags used by control.
-	LifecycleState() LifecycleState
-	SnapshotLifecycle() LifecycleSnapshot
-	// updateLifecycle applies a change under the handle lock. The callback
-	// must not perform I/O or re-enter the handle or registry.
-	updateLifecycle(func(*LifecycleSnapshot))
-	// TaskLLMState returns a detached provider-chain snapshot.
-	TaskLLMState() LLMState
-	// SetTaskLLMState publishes a committed chain; revision ordering is enforced
-	// by the handle.
-	SetTaskLLMState(LLMState)
-	RemoveSource(int64)
-	AuditSnapshot() (dto.TaskAudit, bool)
-	Hooks() *hook.Registry
-	Wakeups() <-chan struct{}
-	DrainTriggers() []dto.TaskTriggerEvent
-	NotifyDone(int64)
-	NotifyFinding(int64, string)
-	NotifyHint([]string)
-	Notify()
-	NotifyCancelled(int64, string, string)
-	NotifyGoal([]string)
-	NotifyGoalEdited(oldText, newText string)
-	NotifyGoalDeleted(string)
-	SetMetadata(dto.TaskMetadata)
-	// UpdateCompanyIDs runs update under the handle's state lock. The callback
-	// must not retain the input slice or re-enter the handle or registry.
-	UpdateCompanyIDs(update func([]int64) []int64)
-	// UpdateCategory runs update under the handle's state lock. The callback
-	// must not retain the ID pointer or re-enter the handle or registry.
-	UpdateCategory(update func(*int64, string) (*int64, string))
-}
-
-// Guard keeps execution hooks and their audit trail on the same task. The
-// implementation owns the log and returns detached entries and counts.
-type Guard interface {
-	Hooks() *hook.Registry
-	Audit() []dto.TaskAuditEntry
-	Attributions() map[string]int
 }
 
 // CreatedTask keeps admission and the response snapshot bound to the original

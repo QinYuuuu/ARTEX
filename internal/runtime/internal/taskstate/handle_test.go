@@ -1,10 +1,9 @@
-package task
+package taskstate
 
 import (
 	"fmt"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/require"
@@ -13,11 +12,11 @@ import (
 func TestStateLifecycleOwnsPointersAndSlices(t *testing.T) {
 	var state taskState
 	category := int64(7)
-	input := LifecycleSnapshot{
+	input := dto.TaskLifecycle{
 		Name: "task", CategoryID: &category, CategoryName: "category",
 		SourceTaskIDs: []int64{1, 2}, CompanyIDs: []int64{3, 4},
 	}
-	state.updateLifecycle(func(current *LifecycleSnapshot) { *current = input })
+	state.UpdateLifecycle(func(current *dto.TaskLifecycle) { *current = input })
 	category = 99
 	input.SourceTaskIDs[0], input.CompanyIDs[0] = 99, 99
 
@@ -28,8 +27,8 @@ func TestStateLifecycleOwnsPointersAndSlices(t *testing.T) {
 	*snapshot.CategoryID = 99
 	snapshot.SourceTaskIDs[0], snapshot.CompanyIDs[0] = 99, 99
 
-	var retained *LifecycleSnapshot
-	state.updateLifecycle(func(current *LifecycleSnapshot) {
+	var retained *dto.TaskLifecycle
+	state.UpdateLifecycle(func(current *dto.TaskLifecycle) {
 		retained = current
 		*current.CategoryID = 8
 		current.SourceTaskIDs[0] = 5
@@ -47,7 +46,7 @@ func TestStateLLMRevisionsAndOwnership(t *testing.T) {
 	var state taskState
 	require.NotNil(t, state.TaskLLMState().ProfileIDs)
 	profile, active := int64(1), int64(2)
-	input := LLMState{
+	input := dto.TaskLLMState{
 		ProfileID: &profile, ActiveID: &active, ProfileIDs: []int64{1, 2},
 		ChainRevision: 3, FailoverState: "ready", FailoverReason: "initial",
 	}
@@ -62,7 +61,7 @@ func TestStateLLMRevisionsAndOwnership(t *testing.T) {
 	require.EqualValues(t, 1, *fresh.ProfileID)
 	require.EqualValues(t, 2, *fresh.ActiveID)
 	require.Equal(t, []int64{1, 2}, fresh.ProfileIDs)
-	require.False(t, state.SetLLMState(LLMState{ChainRevision: 2}))
+	require.False(t, state.SetLLMState(dto.TaskLLMState{ChainRevision: 2}))
 	require.Equal(t, fresh, state.TaskLLMState(), "stale publications must leave every field unchanged")
 
 	// Failover can change the active profile without changing chain revision.
@@ -70,7 +69,7 @@ func TestStateLLMRevisionsAndOwnership(t *testing.T) {
 	fresh.FailoverState, fresh.FailoverReason = "chain_exhausted", "quota"
 	require.True(t, state.SetLLMState(fresh))
 	require.Equal(t, fresh, state.TaskLLMState())
-	require.True(t, state.SetLLMState(LLMState{ChainRevision: 4}))
+	require.True(t, state.SetLLMState(dto.TaskLLMState{ChainRevision: 4}))
 	require.Nil(t, state.TaskLLMState().ProfileID)
 	require.Nil(t, state.TaskLLMState().ActiveID)
 	require.Equal(t, []int64{}, state.TaskLLMState().ProfileIDs)
@@ -82,7 +81,7 @@ func TestStateConcurrentUpdatesDoNotLoseLifecycleChanges(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 500 {
-				state.updateLifecycle(func(current *LifecycleSnapshot) {
+				state.UpdateLifecycle(func(current *dto.TaskLifecycle) {
 					current.PinnedAt++
 					current.SourceTaskIDs = []int64{current.PinnedAt}
 				})
@@ -91,7 +90,7 @@ func TestStateConcurrentUpdatesDoNotLoseLifecycleChanges(t *testing.T) {
 					t.Error("mixed lifecycle snapshot")
 					return
 				}
-				state.SetLLMState(LLMState{ChainRevision: snapshot.PinnedAt, ProfileIDs: snapshot.SourceTaskIDs})
+				state.SetLLMState(dto.TaskLLMState{ChainRevision: snapshot.PinnedAt, ProfileIDs: snapshot.SourceTaskIDs})
 				model := state.TaskLLMState()
 				if len(model.ProfileIDs) != 1 || model.ProfileIDs[0] != model.ChainRevision {
 					t.Error("mixed model snapshot")
@@ -108,8 +107,8 @@ func TestStateConcurrentUpdatesDoNotLoseLifecycleChanges(t *testing.T) {
 
 func TestStateLifecycleSnapshotCopiesContextSlices(t *testing.T) {
 	var owner taskState
-	owner.updateLifecycle(func(current *LifecycleSnapshot) {
-		*current = LifecycleSnapshot{Status: "running", SourceTaskIDs: []int64{11, 12}, CompanyIDs: []int64{21, 22}}
+	owner.UpdateLifecycle(func(current *dto.TaskLifecycle) {
+		*current = dto.TaskLifecycle{Status: "running", SourceTaskIDs: []int64{11, 12}, CompanyIDs: []int64{21, 22}}
 	})
 
 	snapshot := owner.SnapshotLifecycle()
@@ -126,7 +125,7 @@ func TestStateLifecycleSnapshotCopiesContextSlices(t *testing.T) {
 
 	sources := []int64{31, 32}
 	companies := []int64{41, 42}
-	owner.updateLifecycle(func(state *LifecycleSnapshot) {
+	owner.UpdateLifecycle(func(state *dto.TaskLifecycle) {
 		state.SourceTaskIDs = sources
 		state.CompanyIDs = companies
 	})
@@ -145,7 +144,7 @@ func TestStateLifecycleSnapshotCopiesContextSlices(t *testing.T) {
 func TestStateLifecycleSnapshotConcurrentConsistency(t *testing.T) {
 	var owner taskState
 	writeState := func(generation int64, queued bool) {
-		owner.updateLifecycle(func(state *LifecycleSnapshot) {
+		owner.UpdateLifecycle(func(state *dto.TaskLifecycle) {
 			state.Status = map[bool]string{true: "queued", false: "paused"}[queued]
 			state.Queued = queued
 			state.Paused = !queued
@@ -207,31 +206,6 @@ func TestStateLifecycleSnapshotConcurrentConsistency(t *testing.T) {
 	}
 }
 
-func TestTaskQuerySnapshotsOwnValuesWithoutServer(t *testing.T) {
-	category, profile, active := int64(3), int64(4), int64(5)
-	at := time.Unix(1_700_000_000, 123456789)
-	lifecycle := LifecycleSnapshot{CategoryID: &category, SourceTaskIDs: []int64{1}, CompanyIDs: []int64{2},
-		QueuedAt: at.UnixNano(), CompletedAt: at.Unix(), FirstRunAt: at.Unix(), DeadlineAt: at.Unix()}
-	llm := LLMState{ProfileID: &profile, ActiveID: &active, ProfileIDs: []int64{4, 5}, ChainRevision: 6}
-	info := dto.TaskInfo{ID: "7", ExplorationID: 70, Description: "description", Goal: "goal", CreatedAt: at.Unix(),
-		ParentRef: "1", CoverageEnabled: true, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600}
-	handle := NewHandle(info, lifecycle, llm, nil)
-	registry := &taskRegistry{}
-	registry.write(func(w registryWriter) { w.Put(handle) })
-	before := *registry.Get("7")
-	require.Equal(t, info, before.Info)
-	require.Equal(t, at.UnixNano(), before.Lifecycle.QueuedAt)
-	require.Equal(t, at.Unix(), before.Lifecycle.CompletedAt)
-	require.Equal(t, at.Unix(), before.Lifecycle.FirstRunAt)
-	require.Equal(t, at.Unix(), before.Lifecycle.DeadlineAt)
-	for _, snapshot := range []*TaskSnapshot{registry.Get("7"), &registry.List()[0]} {
-		snapshot.Info.Description = "edited"
-		*snapshot.Lifecycle.CategoryID, *snapshot.LLM.ProfileID, *snapshot.LLM.ActiveID = 99, 99, 99
-		snapshot.Lifecycle.SourceTaskIDs[0], snapshot.Lifecycle.CompanyIDs[0], snapshot.LLM.ProfileIDs[0] = 99, 99, 99
-		require.Equal(t, before, *registry.Get("7"))
-	}
-}
-
 func TestStateNotificationsCoalesceWithoutConsumingTriggers(t *testing.T) {
 	var state, other taskState
 	state.NotifyDone(1) // Notification before the consumer obtains the channel.
@@ -247,10 +221,10 @@ func TestStateNotificationsCoalesceWithoutConsumingTriggers(t *testing.T) {
 
 	// An early-returning round consumes only wakeups. Lifecycle publication and
 	// model updates must retain events until a later round explicitly drains.
-	state.updateLifecycle(func(current *LifecycleSnapshot) { current.Status = "done" })
-	state.SetLLMState(LLMState{ChainRevision: 1})
+	state.UpdateLifecycle(func(current *dto.TaskLifecycle) { current.Status = "done" })
+	state.SetLLMState(dto.TaskLLMState{ChainRevision: 1})
 	state.NotifyGoal([]string{"new goal"})
-	state.updateLifecycle(func(current *LifecycleSnapshot) { current.Status = "running" })
+	state.UpdateLifecycle(func(current *dto.TaskLifecycle) { current.Status = "running" })
 	require.Equal(t, []dto.TaskTriggerEvent{
 		{Kind: "done", IntentID: 1},
 		{Kind: "finding", IntentID: 2, Detail: "finding"},

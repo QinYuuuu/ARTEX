@@ -12,6 +12,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,7 +20,7 @@ func TestPlannerCancellationDuringDebounce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		task := newTestHandle(dto.TaskInfo{ID: "7"})
-		planner := &planner{resources: &loopResources{Resolve: func(Handle) (*agent.Planner, *agent.Worker) {
+		planner := &planner{resources: &loopResources{Resolve: func(taskstate.Handle) (*agent.Planner, *agent.Worker) {
 			t.Error("resolved agents after cancellation")
 			return nil, nil
 		}}}
@@ -53,7 +54,7 @@ func TestPlannerRoundsArePerTaskAndResetOnRemoval(t *testing.T) {
 }
 
 func TestFinalRoundUnavailablePreservesTriggersAndRound(t *testing.T) {
-	planner := &planner{resources: &loopResources{Resolve: func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }}}
+	planner := &planner{resources: &loopResources{Resolve: func(taskstate.Handle) (*agent.Planner, *agent.Worker) { return nil, nil }}}
 	task := newTestHandle(dto.TaskInfo{ID: "7"})
 	task.NotifyDone(42)
 	met, ready := planner.finalRound(t.Context(), task)
@@ -68,14 +69,14 @@ func TestPlannerCompletesOnlyAfterLastIntentAndGuardedCommit(t *testing.T) {
 		info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 		task := newTestHandle(info)
 		runs := newRuns()
-		runs.Registry = &taskRegistry{}
-		runs.Registry.write(func(w registryWriter) { w.Put(task) })
+		runs.Index = &taskstate.Index{}
+		runs.Index.Write(func(w taskstate.Writer) { w.Put(task) })
 		intents := mockcomponent.NewMockTaskIntents(t)
 		writer := mockcomponent.NewMockActivityWriter(t)
 		planner := &planner{resources: &loopResources{
 			Runs: runs, Deadlines: &deadlines{Runs: runs}, Intents: intents,
 			Events:  &explorationruntime.Publisher{Writer: writer},
-			Resolve: func(Handle) (*agent.Planner, *agent.Worker) { return &agent.Planner{}, nil },
+			Resolve: func(taskstate.Handle) (*agent.Planner, *agent.Worker) { return &agent.Planner{}, nil },
 		}}
 		commits := 0
 		store := mockdb.NewMockTaskStore(t)

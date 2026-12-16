@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 )
 
 type llmAuditProfile struct {
@@ -40,7 +41,7 @@ func ManualSwitchActivity(profiles auditProfiles, previousID, nextID *int64) Act
 	return transitionActivity("manual", "用户手动切换任务 LLM", previous, next, summary, false)
 }
 
-func (r *taskRouter) emitTaskLLMTransition(t Handle, transition db.TaskLLMTransition, cause error) {
+func (r *taskRouter) emitTaskLLMTransition(t taskstate.Handle, transition db.TaskLLMTransition, cause error) {
 	if t == nil {
 		return
 	}

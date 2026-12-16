@@ -12,7 +12,7 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-// Resources borrows the running application's task handles and services.
+// Resources borrows the running application's public runtime interfaces.
 // Context is the application lifetime used for skill synchronization.
 type Resources struct {
 	Context  context.Context
@@ -38,12 +38,16 @@ func newHostProvider(cfg *config.Config, r Resources) (*hosttool.Provider, error
 		return nil, err
 	}
 	records := db.NewFindingStore()
+	tasks := hosttool.Tasks{
+		Actions: taskToolActions{cfg: cfg}, Options: r.Options,
+		Activities: db.NewActivityStore(), Profiles: db.NewLLMStore(),
+	}
+	if err := tasks.Bind(r.Engine); err != nil {
+		return nil, err
+	}
 	return &hosttool.Provider{
 		Traffic: hosttool.Traffic{Service: service},
-		Tasks: hosttool.Tasks{
-			Registry: r.Registry, Engine: r.Engine, Actions: taskToolActions{cfg: cfg}, Options: r.Options,
-			Activities: db.NewActivityStore(), Profiles: db.NewLLMStore(),
-		},
+		Tasks:   tasks,
 		Findings: hosttool.Findings{
 			Registry: r.Registry, Records: records, Bindings: db.NewFindingTrafficBindingStore(),
 			Options: r.Options, Evidence: r.Evidence,

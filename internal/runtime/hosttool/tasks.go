@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -23,11 +24,21 @@ type TaskActions interface {
 
 type Tasks struct {
 	Options    component.AgentOptions
-	Registry   taskruntime.Registry
-	Engine     taskruntime.Engine
+	runtime    taskstate.Runtime
 	Actions    TaskActions
 	Activities db.ActivityStore
 	Profiles   db.LLMStore
+}
+
+// Bind resolves the runtime-only view once, before the tool assembler is published.
+// The public Engine interface does not expose handles to callers outside runtime.
+func (s *Tasks) Bind(engine taskruntime.Engine) error {
+	runtime, ok := engine.(taskstate.Runtime)
+	if !ok || runtime.Tasks() == nil {
+		return fmt.Errorf("task engine does not provide a live task index")
+	}
+	s.runtime = runtime
+	return nil
 }
 
 func (s Tasks) Tools() []actool.CoreTool {
@@ -46,7 +57,7 @@ func (s Tasks) Tools() []actool.CoreTool {
 	}
 }
 
-func (s Tasks) toolSet(t taskruntime.Handle) *agent.ToolSet {
+func (s Tasks) toolSet(t taskstate.Handle) *agent.ToolSet {
 	tools := agent.NewToolSet(agent.NewBlackboard(t.Info().ExplorationID), "orchestrator")
 	tools.SetAgentOptions(s.Options)
 	tools.SetNotify(t.Notify)
@@ -65,7 +76,7 @@ func (s Tasks) delegateToTask(ctx context.Context, in json.RawMessage, pick func
 	if strings.TrimSpace(head.TaskID) == "" {
 		return actool.Errorf("task_id 为必填"), nil
 	}
-	t, ok := s.Registry.LookupExact(head.TaskID)
+	t, ok := s.runtime.Tasks().LookupExact(head.TaskID)
 	if !ok {
 		return actool.Errorf("task 不存在: " + head.TaskID), nil
 	}
@@ -90,11 +101,11 @@ func (s Tasks) toolListTasks() actool.CoreTool {
 				}
 			}
 			out := make([]map[string]any, 0)
-			for _, handle := range s.Registry.Ordered() {
+			for _, handle := range s.runtime.Tasks().Ordered() {
 				t := handle.Info()
 				status := s.deriveTaskStatus(handle)
 				end := lastAct[t.ExplorationID]
-				if live := s.Engine.LastActivity(t.ID); live > end {
+				if live := s.runtime.LastActivity(t.ID); live > end {
 					end = live
 				}
 				dur := int64(0)
@@ -179,7 +190,7 @@ func (s Tasks) toolPauseTask() actool.CoreTool {
 				TaskID string `json:"task_id"`
 			}
 			_ = json.Unmarshal(in, &a)
-			t, ok := s.Registry.LookupExact(a.TaskID)
+			t, ok := s.runtime.Tasks().LookupExact(a.TaskID)
 			if !ok {
 				return actool.Errorf("task 不存在: " + a.TaskID), nil
 			}
@@ -262,14 +273,14 @@ func (s Tasks) toolGetTaskNodeDetail() actool.CoreTool {
 		})
 }
 
-func (s Tasks) deriveTaskStatus(t taskruntime.Handle) string {
+func (s Tasks) deriveTaskStatus(t taskstate.Handle) string {
 	lifecycle := t.LifecycleState()
 	switch {
 	case lifecycle.Terminal:
 		return lifecycle.Status
-	case lifecycle.Paused || s.Engine.IsPaused(t.TaskID()):
+	case lifecycle.Paused || s.runtime.IsPaused(t.TaskID()):
 		return "paused"
-	case s.Engine.ReadyForTask(t) && s.Engine.Started(t.TaskID()):
+	case s.runtime.ReadyForTask(t) && s.runtime.Started(t.TaskID()):
 		return "running"
 	}
 	return "created"

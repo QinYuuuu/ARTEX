@@ -12,6 +12,7 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -34,8 +35,8 @@ func TestCompletePublishesCommittedStateBeforeAuditAndResolvesNextProfile(t *tes
 	profiles.EXPECT().ProfileByID(int64(1)).Return(&db.LLMProfile{ID: 1, Name: "active", Format: "openai", Model: "first"}, nil).Once()
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, Name: "other", Format: "openai", Model: "second"}, nil).Once()
 	original := newTestHandle(dto.TaskInfo{ID: "7"})
-	registry := e.resources.Runs.Registry
-	registry.write(func(w registryWriter) { w.Put(original) })
+	registry := e.resources.Runs.Index
+	registry.Write(func(w taskstate.Writer) { w.Put(original) })
 	old := &db.Task{ID: 7, LLMProfileIDs: []int64{1, 2}, ActiveLLMProfileID: new(int64(1)), LLMChainRevision: 4, LLMFailoverState: "original"}
 	next := &db.Task{ID: 7, LLMProfileIDs: []int64{1, 2}, ActiveLLMProfileID: new(int64(2)), LLMChainRevision: 5, LLMFailoverState: "updated"}
 	initial := LLMState{ProfileIDs: []int64{1, 2}, ActiveID: new(int64(1)), ChainRevision: 4, FailoverState: "original"}
@@ -43,7 +44,7 @@ func TestCompletePublishesCommittedStateBeforeAuditAndResolvesNextProfile(t *tes
 	var activity Activity
 	replacement := newTestHandle(dto.TaskInfo{ID: "7"})
 	router := e.router("7", "worker")
-	router.emit = func(h Handle, a Activity) dto.Activity {
+	router.emit = func(h taskstate.Handle, a Activity) dto.Activity {
 		require.Same(t, original, h)
 		require.Equal(t, updated, replacement.TaskLLMState())
 		activity = a
@@ -58,7 +59,7 @@ func TestCompletePublishesCommittedStateBeforeAuditAndResolvesNextProfile(t *tes
 	models.profiles[1] = testProvider{prov: completeProvider{call: func(ctx context.Context) error {
 		require.Equal(t, "7", llmcontext.TaskIDFrom(ctx))
 		require.Equal(t, initial, original.TaskLLMState())
-		registry.write(func(w registryWriter) { w.Put(replacement) })
+		registry.Write(func(w taskstate.Writer) { w.Put(replacement) })
 		return errors.New("insufficient_quota")
 	}}}
 	attempts := 0
@@ -123,7 +124,7 @@ func TestTaskRouterExhaustedActivityAndMissingProfile(t *testing.T) {
 	e.profiles = profiles
 	var activity Activity
 	router := e.router("7", "worker")
-	router.emit = func(h Handle, a Activity) dto.Activity {
+	router.emit = func(h taskstate.Handle, a Activity) dto.Activity {
 		require.Same(t, handle, h)
 		activity = a
 		return dto.Activity{}

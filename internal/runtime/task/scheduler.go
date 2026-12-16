@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 )
 
@@ -22,7 +23,6 @@ import (
 // admission lock. Execution barriers and counters belong to this application's runs.
 type scheduler struct {
 	Runs             *runState
-	registry         *taskRegistry
 	engine           *engine
 	Store            db.TaskStore
 	Settings         db.SettingsStore
@@ -103,7 +103,7 @@ func (a admissionState) Decide() admissionDecision {
 
 // resumeAdmissionMode preserves the original first-run mode across repeated
 // admissions. Legacy queued rows have no queue_mode, so their graph decides.
-func (s *scheduler) resumeAdmissionMode(t Handle) string {
+func (s *scheduler) resumeAdmissionMode(t taskstate.Handle) string {
 	if t == nil {
 		return "resume"
 	}
@@ -122,7 +122,7 @@ func (s *scheduler) resumeAdmissionMode(t Handle) string {
 	return "resume"
 }
 
-func (s *scheduler) occupiesConcurrencySlot(t Handle) bool {
+func (s *scheduler) occupiesConcurrencySlot(t taskstate.Handle) bool {
 	if t == nil {
 		return false
 	}
@@ -143,7 +143,7 @@ func (s *scheduler) occupiesConcurrencySlot(t Handle) bool {
 
 func (s *scheduler) runningTaskCount(excludeID string) int {
 	count := 0
-	for _, task := range s.registry.Ordered() {
+	for _, task := range s.Runs.Index.Ordered() {
 		if task.TaskID() != excludeID && s.occupiesConcurrencySlot(task) {
 			count++
 		}
@@ -153,7 +153,7 @@ func (s *scheduler) runningTaskCount(excludeID string) int {
 
 // Admit captures the exact task before waiting for the admission lock.
 func (s *scheduler) Admit(id, mode string) (bool, error) {
-	return s.admit(s.registry.exact(id), mode, nil)
+	return s.admit(s.Runs.Index.Exact(id), mode, nil)
 }
 
 // CommitPause keeps validation, the temporary execution barrier and publication
@@ -162,11 +162,11 @@ func (s *scheduler) CommitPause(id string, cause PauseCause, validate func(Lifec
 	if s.engine == nil || s.Store == nil || validate == nil || s.engine.chat == nil {
 		return errExecutionUnavailable
 	}
-	if s.registry.exact(id) == nil {
+	if s.Runs.Index.Exact(id) == nil {
 		return errors.New("task not found")
 	}
-	defer s.registry.lockAdmission()()
-	current := s.registry.exact(id)
+	defer s.Runs.Index.LockAdmission()()
+	current := s.Runs.Index.Exact(id)
 	if current == nil || s.engine.IsDeleting(id) {
 		return errors.New("任务正在删除，无法控制")
 	}
@@ -181,7 +181,7 @@ func (s *scheduler) CommitPause(id string, cause PauseCause, validate func(Lifec
 	}
 	wasEnginePaused := s.engine.IsPaused(id)
 	s.engine.Pause(id, cause)
-	if err := applyPause(s.registry, s.Store.ApplyTaskPause, id); err != nil {
+	if err := applyPause(s.Runs.Index, s.Store.ApplyTaskPause, id); err != nil {
 		if !wasEnginePaused && !state.Queued {
 			s.engine.Resume(current)
 		}
@@ -202,10 +202,10 @@ func (s *scheduler) ResumePaused(id string, validate func(LifecycleState) error)
 	if validate == nil {
 		return false, errExecutionUnavailable
 	}
-	return s.admit(s.registry.exact(id), "resume", validate)
+	return s.admit(s.Runs.Index.Exact(id), "resume", validate)
 }
 
-func (s *scheduler) admit(t Handle, mode string, validate func(LifecycleState) error) (queued bool, err error) {
+func (s *scheduler) admit(t taskstate.Handle, mode string, validate func(LifecycleState) error) (queued bool, err error) {
 	if t == nil {
 		return false, errors.New("task not found")
 	}
@@ -213,16 +213,16 @@ func (s *scheduler) admit(t Handle, mode string, validate func(LifecycleState) e
 	if mode != "bootstrap" {
 		mode = "resume"
 	}
-	s.registry.withAdmission(func() {
+	s.Runs.Index.WithAdmission(func() {
 		queued, err = s.admitLocked(t, id, mode, validate)
 	})
 	return queued, err
 }
 
-func (s *scheduler) admitLocked(t Handle, id, mode string, validate func(LifecycleState) error) (bool, error) {
+func (s *scheduler) admitLocked(t taskstate.Handle, id, mode string, validate func(LifecycleState) error) (bool, error) {
 	// A deletion may have completed while waiting for admission. Even if the ID
 	// is back in the registry after restore, the captured handle is stale.
-	if s.registry.exact(id) != t || s.Runs.IsDeleting(id) {
+	if s.Runs.Index.Exact(id) != t || s.Runs.IsDeleting(id) {
 		return false, errors.New("task is being deleted")
 	}
 	release, ok := s.engine.BeginOperation(id)
@@ -232,7 +232,7 @@ func (s *scheduler) admitLocked(t Handle, id, mode string, validate func(Lifecyc
 	defer release()
 	lifecycle := t.SnapshotLifecycle()
 	if validate != nil {
-		if err := validate(controlState(lifecycle)); err != nil {
+		if err := validate(taskstate.ControlState(lifecycle)); err != nil {
 			return false, err
 		}
 		mode = s.resumeAdmissionMode(t)
@@ -275,7 +275,7 @@ func (s *scheduler) admitLocked(t Handle, id, mode string, validate func(Lifecyc
 		})
 	}
 
-	if err := applyAdmission(s.registry, s.Store, id, lifecycle.Status, decision.Status, shouldQueue, mode, lifecycle.Queued); err != nil {
+	if err := applyAdmission(s.Runs.Index, s.Store, id, lifecycle.Status, decision.Status, shouldQueue, mode, lifecycle.Queued); err != nil {
 		if decision.ResumeOnFailure {
 			s.Runs.Resume(t)
 		}
@@ -297,7 +297,7 @@ func (s *scheduler) admitLocked(t Handle, id, mode string, validate func(Lifecyc
 	return false, nil
 }
 
-func (s *scheduler) emitQueued(t Handle, reason queueReason, limit int) {
+func (s *scheduler) emitQueued(t taskstate.Handle, reason queueReason, limit int) {
 	summary := fmt.Sprintf("已排队：达到并发上限 %d，等待空位后自动开始", limit)
 	switch reason {
 	case modelUnavailable:
@@ -309,7 +309,7 @@ func (s *scheduler) emitQueued(t Handle, reason queueReason, limit int) {
 }
 
 func (s *scheduler) hasReadyQueuedTask(excludeID string) bool {
-	for _, task := range s.registry.Ordered() {
+	for _, task := range s.Runs.Index.Ordered() {
 		lifecycle := task.LifecycleState()
 		if task.TaskID() != excludeID && lifecycle.Queued && !lifecycle.Paused && !lifecycle.Terminal && s.engine.ReadyForTask(task) {
 			return true
@@ -323,7 +323,7 @@ func (s *scheduler) hasReadyQueuedTask(excludeID string) bool {
 // the admission lock, so none can commit a contradictory state once this returns.
 func (s *scheduler) BeginDelete(taskID string) bool {
 	var started bool
-	s.registry.withAdmission(func() { started = s.Runs.BeginDelete(taskID) })
+	s.Runs.Index.WithAdmission(func() { started = s.Runs.BeginDelete(taskID) })
 	return started
 }
 
@@ -332,7 +332,7 @@ func (s *scheduler) BeginDelete(taskID string) bool {
 // paused on an unreadable row is conservative: a later explicit resume can
 // safely recover it without allowing work to escape an uncertain delete.
 func (s *scheduler) AbortDelete(taskID string) {
-	s.registry.withAdmission(func() { s.abortDeleteLocked(taskID) })
+	s.Runs.Index.WithAdmission(func() { s.abortDeleteLocked(taskID) })
 }
 
 func (s *scheduler) abortDeleteLocked(taskID string) {
@@ -340,7 +340,7 @@ func (s *scheduler) abortDeleteLocked(taskID string) {
 	if id, err := strconv.ParseInt(taskID, 10, 64); err == nil && s.Store != nil {
 		if persisted, getErr := s.Store.GetTask(id); getErr == nil && persisted != nil {
 			keepPaused = persisted.Paused || persisted.Queued
-		} else if task := s.registry.exact(taskID); task != nil {
+		} else if task := s.Runs.Index.Exact(taskID); task != nil {
 			state := task.LifecycleState()
 			keepPaused = state.Paused || state.Queued
 			if getErr != nil {
@@ -358,7 +358,7 @@ func (s *scheduler) abortDeleteLocked(taskID string) {
 // GoalAdditionTarget captures the task before the write. Publish a single
 // goal event before resuming the task, even if the active selection changed.
 func (s *scheduler) GoalAdditionTarget(id string) (explorationID int64, publish func(text string), ok bool) {
-	task := s.registry.exact(id)
+	task := s.Runs.Index.Exact(id)
 	if task == nil {
 		return 0, nil, false
 	}
@@ -371,7 +371,7 @@ func (s *scheduler) GoalAdditionTarget(id string) (explorationID int64, publish 
 // GoalEditTarget keeps notification and admission on the original task even
 // if the registry changes during the write. Publish only after a successful edit.
 func (s *scheduler) GoalEditTarget(id string) (explorationID int64, publish func(oldText, newText string), ok bool) {
-	task := s.registry.exact(id)
+	task := s.Runs.Index.Exact(id)
 	if task == nil {
 		return 0, nil, false
 	}
@@ -384,7 +384,7 @@ func (s *scheduler) GoalEditTarget(id string) (explorationID int64, publish func
 // GoalDeletionTarget binds the exploration and post-delete notification to
 // the same task. The caller holds the operation slot through notification.
 func (s *scheduler) GoalDeletionTarget(id string) (explorationID int64, notify func(string), ok bool) {
-	task := s.registry.exact(id)
+	task := s.Runs.Index.Exact(id)
 	if task == nil {
 		return 0, nil, false
 	}
@@ -392,7 +392,7 @@ func (s *scheduler) GoalDeletionTarget(id string) (explorationID int64, notify f
 }
 
 // revive is best effort because the goal write has already committed.
-func (s *scheduler) revive(task Handle) {
+func (s *scheduler) revive(task taskstate.Handle) {
 	if task == nil {
 		return
 	}
@@ -409,7 +409,7 @@ func (s *scheduler) Reconcile() {
 
 // ReconcileNow runs one synchronous pass for startup and periodic jobs.
 func (s *scheduler) ReconcileNow() {
-	s.registry.withAdmission(s.reconcileLocked)
+	s.Runs.Index.WithAdmission(s.reconcileLocked)
 }
 
 func (s *scheduler) reconcileLocked() {
@@ -419,7 +419,7 @@ func (s *scheduler) reconcileLocked() {
 	// must not reserve a limited running slot forever. Park it persistently so a
 	// later profile edit/recovery can re-enter through the same FIFO path.
 	if enabled {
-		for _, task := range s.registry.Ordered() {
+		for _, task := range s.Runs.Index.Ordered() {
 			id := task.TaskID()
 			lifecycle := task.LifecycleState()
 			if lifecycle.Queued || lifecycle.Paused || s.Runs.IsPaused(id) || s.Runs.IsDeleting(id) ||
@@ -431,7 +431,7 @@ func (s *scheduler) reconcileLocked() {
 				Code: "llm_unavailable_queued", Short: "LLM 不可用，任务进入等待队列",
 				Text: "任务当前无法解析可运行的 Planner/Worker LLM，已释放并发槽；配置恢复后按队列顺序继续",
 			})
-			if err := enqueue(s.registry, s.Store, id, mode); err != nil {
+			if err := enqueue(s.Runs.Index, s.Store, id, mode); err != nil {
 				s.Runs.Resume(task)
 				log.Printf("[concurrency] task %s 因 LLM 不可用入队失败: %v", id, err)
 				continue
@@ -456,7 +456,7 @@ func (s *scheduler) reconcileLocked() {
 }
 
 // promoteQueuedTask runs under the admission lock. Only a committed promotion takes a slot.
-func (s *scheduler) promoteQueuedTask(task Handle, limited bool) bool {
+func (s *scheduler) promoteQueuedTask(task taskstate.Handle, limited bool) bool {
 	// Terminal writers do not take the admission lock. Never use a terminal status as
 	// the expected status for promotion. applyAdmission checks later races.
 	lifecycle := task.SnapshotLifecycle()
@@ -473,7 +473,7 @@ func (s *scheduler) promoteQueuedTask(task Handle, limited bool) bool {
 		return false
 	}
 	defer release()
-	if err := applyAdmission(s.registry, s.Store, id, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
+	if err := applyAdmission(s.Runs.Index, s.Store, id, lifecycle.Status, lifecycle.Status, false, mode, false); err != nil {
 		return false
 	}
 	s.startAdmittedTask(task, mode)
@@ -488,13 +488,13 @@ func eligibleForPromotion(l LifecycleSnapshot) bool {
 
 // promotionCandidates sorts detached keys so concurrent status changes cannot
 // change the comparison during the sort. Older rows have only creation seconds.
-func (s *scheduler) promotionCandidates() []Handle {
+func (s *scheduler) promotionCandidates() []taskstate.Handle {
 	// Capture membership under the registry lock and release it before
 	// reading individual lifecycles. Display order and pinning are irrelevant.
-	var tasks []Handle
-	s.registry.read(func(v registryView) { tasks = v.List() })
+	var tasks []taskstate.Handle
+	s.Runs.Index.Read(func(v taskstate.View) { tasks = v.List() })
 	type entry struct {
-		task Handle
+		task taskstate.Handle
 		id   string
 		at   int64
 	}
@@ -528,7 +528,7 @@ func (s *scheduler) promotionCandidates() []Handle {
 	return tasks[:len(queue)]
 }
 
-func (s *scheduler) startAdmittedTask(t Handle, mode string) {
+func (s *scheduler) startAdmittedTask(t taskstate.Handle, mode string) {
 	id := t.TaskID()
 	if mode == "bootstrap" {
 		_, finish, ok := s.Runs.Users.Begin(s.engine.appCtx)
@@ -564,7 +564,7 @@ func (s *scheduler) startAdmittedTask(t Handle, mode string) {
 
 // bootstrapTask runs within the bootstrap operation reserved by admission.
 // A pause or delete during round zero must not start the planner and workers.
-func (s *scheduler) bootstrapTask(t Handle) {
+func (s *scheduler) bootstrapTask(t taskstate.Handle) {
 	if t == nil {
 		return
 	}
