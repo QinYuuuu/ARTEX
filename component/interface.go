@@ -351,13 +351,7 @@ type Statistics interface {
 	Tools(context.Context, dto.CommandFilter) ([]dto.ToolStat, error)
 }
 
-// PythonInterpreter resolves and seeds the configured script interpreter.
-type PythonInterpreter interface {
-	Resolve() string
-	Seed()
-}
-
-// Tool manages the editable catalog. Execution remains owned by the existing runtime.
+// Tool manages the editable catalog and tests custom definitions.
 type Tool interface {
 	Ready(context.Context) error
 	PrepareUpdate(context.Context, string, bool) (dto.Tool, error)

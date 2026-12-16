@@ -16,8 +16,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/builder/python"
 	"github.com/Autumn-27/artex/common/dto"
-	toolcomponent "github.com/Autumn-27/artex/component/tool"
+	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/Autumn-27/norma/permission"
@@ -34,8 +35,13 @@ type CustomRunner struct {
 	Proxy trafficruntime.AgentProxy
 }
 
-func (s CustomRunner) pythonInterpreter() string {
-	return toolcomponent.NewInterpreter().Resolve()
+// NewCustomRunner uses the same working directory and live proxy for agent runs and tool tests.
+func NewCustomRunner(cfg *config.Config) (CustomRunner, error) {
+	proxy, err := trafficruntime.Lookup(cfg)
+	if err != nil {
+		return CustomRunner{}, err
+	}
+	return CustomRunner{Dir: cfg.DataDir, Proxy: proxy}, nil
 }
 
 // ---------- exec 规格 ----------
@@ -166,7 +172,7 @@ func (s CustomRunner) runScriptTool(ctx context.Context, key string, execRaw jso
 	if strings.TrimSpace(spec.Code) == "" {
 		return actool.Errorf("script code 为空"), nil
 	}
-	interp := s.pythonInterpreter()
+	interp := python.NewInterpreter().Resolve()
 	if interp == "" {
 		return actool.Errorf("未配置且未检测到 python 解释器(在系统配置里设置)"), nil
 	}

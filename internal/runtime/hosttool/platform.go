@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	toolcomponent "github.com/Autumn-27/artex/component/tool"
+	"github.com/Autumn-27/artex/builder/tool"
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -112,13 +112,13 @@ func (s Platform) toolCreateCustomTool() actool.CoreTool {
 			var a customToolInput
 			_ = json.Unmarshal(in, &a)
 			a.Key = strings.TrimSpace(a.Key)
-			if !toolcomponent.ValidCustomKey(a.Key) {
+			if !tool.ValidCustomKey(a.Key) {
 				return actool.Errorf("key 需小写字母开头，仅含小写字母/数字/下划线"), nil
 			}
-			if !toolcomponent.ValidCustomKind(a.Kind) {
+			if !tool.ValidCustomKind(a.Kind) {
 				return actool.Errorf("kind 需为 shell / command / script / http"), nil
 			}
-			if a.Kind == "http" && !toolcomponent.HasSchemaProps(a.Schema) {
+			if !tool.ValidCustomSchema(a.Kind, a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
 			}
 			if exist, _ := s.Catalog.GetTool(context.Background(), a.Key); exist != nil {
@@ -141,10 +141,10 @@ func (s Platform) toolUpdateCustomTool() actool.CoreTool {
 			if existing == nil || existing.System {
 				return actool.Errorf("只能修改自定义工具: " + a.Key), nil
 			}
-			if !toolcomponent.ValidCustomKind(a.Kind) {
+			if !tool.ValidCustomKind(a.Kind) {
 				return actool.Errorf("kind 需为 shell / command / script / http"), nil
 			}
-			if a.Kind == "http" && !toolcomponent.HasSchemaProps(a.Schema) {
+			if !tool.ValidCustomSchema(a.Kind, a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
 			}
 			if err := s.Catalog.UpdateCustomTool(context.Background(), toDBTool(a)); err != nil {
