@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/exploration"
-	"github.com/Autumn-27/artex/component/skillsync"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	"github.com/Autumn-27/artex/internal/runtime/intercept"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
@@ -26,7 +25,7 @@ type runtimeBindings struct {
 	once        sync.Once
 	err         error
 	ctx         context.Context
-	skills      component.SkillSync
+	skills      skillsyncruntime.Operations
 	skillWorker *skillsyncruntime.Worker
 	side        *sideruntime.State
 	evidence    component.FindingEvidence
@@ -87,7 +86,7 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 		return err
 	}
 	if b.skillWorker != nil {
-		b.skills, err = skillsync.New(cfg)
+		b.skills, err = skillsyncruntime.LookupOperations(cfg)
 		if err != nil {
 			return err
 		}

@@ -8,12 +8,12 @@ import (
 	"fmt"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-type Traffic struct{ Service component.Traffic }
+type Traffic struct{ Queries traffic.Queries }
 
 // TrafficDefaults preserves the separate default worker binding at startup.
 func TrafficDefaults() []dto.ToolDefaults { return defaults("worker", Traffic{}.Tools()) }
@@ -47,7 +47,7 @@ func (t Traffic) Tools() []actool.CoreTool {
 		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var a dto.TrafficSearch
 			_ = json.Unmarshal(in, &a)
-			rows, err := t.Service.Search(ctx, a)
+			rows, err := t.Queries.Search(ctx, a)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -71,7 +71,7 @@ func (t Traffic) Tools() []actool.CoreTool {
 		Run: func(ctx context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			var a struct{ ID string }
 			_ = json.Unmarshal(in, &a)
-			detail, err := t.Service.Exchange(ctx, a.ID)
+			detail, err := t.Queries.Exchange(ctx, a.ID)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -100,7 +100,7 @@ func (t Traffic) Tools() []actool.CoreTool {
 				Length int64
 			}
 			_ = json.Unmarshal(in, &a)
-			chunk, err := t.Service.BlobRange(ctx, a.Hash, a.Offset, a.Length)
+			chunk, err := t.Queries.BlobRange(ctx, a.Hash, a.Offset, a.Length)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}

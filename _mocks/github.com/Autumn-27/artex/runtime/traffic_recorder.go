@@ -9,6 +9,7 @@ import (
 
 	"github.com/Autumn-27/artex/builder/store/database/sqlite"
 	"github.com/Autumn-27/artex/builder/store/file/traffic"
+	"github.com/Autumn-27/artex/common/dto"
 	traffic0 "github.com/Autumn-27/artex/internal/runtime/traffic"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -49,48 +50,80 @@ func (_m *MockTrafficRecorder) EXPECT() *MockTrafficRecorder_Expecter {
 	return &MockTrafficRecorder_Expecter{mock: &_m.Mock}
 }
 
-// Bodies provides a mock function for the type MockTrafficRecorder
-func (_mock *MockTrafficRecorder) Bodies() sqlite.ExchangeBodyStore {
-	ret := _mock.Called()
+// BlobRange provides a mock function for the type MockTrafficRecorder
+func (_mock *MockTrafficRecorder) BlobRange(context1 context.Context, s string, n int64, n1 int64) (dto.TrafficChunk, error) {
+	ret := _mock.Called(context1, s, n, n1)
 
 	if len(ret) == 0 {
-		panic("no return value specified for Bodies")
+		panic("no return value specified for BlobRange")
 	}
 
-	var r0 sqlite.ExchangeBodyStore
-	if returnFunc, ok := ret.Get(0).(func() sqlite.ExchangeBodyStore); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(sqlite.ExchangeBodyStore)
-		}
+	var r0 dto.TrafficChunk
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, int64) (dto.TrafficChunk, error)); ok {
+		return returnFunc(context1, s, n, n1)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, int64) dto.TrafficChunk); ok {
+		r0 = returnFunc(context1, s, n, n1)
+	} else {
+		r0 = ret.Get(0).(dto.TrafficChunk)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, int64, int64) error); ok {
+		r1 = returnFunc(context1, s, n, n1)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
-// MockTrafficRecorder_Bodies_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Bodies'
-type MockTrafficRecorder_Bodies_Call struct {
+// MockTrafficRecorder_BlobRange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BlobRange'
+type MockTrafficRecorder_BlobRange_Call struct {
 	*mock.Call
 }
 
-// Bodies is a helper method to define mock.On call
-func (_e *MockTrafficRecorder_Expecter) Bodies() *MockTrafficRecorder_Bodies_Call {
-	return &MockTrafficRecorder_Bodies_Call{Call: _e.mock.On("Bodies")}
+// BlobRange is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - n int64
+//   - n1 int64
+func (_e *MockTrafficRecorder_Expecter) BlobRange(context1 any, s any, n any, n1 any) *MockTrafficRecorder_BlobRange_Call {
+	return &MockTrafficRecorder_BlobRange_Call{Call: _e.mock.On("BlobRange", context1, s, n, n1)}
 }
 
-func (_c *MockTrafficRecorder_Bodies_Call) Run(run func()) *MockTrafficRecorder_Bodies_Call {
+func (_c *MockTrafficRecorder_BlobRange_Call) Run(run func(context1 context.Context, s string, n int64, n1 int64)) *MockTrafficRecorder_BlobRange_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		run()
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 int64
+		if args[3] != nil {
+			arg3 = args[3].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
 	})
 	return _c
 }
 
-func (_c *MockTrafficRecorder_Bodies_Call) Return(exchangeBodyStore sqlite.ExchangeBodyStore) *MockTrafficRecorder_Bodies_Call {
-	_c.Call.Return(exchangeBodyStore)
+func (_c *MockTrafficRecorder_BlobRange_Call) Return(trafficChunk dto.TrafficChunk, err error) *MockTrafficRecorder_BlobRange_Call {
+	_c.Call.Return(trafficChunk, err)
 	return _c
 }
 
-func (_c *MockTrafficRecorder_Bodies_Call) RunAndReturn(run func() sqlite.ExchangeBodyStore) *MockTrafficRecorder_Bodies_Call {
+func (_c *MockTrafficRecorder_BlobRange_Call) RunAndReturn(run func(context1 context.Context, s string, n int64, n1 int64) (dto.TrafficChunk, error)) *MockTrafficRecorder_BlobRange_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -270,6 +303,72 @@ func (_c *MockTrafficRecorder_DeleteHostsExact_Call) Return(n int64, err error) 
 }
 
 func (_c *MockTrafficRecorder_DeleteHostsExact_Call) RunAndReturn(run func(strings []string) (int64, error)) *MockTrafficRecorder_DeleteHostsExact_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Exchange provides a mock function for the type MockTrafficRecorder
+func (_mock *MockTrafficRecorder) Exchange(context1 context.Context, s string) (dto.TrafficDetail, error) {
+	ret := _mock.Called(context1, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Exchange")
+	}
+
+	var r0 dto.TrafficDetail
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (dto.TrafficDetail, error)); ok {
+		return returnFunc(context1, s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) dto.TrafficDetail); ok {
+		r0 = returnFunc(context1, s)
+	} else {
+		r0 = ret.Get(0).(dto.TrafficDetail)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(context1, s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTrafficRecorder_Exchange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Exchange'
+type MockTrafficRecorder_Exchange_Call struct {
+	*mock.Call
+}
+
+// Exchange is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+func (_e *MockTrafficRecorder_Expecter) Exchange(context1 any, s any) *MockTrafficRecorder_Exchange_Call {
+	return &MockTrafficRecorder_Exchange_Call{Call: _e.mock.On("Exchange", context1, s)}
+}
+
+func (_c *MockTrafficRecorder_Exchange_Call) Run(run func(context1 context.Context, s string)) *MockTrafficRecorder_Exchange_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTrafficRecorder_Exchange_Call) Return(trafficDetail dto.TrafficDetail, err error) *MockTrafficRecorder_Exchange_Call {
+	_c.Call.Return(trafficDetail, err)
+	return _c
+}
+
+func (_c *MockTrafficRecorder_Exchange_Call) RunAndReturn(run func(context1 context.Context, s string) (dto.TrafficDetail, error)) *MockTrafficRecorder_Exchange_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -551,6 +650,74 @@ func (_c *MockTrafficRecorder_ReadEvidence_Call) Return(err error) *MockTrafficR
 }
 
 func (_c *MockTrafficRecorder_ReadEvidence_Call) RunAndReturn(run func(context1 context.Context, strings []string, fn func(traffic0.EvidenceExchange) error) error) *MockTrafficRecorder_ReadEvidence_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// Search provides a mock function for the type MockTrafficRecorder
+func (_mock *MockTrafficRecorder) Search(context1 context.Context, trafficSearch dto.TrafficSearch) ([]dto.TrafficMatch, error) {
+	ret := _mock.Called(context1, trafficSearch)
+
+	if len(ret) == 0 {
+		panic("no return value specified for Search")
+	}
+
+	var r0 []dto.TrafficMatch
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TrafficSearch) ([]dto.TrafficMatch, error)); ok {
+		return returnFunc(context1, trafficSearch)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TrafficSearch) []dto.TrafficMatch); ok {
+		r0 = returnFunc(context1, trafficSearch)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]dto.TrafficMatch)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.TrafficSearch) error); ok {
+		r1 = returnFunc(context1, trafficSearch)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTrafficRecorder_Search_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Search'
+type MockTrafficRecorder_Search_Call struct {
+	*mock.Call
+}
+
+// Search is a helper method to define mock.On call
+//   - context1 context.Context
+//   - trafficSearch dto.TrafficSearch
+func (_e *MockTrafficRecorder_Expecter) Search(context1 any, trafficSearch any) *MockTrafficRecorder_Search_Call {
+	return &MockTrafficRecorder_Search_Call{Call: _e.mock.On("Search", context1, trafficSearch)}
+}
+
+func (_c *MockTrafficRecorder_Search_Call) Run(run func(context1 context.Context, trafficSearch dto.TrafficSearch)) *MockTrafficRecorder_Search_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.TrafficSearch
+		if args[1] != nil {
+			arg1 = args[1].(dto.TrafficSearch)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTrafficRecorder_Search_Call) Return(trafficMatchs []dto.TrafficMatch, err error) *MockTrafficRecorder_Search_Call {
+	_c.Call.Return(trafficMatchs, err)
+	return _c
+}
+
+func (_c *MockTrafficRecorder_Search_Call) RunAndReturn(run func(context1 context.Context, trafficSearch dto.TrafficSearch) ([]dto.TrafficMatch, error)) *MockTrafficRecorder_Search_Call {
 	_c.Call.Return(run)
 	return _c
 }

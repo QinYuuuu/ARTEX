@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -109,23 +108,21 @@ type fakeDownloads struct{ file io.ReadCloser }
 func (d *fakeDownloads) Open(_ context.Context, r io.ReadCloser) uint64 { d.file = r; return 4 }
 func (d *fakeDownloads) Read(context.Context, uint64) ([]byte, error)   { return io.ReadAll(d.file) }
 func (d *fakeDownloads) Close(uint64)                                   { _ = d.file.Close() }
-func TestExchangeAndBlobErrorContracts(t *testing.T) {
-	store := mocksqlite.NewMockExchangeBodyStore(t)
+func TestExchangeUsesRecorder(t *testing.T) {
+	recorder := mockruntime.NewMockTrafficRecorder(t)
+	s := &service{exchanges: mocksqlite.NewMockExchangeStore(t), recorder: recorder}
+	want := dto.TrafficDetail{Request: "request", Response: "response"}
+	recorder.EXPECT().Exchange(t.Context(), "flow").Return(want, nil).Once()
+	got, err := s.Exchange(t.Context(), "flow")
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+func TestBlobErrorContracts(t *testing.T) {
 	downloads := &fakeDownloads{}
 	files := mockfiles.NewMockStore(t)
-	s := &service{exchanges: mocksqlite.NewMockExchangeStore(t), bodies: store, files: files, downloads: downloads}
-	_, err := s.Exchange(t.Context(), "")
-	requireKind(t, err, apperrors.Invalid)
-	store.EXPECT().Get(t.Context(), " ").Return(sqlite.StoredExchange{}, errors.New("missing exchange")).Once()
-	_, err = s.Exchange(t.Context(), " ")
-	requireKind(t, err, apperrors.NotFound)
-	store.EXPECT().Get(t.Context(), "flow").Return(sqlite.StoredExchange{HasBody: true, Exchange: sqlite.Exchange{
-		ReqHead: "request", ReqBody: []byte("payload"), RespHead: "response", RespBody: []byte("preview"), RespBlob: "hash", RespLen: 10000,
-	}}, nil).Once()
-	detail, err := s.Exchange(t.Context(), "flow")
-	require.NoError(t, err)
-	require.Equal(t, dto.TrafficDetail{Request: "request\npayload", Response: "response\npreview\n…[truncated] @blob sha256:hash (len=10000)"}, detail)
-	_, err = s.OpenBlob(t.Context(), " ")
+	s := &service{exchanges: mocksqlite.NewMockExchangeStore(t), files: files, downloads: downloads}
+	_, err := s.OpenBlob(t.Context(), " ")
 	requireKind(t, err, apperrors.Invalid)
 	files.EXPECT().OpenBlob("invalid").Return(nil, int64(0), errors.New("bad hash")).Once()
 	_, err = s.OpenBlob(t.Context(), " invalid ")
@@ -139,65 +136,4 @@ func TestExchangeAndBlobErrorContracts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "contents", string(data))
 	s.CloseBlob(blob.ID)
-}
-
-func TestLegacyDetailToleratesMissingResponse(t *testing.T) {
-	bodies := mocksqlite.NewMockExchangeBodyStore(t)
-	files := mockfiles.NewMockStore(t)
-	s := &service{exchanges: mocksqlite.NewMockExchangeStore(t), bodies: bodies, files: files}
-	bodies.EXPECT().Get(t.Context(), "legacy").Return(sqlite.StoredExchange{Path: "old/tree"}, nil).Once()
-	files.EXPECT().ReadLegacyRequest("old/tree").Return([]byte("legacy request"), nil).Once()
-	files.EXPECT().ReadLegacyResponse("old/tree").Return(nil, os.ErrNotExist).Once()
-	got, err := s.Exchange(t.Context(), "legacy")
-	require.NoError(t, err)
-	require.Equal(t, dto.TrafficDetail{Request: "legacy request"}, got)
-	bodies.EXPECT().Get(t.Context(), "missing").Return(sqlite.StoredExchange{}, nil).Once()
-	_, err = s.Exchange(t.Context(), "missing")
-	requireKind(t, err, apperrors.NotFound)
-}
-
-func TestToolQueryLimits(t *testing.T) {
-	index := mocksqlite.NewMockExchangeStore(t)
-	files := mockfiles.NewMockStore(t)
-	s := &service{exchanges: index, files: files}
-	for _, host := range []string{" ", "host:0", "host:65536", "http://"} {
-		_, err := s.Search(t.Context(), dto.TrafficSearch{Host: host})
-		require.Error(t, err)
-	}
-	index.EXPECT().Query("example.com", "8080", "url", "text", 0, 3).Return([]sqlite.ExchangeMeta{{ID: "flow", Host: "example.com", URL: "url", Status: 201, Method: "POST", RespLen: 19}}, nil).Once()
-	out, err := s.Search(t.Context(), dto.TrafficSearch{Host: "https://EXAMPLE.com:8080/path", Contains: "url", BodyContains: "text", Page: -1})
-	require.NoError(t, err)
-	require.Equal(t, []dto.TrafficMatch{{ID: "flow", URL: "url", Status: 201, Method: "POST", RespLen: 19}}, out)
-	index.EXPECT().Query("example.com", "", "", "", 2, 10).Return(nil, nil).Once()
-	_, err = s.Search(t.Context(), dto.TrafficSearch{Host: "example.com", Page: 2, Limit: 90})
-	require.NoError(t, err)
-	for _, length := range []int64{-1, 0, 3, 8193} {
-		want := int64(8192)
-		if length == 3 {
-			want = 3
-		}
-		files.EXPECT().ReadBlobRange("hash", int64(5), want).Return([]byte("abc"), int64(8), nil).Once()
-		got, err := s.BlobRange(t.Context(), "hash", 5, length)
-		require.NoError(t, err)
-		require.Equal(t, dto.TrafficChunk{Data: []byte("abc"), Total: 8}, got)
-	}
-}
-
-func TestNormalizeSearchHost(t *testing.T) {
-	for _, tc := range []struct {
-		raw, host, port string
-	}{
-		{raw: "API.Example.com", host: "api.example.com"},
-		{raw: "api.example.com:8088", host: "api.example.com", port: "8088"},
-		{raw: "https://[2001:db8::1]:8443/path", host: "2001:db8::1", port: "8443"},
-		{raw: "[2001:db8::1]", host: "2001:db8::1"},
-	} {
-		host, port, err := normalizeSearchHost(tc.raw)
-		if err != nil {
-			t.Fatalf("normalizeSearchHost(%q): %v", tc.raw, err)
-		}
-		if host != tc.host || port != tc.port {
-			t.Fatalf("normalizeSearchHost(%q)=(%q,%q), want (%q,%q)", tc.raw, host, port, tc.host, tc.port)
-		}
-	}
 }

@@ -18,7 +18,6 @@ import (
 type service struct {
 	exchanges sqlite.ExchangeReader
 	files     trafficfile.Reader
-	bodies    sqlite.ExchangeBodyStore
 	recorder  trafficruntime.Recorder
 	proxy     trafficruntime.Proxy
 	downloads trafficruntime.Downloads
@@ -35,7 +34,6 @@ func New(cfg *config.Config) (component.Traffic, error) {
 	if recorder := runtime.Recorder; recorder != nil {
 		s.exchanges = recorder.Exchanges()
 		s.files = recorder.Files()
-		s.bodies = recorder.Bodies()
 		s.recorder = recorder
 	}
 	return s, nil
@@ -142,3 +140,24 @@ func (s *service) ReadBlob(ctx context.Context, id uint64) ([]byte, error) {
 }
 
 func (s *service) CloseBlob(id uint64) { s.downloads.Close(id) }
+
+func (s *service) Search(ctx context.Context, q dto.TrafficSearch) ([]dto.TrafficMatch, error) {
+	if err := s.Ready(ctx); err != nil {
+		return nil, err
+	}
+	return s.recorder.Search(ctx, q)
+}
+
+func (s *service) BlobRange(ctx context.Context, hash string, offset, length int64) (dto.TrafficChunk, error) {
+	if err := s.Ready(ctx); err != nil {
+		return dto.TrafficChunk{}, err
+	}
+	return s.recorder.BlobRange(ctx, hash, offset, length)
+}
+
+func (s *service) Exchange(ctx context.Context, id string) (dto.TrafficDetail, error) {
+	if err := s.Ready(ctx); err != nil {
+		return dto.TrafficDetail{}, err
+	}
+	return s.recorder.Exchange(ctx, id)
+}

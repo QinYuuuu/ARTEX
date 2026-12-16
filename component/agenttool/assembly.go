@@ -8,10 +8,10 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	mcpruntime "github.com/Autumn-27/artex/internal/runtime/mcp"
+	"github.com/Autumn-27/artex/internal/runtime/skillsync"
 	"github.com/Autumn-27/norma/skill"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -26,7 +26,7 @@ type toolAssembler struct {
 	catalog    db.ToolStore
 	domainReg  map[string]actool.CoreTool
 	skillDir   string
-	skillSync  component.SkillSync
+	skillSync  skillsync.Git
 	openMCP    func(context.Context, []dto.MCPServer) ([]mcpruntime.ServerTools, func())
 	hostTools  func() ([]actool.CoreTool, map[string][]string)
 }

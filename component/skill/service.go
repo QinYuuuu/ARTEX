@@ -20,9 +20,12 @@ import (
 	"github.com/Autumn-27/artex/component/skillsync"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	local "github.com/Autumn-27/artex/internal/skill"
 )
 
-const ManagedMessage = "当前 Skill 由 Git 仓库管理；bot 请用 get_skill_git_source 读取版本，再通过 push_skill_changes 提交修改。页面内容只读，Agent 可见性仍可单独配置"
+const ManagedMessage = local.ManagedMessage
+
+func ValidName(name string) bool { return local.ValidName(name) }
 
 type service struct {
 	files      skillfiles.Store
@@ -43,12 +46,11 @@ func New(cfg *config.Config) (component.Skill, error) {
 
 func (s *service) managed() bool { status, _ := s.runtime.Status(); return status.Managed }
 
-func (s *service) CheckWrite(context.Context) error {
-	if s.managed() {
-		return apperrors.New(apperrors.Conflict, ManagedMessage)
-	}
-	return nil
+func (s *service) editor() local.Editor {
+	return local.Editor{Files: s.files, Managed: s.managed()}
 }
+
+func (s *service) CheckWrite(context.Context) error { return s.editor().CheckWrite() }
 
 func (s *service) CheckName(_ context.Context, name string) error {
 	if !ValidName(name) {
@@ -176,27 +178,8 @@ func (s *service) Missing(_ context.Context, limit int) ([]dto.SkillStat, error)
 	return out, nil
 }
 
-func (s *service) Create(ctx context.Context, body dto.SkillCreate) (string, error) {
-	if err := s.CheckWrite(ctx); err != nil {
-		return "", err
-	}
-	if !ValidName(body.Name) {
-		return "", apperrors.ErrSkillCreateName
-	}
-	if strings.TrimSpace(body.Description) == "" {
-		return "", apperrors.ErrSkillDescription
-	}
-	skillPath := body.Name
-	if err := s.files.Stat(skillPath); err == nil {
-		return "", apperrors.ErrSkillExists
-	}
-	if strings.TrimSpace(body.Instructions) == "" {
-		body.Instructions = fmt.Sprintf("## %s\n\n<!-- Describe step-by-step instructions in Markdown. -->\n\n1. \n2. \n3. \n", body.Name)
-	}
-	if err := s.files.Create(skillPath, skillfiles.Encode(body)); err != nil {
-		return "", err
-	}
-	return body.Name, nil
+func (s *service) Create(_ context.Context, body dto.SkillCreate) (string, error) {
+	return s.editor().Create(body)
 }
 
 func (s *service) UpdateMeta(ctx context.Context, name string, body dto.SkillMeta) error {
@@ -268,17 +251,8 @@ func (s *service) ReadFile(ctx context.Context, name, file string) (dto.SkillFil
 	return dto.SkillFile{File: file, Content: string(data)}, nil
 }
 
-func (s *service) WriteFile(ctx context.Context, name, file, content string) error {
-	if err := s.CheckWrite(ctx); err != nil {
-		return err
-	}
-	if err := s.CheckName(ctx, name); err != nil {
-		return err
-	}
-	if err := s.files.Stat(name); os.IsNotExist(err) {
-		return apperrors.New(apperrors.NotFound, "skill not found")
-	}
-	return s.files.WriteFile(name, file, []byte(content))
+func (s *service) WriteFile(_ context.Context, name, file, content string) error {
+	return s.editor().WriteFile(name, file, content)
 }
 
 func (s *service) CreateDir(ctx context.Context, name, dir string) (string, error) {
