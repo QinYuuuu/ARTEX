@@ -9,12 +9,20 @@ import (
 	"github.com/Autumn-27/artex/builder/store/database/sqlite"
 	trafficfile "github.com/Autumn-27/artex/builder/store/file/traffic"
 	"github.com/Autumn-27/artex/builder/trafficproxy"
+	"github.com/Autumn-27/artex/common/dto"
 )
+
+// Queries exposes captured data without recorder maintenance operations.
+type Queries interface {
+	Search(context.Context, dto.TrafficSearch) ([]dto.TrafficMatch, error)
+	Exchange(context.Context, string) (dto.TrafficDetail, error)
+	BlobRange(context.Context, string, int64, int64) (dto.TrafficChunk, error)
+}
 
 // Recorder is borrowed by components. Only Register owns its lifetime.
 type Recorder interface {
+	Queries
 	Exchanges() sqlite.ExchangeReader
-	Bodies() sqlite.ExchangeBodyStore
 	Files() trafficfile.Reader
 	ReadEvidence(context.Context, []string, func(EvidenceExchange) error) error
 
@@ -87,7 +95,6 @@ func openRecorder(dir, addr string) (*recorder, trafficproxy.Proxy, error) {
 }
 
 func (t *recorder) Exchanges() sqlite.ExchangeReader { return t.exchanges }
-func (t *recorder) Bodies() sqlite.ExchangeBodyStore { return t.bodies }
 func (t *recorder) Files() trafficfile.Reader        { return t.files }
 
 // Stop background maintenance before the application releases the shared index.

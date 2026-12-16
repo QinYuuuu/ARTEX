@@ -12,31 +12,21 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 )
 
-// findingEvidence coordinates PostgreSQL and immutable files. Callbacks retain
-// the database -> traffic lock order and existing commit boundaries.
+// findingEvidence coordinates exports, archive restoration and collection.
 type findingEvidence struct {
 	metadata db.EvidenceStore
 	bodies   finding.Store
-	source   func() (trafficruntime.EvidenceReader, error)
+	capture  explorationruntime.Evidence
 }
 
 func newFindingEvidence(cfg *config.Config, dataDir string) (*findingEvidence, error) {
 	return &findingEvidence{
 		metadata: db.NewEvidenceStore(),
 		bodies:   finding.New(filepath.Join(dataDir, "evidence")),
-		source: func() (trafficruntime.EvidenceReader, error) {
-			runtime, err := trafficruntime.Lookup(cfg)
-			if err != nil {
-				return nil, err
-			}
-			if runtime.Recorder == nil {
-				return nil, errors.New("流量录制存储不可用")
-			}
-			return runtime.Recorder, nil
-		},
+		capture:  explorationruntime.NewEvidence(cfg, dataDir),
 	}, nil
 }
 
@@ -76,52 +66,12 @@ func (s *findingEvidence) StageFindingsExport(ctx context.Context, findings []*d
 	})
 }
 
-func (s *findingEvidence) prepare(ctx context.Context, refs []dto.TrafficRef) ([]db.PreparedTrafficEvidence, error) {
-	refs, err := db.NormalizeTrafficRefs(refs)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]db.PreparedTrafficEvidence, 0, len(refs))
-	if len(refs) == 0 {
-		return out, nil
-	}
-	ids := make([]string, len(refs))
-	byID := map[string]dto.TrafficRef{}
-	for i, ref := range refs {
-		ids[i] = ref.TrafficID
-		byID[ref.TrafficID] = ref
-	}
-	source, err := s.source()
-	if err != nil {
-		return nil, err
-	}
-	err = source.ReadEvidence(ctx, ids, func(e trafficruntime.EvidenceExchange) error {
-		rh, err := s.bodies.WriteBody(e.Request, e.ReqLen, e.ReqHash)
-		if err != nil {
-			return err
-		}
-		ph, err := s.bodies.WriteBody(e.Response, e.RespLen, e.RespHash)
-		if err != nil {
-			return err
-		}
-		v := dto.TrafficEvidenceSnapshot{SourceTrafficID: e.ID, CapturedAt: e.TS, URL: e.URL, Method: e.Method, Status: e.Status, ContentType: e.ContentType,
-			ReqHead: e.ReqHead, RespHead: e.RespHead, ReqHash: rh, RespHash: ph, ReqLen: e.ReqLen, RespLen: e.RespLen}
-		// Raw wire bytes: normalize once here so the ID, the stored row and every
-		// downstream consumer (archive, API responses) all see the same text.
-		v = db.NormalizeTrafficSnapshot(v)
-		v.ID = db.TrafficSnapshotID(v)
-		out = append(out, db.PreparedTrafficEvidence{Ref: byID[e.ID], Snapshot: v})
-		return nil
-	})
-	return out, err
-}
-
 func (s *findingEvidence) Record(ctx context.Context, in dto.RecordFindingInput, refs []dto.TrafficRef) (*dto.RecordedFinding, error) {
-	return s.metadata.Record(ctx, in, func() ([]db.PreparedTrafficEvidence, error) { return s.prepare(ctx, refs) })
+	return s.capture.Record(ctx, in, refs)
 }
 
 func (s *findingEvidence) Bind(ctx context.Context, findingID int64, refs []dto.TrafficRef) (*dto.FindingTraffic, error) {
-	return s.metadata.Bind(ctx, findingID, func() ([]db.PreparedTrafficEvidence, error) { return s.prepare(ctx, refs) })
+	return s.capture.Bind(ctx, findingID, refs)
 }
 
 func (s *findingEvidence) WithBinding(ctx context.Context, findingID, bindingID int64, fn func(dto.FindingTrafficBinding) error) error {

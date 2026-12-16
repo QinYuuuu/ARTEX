@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
@@ -14,8 +13,8 @@ import (
 func TestTrafficToolsShareDefaultsAndRespectCaptureSwitch(t *testing.T) {
 	catalog := mockdb.NewMockToolStore(t)
 	catalog.EXPECT().ListCustomTools().Return(nil, nil).Times(3)
-	svc := mockcomponent.NewMockTraffic(t)
-	p := &Provider{Platform: Platform{Catalog: catalog}, Traffic: Traffic{Service: svc}}
+	svc := mockruntime.NewMockTrafficRecorder(t)
+	p := &Provider{Platform: Platform{Catalog: catalog}, Traffic: Traffic{Queries: svc}}
 	state := mockruntime.NewMockSettingsState(t)
 	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{}).Once()
 	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{TrafficCapture: true}).Once()
@@ -40,8 +39,8 @@ func TestTrafficToolsShareDefaultsAndRespectCaptureSwitch(t *testing.T) {
 }
 
 func TestTrafficToolResults(t *testing.T) {
-	svc := mockcomponent.NewMockTraffic(t)
-	tools := Traffic{Service: svc}.Tools()
+	svc := mockruntime.NewMockTrafficRecorder(t)
+	tools := Traffic{Queries: svc}.Tools()
 	call := func(i int, input string) string {
 		t.Helper()
 		result, err := tools[i].Call(t.Context(), json.RawMessage(input), nil)

@@ -499,6 +499,14 @@ packages:
           pkgname: mock_trafficfile
           structname: MockDeleteStage
           filename: delete_stage.go
+  github.com/Autumn-27/artex/internal/runtime/exploration:
+    interfaces:
+      Evidence:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockEvidence
+          filename: evidence.go
   github.com/Autumn-27/artex/internal/runtime/conversation:
     interfaces:
       Runtime:
@@ -509,6 +517,12 @@ packages:
           filename: conversation_runtime.go
   github.com/Autumn-27/artex/internal/runtime/skillsync:
     interfaces:
+      Operations:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockSkillOperations
+          filename: skill_operations.go
       Runtime:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"

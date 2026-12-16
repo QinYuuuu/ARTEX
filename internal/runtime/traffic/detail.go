@@ -9,10 +9,7 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
-func (s *service) Exchange(ctx context.Context, id string) (dto.TrafficDetail, error) {
-	if err := s.Ready(ctx); err != nil {
-		return dto.TrafficDetail{}, err
-	}
+func (s *recorder) Exchange(ctx context.Context, id string) (dto.TrafficDetail, error) {
 	if id == "" {
 		return dto.TrafficDetail{}, apperrors.New(apperrors.Invalid, "missing id")
 	}

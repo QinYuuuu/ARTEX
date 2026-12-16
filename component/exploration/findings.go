@@ -9,6 +9,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/finding"
 )
 
 func (s *service) FindingsReady(context.Context) error {
@@ -183,26 +184,6 @@ func (s *service) FindingAssetTree(ctx context.Context, in dto.FindingFilter) (*
 	return out, nil
 }
 
-// FindingProvenance checks direct ownership and inherited read access for both API and host tools.
-func FindingProvenance(task dto.ExplorationTask, owner *int64) (string, bool, bool) {
-	if owner == nil {
-		return "", false, false
-	}
-	id, err := strconv.ParseInt(task.ID, 10, 64)
-	if err != nil {
-		return "", false, false
-	}
-	if id == *owner {
-		return "", false, true
-	}
-	for _, source := range task.SourceTaskIDs {
-		if source == *owner {
-			return i64s(source), true, true
-		}
-	}
-	return "", false, false
-}
-
 func (s *service) finding(id int64) (*db.DBFinding, error) {
 	if id <= 0 {
 		return nil, apperrors.New(apperrors.Invalid, "bad finding id")
@@ -231,7 +212,7 @@ func (s *service) GetFinding(ctx context.Context, id int64, contextTask string) 
 		if !ok {
 			return out, apperrors.New(apperrors.NotFound, "context task not found")
 		}
-		source, inherited, allowed := FindingProvenance(task, row.TaskID)
+		source, inherited, allowed := finding.Provenance(task, row.TaskID)
 		if !allowed {
 			return out, apperrors.New(apperrors.NotFound, "finding not available in task context")
 		}

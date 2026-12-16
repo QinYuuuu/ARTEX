@@ -8,16 +8,22 @@ import (
 	"path/filepath"
 	"strings"
 
+	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/internal/runtime/skillsync"
+	"github.com/Autumn-27/artex/internal/skill"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
 type Skills struct {
 	Context context.Context
-	Sync    component.SkillSync
-	Service component.Skill
+	Sync    skillsync.Git
+	Files   skillfiles.Store
+}
+
+func (s Skills) editor() skill.Editor {
+	return skill.Editor{Files: s.Files, Managed: s.Sync != nil && s.Sync.Status().Managed}
 }
 
 func (s Skills) Tools() []actool.CoreTool {
@@ -100,13 +106,13 @@ func (s Skills) toolCreateSkill() actool.CoreTool {
 			"description":  strParam("skill 描述(必填，说明它做什么/何时用)"),
 			"instructions": strParam("Markdown 正文说明(可选)"),
 		}, "name", "description"),
-		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Name, Description, Instructions string }
 			_ = json.Unmarshal(in, &a)
 			if strings.TrimSpace(a.Instructions) == "" {
 				a.Instructions = fmt.Sprintf("## %s\n\n1. \n2. \n3. \n", a.Name)
 			}
-			name, err := s.Service.Create(ctx, dto.SkillCreate{Name: a.Name, Description: a.Description, Instructions: a.Instructions})
+			name, err := s.editor().Create(dto.SkillCreate{Name: a.Name, Description: a.Description, Instructions: a.Instructions})
 			switch {
 			case errors.Is(err, apperrors.ErrSkillCreateName):
 				return actool.Errorf("skill 名不合法(小写字母开头，仅字母/数字/连字符，≤64)"), nil
@@ -129,14 +135,14 @@ func (s Skills) toolUpdateSkillFile() actool.CoreTool {
 			"file":    strParam("相对路径(可选，默认 SKILL.md，如 scripts/run.py)"),
 			"content": strParam("文件完整内容"),
 		}, "name", "content"),
-		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Name, File, Content string }
 			_ = json.Unmarshal(in, &a)
 			file := strings.TrimSpace(a.File)
 			if file == "" {
 				file = "SKILL.md"
 			}
-			if err := s.Service.WriteFile(ctx, a.Name, file, a.Content); err != nil {
+			if err := s.editor().WriteFile(a.Name, file, a.Content); err != nil {
 				var app *apperrors.Error
 				switch {
 				case errors.Is(err, apperrors.ErrSkillName):

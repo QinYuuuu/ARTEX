@@ -21,7 +21,7 @@ type Provider struct {
 func (p *Provider) Tools() ([]actool.CoreTool, map[string][]string) {
 	var tools []actool.CoreTool
 	proxy := p.Runner.Proxy
-	if p.Traffic.Service != nil && proxy.Settings.RuntimeSnapshot().TrafficCapture {
+	if p.Traffic.Queries != nil && proxy.Settings.RuntimeSnapshot().TrafficCapture {
 		tools = p.Traffic.Tools()
 	}
 	tools = append(tools, p.Tasks.Tools()...)

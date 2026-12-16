@@ -48,16 +48,14 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 
 ### 待迁移的反向依赖
 
-当前有 4 个 Runtime 包直接导入组件包。
+当前 `internal/runtime/...` 的生产代码已无对 `component` 及其子包的直接导入。仍需沿实际调用链检查以下路径。
 
-| Runtime 包 | 当前依赖 |
+| 调用入口 | 当前依赖 |
 | --- | --- |
-| [task](internal/runtime/task/) | 为每个新建或恢复的任务绑定拦截策略 |
-| [llm](internal/runtime/llm/) | 为聊天 Agent 绑定拦截策略 |
-| [guard](internal/runtime/guard/) | 拦截规则判定 |
-| [hosttool](internal/runtime/hosttool/) | Skill、同步、流量查询和证据处理 |
-
-[注册表](internal/runtime/task/registry_lifecycle.go) 的任务元数据、分类变更、分类分配和企业删除仍在锁内调用组件传入的提交函数。后续迁移时需保留锁顺序、提交失败处理和内存发布顺序。还需检查[独立会话](internal/runtime/conversation/execution.go)、[Skill 同步](internal/runtime/skillsync/source.go)、[更新执行](internal/runtime/update/runtime.go)、[拦截规则加载](internal/runtime/intercept/state.go)和经 [Agent 工具装配](component/agenttool/provider.go)间接调用组件的路径。
+| [任务 Agent](internal/runtime/task/task_agents.go) 和 [聊天 Agent](internal/runtime/llm/agents.go) | [工具装配接口](agent/assembly.go) 的实现仍在 [agenttool](component/agenttool/)，涉及工具过滤、配置覆盖和统计 |
+| [宿主任务工具](internal/runtime/hosttool/tasks.go) | [任务适配器](component/agenttool/task_actions.go) 在启动和暂停任务时调用任务组件 |
+| [Agent 资产操作](agent/tools_insert.go) | Agent 仍调用 [资产范围](component/assetscope/) 和 [资产拦截](component/intercept/asset/) 组件 |
+| [任务注册表](internal/runtime/task/registry_lifecycle.go) | 任务元数据、分类变更、分类分配和企业删除在锁内调用组件提交函数，迁移需保留锁顺序、提交失败处理和内存发布顺序 |
 
 ## 当前架构
 
@@ -75,11 +73,12 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 - **运行时绑定**　[启动模块](server/startup/runtime.go) 为每次启动分配一个 ID，拦截、流量、任务和[模型执行](server/startup/task_bindings.go)共用该 ID。[业务绑定](server/startup/runtime_bindings.go) 失败时按注册逆序撤销，正常退出时先等待使用者结束，再关闭模型、刷新旁路提问快照、解绑业务并释放底层资源。
 - **生命周期**　`InitDB`、`MigrateDB` 完成建表和初始化数据后才发布共享连接。`GetDB` 只读。[中断复测恢复](server/startup/recovery.go) 在 PostgreSQL 迁移后、SQLite 初始化前执行。重复构造组件不得重置状态或启动后台任务。退出时先停止接收请求，更新维护任务在 HTTP 请求排空后停止。[Lifetime](server/server.go) 取消资源使用者、等待后台任务停止，再[等待使用者退出并逆序释放绑定](server/startup/lifetime.go)，最后由入口关闭数据库。
 - **流量索引**　启用流量记录时，[SQLite](builder/store/database/sqlite/) 通过 Bun 执行[版本化迁移](builder/store/database/sqlite/migrations/)，成功后发布连接池。四张表各有一个 Store，跨表写入、导入和删除共用 SQLite 事务。[文件 Store](builder/store/file/traffic/) 管理 Blob、旧版正文、归档文件和删除暂存日志。[记录器](internal/runtime/traffic/recorder.go) 持有写锁，协调录制、删除、归档、证据读取和后台回收。启动时先恢复删除暂存，再发布记录器并启动监听。退出时先停止监听，等待使用者和回收任务结束后由入口关闭共享索引。
-- **流量代理与查询**　[代理适配器](builder/trafficproxy/) 管理监听、上游代理和透传状态，通过同步回调交给记录器写入。[管理接口](api/handler/traffic/) 和 [Agent 流量工具](internal/runtime/hosttool/traffic.go) 共用[流量组件](component/traffic/)查询索引、组装报文和读取正文。工具注册和运行使用同一份定义，运行时按当前采集开关决定是否启用。
+- **流量代理与查询**　[代理适配器](builder/trafficproxy/) 管理监听、上游代理和透传状态，通过同步回调交给记录器写入。[管理接口](api/handler/traffic/) 和 [Agent 流量工具](internal/runtime/hosttool/traffic.go) 共用记录器的[只读查询](internal/runtime/traffic/recorder.go)，由记录器查询索引、组装报文和读取正文。工具注册和运行使用同一份定义，运行时按当前采集开关决定是否启用。
+- **流量证据**　管理端与宿主工具共用[任务归属与继承权限](internal/finding/access.go)。[证据运行模块](internal/runtime/exploration/evidence.go) 在数据库证据锁内读取流量，在流量写锁内完成正文复制。任务 Agent 记录证据和宿主工具补绑证据使用同一份运行实现。
 - **Agent 选项**　[Agent](agent/assembly.go) 定义读取接口，[设置运行模块](internal/runtime/settings/agent_options.go) 从应用的配置快照和 Store 读取设置、角色限制和提示词。[启动装配](server/startup/task_bindings.go) 将同一实例交给任务引擎、模型执行和宿主工具。管理端与执行端共用[开关默认值](internal/runtime/settings/agent_flags.go)和[搜索配置解析](internal/runtime/settings/web_search.go)。
-- **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](component/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[宿主工具装配](component/agenttool/provider.go) 负责创建流量和 Skill 组件，[hosttool](internal/runtime/hosttool/) 通过组件接口使用业务能力。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
+- **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](component/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[宿主工具装配](component/agenttool/provider.go) 将流量查询、Skill 文件存储、Git 同步和证据操作交给 [hosttool](internal/runtime/hosttool/)。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
 - **工具管理**　[工具组件](component/tool/) 从 [hosttool](internal/runtime/hosttool/) 读取重置所需的默认定义。管理端和 Agent 在创建、更新工具时共用 [自定义工具校验](builder/tool/)。两端通过 `hosttool.NewCustomRunner` 获取应用的工作目录和流量代理，每次 HTTP 调用按需读取代理快照。[builder/tool](builder/tool/) 负责模板渲染、脚本参数编码和 HTTP 请求，[builder/python](builder/python/) 负责解释器解析与脚本执行。
-- **Skill 写入**　管理端和 Agent 共用 [Skill 组件](component/skill/) 的创建、托管限制与文件写入逻辑。各入口保留原有的默认模板和错误提示。[文件适配器](builder/file/skills/) 负责相对路径校验、目录创建与 `SKILL.md` 编解码。
+- **Skill 写入**　管理端和 Agent 共用 [本地写入规则](internal/skill/editor.go)。[Git 同步与推送](internal/runtime/skillsync/operations.go) 共用应用绑定的 Worker、版本快照和准入状态。各入口保留原有的默认模板和错误提示。[文件适配器](builder/file/skills/) 负责相对路径校验、目录创建与 `SKILL.md` 编解码。
 - **任务状态**　[任务运行模块](internal/runtime/task/recovery.go) 在创建和恢复时将已提交记录转换为 [TaskInitialState](common/dto/task_initial_state.go)。[注册表](internal/runtime/task/registry_lifecycle.go) 用它构造独立的[运行句柄](internal/runtime/internal/taskstate/handle.go)和审计状态。创建、恢复和运行快照共用 `dto.TaskLifecycle`。排队时间保留 Unix 纳秒，其他生命周期时间使用 Unix 秒，零表示未设置。[注册表](internal/runtime/task/registry.go) 通过共享索引管理任务成员和选中项。恢复时先读取记录，再持锁补入缺失的句柄，保留已有句柄和当前选择。单次请求固定首次选择，执行时从句柄读取 `ExplorationID`。
 - **创建与控制**　[任务组件](component/tasks/create.go) 校验并提交 `dto.TaskCreation`，由[注册表](internal/runtime/task/registry_lifecycle.go) 调用 Store 写入。关联企业时，企业关联锁覆盖写入和任务句柄、选中项的发布。组件随后补写父任务引用并准备启动。[暂停与继续](component/tasks/control.go) 由组件解析操作和组装结果，调度器在准入锁内检查终态和暂停状态，返回冲突原因。暂停提交失败时只撤销本次新增的暂停。
 - **任务准入**　组件通过 `LookupExecution` 获取同一应用的注册表和 [Scheduler](internal/runtime/task/interface.go)。调度器按精确任务 ID 处理 `Admit`、`CommitPause` 和 `ResumePaused`，使用注册表的准入锁串行化准入、暂停、删除和归档屏障操作。目标写入前，调度器固定任务句柄。新增或编辑提交后先通知该句柄，再请求重新准入，删除目标只发送通知。组件通过 `Reconcile` 异步请求补位，启动和定时任务通过 `ReconcileNow` 同步执行。启用并发限制时，[调度器](internal/runtime/task/scheduler.go) 将模型不可用且没有在途模型调用的运行中任务放回队列，在内部按 FIFO 选取候选任务。补位前复核排队、暂停和终态，成功提交后才启动任务并扣减可用名额。

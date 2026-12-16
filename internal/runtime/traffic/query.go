@@ -14,10 +14,7 @@ import (
 
 const maxBlobRead = 8 * 1024
 
-func (s *service) Search(ctx context.Context, q dto.TrafficSearch) ([]dto.TrafficMatch, error) {
-	if err := s.Ready(ctx); err != nil {
-		return nil, err
-	}
+func (s *recorder) Search(_ context.Context, q dto.TrafficSearch) ([]dto.TrafficMatch, error) {
 	host, port, err := normalizeSearchHost(q.Host)
 	if err != nil {
 		return nil, err
@@ -36,10 +33,7 @@ func (s *service) Search(ctx context.Context, q dto.TrafficSearch) ([]dto.Traffi
 	return out, nil
 }
 
-func (s *service) BlobRange(ctx context.Context, hash string, offset, length int64) (dto.TrafficChunk, error) {
-	if err := s.Ready(ctx); err != nil {
-		return dto.TrafficChunk{}, err
-	}
+func (s *recorder) BlobRange(_ context.Context, hash string, offset, length int64) (dto.TrafficChunk, error) {
 	if length <= 0 || length > maxBlobRead {
 		length = maxBlobRead
 	}

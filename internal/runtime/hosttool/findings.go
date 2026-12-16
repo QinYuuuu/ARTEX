@@ -9,8 +9,9 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/finding"
+	"github.com/Autumn-27/artex/internal/runtime/exploration"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -20,7 +21,7 @@ type Findings struct {
 	Records  db.FindingStore
 	Bindings db.FindingTrafficBindingStore
 	Options  agent.AgentOptions
-	Evidence component.FindingEvidence
+	Evidence exploration.Evidence
 }
 
 func (s Findings) Tools() []actool.CoreTool {
@@ -99,23 +100,11 @@ func (s Findings) toolGetFindingTraffic() actool.CoreTool {
 			if a.Side == "" {
 				a.Side = "response"
 			}
-			store := s.Evidence
-			var result any
-			err := store.WithBinding(ctx, id, bid, func(b db.FindingTrafficBinding) error {
-				preview, err := store.Preview(b.Snapshot, a.Side, a.Offset, a.Length)
-				if err != nil {
-					return err
-				}
-				head := b.Snapshot.ReqHead
-				if a.Side == "response" {
-					head = b.Snapshot.RespHead
-				}
-				result = map[string]any{"binding_id": strconv.FormatInt(bid, 10), "head": head, "body": preview}
-				return nil
-			})
+			head, preview, err := s.Evidence.PreviewBinding(ctx, id, bid, a.Side, a.Offset, a.Length)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			result := map[string]any{"binding_id": strconv.FormatInt(bid, 10), "head": head, "body": preview}
 			return jsonResult(result)
 		})
 }
@@ -136,7 +125,7 @@ func (s Findings) agentFindingTrafficAccess(ctx context.Context, id int64, write
 		if !ok {
 			return errors.New("任务不存在")
 		}
-		if err := s.Evidence.CheckTrafficAccess(task, f.TaskID, write); err != nil {
+		if err := finding.CheckTrafficAccess(task, f.TaskID, write); err != nil {
 			var app *apperrors.Error
 			if errors.As(err, &app) {
 				switch app.Kind {

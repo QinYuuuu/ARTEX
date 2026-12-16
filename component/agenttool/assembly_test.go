@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	mcpruntime "github.com/Autumn-27/artex/internal/runtime/mcp"
@@ -43,7 +43,7 @@ func TestAugmentUsesRunScopedSessionAndVisibleTools(t *testing.T) {
 	agents := mockdb.NewMockAgentStore(t)
 	visibility := mockdb.NewMockVisibilityStore(t)
 	servers := mockdb.NewMockMCPStore(t)
-	skills := mockcomponent.NewMockSkillSync(t)
+	skills := mockruntime.NewMockSkillOperations(t)
 	agents.EXPECT().GetAgentByKey("fixture").Return(&db.Agent{ID: 7, Key: "fixture"}, nil).Twice()
 	visibility.EXPECT().AgentSkillNames(ctx, int64(7)).Return(nil, nil).Twice()
 	visibility.EXPECT().AgentVisible(ctx, int64(7), "mcp").Return([]int64{1, 2}, nil).Twice()

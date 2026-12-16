@@ -22,12 +22,13 @@ func (b *runtimeBindings) bindTasks(s *Setup, policy intercept.Policy, runner ho
 	if err != nil {
 		return err
 	}
+	evidence := explorationruntime.NewEvidence(cfg, s.dir)
 	jobs := b.jobs
 	pending, err := taskruntime.PrepareExecution(s.registry, taskruntime.ExecutionConfig{
 		Context: ctx, Users: s.life.userGroup(),
 		Tasks: s.taskStore, Settings: s.settingsStore, Nodes: s.nodeStore, Edges: s.edgeStore,
 		Profiles: db.NewLLMStoreWithDB(s.pg), Interceptor: policy, Events: events,
-		Models: s.models, Options: options, Dir: s.dir, Proxy: runner.Proxy, Recorder: b.evidence,
+		Models: s.models, Options: options, Dir: s.dir, Proxy: runner.Proxy, Recorder: evidence,
 		RequestReconcile: func(reconcile func()) { jobs.Reconcile(ctx, reconcile) },
 	})
 	if err != nil {
@@ -39,7 +40,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, policy intercept.Policy, runner ho
 	}
 	if s.pg != nil {
 		models.Assembler, err = agenttool.New(cfg, agenttool.Resources{
-			Context: ctx, Evidence: b.evidence, Sync: b.skills, Runner: runner,
+			Context: ctx, Evidence: evidence, Sync: b.skills, Runner: runner,
 			Options: options, Registry: s.registry, Engine: pending.Engine(),
 		})
 		if err != nil {
