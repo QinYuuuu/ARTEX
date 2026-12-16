@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockgate "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/tool/assetgate"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
@@ -16,7 +16,7 @@ import (
 func assetTools(t *testing.T) (*ToolSet, *mockdb.MockAssetStore) {
 	t.Helper()
 	assets := mockdb.NewMockAssetStore(t)
-	gate := mockcomponent.NewMockAssetIntercept(t)
+	gate := mockgate.NewMockGate(t)
 	gate.EXPECT().CheckAssetInputs(mock.Anything, mock.Anything, mock.Anything).Return(nil).Once()
 	tools := &ToolSet{assets: assets, assetIntercept: gate}
 	return tools, assets
@@ -132,7 +132,7 @@ func TestListCompaniesUsesCompanyStoreAlone(t *testing.T) {
 
 func TestInsertAssetsSkipsRejectedItems(t *testing.T) {
 	assets := mockdb.NewMockAssetStore(t)
-	gate := mockcomponent.NewMockAssetIntercept(t)
+	gate := mockgate.NewMockGate(t)
 	tools := &ToolSet{assets: assets, assetIntercept: gate, taskID: 17}
 	gate.EXPECT().CheckAssetInputs(mock.Anything, int64(17), []dto.AssetInterceptTarget{
 		{Type: "service", Domain: "example.test", IP: "192.0.2.1", ServiceIP: "192.0.2.2", URL: "https://example.test", BoundDomains: []string{"other.test"}},

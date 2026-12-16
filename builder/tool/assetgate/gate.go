@@ -1,4 +1,5 @@
-package asset
+// Package assetgate evaluates stored asset rules for agent tool calls.
+package assetgate
 
 import (
 	"context"
@@ -6,8 +7,27 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 )
+
+// Gate provides the two read-only checks used by agent tools.
+type Gate interface {
+	// CheckAssetsIntercept returns rejection descriptions in asset query order.
+	CheckAssetsIntercept(ctx context.Context, taskID int64, ids []int64) ([]string, error)
+	// CheckAssetInputs returns rejection messages keyed by the original batch index.
+	CheckAssetInputs(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget) map[int]string
+}
+
+type service struct {
+	global db.AssetInterceptStore
+	assets db.AssetStore
+}
+
+func New() Gate {
+	pg := db.GetDB()
+	return &service{global: db.NewAssetInterceptStoreWithDB(pg), assets: db.NewAssetStoreWithDB(pg)}
+}
 
 type ruleSet struct {
 	block, allow []dto.AssetInterceptRule
@@ -15,16 +35,20 @@ type ruleSet struct {
 
 // Global rules always block and take precedence over task rules.
 // Return them even on a task read error so insertion can still enforce them.
-func (s *service) withTaskRules(ctx context.Context, global []dto.AssetInterceptRule, taskID int64) (ruleSet, error) {
-	rules := ruleSet{block: global}
+func (s *service) withTaskRules(global []db.AssetInterceptRule, taskID int64) (ruleSet, error) {
+	var rules ruleSet
+	for _, row := range global {
+		rules.block = append(rules.block, dto.AssetInterceptRule(row))
+	}
 	if taskID <= 0 {
 		return rules, nil
 	}
-	task, err := s.ListTaskRules(ctx, taskID)
+	task, err := s.assets.ListTaskInterceptRules(taskID)
 	if err != nil {
 		return rules, err
 	}
-	for _, r := range task {
+	for _, row := range task {
+		r := dto.AssetInterceptRule(row)
 		if r.Action == "allow" {
 			rules.allow = append(rules.allow, r)
 		} else {
@@ -43,11 +67,14 @@ func (s *service) CheckAssetsIntercept(ctx context.Context, taskID int64, ids []
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	global, err := s.ListRules(ctx)
+	if s.global == nil || s.assets == nil {
+		return nil, apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
+	}
+	global, err := s.global.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rules, err := s.withTaskRules(ctx, global, taskID)
+	rules, err := s.withTaskRules(global, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,12 +101,12 @@ func (s *service) CheckAssetsIntercept(ctx context.Context, taskID int64, ids []
 
 func (s *service) CheckAssetInputs(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget) map[int]string {
 	// Insertion checks each batch against whichever rule sources were available.
-	if s.Ready(ctx) != nil {
+	if s.global == nil || s.assets == nil {
 		return nil
 	}
 	// Keep any rows returned alongside a read error, as in the original insert path.
 	global, _ := s.global.List(ctx)
-	rules, _ := s.withTaskRules(ctx, ruleValues(global), taskID)
+	rules, _ := s.withTaskRules(global, taskID)
 	rejected := make(map[int]string)
 	for i, item := range inputs {
 		if d := rules.evaluate(item); !d.Allowed {

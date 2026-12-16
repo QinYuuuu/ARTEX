@@ -17,7 +17,7 @@ func TestCreateValidation(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
 	store := mockdb.NewMockTaskStore(t)
 	creation := dto.TaskCreation{Description: "未命名任务"}
-	registry.EXPECT().CommitCreation(creation).Return(createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}), nil).Once()
+	registry.EXPECT().CreateAndLaunch(creation).Return(taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}, nil).Once()
 	s := &service{registry: registry, tasks: store}
 
 	out, err := s.Create(t.Context(), dto.TaskCreate{})
@@ -53,10 +53,10 @@ func TestCreateValidation(t *testing.T) {
 		require.EqualError(t, err, tc.want, tc.name)
 	}
 
-	registry.EXPECT().CommitCreation(creation).Return(nil, db.ErrTaskCategoryNotFound).Once()
+	registry.EXPECT().CreateAndLaunch(creation).Return(taskruntime.TaskSnapshot{}, db.ErrTaskCategoryNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "任务分类不存在或无效")
-	registry.EXPECT().CommitCreation(creation).Return(nil, db.ErrTaskCompanyNotFound).Once()
+	registry.EXPECT().CreateAndLaunch(creation).Return(taskruntime.TaskSnapshot{}, db.ErrTaskCompanyNotFound).Once()
 	_, err = s.Create(t.Context(), dto.TaskCreate{})
 	require.EqualError(t, err, "关联企业不存在或无效")
 }
@@ -71,11 +71,11 @@ func TestCreateNormalizesBeforeForwarding(t *testing.T) {
 		registry.EXPECT().Exists("7").Return(true).Once(),
 	)
 	store := mockdb.NewMockTaskStore(t)
-	registry.EXPECT().CommitCreation(mock.Anything).Run(func(in dto.TaskCreation) {
+	registry.EXPECT().CreateAndLaunch(mock.Anything).Run(func(in dto.TaskCreation) {
 		require.Equal(t, "未命名任务", in.Description)
 		require.Equal(t, "g", in.Goal)
 		got = in.Options
-	}).Return(createdTaskForTest(t, taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}), nil).Once()
+	}).Return(taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}}, nil).Once()
 	s := &service{registry: registry, profiles: profiles, tasks: store}
 	rule := dto.TaskAssetInterceptRuleInput{Kind: "exact_domain", Pattern: "  example.com  "}
 	_, err := s.Create(t.Context(), dto.TaskCreate{
@@ -105,24 +105,20 @@ func TestCategoryValidationAndMapping(t *testing.T) {
 		db.ErrTaskCategoryNotFound:     db.ErrTaskCategoryNotFound.Error(),
 		db.ErrTaskCategoryTaskNotFound: db.ErrTaskCategoryTaskNotFound.Error(),
 	} {
-		store := mockdb.NewMockTaskCategoryStore(t)
-		store.EXPECT().SetTask(mock.Anything, int64(7), (*int64)(nil)).Return(nil, failure).Once()
 		registry := registryWithTask(t, "7")
-		expectCategoryCommit(t, registry, nil, nil, "")
-		s.categories, s.registry = store, registry
+		registry.EXPECT().AssignCategory(t.Context(), "7", (*int64)(nil)).Return(failure).Once()
+		s.registry = registry
 		_, err := s.UpdateCategory(t.Context(), "7", dto.TaskCategoryPatch{Present: true})
 		require.EqualError(t, err, want)
 	}
 }
 
 func TestCategoryBatchItems(t *testing.T) {
-	store := mockdb.NewMockTaskCategoryStore(t)
-	store.EXPECT().SetTasks(mock.Anything, []int64{7}, (*int64)(nil)).Return([]int64{7}, &db.TaskCategory{ID: 3, Name: "c"}, nil).Once()
 	registry := mockruntime.NewMockTaskRegistry(t)
 	registry.EXPECT().Exists("7").Return(true).Once()
 	registry.EXPECT().Exists("2").Return(false).Once()
-	expectCategoryCommit(t, registry, nil, []string{"7"}, "c")
-	s := &service{categories: store, registry: registry}
+	registry.EXPECT().AssignCategories(t.Context(), []string{"7"}, (*int64)(nil)).Return([]string{"7"}, &dto.TaskCategory{ID: 3, Name: "c"}, nil).Once()
+	s := &service{registry: registry}
 	_, err := s.UpdateCategoryBatch(t.Context(), dto.TaskCategoryBatchInput{})
 	require.EqualError(t, err, "category_id is required")
 	_, err = s.UpdateCategoryBatch(t.Context(), dto.TaskCategoryBatchInput{Present: true, TaskIDs: []string{}})

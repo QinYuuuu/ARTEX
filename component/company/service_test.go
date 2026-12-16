@@ -7,11 +7,10 @@ import (
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
+	"github.com/Autumn-27/artex/builder/assetscope"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -122,21 +121,12 @@ func TestReadMappingAndFailures(t *testing.T) {
 	require.ErrorIs(t, s.Reattribute(t.Context()), failure)
 }
 
-func TestDeleteUsesRuntimeCriticalSection(t *testing.T) {
+func TestDeleteForwardsOptionsAndClassifiesFailure(t *testing.T) {
 	for _, failure := range []error{nil, db.ErrCompanyNotFound, errors.New("commit failed")} {
 		store := mocks.NewMockCompanyStore(t)
-		inside := false
 		registry := mockruntime.NewMockTaskRegistry(t)
-		registry.EXPECT().CommitCompanyDeletion(int64(7), mock.Anything).RunAndReturn(
-			func(_ int64, commit func() (int64, error)) (int64, error) {
-				inside = true
-				defer func() { inside = false }()
-				n, err := commit()
-				require.ErrorIs(t, err, failure)
-				return n, err
-			}).Once()
+		registry.EXPECT().CommitCompanyDeletion(int64(7), true).Return(3, failure).Once()
 		s := &service{store: store, registry: registry}
-		store.EXPECT().DeleteCompanyWithAssets(int64(7), true).RunAndReturn(func(int64, bool) (int64, error) { require.True(t, inside); return 3, failure }).Once()
 		n, err := s.Delete(t.Context(), 7, true)
 		if failure == nil {
 			require.NoError(t, err)

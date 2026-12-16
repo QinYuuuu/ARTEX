@@ -26,6 +26,13 @@ packages:
           pkgname: mock_gitclient
           structname: MockClient
           filename: client.go
+  github.com/Autumn-27/artex/builder/tool/assetgate:
+    interfaces:
+      Gate:
+        config:
+          pkgname: mock_assetgate
+          structname: MockGate
+          filename: gate.go
   github.com/Autumn-27/artex/component:
     interfaces:
       TaskTemplates:
@@ -629,12 +636,6 @@ packages:
           pkgname: mock_runtime
           structname: MockEngine
           filename: engine.go
-      CreatedTask:
-        config:
-          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
-          pkgname: mock_runtime
-          structname: MockCreatedTask
-          filename: created_task.go
       Scheduler:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"

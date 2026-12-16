@@ -35,12 +35,12 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 		require.False(t, r.Exists("7"))
 		return row, insertErr
 	}).Twice()
-	_, err := r.CommitCreation(in)
+	_, err := r.commitCreation(in)
 	require.ErrorIs(t, err, failure)
 	require.False(t, r.Exists("7"))
 	r.state().LockCompanyChange()()
 	insertErr = nil
-	created, err := r.CommitCreation(in)
+	created, err := r.commitCreation(in)
 	require.NoError(t, err)
 	require.Equal(t, "7", r.ActiveID())
 	require.True(t, r.Exists("7"))
@@ -57,7 +57,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	r := &taskRegistry{data: s.Runs.Index}
 	r.execution = &execution{Scheduler: s}
 	store.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7, ExplorationID: 70}, nil).Once()
-	created, err := r.CommitCreation(dto.TaskCreation{})
+	created, err := r.commitCreation(dto.TaskCreation{})
 	require.NoError(t, err)
 	require.True(t, s.BeginDelete("7"))
 	_, ok := created.BeginOperation()

@@ -1,7 +1,6 @@
 package taskcategory
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -66,29 +65,17 @@ func TestListResultsAndFailure(t *testing.T) {
 
 func TestMutationsCommitThroughRuntime(t *testing.T) {
 	store := mockdb.NewMockTaskCategoryStore(t)
-	locked := false
-	var published []*dto.TaskCategory
 	registry := mockruntime.NewMockTaskRegistry(t)
-	registry.EXPECT().CommitCategoryChange(int64(7), mock.Anything).RunAndReturn(func(_ int64, commit func() (*dto.TaskCategory, error)) error {
-		locked = true
-		defer func() { locked = false }()
-		row, err := commit()
-		if err == nil {
-			published = append(published, row)
-		}
-		return err
-	}).Times(3)
 	s := &service{store: store, registry: registry}
-	store.EXPECT().Rename(mock.Anything, int64(7), "new name").Run(func(context.Context, int64, string) { require.True(t, locked) }).Return(&db.TaskCategory{ID: 7, Name: "new name"}, nil).Once()
-	out, err := s.Rename(t.Context(), 7, " new\tname ")
+	category := &dto.TaskCategory{ID: 7, Name: "new name"}
+	registry.EXPECT().RenameCategory(t.Context(), int64(7), "new name").Return(category, nil).Once()
+	out, err := s.Rename(t.Context(), 7, " new	name ")
 	require.NoError(t, err)
-	require.Equal(t, out, published[0])
-	store.EXPECT().Delete(mock.Anything, int64(7)).Run(func(context.Context, int64) { require.True(t, locked) }).Return(true, nil).Once()
+	require.Equal(t, category, out)
+	registry.EXPECT().DeleteCategory(t.Context(), int64(7)).Return(true, nil).Once()
 	require.NoError(t, s.Delete(t.Context(), 7))
-	require.Nil(t, published[1])
-	store.EXPECT().Delete(mock.Anything, int64(7)).Return(false, nil).Once()
+	registry.EXPECT().DeleteCategory(t.Context(), int64(7)).Return(false, nil).Once()
 	require.EqualError(t, s.Delete(t.Context(), 7), "task category not found")
-	require.Len(t, published, 2)
 }
 
 func TestStoreErrorClassification(t *testing.T) {
@@ -104,15 +91,10 @@ func TestStoreErrorClassification(t *testing.T) {
 		t.Run(tc.message, func(t *testing.T) {
 			store := mockdb.NewMockTaskCategoryStore(t)
 			registry := mockruntime.NewMockTaskRegistry(t)
-			registry.EXPECT().CommitCategoryChange(int64(7), mock.Anything).RunAndReturn(
-				func(_ int64, commit func() (*dto.TaskCategory, error)) error {
-					_, err := commit()
-					return err
-				}).Twice()
 			s := &service{store: store, registry: registry}
 			store.EXPECT().Create(mock.Anything, "x").Return(nil, tc.err).Once()
-			store.EXPECT().Rename(mock.Anything, int64(7), "x").Return(nil, tc.err).Once()
-			store.EXPECT().Delete(mock.Anything, int64(7)).Return(false, tc.err).Once()
+			registry.EXPECT().RenameCategory(t.Context(), int64(7), "x").Return(nil, tc.err).Once()
+			registry.EXPECT().DeleteCategory(t.Context(), int64(7)).Return(false, tc.err).Once()
 			_, createErr := s.Create(t.Context(), "x")
 			_, renameErr := s.Rename(t.Context(), 7, "x")
 			for _, err := range []error{createErr, renameErr, s.Delete(t.Context(), 7)} {

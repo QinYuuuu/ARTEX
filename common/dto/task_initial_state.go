@@ -3,12 +3,14 @@ package dto
 import "time"
 
 // TaskCreation carries validated inputs. ParentRef is published with the handle
-// before the caller attempts the separate best-effort reference write.
+// before the separate best-effort reference write.
 type TaskCreation struct {
-	Description string
-	Goal        string
-	ParentRef   string
-	Options     TaskCreateOptions
+	Description     string
+	Goal            string
+	ParentRef       string
+	Spawned         bool // A tool request may omit ParentRef.
+	SeedFirstIntent bool
+	Options         TaskCreateOptions
 }
 
 // TaskCreateOptions contains the task data that must be committed atomically

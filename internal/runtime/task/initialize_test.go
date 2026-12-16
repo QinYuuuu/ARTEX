@@ -1,22 +1,18 @@
-package tasks
+package task
 
 import (
 	"errors"
 	"testing"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func seedModels(t *testing.T, baseURL string) *mockruntime.MockModelRuntime {
-	t.Helper()
-	models := mockruntime.NewMockModelRuntime(t)
-	models.EXPECT().Current().Return(dto.ModelConfig{BaseURL: baseURL}, "", false).Once()
-	return models
+func seedModels(baseURL string) *testModels {
+	return &testModels{global: testProvider{cfg: dto.ModelConfig{BaseURL: baseURL}}}
 }
 
 func TestParseTarget(t *testing.T) {
@@ -58,13 +54,13 @@ func TestTaskPreparationPreparesAssetBeforeOptionalIntent(t *testing.T) {
 		nodes.EXPECT().OriginFactID(info.ExplorationID).Return(originID, nil).Once(),
 		edges.EXPECT().Link(info.ExplorationID, originID, db.RelDerivedFrom, intentID).Return(nil).Once(),
 	)
-	s := &service{providers: seedModels(t, ""), assets: assets, nodes: nodes, anchors: anchors, edges: edges}
+	s := &initializer{providers: seedModels(""), assets: assets, nodes: nodes, anchors: anchors, edges: edges}
 	s.prepare(info, "https://Demo.Example:443/path", true)
 }
 
 func TestTaskPreparationSkipsModelHostAndUnparseableInput(t *testing.T) {
-	s := &service{
-		providers: seedModels(t, "https://Model.Example:9443/v1"),
+	s := &initializer{
+		providers: seedModels("https://Model.Example:9443/v1"),
 		assets:    mockdb.NewMockAssetStore(t),
 		nodes:     mockdb.NewMockExplorationNodeStore(t),
 	}
@@ -80,6 +76,6 @@ func TestTaskPreparationKeepsWritesBestEffort(t *testing.T) {
 	failure := errors.New("write failed")
 	assets.EXPECT().UpsertIP(db.UpsertIPReq{TaskID: 7, IP: "192.0.2.1"}).Return(0, failure).Once()
 	nodes.EXPECT().AddIntent(info.ExplorationID, mock.Anything, 8, []int64(nil), "seed").Return(0, failure).Once()
-	s := &service{providers: seedModels(t, ""), assets: assets, nodes: nodes}
+	s := &initializer{providers: seedModels(""), assets: assets, nodes: nodes}
 	s.prepare(info, "192.0.2.1", true)
 }

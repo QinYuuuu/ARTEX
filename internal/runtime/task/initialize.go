@@ -1,4 +1,4 @@
-package tasks
+package task
 
 import (
 	"fmt"
@@ -10,23 +10,31 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
+type initializer struct {
+	providers Models
+	assets    db.AssetStore
+	nodes     db.ExplorationNodeStore
+	anchors   db.ExplorationAnchorStore
+	edges     db.ExplorationEdgeStore
+}
+
 // prepare runs inside the task operation barrier. The engine decides whether
 // to start the first planner round after preparation, so do not notify it here.
-func (s *service) prepare(info dto.TaskInfo, text string, first bool) {
+func (s *initializer) prepare(info dto.TaskInfo, text string, first bool) {
 	s.seed(info, text)
 	if first {
 		s.seedFirstIntent(info)
 	}
 }
 
-func (s *service) seed(t dto.TaskInfo, text string) {
+func (s *initializer) seed(t dto.TaskInfo, text string) {
 	scheme, host, port, ok := parseTarget(text)
 	if !ok {
 		log.Printf("[seed] task %s: 未能从 %q 解析出目标 host/IP，不创建站点（请手动配置 scope）", t.ID, text)
 		return
 	}
 	// Never treat the configured LLM gateway as a target.
-	model, _, _ := s.providers.Current()
+	_, model, _ := s.providers.GlobalProvider()
 	if gw := llmHost(model.BaseURL); gw != "" && host == gw {
 		log.Printf("[seed] task %s: 目标 %q 是 LLM 网关，拒绝作为渗透目标", t.ID, host)
 		return
@@ -57,7 +65,7 @@ func (s *service) seed(t dto.TaskInfo, text string) {
 }
 
 // If the optional intent cannot be created, the normal planner flow still runs.
-func (s *service) seedFirstIntent(t dto.TaskInfo) {
+func (s *initializer) seedFirstIntent(t dto.TaskInfo) {
 	summary := fmt.Sprintf("完成任务目标：%s（任务：%s）", t.Goal, t.Description)
 	id, err := s.nodes.AddIntent(t.ExplorationID, map[string]any{"summary": summary}, 8, nil, "seed")
 	if err != nil {

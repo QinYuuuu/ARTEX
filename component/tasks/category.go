@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -24,17 +23,7 @@ func (s *service) UpdateCategory(ctx context.Context, id string, patch dto.TaskC
 	if patch.CategoryID != nil && *patch.CategoryID <= 0 {
 		return nil, apperrors.New(apperrors.Invalid, "任务分类 id 无效")
 	}
-	err := s.registry.CommitCategoryAssignment(patch.CategoryID, func() ([]string, string, error) {
-		numeric, err := strconv.ParseInt(id, 10, 64)
-		if err != nil || numeric <= 0 {
-			return nil, "", db.ErrTaskCategoryTaskNotFound
-		}
-		category, err := s.categories.SetTask(ctx, numeric, patch.CategoryID)
-		if err != nil {
-			return nil, "", err
-		}
-		return []string{id}, categoryName(category), nil
-	})
+	err := s.registry.AssignCategory(ctx, id, patch.CategoryID)
 	if err != nil {
 		return nil, taskCategoryError(err)
 	}
@@ -70,31 +59,14 @@ func (s *service) UpdateCategoryBatch(ctx context.Context, in dto.TaskCategoryBa
 	}
 	var category *dto.TaskCategory
 	if len(pending) > 0 {
-		updated := make(map[string]bool, len(pending))
-		err := s.registry.CommitCategoryAssignment(in.CategoryID, func() ([]string, string, error) {
-			numeric := make([]int64, 0, len(pending))
-			for _, id := range pending {
-				n, err := strconv.ParseInt(id, 10, 64)
-				if err != nil || n <= 0 {
-					return nil, "", db.ErrTaskCategoryTaskNotFound
-				}
-				numeric = append(numeric, n)
-			}
-			ids, moved, err := s.categories.SetTasks(ctx, numeric, in.CategoryID)
-			if err != nil {
-				return nil, "", err
-			}
-			category = taskCategoryDTO(moved)
-			keys := make([]string, 0, len(ids))
-			for _, id := range ids {
-				key := strconv.FormatInt(id, 10)
-				updated[key] = true
-				keys = append(keys, key)
-			}
-			return keys, categoryName(moved), nil
-		})
+		ids, moved, err := s.registry.AssignCategories(ctx, pending, in.CategoryID)
 		if err != nil {
 			return dto.TaskCategoryBatchResult{}, taskCategoryError(err)
+		}
+		category = moved
+		updated := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			updated[id] = true
 		}
 		for i := range items {
 			if items[i].Error != "" {
@@ -108,21 +80,6 @@ func (s *service) UpdateCategoryBatch(ctx context.Context, in dto.TaskCategoryBa
 		}
 	}
 	return dto.TaskCategoryBatchResult{Items: items, Category: category}, nil
-}
-
-func categoryName(category *db.TaskCategory) string {
-	if category == nil {
-		return ""
-	}
-	return category.Name
-}
-
-func taskCategoryDTO(category *db.TaskCategory) *dto.TaskCategory {
-	if category == nil {
-		return nil
-	}
-	return &dto.TaskCategory{ID: category.ID, Name: category.Name, TaskCount: category.TaskCount,
-		CreatedAt: category.CreatedAt, UpdatedAt: category.UpdatedAt}
 }
 
 func taskCategoryError(err error) error {

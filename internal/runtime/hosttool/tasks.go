@@ -15,16 +15,10 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-// TaskActions adapts the execution resources that are private to the application.
-type TaskActions interface {
-	Launch(context.Context, dto.TaskSpawn) (string, error)
-	Pause(string) error
-}
-
 type Tasks struct {
 	Options    agent.AgentOptions
 	runtime    taskstate.Runtime
-	Actions    TaskActions
+	lookup     func() (taskBinding, error)
 	Activities db.ActivityStore
 	Profiles   db.LLMStore
 }
@@ -165,7 +159,7 @@ func (s Tasks) toolSpawnTask() actool.CoreTool {
 			"plan_heartbeat_seconds": map[string]any{"type": "integer", "description": "可选：planner 心跳触发间隔(秒)。距上轮规划结束/任务开始满该值且期间无触发 → 触发一轮规划(兜底死锁 + 唤醒去监督飞行中的 worker)。留空或 0 = 默认 600(10min)；"},
 			"seed_first_intent":      map[string]any{"type": "boolean", "description": "可选：对于简单任务可开启，创建时直接下发一条种子意图(内容=描述+目标)让 worker 免等首轮 planner 直接开跑测试；默认 false(走标准先规划再执行)。"},
 		}, "description", "goal"),
-		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var args struct {
 				dto.TaskSpawn
 				// The tool protocol accepts either a number or a numeric string.
@@ -173,7 +167,11 @@ func (s Tasks) toolSpawnTask() actool.CoreTool {
 			}
 			_ = json.Unmarshal(in, &args)
 			args.LLMProfileID = parseProfileID(args.Profile)
-			id, err := s.Actions.Launch(ctx, args.TaskSpawn)
+			binding, err := s.lookup()
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			id, err := binding.spawnTask(args.TaskSpawn)
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -193,7 +191,11 @@ func (s Tasks) toolPauseTask() actool.CoreTool {
 			if !ok {
 				return actool.Errorf("task 不存在: " + a.TaskID), nil
 			}
-			if err := s.Actions.Pause(t.TaskID()); err != nil {
+			binding, err := s.lookup()
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if err := taskruntime.Pause(binding.scheduler, t.TaskID(), taskruntime.PauseByOrchestrator); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
 			return actool.Text("task paused: " + a.TaskID), nil

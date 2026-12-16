@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockgate "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/tool/assetgate"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
@@ -84,7 +84,7 @@ func TestGraphOverviewKeepsAssociatedCompanyScopeCompact(t *testing.T) {
 			}
 
 			anchors := []int64{31}
-			gate := mockcomponent.NewMockAssetIntercept(t)
+			gate := mockgate.NewMockGate(t)
 			tools.assetIntercept = gate
 			gate.EXPECT().CheckAssetsIntercept(mock.Anything, localTaskID, anchors).Return(nil, nil).Once()
 			payload := map[string]any{"summary": "company asset", "asset_ids": anchors}
@@ -271,7 +271,7 @@ func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 }
 
 func TestAddOneIntentRejectsBeforeCreatingNode(t *testing.T) {
-	gate := mockcomponent.NewMockAssetIntercept(t)
+	gate := mockgate.NewMockGate(t)
 	tools := &ToolSet{assetIntercept: gate, taskID: localTaskID, ts: &Blackboard{nodes: mockdb.NewMockExplorationNodeStore(t)}}
 	item := intentItem{Summary: "check", AssetIDs: []json.RawMessage{json.RawMessage("31")}}
 	gate.EXPECT().CheckAssetsIntercept(mock.Anything, localTaskID, []int64{31}).Return([]string{"blocked"}, nil).Once()

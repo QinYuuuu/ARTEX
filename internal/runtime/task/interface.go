@@ -27,9 +27,9 @@ type Registry interface {
 	Ready() bool
 	ResolveTask(string) (Observation, bool)
 
-	// CommitCreation holds the company lock through insertion and publication
-	// when the new task has company associations.
-	CommitCreation(in dto.TaskCreation) (CreatedTask, error)
+	// CreateAndLaunch commits and publishes the new task before preparation
+	// and admission. The returned snapshot is bound to that original task.
+	CreateAndLaunch(dto.TaskCreation) (TaskSnapshot, error)
 
 	TaskLLMState(string) (LLMState, bool)
 	CommitTaskLLMState(string, LLMState) bool
@@ -49,11 +49,13 @@ type Registry interface {
 
 	Notify(string)
 	SelectActive(string) bool
-	CommitMetadata(string, func() (*dto.TaskMetadata, error)) (published bool, err error)
-	// CommitCategoryChange publishes a rename or deletion (nil) only after commit succeeds.
-	CommitCategoryChange(id int64, commit func() (*dto.TaskCategory, error)) error
-	CommitCategoryAssignment(*int64, func() ([]string, string, error)) error
-	CommitCompanyDeletion(int64, func() (int64, error)) (int64, error)
+	// Writes publish store results under the same locks as lifecycle changes.
+	CommitMetadata(id string, patch dto.TaskMetadataPatch) (published bool, err error)
+	RenameCategory(ctx context.Context, id int64, name string) (*dto.TaskCategory, error)
+	DeleteCategory(ctx context.Context, id int64) (bool, error)
+	AssignCategory(ctx context.Context, id string, categoryID *int64) error
+	AssignCategories(ctx context.Context, ids []string, categoryID *int64) ([]string, *dto.TaskCategory, error)
+	CommitCompanyDeletion(id int64, deleteAssets bool) (int64, error)
 
 	NotifyActive()
 	Forget(string, int64)
@@ -118,15 +120,6 @@ type Scheduler interface {
 	ReconcileNow()
 	WorkerCount() int
 	Engine() Engine
-}
-
-// CreatedTask keeps admission and the response snapshot bound to the original
-// instance even if the task is archived and restored under the same ID.
-type CreatedTask interface {
-	Info() dto.TaskInfo
-	BeginOperation() (release func(), ok bool)
-	Admit(mode string) (queued bool, err error)
-	Snapshot() TaskSnapshot
 }
 
 // Observation stays bound to the same task while statistics are being read.

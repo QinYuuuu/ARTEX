@@ -155,6 +155,21 @@ func (s *scheduler) Admit(id, mode string) (bool, error) {
 	return s.admit(s.Runs.Index.Exact(id), mode, false)
 }
 
+// Pause preserves the user-facing error messages for both task control paths.
+func Pause(scheduler Scheduler, id string, cause PauseCause) error {
+	err := scheduler.CommitPause(id, cause)
+	switch {
+	case errors.Is(err, ErrTaskTerminal):
+		return errors.New("终态任务不能执行暂停")
+	case errors.Is(err, ErrTaskAlreadyPaused):
+		return errors.New("任务已经暂停")
+	case err != nil:
+		return err
+	}
+	log.Printf("[task] #%s 已暂停", id)
+	return nil
+}
+
 // CommitPause keeps validation, the temporary execution barrier and publication
 // under one admission lock. A failed write undoes only a newly installed pause.
 func (s *scheduler) CommitPause(id string, cause PauseCause) error {

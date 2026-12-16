@@ -108,12 +108,10 @@ type Tasks interface {
 	CheckExists(context.Context, string) error
 	UpdateMetadata(context.Context, string, dto.TaskMetadataPatch) (*dto.Task, error)
 	Create(context.Context, dto.TaskCreate) (*dto.Task, error)
-	Spawn(context.Context, dto.TaskSpawn) (string, error)
 	PrepareDelete(context.Context, string) (string, error)
 	Delete(context.Context, string, dto.TaskDeleteOptions) (dto.TaskDeleteResult, error)
 	UpdateCategory(context.Context, string, dto.TaskCategoryPatch) (*dto.Task, error)
 	UpdateCategoryBatch(context.Context, dto.TaskCategoryBatchInput) (dto.TaskCategoryBatchResult, error)
-	PauseByOrchestrator(string) error
 	Control(context.Context, string, string) (dto.TaskControlResult, error)
 	ControlBatch(context.Context, dto.TaskControlBatchInput) (dto.TaskControlBatchResult, error)
 	PrepareControlIntent(context.Context, string) (func(), error)
@@ -416,7 +414,7 @@ type Traffic interface {
 	CloseBlob(uint64)
 }
 
-// AssetIntercept manages and enforces global and task-level asset rules.
+// AssetIntercept manages global and task-level asset rules.
 type AssetIntercept interface {
 	Ready(context.Context) error
 	ListRules(context.Context) ([]dto.AssetInterceptRule, error)
@@ -430,11 +428,6 @@ type AssetIntercept interface {
 	UpdateTaskRule(ctx context.Context, taskID, ruleID int64, in dto.TaskAssetInterceptRuleInput) (dto.AssetInterceptRule, error)
 	DeleteTaskRule(ctx context.Context, taskID, ruleID int64) (bool, error)
 	ToggleTaskRule(ctx context.Context, taskID, ruleID int64, enabled bool) error
-
-	// CheckAssetsIntercept returns rejection descriptions in asset query order.
-	CheckAssetsIntercept(ctx context.Context, taskID int64, ids []int64) ([]string, error)
-	// CheckAssetInputs returns rejection messages keyed by the original batch index.
-	CheckAssetInputs(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget) map[int]string
 }
 
 // Intercept manages approval rules, records and live configuration.

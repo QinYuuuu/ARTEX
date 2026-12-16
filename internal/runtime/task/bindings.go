@@ -16,6 +16,9 @@ import (
 
 // execution binds task creation and recovery to the application scheduler.
 type execution struct {
+	initializer initializer
+	categories  db.TaskCategoryStore
+	companies   db.CompanyStore
 	Interceptor intercept.Policy
 	Scheduler   *scheduler
 }
@@ -89,6 +92,11 @@ func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution
 	e.chat = newTaskChat(s)
 	return &PreparedExecution{owner: owner, exec: execution{
 		Interceptor: in.Interceptor, Scheduler: s,
+		categories: db.NewTaskCategoryStore(), companies: db.NewCompanyStore(),
+		initializer: initializer{
+			providers: in.Models, nodes: in.Nodes, edges: in.Edges,
+			assets: db.NewAssetStore(), anchors: db.NewExplorationAnchorStore(),
+		},
 	}}, nil
 }
 

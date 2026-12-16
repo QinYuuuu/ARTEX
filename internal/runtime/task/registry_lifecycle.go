@@ -38,8 +38,8 @@ func (c createdTask) Snapshot() TaskSnapshot {
 	return snapshot(c.task, c.scheduler.engine)
 }
 
-// CommitCreation publishes the committed handle and active selection together.
-func (r *taskRegistry) CommitCreation(in dto.TaskCreation) (CreatedTask, error) {
+// commitCreation publishes the committed handle and active selection together.
+func (r *taskRegistry) commitCreation(in dto.TaskCreation) (*createdTask, error) {
 	if r.execution == nil {
 		return nil, errExecutionUnavailable
 	}
@@ -59,7 +59,7 @@ func (r *taskRegistry) CommitCreation(in dto.TaskCreation) (CreatedTask, error) 
 		w.Put(task)
 		w.SetActive(task.TaskID())
 	})
-	return createdTask{scheduler: r.execution.Scheduler, task: task}, nil
+	return &createdTask{scheduler: r.execution.Scheduler, task: task}, nil
 }
 
 // Each incarnation has its own guard, including tasks restored under an old ID.
@@ -146,102 +146,6 @@ func (r *taskRegistry) RestoreAfterLLMProfileDelete() {
 		}
 		r.Notify(id)
 	}
-}
-
-// CommitMetadata orders name and pin changes with other task state writes.
-// A missing row or a task removed during the commit leaves nothing to publish.
-func (r *taskRegistry) CommitMetadata(id string, commit func() (*dto.TaskMetadata, error)) (bool, error) {
-	defer r.state().LockStateChange()()
-	metadata, err := commit()
-	if err != nil || metadata == nil {
-		return false, err
-	}
-	task := r.state().Exact(id)
-	if task == nil {
-		return false, nil
-	}
-	task.SetMetadata(*metadata)
-	return true, nil
-}
-
-// CommitCategoryChange orders persistence and publication with task metadata
-// writes and reassignment. A nil category means deletion. A failed commit
-// leaves live state unchanged; the component owns the Store operation.
-func (r *taskRegistry) CommitCategoryChange(id int64, commit func() (*dto.TaskCategory, error)) error {
-	defer r.state().LockStateChange()()
-	category, err := commit()
-	if err != nil {
-		return err
-	}
-	r.state().Read(func(tasks taskstate.View) {
-		for _, task := range tasks.List() {
-			task.UpdateCategory(func(currentID *int64, name string) (*int64, string) {
-				if currentID == nil || *currentID != id {
-					return currentID, name
-				}
-				if category == nil {
-					return nil, ""
-				}
-				return currentID, category.Name
-			})
-		}
-	})
-	return nil
-}
-
-// CommitCategoryAssignment serializes a single or batch assignment with category
-// changes and task metadata writes. The commit returns only persisted task IDs
-// and the category name. Resolve handles after commit, then release the registry
-// read lock before updating them, preserving the assignment lock order.
-func (r *taskRegistry) CommitCategoryAssignment(categoryID *int64, commit func() ([]string, string, error)) error {
-	defer r.state().LockStateChange()()
-	ids, name, err := commit()
-	if err != nil {
-		return err
-	}
-	var handles []taskstate.Handle
-	r.state().Read(func(tasks taskstate.View) {
-		for _, id := range ids {
-			if task := tasks.Get(id); task != nil {
-				handles = append(handles, task)
-			}
-		}
-	})
-	for _, task := range handles {
-		task.UpdateCategory(func(*int64, string) (*int64, string) {
-			if categoryID == nil {
-				return nil, name
-			}
-			id := *categoryID
-			return &id, name
-		})
-	}
-	return nil
-}
-
-// CommitCompanyDeletion orders persistence and live association publication with
-// task creation. The component supplies the Store operation; this runtime owns
-// the shared lock and publishes only after that operation succeeds.
-func (r *taskRegistry) CommitCompanyDeletion(id int64, commit func() (int64, error)) (int64, error) {
-	defer r.state().LockCompanyChange()()
-	assetsDeleted, err := commit()
-	if err != nil {
-		return 0, err
-	}
-	r.state().Write(func(tasks taskstate.Writer) {
-		for _, task := range tasks.List() {
-			task.UpdateCompanyIDs(func(ids []int64) []int64 {
-				remaining := make([]int64, 0, len(ids))
-				for _, companyID := range ids {
-					if companyID != id {
-						remaining = append(remaining, companyID)
-					}
-				}
-				return remaining
-			})
-		}
-	})
-	return assetsDeleted, nil
 }
 
 func (r *taskRegistry) Forget(id string, numericID int64) {

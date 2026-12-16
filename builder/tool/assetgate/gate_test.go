@@ -1,4 +1,4 @@
-package asset
+package assetgate
 
 import (
 	"errors"
@@ -105,4 +105,11 @@ func TestCheckAssetInputsEnforcesAvailableRulesOncePerBatch(t *testing.T) {
 	require.Equal(t, map[int]string{
 		0: "资产 [service] https://example.test/ 命中资产拦截规则 [CIDR 网段: 192.0.2.0/24]，已禁止插入",
 	}, s.CheckAssetInputs(t.Context(), 7, inputs))
+}
+
+func TestGateWithoutDatabase(t *testing.T) {
+	gate := New()
+	_, err := gate.CheckAssetsIntercept(t.Context(), 1, []int64{2})
+	require.EqualError(t, err, "管理后台数据源(PostgreSQL)未连接")
+	require.Nil(t, gate.CheckAssetInputs(t.Context(), 1, []dto.AssetInterceptTarget{{Type: "app"}}))
 }

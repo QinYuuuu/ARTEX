@@ -35,7 +35,7 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 
 ### 任务共享状态
 
-- **组件入口**　[Registry 和 Engine](internal/runtime/task/interface.go) 提供查询和控制操作。组件通过任务 ID 和[独立快照](common/dto/task_initial_state.go)读取状态。创建和观察期间，`CreatedTask` 和 `Observation` 由 Runtime 固定原任务实例，仅提供各自需要的操作。
+- **组件入口**　[Registry 和 Engine](internal/runtime/task/interface.go) 提供查询和控制操作。组件通过任务 ID 和[独立快照](common/dto/task_initial_state.go)读取状态。创建时，Runtime 在内部固定原任务实例，完成初始化和调度准入后返回独立快照。观察期间，`Observation` 只提供原任务的查询操作。
 - **跨模块共享**　[Handle](internal/runtime/internal/taskstate/handle.go) 管理单个任务的生命周期、模型链、唤醒通道和触发队列。[Index](internal/runtime/internal/taskstate/index.go) 管理任务成员、选中项及配套锁。[宿主任务工具](internal/runtime/hosttool/tasks.go) 在装配时从引擎取得 Runtime 内部视图，按精确 ID 查找任务或按显示顺序列出任务。`LookupExact`、`Resolve`、`Ordered` 和 `ReadyForTask` 均留在 Runtime 内部。
 - **应用隔离**　[绑定时](internal/runtime/task/bindings.go)复核注册表、调度器与引擎使用同一份索引，同一应用的调度器和引擎共享运行状态。复用注册表的不同应用各自管理执行上下文、取消能力、在途计数和计时器。调度策略和执行循环留在 `task` 包。
 
@@ -46,16 +46,12 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 - **任务主对话**　[聊天组件](component/chat/service.go) 展开消息引用，按原文[解析规则指令](component/chat/fallback.go)，将原文、展开后的消息、附件、指定对话段和备用指令一次提交给 [`BeginTurn`](internal/runtime/task/chat.go)。有可用模型时返回受理结果，模型不可用时同步返回规则回复。两条路径都只写入一次用户消息。
 - **旁路提问**　[组件](component/siderequest/commands.go)在预留期间复核任务删除屏障和请求幂等性，确认模型和并发额度后展开引用。[旁路运行模块](internal/runtime/siderequest/admission.go)按顺序写入快照和问题，登记取消能力后接管[回答执行和收尾](internal/runtime/siderequest/execution.go)。[快照刷盘](internal/runtime/siderequest/maintenance.go)沿用[每 250 毫秒一次](server/cron/snapshots.go)的调度，保留最新版本、失败重试和退出前最终刷新。删除和归档由相应组件依次等待任务和旁路提问结束，共用 10 秒等待预算。
 
-### 待迁移的反向依赖
+### Runtime 调用方向
 
-当前 `internal/runtime/...` 的生产代码已无对 `component` 及其子包的直接导入。仍需沿实际调用链检查以下路径。
+[启动装配](server/startup/task_bindings.go) 将同一份工具装配器交给任务引擎和模型运行模块。检查依赖时，除了用 `go list -deps ./internal/runtime/... ./agent/... ./builder/...` 确认生产依赖中没有 `component` 及其子包，还要检查接口实现、方法值和闭包的来源。
 
-| 调用入口 | 当前依赖 |
-| --- | --- |
-| [任务 Agent](internal/runtime/task/task_agents.go) 和 [聊天 Agent](internal/runtime/llm/agents.go) | [工具装配接口](agent/assembly.go) 的实现仍在 [agenttool](component/agenttool/)，涉及工具过滤、配置覆盖和统计 |
-| [宿主任务工具](internal/runtime/hosttool/tasks.go) | [任务适配器](component/agenttool/task_actions.go) 在启动和暂停任务时调用任务组件 |
-| [Agent 资产操作](agent/tools_insert.go) | Agent 仍调用 [资产范围](component/assetscope/) 和 [资产拦截](component/intercept/asset/) 组件 |
-| [任务注册表](internal/runtime/task/registry_lifecycle.go) | 任务元数据、分类变更、分类分配和企业删除在锁内调用组件提交函数，迁移需保留锁顺序、提交失败处理和内存发布顺序 |
+- [Agent 资产操作](agent/tools_insert.go) 使用[范围解析与写入](builder/assetscope/)和[工具调用时的规则检查](builder/tool/assetgate/)。[资产拦截组件](component/intercept/asset/) 负责管理端的规则校验和增删改查。
+- [任务注册表](internal/runtime/task/registry_metadata.go) 接收任务元数据、分类和企业删除参数，在原有锁内调用 Store。元数据和分类共用状态变更锁，企业删除与关联企业的任务创建共用企业关联锁。提交成功后才发布变更，批量分配只更新 Store 返回的任务 ID。
 
 ## 当前架构
 
@@ -76,11 +72,11 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 - **流量代理与查询**　[代理适配器](builder/trafficproxy/) 管理监听、上游代理和透传状态，通过同步回调交给记录器写入。[管理接口](api/handler/traffic/) 和 [Agent 流量工具](internal/runtime/hosttool/traffic.go) 共用记录器的[只读查询](internal/runtime/traffic/recorder.go)，由记录器查询索引、组装报文和读取正文。工具注册和运行使用同一份定义，运行时按当前采集开关决定是否启用。
 - **流量证据**　管理端与宿主工具共用[任务归属与继承权限](internal/finding/access.go)。[证据运行模块](internal/runtime/exploration/evidence.go) 在数据库证据锁内读取流量，在流量写锁内完成正文复制。任务 Agent 记录证据和宿主工具补绑证据使用同一份运行实现。
 - **Agent 选项**　[Agent](agent/assembly.go) 定义读取接口，[设置运行模块](internal/runtime/settings/agent_options.go) 从应用的配置快照和 Store 读取设置、角色限制和提示词。[启动装配](server/startup/task_bindings.go) 将同一实例交给任务引擎、模型执行和宿主工具。管理端与执行端共用[开关默认值](internal/runtime/settings/agent_flags.go)和[搜索配置解析](internal/runtime/settings/web_search.go)。
-- **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](component/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[宿主工具装配](component/agenttool/provider.go) 将流量查询、Skill 文件存储、Git 同步和证据操作交给 [hosttool](internal/runtime/hosttool/)。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
+- **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](internal/runtime/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[hosttool.NewProvider](internal/runtime/hosttool/assembly.go) 在运行模块内装配宿主工具，复用应用的流量查询、Git 同步和证据操作。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
 - **工具管理**　[工具组件](component/tool/) 从 [hosttool](internal/runtime/hosttool/) 读取重置所需的默认定义。管理端和 Agent 在创建、更新工具时共用 [自定义工具校验](builder/tool/)。两端通过 `hosttool.NewCustomRunner` 获取应用的工作目录和流量代理，每次 HTTP 调用按需读取代理快照。[builder/tool](builder/tool/) 负责模板渲染、脚本参数编码和 HTTP 请求，[builder/python](builder/python/) 负责解释器解析与脚本执行。
 - **Skill 写入**　管理端和 Agent 共用 [本地写入规则](internal/skill/editor.go)。[Git 同步与推送](internal/runtime/skillsync/operations.go) 共用应用绑定的 Worker、版本快照和准入状态。各入口保留原有的默认模板和错误提示。[文件适配器](builder/file/skills/) 负责相对路径校验、目录创建与 `SKILL.md` 编解码。
 - **任务状态**　[任务运行模块](internal/runtime/task/recovery.go) 在创建和恢复时将已提交记录转换为 [TaskInitialState](common/dto/task_initial_state.go)。[注册表](internal/runtime/task/registry_lifecycle.go) 用它构造独立的[运行句柄](internal/runtime/internal/taskstate/handle.go)和审计状态。创建、恢复和运行快照共用 `dto.TaskLifecycle`。排队时间保留 Unix 纳秒，其他生命周期时间使用 Unix 秒，零表示未设置。[注册表](internal/runtime/task/registry.go) 通过共享索引管理任务成员和选中项。恢复时先读取记录，再持锁补入缺失的句柄，保留已有句柄和当前选择。单次请求固定首次选择，执行时从句柄读取 `ExplorationID`。
-- **创建与控制**　[任务组件](component/tasks/create.go) 校验并提交 `dto.TaskCreation`，由[注册表](internal/runtime/task/registry_lifecycle.go) 调用 Store 写入。关联企业时，企业关联锁覆盖写入和任务句柄、选中项的发布。组件随后补写父任务引用并准备启动。[暂停与继续](component/tasks/control.go) 由组件解析操作和组装结果，调度器在准入锁内检查终态和暂停状态，返回冲突原因。暂停提交失败时只撤销本次新增的暂停。
+- **创建与控制**　[任务组件](component/tasks/create.go) 和[宿主任务工具](internal/runtime/hosttool/task_actions.go) 按各自顺序校验参数，向 [CreateAndLaunch](internal/runtime/task/create.go) 提交 `dto.TaskCreation`。关联企业时，企业关联锁覆盖写入和任务句柄、选中项的发布。发布后按需补写父任务引用，再在删除屏障保护下初始化，释放操作占用后进入调度准入。后续准备或准入失败仍返回已创建的任务。[暂停与继续](component/tasks/control.go) 由组件解析操作和组装结果，调度器在准入锁内检查终态和暂停状态，返回冲突原因。暂停提交失败时只撤销本次新增的暂停。
 - **任务准入**　组件通过 `LookupExecution` 获取同一应用的注册表和 [Scheduler](internal/runtime/task/interface.go)。调度器按精确任务 ID 处理 `Admit`、`CommitPause` 和 `ResumePaused`，使用注册表的准入锁串行化准入、暂停、删除和归档屏障操作。目标写入前，调度器固定任务句柄。新增或编辑提交后先通知该句柄，再请求重新准入，删除目标只发送通知。组件通过 `Reconcile` 异步请求补位，启动和定时任务通过 `ReconcileNow` 同步执行。启用并发限制时，[调度器](internal/runtime/task/scheduler.go) 将模型不可用且没有在途模型调用的运行中任务放回队列，在内部按 FIFO 选取候选任务。补位前复核排队、暂停和终态，成功提交后才启动任务并扣减可用名额。
 - **任务恢复**　[模型组件](component/llm/profiles.go) 删除配置后，先使缓存失效并重置健康状态，再调用[任务注册表](internal/runtime/task/registry_lifecycle.go) 刷新模型链，最后重新应用激活配置。注册表依据最新内存版本检查模型可用性，仅为未终止且模型可用的任务重新开放因额度耗尽而阻塞的意图，保留暂停状态。
 - **启动与归档恢复**　[启动恢复](internal/runtime/task/engine_lifecycle.go) 仅对新加载的任务调用 `db.ExplorationNodeStore.ResetRunningIntents`，将残留的运行中意图重置为待领取。恢复暂停状态和超时计时后，为所有已准入且未终态的任务启动循环，暂停的循环保持空闲。[归档恢复](internal/runtime/task/archive.go) 只为指定任务恢复暂停和超时状态。
@@ -98,7 +94,7 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 - **模型与控制**　[模型运行时](internal/runtime/llm/runtime.go) 按配置管理 Provider、限流与健康状态。[任务引擎](internal/runtime/task/task_agents.go) 按任务缓存 Agent，模型配置或 Agent 选项变更后按新版本重建。[任务模型路由](internal/runtime/task/task_router.go) 在每次调用时解析角色绑定、任务模型链和全局配置，负责故障转移。[启动绑定](internal/runtime/task/bindings.go) 在工具装配完成后发布调度器和引擎，组件通过 `Scheduler.Engine()` 获取同一应用的引擎，登记在途操作、控制 Worker 并发布活动。引擎使用应用上下文启动任务循环和超时计时，停止时等待循环退出后清理 Agent 缓存。[Registry](internal/runtime/task/interface.go) 管理任务成员、选中项、快照查询和已提交状态的发布。
 
 - **任务主对话**　[任务运行模块](internal/runtime/task/chat.go) 固定任务句柄并登记取消能力，在写入用户消息前确定对话段。模型协程使用应用上下文，回复和错误记录沿用同一对话段。取消后保持忙碌直到最后一次写入和清理完成。新增目标通过同一调度器请求准入。
-- **宿主工具**　[任务工具](component/agenttool/task_actions.go) 在调用时获取任务组件，避免在调度器绑定前查找运行实例。暂停时保留编排器专用的取消原因。
+- **宿主工具**　[任务工具](internal/runtime/hosttool/tasks.go) 在调用时查找同一应用的任务和模型运行实例，避免在调度器绑定前查询。暂停时保留编排器专用的取消原因。
 - **活动发布**　[Publisher](internal/runtime/exploration/publisher.go) 为聊天、任务准入和执行循环提供同一条写入与广播路径。写入失败只更新心跳和丢弃计数。任务停止后清理这两项状态。
 - **任务生命周期**　[运行状态](internal/runtime/task/runs.go) 管理执行上下文、暂停与删除屏障、在途操作、模型调用计数和任务协程。删除失败时保留原有暂停状态或唤醒运行中的任务。删除成功后先取消并等待循环退出，再清理状态并释放屏障。
 - **工作控制**　[工作控制器](internal/runtime/task/work.go) 按单次执行管理取消、收尾等待和消息队列。工作结束时移除队列，完成状态写入后再通知等待方。
@@ -108,7 +104,7 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 
 按业务功能逐项迁移，路由与装配一起切换或回退，每条写路径只保留一个实现。保持 HTTP、SSE、配置和归档格式兼容，目录迁移不改变 schema、存储格式或调度策略。详细规范见 [AGENTS.md](AGENTS.md)。
 
-1. 按业务消除 Runtime 对组件的反向调用。组件测试用 mock Runtime 验证参数和受理结果。运行模块测试覆盖重复提交、请求取消后继续执行、停止与最终写入并发、退出等待和失败清理。
+1. 复核新增运行路径的依赖方向。组件测试用 mock Runtime 验证参数和受理结果。运行模块测试覆盖重复提交、请求取消后继续执行、停止与最终写入并发、退出等待和失败清理。
 2. 变更[任务共享状态](#任务共享状态)时，检查公开接口未暴露内部句柄，接口变更后重新生成 mock。回归验证[索引原子发布](internal/runtime/internal/taskstate/index_test.go)、[共享注册表与应用绑定隔离](internal/runtime/task/bindings_test.go)、[宿主工具读取当前实例](internal/runtime/hosttool/tasks_test.go)和[同 ID 恢复后拒绝旧句柄准入](internal/runtime/task/scheduler_test.go)。
 3. 复核剩余原生 SQL，保留迁移专用连接、事务锁和保存点的会话语义。
 4. CI 分开检查短测试、容器集成、竞态、依赖方向和 Mock 一致性，补齐前端、Docker 与发布构建验证。

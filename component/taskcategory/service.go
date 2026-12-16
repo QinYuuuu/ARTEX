@@ -91,27 +91,17 @@ func (s *service) Rename(ctx context.Context, id int64, name string) (*dto.TaskC
 	if err != nil {
 		return nil, err
 	}
-	var out *dto.TaskCategory
-	err = s.registry.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
-		row, err := s.store.Rename(ctx, id, name)
-		if err != nil {
-			return nil, classify(err)
-		}
-		out = categoryDTO(row)
-		return out, nil
-	})
-	return out, err
+	out, err := s.registry.RenameCategory(ctx, id, name)
+	return out, classify(err)
 }
 
 func (s *service) Delete(ctx context.Context, id int64) error {
-	return s.registry.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
-		deleted, err := s.store.Delete(ctx, id)
-		if err != nil {
-			return nil, classify(err)
-		}
-		if !deleted {
-			return nil, apperrors.New(apperrors.NotFound, "task category not found")
-		}
-		return nil, nil
-	})
+	deleted, err := s.registry.DeleteCategory(ctx, id)
+	if err != nil {
+		return classify(err)
+	}
+	if !deleted {
+		return apperrors.New(apperrors.NotFound, "task category not found")
+	}
+	return nil
 }

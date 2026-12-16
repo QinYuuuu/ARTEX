@@ -7,8 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Autumn-27/artex/component"
-	assetintercept "github.com/Autumn-27/artex/component/intercept/asset"
+	"github.com/Autumn-27/artex/builder/tool/assetgate"
 	"github.com/Autumn-27/artex/db"
 	acperm "github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -58,7 +57,7 @@ type ToolSet struct {
 	assets          db.AssetStore
 	companies       db.CompanyStore
 	scopes          db.TaskScopeStore
-	assetIntercept  component.AssetIntercept
+	assetIntercept  assetgate.Gate
 	ts              *Blackboard
 	worker          string
 	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
@@ -160,7 +159,7 @@ func NewToolSet(ts *Blackboard, worker string) *ToolSet {
 		tools.assets = db.NewAssetStoreWithDB(pg)
 		tools.companies = db.NewCompanyStoreWithDB(pg)
 		tools.scopes = db.NewTaskScopeStoreWithDB(pg)
-		tools.assetIntercept = assetintercept.New()
+		tools.assetIntercept = assetgate.New()
 	}
 	return tools
 }

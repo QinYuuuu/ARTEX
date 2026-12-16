@@ -70,7 +70,7 @@ func TestTaskCreateListAndGetAssembleSameSnapshot(t *testing.T) {
 			var err error
 			switch operation {
 			case "create":
-				registry.EXPECT().CommitCreation(dto.TaskCreation{Description: "description"}).Return(createdTaskForTest(t, snapshot), nil).Once()
+				registry.EXPECT().CreateAndLaunch(dto.TaskCreation{Description: "description"}).Return(snapshot, nil).Once()
 				out, err = s.Create(t.Context(), dto.TaskCreate{Description: "description"})
 			case "get":
 				registry.EXPECT().Get("7").Return(&snapshot).Once()

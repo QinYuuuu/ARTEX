@@ -1,4 +1,4 @@
-// Package asset manages global and task-level asset rules and checks asset scope for agent tools.
+// Package asset manages global and task-level asset rules.
 package asset
 
 import (
