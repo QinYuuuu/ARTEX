@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
@@ -13,7 +14,6 @@ import (
 	"github.com/Autumn-27/artex/common/tests"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -21,22 +21,21 @@ import (
 
 func TestSideTaskDrainRejectsPendingSnapshots(t *testing.T) {
 	users := lifecycle.New()
-	state := sideruntime.New(t.Context(), users)
-	s := &maintenance{runs: state}
+	state := New(t.Context(), users, nil, 0)
 	snap := dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{TaskID: 42}, RunID: 1}
 	state.PublishSnapshot(snap)
-	require.NoError(t, s.DrainTask(t.Context(), "43"))
-	require.EqualError(t, s.DrainTask(t.Context(), "42"), "旁路上下文尚未保存，请重试")
-	for _, pending := range state.TakePendingSnapshots() {
-		state.CompleteSnapshot(pending, false)
+	require.NoError(t, state.DrainTask(t.Context(), "43"))
+	require.EqualError(t, state.DrainTask(t.Context(), "42"), "旁路上下文尚未保存，请重试")
+	for _, pending := range state.takePendingSnapshots() {
+		state.completeSnapshot(pending, false)
 	}
-	require.NoError(t, s.DrainTask(t.Context(), "42"))
+	require.NoError(t, state.DrainTask(t.Context(), "42"))
 }
 
 func TestFlushRetriesNewestSnapshotAndDiscardsGoneParent(t *testing.T) {
 	for _, failure := range []error{errors.New("storage failure"), db.ErrSideParentGone, nil} {
 		t.Run(fmt.Sprint(failure), func(t *testing.T) {
-			runs := sideruntime.New(t.Context(), lifecycle.New())
+			runs := New(t.Context(), lifecycle.New(), nil, 0)
 			first := dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{TaskID: 42}, RunID: 1, Version: 1}
 			next := first
 			next.Version++
@@ -51,17 +50,17 @@ func TestFlushRetriesNewestSnapshotAndDiscardsGoneParent(t *testing.T) {
 				return failure
 			}).Once()
 			store.EXPECT().SaveSnapshot(mock.Anything, next).Return(failure).Once()
-			s := &maintenance{runs: runs, store: store}
-			s.Flush()
+			runs.store = store
+			runs.Flush()
 			require.Equal(t, &next, runs.LatestSnapshot(first.Parent))
-			s.Flush()
+			runs.Flush()
 			retry := failure != nil && !errors.Is(failure, db.ErrSideParentGone)
-			require.Equal(t, retry, runs.HasPendingSnapshots(42))
+			require.Equal(t, retry, runs.hasPendingSnapshots(42))
 			if retry {
 				store.EXPECT().SaveSnapshot(mock.Anything, next).Return(nil).Once()
-				s.Flush()
+				runs.Flush()
 			}
-			require.False(t, runs.HasPendingSnapshots(42))
+			require.False(t, runs.hasPendingSnapshots(42))
 		})
 	}
 }
@@ -70,7 +69,7 @@ func TestRecoverIsExplicitAndPropagatesFailure(t *testing.T) {
 	store := mockdb.NewMockSideRequestStore(t)
 	failure := errors.New("recovery failed")
 	store.EXPECT().Interrupt(t.Context()).Return(failure).Once()
-	s := &maintenance{store: store}
+	s := &State{store: store}
 	require.ErrorIs(t, s.Recover(t.Context()), failure)
 	store.EXPECT().Interrupt(t.Context()).Return(nil).Once()
 	require.NoError(t, s.Recover(t.Context()))
@@ -79,9 +78,9 @@ func TestRecoverIsExplicitAndPropagatesFailure(t *testing.T) {
 func TestDrainWaitsForAnswerPersistenceAndHonorsCallerCancellation(t *testing.T) {
 	for _, abandon := range []bool{false, true} {
 		t.Run(fmt.Sprint(abandon), func(t *testing.T) {
-			execution, store, e, snap := executionFixture(t)
+			_, store, e, snap := executionFixture(t)
 			users := lifecycle.New()
-			runs := sideruntime.New(t.Context(), users)
+
 			providerStarted := make(chan struct{})
 			finalWrite := make(chan struct{})
 			releaseWrite := make(chan struct{})
@@ -102,19 +101,12 @@ func TestDrainWaitsForAnswerPersistenceAndHonorsCallerCancellation(t *testing.T)
 				<-ctx.Done()
 				return llm.Message{}, "", llm.Usage{}, ctx.Err()
 			}}
-			parent, finish, ok := runs.Begin()
-			require.True(t, ok)
-			unlock := runs.LockCommands()
-			runs.Start(parent, time.Minute, e.ID, snap.Parent, finish, func(ctx context.Context, cancel context.CancelFunc) {
-				execution.Run(ctx, cancel, e, snap.Parent, provider, snap, "question")
-			})
-			unlock()
+			runs := startAnswer(t, users, store, e, snap, provider)
 			<-providerStarted
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			s := &maintenance{runs: runs, store: store}
 			result := make(chan error, 1)
-			go func() { result <- s.DrainTask(ctx, "42") }()
+			go func() { result <- runs.DrainTask(ctx, "42") }()
 			select {
 			case <-finalWrite:
 			case <-ctx.Done():
@@ -142,4 +134,39 @@ func TestDrainWaitsForAnswerPersistenceAndHonorsCallerCancellation(t *testing.T)
 			}
 		})
 	}
+}
+
+func TestDrainDeadlineCoversCommandLockAndPersistence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		state := New(t.Context(), lifecycle.New(), nil, 0)
+		store := mockdb.NewMockSideRequestStore(t)
+		state.store = store
+		snap := dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{TaskID: 42}, RunID: 1}
+		state.PublishSnapshot(snap)
+
+		// A concurrent submission must not extend the task's deadline.
+		res, err := state.Reserve()
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		require.ErrorIs(t, state.DrainTask(ctx, "42"), context.DeadlineExceeded)
+		res.Abort()
+
+		// Even a checkpoint already handed to the store is bounded by the
+		// remaining budget and is retained for the next independent flush.
+		ctx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		deadline, _ := ctx.Deadline()
+		store.EXPECT().SaveSnapshot(mock.Anything, snap).RunAndReturn(func(writeCtx context.Context, _ dto.SideQuestionSnapshot) error {
+			got, _ := writeCtx.Deadline()
+			require.Equal(t, deadline, got)
+			<-writeCtx.Done()
+			return writeCtx.Err()
+		}).Once()
+		require.ErrorIs(t, state.DrainTask(ctx, "42"), context.DeadlineExceeded)
+		require.Equal(t, &snap, state.LatestSnapshot(snap.Parent))
+		store.EXPECT().SaveSnapshot(mock.Anything, snap).Return(nil).Once()
+		state.Flush()
+		require.Nil(t, state.LatestSnapshot(snap.Parent))
+	})
 }

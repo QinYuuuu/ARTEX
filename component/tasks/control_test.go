@@ -196,9 +196,10 @@ func TestControlIntentCancelHardDeletesAndNotifies(t *testing.T) {
 	}, nil).Once()
 	engine.EXPECT().ControlWork(t.Context(), int64(9), "cancel").Return(nil).Once()
 	store.EXPECT().CancelIntent(int64(70), int64(9)).Return(db.IntentCleanup{Intents: 1, Facts: 2, Findings: 3, Activities: 4}, nil).Once()
-	engine.EXPECT().CancelWorkerSide("7", int64(70), int64(9)).Once()
+	side := mockruntime.NewMockSideRuntime(t)
+	side.EXPECT().CancelWorker("7", int64(70), int64(9)).Once()
 	engine.EXPECT().NotifyCancelled("7", int64(9), "方向", "错误方向").Once()
-	s := &service{registry: registry, engine: engine, nodes: store}
+	s := &service{registry: registry, engine: engine, nodes: store, side: side}
 	out, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{Action: "cancel", Reason: " 错误方向 ", Mode: "hard"})
 	require.NoError(t, err)
 	require.Empty(t, out.State)

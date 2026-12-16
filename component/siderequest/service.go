@@ -11,14 +11,12 @@ import (
 	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type service struct {
-	executor      executor
-	runs          *sideruntime.State
+	runs          sideruntime.Runtime
 	mentions      component.ChatMentions
 	store         db.SideRequestStore
 	conversations db.ConversationStore
@@ -27,7 +25,7 @@ type service struct {
 	nodes         db.ExplorationNodeStore
 }
 
-// New borrows the initialized database, model resources and run state.
+// New borrows the initialized database and shared run state.
 func New(cfg *config.Config) (component.SideRequest, error) {
 	requests, err := sideruntime.Lookup(cfg)
 	if err != nil {
@@ -41,13 +39,9 @@ func New(cfg *config.Config) (component.SideRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create side request component: %w", err)
 	}
-	models, err := llmruntime.Lookup(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create side request component: %w", err)
-	}
 	store := db.NewSideRequestStore()
 	return &service{
-		executor: &execution{store: store, models: models, outputTokens: cfg.SideRequestOutputTokens}, runs: requests, mentions: mentions, store: store,
+		runs: requests, mentions: mentions, store: store,
 		conversations: db.NewConversationStore(), tasks: db.NewTaskStore(),
 		registry: registry,
 		nodes:    db.NewExplorationNodeStore(),

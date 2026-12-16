@@ -9,6 +9,7 @@ import (
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
@@ -197,11 +198,15 @@ func TestDeleteCancelsOnlySelectedSideRequestsBeforePersistence(t *testing.T) {
 				name += " storage failure"
 			}
 			t.Run(name, func(t *testing.T) {
-				state := newSideRuns(t)
-				first := startSideRun(t, state, "first", dto.SideQuestionParent{ConversationID: 7})
-				second := startSideRun(t, state, "second", dto.SideQuestionParent{ConversationID: 8})
-				other := startSideRun(t, state, "other", dto.SideQuestionParent{ConversationID: 9})
-				task := startSideRun(t, state, "task", dto.SideQuestionParent{TaskID: 7})
+				state := mockruntime.NewMockSideRuntime(t)
+				first, cancelFirst := context.WithCancel(t.Context())
+				defer cancelFirst()
+				second, cancelSecond := context.WithCancel(t.Context())
+				defer cancelSecond()
+				state.EXPECT().CancelConversation(int64(7)).Run(func(int64) { cancelFirst() }).Once()
+				if batch {
+					state.EXPECT().CancelConversation(int64(8)).Run(func(int64) { cancelSecond() }).Once()
+				}
 				var canceled []int64
 				store := mocks.NewMockConversationStore(t)
 				turns := &convruntime.State{}
@@ -233,8 +238,6 @@ func TestDeleteCancelsOnlySelectedSideRequestsBeforePersistence(t *testing.T) {
 						require.Equal(t, []int64{7}, canceled)
 						require.NoError(t, second.Err())
 					}
-					require.NoError(t, other.Err())
-					require.NoError(t, task.Err())
 				}
 				var storageErr, err error
 				if fail {
@@ -278,8 +281,10 @@ func TestStopKeepsConversationBusyUntilRunnerFinishes(t *testing.T) {
 }
 
 func TestDeletingIdleConversationStillCancelsSideRequests(t *testing.T) {
-	state := newSideRuns(t)
-	ctx := startSideRun(t, state, "request", dto.SideQuestionParent{ConversationID: 7})
+	state := mockruntime.NewMockSideRuntime(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	state.EXPECT().CancelConversation(int64(7)).Run(func(int64) { cancel() }).Once()
 	store := mocks.NewMockConversationStore(t)
 	s := &service{store: store, turns: &convruntime.State{}, sideRuns: state}
 	store.EXPECT().DeleteConversation(int64(7)).Run(func(int64) {
@@ -549,9 +554,8 @@ func TestNewBorrowsApplicationContextWithoutInitializingDatabase(t *testing.T) {
 	t.Cleanup(releaseState)
 	_, err = New(cfg)
 	require.ErrorContains(t, err, "side request runtime is not initialized")
-	state := newSideRuns(t)
+	state := &sideruntime.State{}
 	registerSideRuns(t, cfg, state)
-	startSideRun(t, state, "existing", dto.SideQuestionParent{ConversationID: 7})
 	for range 2 {
 		component, err := New(cfg)
 		require.NoError(t, err)
@@ -561,9 +565,6 @@ func TestNewBorrowsApplicationContextWithoutInitializingDatabase(t *testing.T) {
 		require.Same(t, turns, s.turns)
 		require.Same(t, execution, s.execution)
 		require.True(t, s.turns.Running([]int64{7})[7])
-		count, busy := s.sideRuns.Occupancy(dto.SideQuestionParent{ConversationID: 7}.Key())
-		require.Equal(t, 1, count)
-		require.True(t, busy, "construction must preserve existing side requests")
 		require.NotNil(t, s.mentions)
 		require.Nil(t, db.GetDB())
 		cancel()
@@ -588,42 +589,6 @@ func TestListEmptyAndRuntimeSnapshot(t *testing.T) {
 	require.False(t, items[0].Running)
 	require.True(t, items[1].Running)
 	require.Error(t, (&service{}).Ready(t.Context()))
-}
-
-func newSideRuns(t *testing.T) *sideruntime.State {
-	t.Helper()
-	users := lifecycle.New()
-	state := sideruntime.New(t.Context(), users)
-	t.Cleanup(func() {
-		state.CancelWhere(func(dto.SideQuestionParent) bool { return true })
-		users.Wait()
-	})
-	return state
-}
-
-func startSideRun(t *testing.T, state *sideruntime.State, id string, parent dto.SideQuestionParent) context.Context {
-	t.Helper()
-	ctx, finish, ok := state.Begin()
-	require.True(t, ok)
-	started := make(chan context.Context, 1)
-	cleanup := make(chan struct{})
-	// Keep canceled requests registered until test cleanup, proving deletion
-	// does not wait for the worker's final persistence and cleanup.
-	t.Cleanup(func() { close(cleanup) })
-	unlock := state.LockCommands()
-	state.Start(ctx, time.Minute, id, parent, finish, func(ctx context.Context, _ context.CancelFunc) {
-		started <- ctx
-		<-ctx.Done()
-		<-cleanup
-	})
-	unlock()
-	select {
-	case ctx := <-started:
-		return ctx
-	case <-time.After(time.Second):
-		t.Fatal("side request did not start")
-		return nil
-	}
 }
 
 func registerSideRuns(t *testing.T, cfg *config.Config, state *sideruntime.State) {

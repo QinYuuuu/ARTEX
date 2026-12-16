@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
-	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,8 +30,6 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 			Context: t.Context(), Users: users, Tasks: mockdb.NewMockTaskStore(t),
 			Settings: settings, Nodes: nodes, Recovery: mockcomponent.NewMockTaskRecovery(t),
 			Intents: mockcomponent.NewMockTaskIntents(t), Events: &explorationruntime.Publisher{},
-			Side:             siderequest.New(t.Context(), users),
-			DrainSide:        func(context.Context, string) error { return nil },
 			RequestReconcile: func(func()) {}, Models: &testModels{}, Proxy: testProxy{},
 			Goals: mockcomponent.NewMockTaskGoals(t), Options: mockcomponent.NewMockAgentOptions(t),
 		})

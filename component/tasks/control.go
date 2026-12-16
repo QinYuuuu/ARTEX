@@ -207,8 +207,6 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 			if err != nil {
 				return out, err
 			}
-			s.engine.CancelWorkerSide(id, expID, iid)
-			s.engine.NotifyCancelled(id, iid, summary, reason)
 			out.Deleted = &dto.IntentCleanup{
 				Intents: cleanup.Intents, Facts: cleanup.Facts,
 				Findings: cleanup.Findings, Activities: cleanup.Activities,
@@ -218,10 +216,10 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 			if _, err := s.nodes.SoftDeleteIntent(expID, iid, reason); err != nil {
 				return out, err
 			}
-			s.engine.CancelWorkerSide(id, expID, iid)
-			s.engine.NotifyCancelled(id, iid, summary, reason)
 			out.State = db.StateIntentDeleted
 		}
+		s.side.CancelWorker(id, expID, iid)
+		s.engine.NotifyCancelled(id, iid, summary, reason)
 	default:
 		return out, fmt.Errorf("action must be pause|resume|cancel")
 	}

@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
-	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
 
 // PauseCause names the reason a runtime pause is requested. The task loop adapter
@@ -39,7 +38,6 @@ type Activity struct {
 type engine struct {
 	appCtx      context.Context
 	chat        Chat
-	drainSide   func(context.Context, string) error
 	agents      *agentCache
 	evictAgents func(string)
 	resources   *loopResources
@@ -47,7 +45,6 @@ type engine struct {
 	workers     *workers
 	control     *workControl
 	settings    db.SettingsStore
-	side        *siderequest.State
 	globalReady func() bool
 }
 
@@ -119,10 +116,6 @@ func (e *engine) RunDetachedIntent(ctx context.Context, id string, intentID int6
 		return apperrors.New(apperrors.NotFound, "task not found")
 	}
 	return e.workers.RunDetachedIntent(ctx, t, intentID, requestID, message, agentMessage)
-}
-
-func (e *engine) CancelWorkerSide(taskID string, expID, iid int64) {
-	e.side.CancelWorker(taskID, expID, iid)
 }
 
 func (e *engine) NotifyCancelled(id string, iid int64, summary, reason string) {

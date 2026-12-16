@@ -74,11 +74,11 @@ func (s *Setup) Bind(cfg *config.Config, jobs Reconciler) (Jobs, error) {
 		return Jobs{}, fmt.Errorf("initialize runtime bindings: %w", err)
 	}
 	s.agents = b.agents
-	if err := b.maintenance.Recover(b.ctx); err != nil {
+	if err := b.side.Recover(b.ctx); err != nil {
 		slog.Warn("recover side requests", "error", err)
 	}
 	return Jobs{
-		Context: b.ctx, Skills: syncer, Flush: b.maintenance.Flush,
+		Context: b.ctx, Skills: syncer, Flush: b.side.Flush,
 		Evidence: b.evidence, Reconcile: s.scheduler.ReconcileNow, Dir: s.dir,
 	}, nil
 }

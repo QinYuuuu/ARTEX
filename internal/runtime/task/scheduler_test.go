@@ -29,7 +29,6 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 	e := testEngine()
 	e.appCtx = t.Context()
 	e.chat = drainChat{}
-	e.drainSide = func(context.Context, string) error { return nil }
 	e.settings = settings
 	e.planner.Store = store
 	e.resources.Deadlines.Store = store

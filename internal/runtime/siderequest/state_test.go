@@ -2,84 +2,19 @@ package siderequest
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
-	"time"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/internal/lifecycle"
+	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/require"
 )
 
-func TestCancellationWaitsForExecutionCleanup(t *testing.T) {
-	users := lifecycle.New()
-	state := New(t.Context(), users)
-	parent, finish, ok := state.Begin()
-	require.True(t, ok)
-	cancelled := make(chan struct{})
-	persisted := make(chan struct{})
-	unlock := state.LockCommands()
-	state.Start(parent, time.Minute, "request", dto.SideQuestionParent{TaskID: 42}, finish, func(ctx context.Context, _ context.CancelFunc) {
-		<-ctx.Done()
-		close(cancelled)
-		<-persisted
-	})
-	unlock()
-	done := state.CancelWhere(func(p dto.SideQuestionParent) bool { return p.TaskID == 42 })[0]
-	users.Cancel(nil)
-	<-cancelled
-	count, busy := state.Occupancy(dto.SideQuestionParent{TaskID: 42}.Key())
-	require.Equal(t, 1, count)
-	require.True(t, busy)
-	select {
-	case <-done:
-		t.Fatal("completion published before final writes")
-	default:
-	}
-	waited := make(chan struct{})
-	go func() { users.Wait(); close(waited) }()
-	select {
-	case <-waited:
-		t.Fatal("shutdown skipped execution cleanup")
-	default:
-	}
-	close(persisted)
-	select {
-	case <-waited:
-	case <-time.After(time.Second):
-		t.Fatal("shutdown did not finish")
-	}
-	<-done
-	count, busy = state.Occupancy(dto.SideQuestionParent{TaskID: 42}.Key())
-	require.Zero(t, count)
-	require.False(t, busy)
-	_, _, ok = state.Begin()
-	require.False(t, ok)
-}
-
-func TestRuntimePreservesLifecycleContextAndTimeout(t *testing.T) {
-	type contextKey struct{}
-	owner, cancel := context.WithCancel(context.WithValue(t.Context(), contextKey{}, "publisher"))
-	defer cancel()
-	users := lifecycle.New()
-	state := New(owner, users)
-	parent, finish, ok := state.Begin()
-	require.True(t, ok)
-	require.Equal(t, "publisher", parent.Value(contextKey{}))
-	observed := make(chan error, 1)
-	unlock := state.LockCommands()
-	state.Start(parent, time.Millisecond, "request", dto.SideQuestionParent{}, finish, func(ctx context.Context, _ context.CancelFunc) {
-		<-ctx.Done()
-		observed <- ctx.Err()
-	})
-	unlock()
-	users.Wait()
-	require.ErrorIs(t, <-observed, context.DeadlineExceeded)
-	require.NoError(t, owner.Err())
-}
-
 func TestSnapshotsKeepNewestRunAndVersion(t *testing.T) {
-	state := &State{}
+	state := New(t.Context(), lifecycle.New(), nil, 0)
 	parent := dto.SideQuestionParent{TaskID: 7, ExplorationID: 70}
 	require.Nil(t, state.LatestSnapshot(parent))
 	want := dto.SideQuestionSnapshot{Parent: parent, RunID: 2, Version: 3, Model: dto.SideQuestionModel{Name: "latest"}}
@@ -108,9 +43,9 @@ func TestSnapshotsKeepNewestRunAndVersion(t *testing.T) {
 		state.PublishSnapshot(dto.SideQuestionSnapshot{Parent: other, RunID: 1})
 		require.Equal(t, &want, state.LatestSnapshot(parent))
 	}
-	require.True(t, state.HasPendingSnapshots(7))
-	require.True(t, state.HasPendingSnapshots(8))
-	require.False(t, state.HasPendingSnapshots(9))
+	require.True(t, state.hasPendingSnapshots(7))
+	require.True(t, state.hasPendingSnapshots(8))
+	require.False(t, state.hasPendingSnapshots(9))
 }
 
 func TestSnapshotCompletionPreservesNewPublicationsAndRetries(t *testing.T) {
@@ -129,41 +64,41 @@ func TestSnapshotCompletionPreservesNewPublicationsAndRetries(t *testing.T) {
 		{name: "new run during failure", next: &dto.SideQuestionSnapshot{Parent: parent, RunID: 3, Version: 1}, retry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state := &State{}
+			state := New(t.Context(), lifecycle.New(), nil, 0)
 			state.PublishSnapshot(first)
-			unlock := state.LockCommands()
-			defer unlock()
-			batch := state.TakePendingSnapshots()
+			require.NoError(t, state.lock(t.Context()))
+			defer state.unlock()
+			batch := state.takePendingSnapshots()
 			require.Equal(t, map[string]dto.SideQuestionSnapshot{parent.Key(): first}, batch)
 			require.Equal(t, &first, state.LatestSnapshot(parent), "in-flight persistence must not evict the cache")
 			if tc.next != nil {
 				state.PublishSnapshot(*tc.next)
 			}
-			state.CompleteSnapshot(first, tc.retry)
+			state.completeSnapshot(first, tc.retry)
 			want := tc.next
 			if want == nil && tc.retry {
 				want = &first
 			}
 			require.Equal(t, want, state.LatestSnapshot(parent))
-			require.Equal(t, want != nil, state.HasPendingSnapshots(7))
-			pending := state.TakePendingSnapshots()
+			require.Equal(t, want != nil, state.hasPendingSnapshots(7))
+			pending := state.takePendingSnapshots()
 			if want == nil {
 				require.Empty(t, pending)
 			} else {
 				require.Equal(t, map[string]dto.SideQuestionSnapshot{parent.Key(): *want}, pending)
-				state.CompleteSnapshot(*want, false)
+				state.completeSnapshot(*want, false)
 			}
 			// Successful writes and removed parents both discard the cache, but
 			// must retain the watermark against late or repeated publication.
 			state.PublishSnapshot(first)
 			require.Nil(t, state.LatestSnapshot(parent))
-			require.Empty(t, state.TakePendingSnapshots())
+			require.Empty(t, state.takePendingSnapshots())
 		})
 	}
 }
 
 func TestConcurrentSnapshotPublicationAndFlush(t *testing.T) {
-	state := &State{}
+	state := New(t.Context(), lifecycle.New(), nil, 0)
 	parent := dto.SideQuestionParent{ConversationID: 7}
 	var wg sync.WaitGroup
 	for version := int64(1); version <= 32; version++ {
@@ -174,23 +109,21 @@ func TestConcurrentSnapshotPublicationAndFlush(t *testing.T) {
 	}
 	wg.Go(func() {
 		for range 32 {
-			unlock := state.LockCommands()
-			for _, snap := range state.TakePendingSnapshots() {
-				state.CompleteSnapshot(snap, true)
+			require.NoError(t, state.lock(t.Context()))
+			for _, snap := range state.takePendingSnapshots() {
+				state.completeSnapshot(snap, true)
 			}
-			unlock()
+			state.unlock()
 		}
 	})
 	wg.Wait()
 	want := dto.SideQuestionSnapshot{Parent: parent, RunID: 1, Version: 32}
 	require.Equal(t, &want, state.LatestSnapshot(parent))
-	require.Equal(t, map[string]dto.SideQuestionSnapshot{parent.Key(): want}, state.TakePendingSnapshots())
+	require.Equal(t, map[string]dto.SideQuestionSnapshot{parent.Key(): want}, state.takePendingSnapshots())
 }
 
 func TestCancelWorkerMatchesWholeParent(t *testing.T) {
-	users := lifecycle.New()
-	state := New(t.Context(), users)
-	defer func() { users.Cancel(nil); users.Wait() }()
+	state := New(t.Context(), lifecycle.New(), nil, 0)
 	parents := []dto.SideQuestionParent{
 		{TaskID: 42, ExplorationID: 8, IntentID: 9},
 		{TaskID: 42, ExplorationID: 8},
@@ -201,13 +134,10 @@ func TestCancelWorkerMatchesWholeParent(t *testing.T) {
 	}
 	contexts := make([]context.Context, len(parents))
 	for i, p := range parents {
-		parent, finish, ok := state.Begin()
-		require.True(t, ok)
-		started := make(chan context.Context, 1)
-		unlock := state.LockCommands()
-		state.Start(parent, time.Minute, p.Key(), p, finish, func(ctx context.Context, _ context.CancelFunc) { started <- ctx; <-ctx.Done() })
-		unlock()
-		contexts[i] = <-started
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		state.runs[p.Key()] = run{parent: p, cancel: cancel}
+		contexts[i] = ctx
 	}
 	state.CancelWorker("42", 8, 9)
 	require.ErrorIs(t, contexts[0].Err(), context.Canceled)
@@ -215,4 +145,41 @@ func TestCancelWorkerMatchesWholeParent(t *testing.T) {
 		require.NoError(t, ctx.Err())
 	}
 	(*State)(nil).CancelWorker("42", 8, 9)
+}
+
+func TestClearAndConversationCancellationOnlyAffectSelectedParent(t *testing.T) {
+	state := New(t.Context(), lifecycle.New(), nil, 0)
+	store := mockdb.NewMockSideRequestStore(t)
+	state.store = store
+	parents := []dto.SideQuestionParent{{ConversationID: 7}, {ConversationID: 8}, {TaskID: 7, ExplorationID: 9}}
+	contexts := make([]context.Context, len(parents))
+	for i, p := range parents {
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		contexts[i] = ctx
+		state.runs[p.Key()] = run{parent: p, cancel: cancel}
+	}
+	failure := errors.New("clear failed")
+	store.EXPECT().Clear(t.Context(), parents[0].Key()).Run(func(context.Context, string) {
+		require.ErrorIs(t, contexts[0].Err(), context.Canceled)
+		require.NoError(t, contexts[1].Err())
+		require.NoError(t, contexts[2].Err())
+	}).Return(failure).Once()
+	require.ErrorIs(t, state.Clear(t.Context(), parents[0]), failure)
+	state.CancelConversation(8)
+	require.ErrorIs(t, contexts[1].Err(), context.Canceled)
+	require.NoError(t, contexts[2].Err())
+	require.Len(t, state.runs, 3)
+}
+
+func TestSnapshotReadKeepsNestedMessagesIndependent(t *testing.T) {
+	state := New(t.Context(), lifecycle.New(), nil, 0)
+	parent := dto.SideQuestionParent{ConversationID: 1}
+	snap := dto.SideQuestionSnapshot{Parent: parent, RunID: 3, Request: llm.CompletionRequest{Messages: []llm.Message{llm.UserText("original")}}}
+	state.PublishSnapshot(snap)
+	got := state.LatestSnapshot(parent)
+	require.NotNil(t, got)
+	got.Request.Messages[0].Content[0] = llm.TextBlock("changed")
+	require.Equal(t, "original", state.LatestSnapshot(parent).Request.Messages[0].Text())
+	require.Equal(t, "original", state.takePendingSnapshots()[parent.Key()].Request.Messages[0].Text())
 }

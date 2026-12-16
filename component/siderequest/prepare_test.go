@@ -10,7 +10,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
+
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +32,7 @@ func TestPrepareChecksAvailabilityBeforeID(t *testing.T) {
 		require.Equal(t, dto.SideRequestContext{}, out)
 		requirePrepareError(t, err, apperrors.Unavailable, "旁路服务不可用")
 	}
-	s := &service{store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}}
+	s := &service{store: mockdb.NewMockSideRequestStore(t), runs: mockruntime.NewMockSideRuntime(t)}
 	_, err := s.Prepare(t.Context(), dto.SideRequestParentRef{Kind: "conversation", ID: -1}, true)
 	requirePrepareError(t, err, apperrors.Invalid, "bad id")
 }
@@ -51,7 +51,7 @@ func TestPrepareConversationLookup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conversations := mockdb.NewMockConversationStore(t)
 			conversations.EXPECT().GetConversation(int64(7)).Return(tc.row, tc.err).Once()
-			s := &service{store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}, conversations: conversations}
+			s := &service{store: mockdb.NewMockSideRequestStore(t), runs: mockruntime.NewMockSideRuntime(t), conversations: conversations}
 			out, err := s.Prepare(t.Context(), dto.SideRequestParentRef{Kind: "conversation", ID: 7}, false)
 			switch {
 			case tc.err != nil:
@@ -117,7 +117,7 @@ func TestPrepareTaskAndWorkerValidation(t *testing.T) {
 				}
 			}
 			s := &service{
-				store: mockdb.NewMockSideRequestStore(t), runs: &sideruntime.State{}, registry: registry, tasks: tasks,
+				store: mockdb.NewMockSideRequestStore(t), runs: mockruntime.NewMockSideRuntime(t), registry: registry, tasks: tasks,
 				nodes: nodes,
 			}
 			kind := "main"
@@ -165,12 +165,13 @@ func TestPrepareSnapshotPrefersMemoryAndPreservesContext(t *testing.T) {
 			conversations.EXPECT().GetConversation(int64(7)).Return(&db.Conversation{ID: 7}, nil).Once()
 			snap := &dto.SideQuestionSnapshot{Parent: parent, RunID: 2, Version: 3}
 			var calls []string
-			runs := &sideruntime.State{}
+			runs := mockruntime.NewMockSideRuntime(t)
 			if tc.withSnapshot {
-				runs.PublishSnapshot(dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{ConversationID: 8}, RunID: 99})
+				var cached *dto.SideQuestionSnapshot
 				if tc.cached {
-					runs.PublishSnapshot(*snap)
+					cached = snap
 				}
+				runs.EXPECT().LatestSnapshot(parent).Return(cached).Once()
 			}
 			store := mockdb.NewMockSideRequestStore(t)
 			if tc.withSnapshot && !tc.cached {

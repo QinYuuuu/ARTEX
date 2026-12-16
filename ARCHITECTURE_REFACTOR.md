@@ -24,7 +24,7 @@ Runtime 不导入 Component，也不保存组件接口、方法值或闭包来�
 ### 迁移示例
 
 - **任务主对话**　[聊天组件](component/chat/service.go) 展开消息引用，按原文[解析规则指令](component/chat/fallback.go)，将原文、展开后的消息、附件、指定对话段和备用指令一次提交给 [`BeginTurn`](internal/runtime/task/chat.go)。有可用模型时返回受理结果，模型不可用时同步返回规则回复。两条路径都只写入一次用户消息。
-- **旁路提问**　[旁路运行模块](internal/runtime/siderequest/) 独立于任务包，接管回答执行、取消、快照缓存和刷盘。将[快照持久化](component/siderequest/maintenance.go)交给该模块调用 Store，保留最新版本、失败重试和退出前最终刷新。保留[每 250 毫秒触发一次](server/cron/snapshots.go)的频率，避免重复启动定时任务。删除和归档由相应组件依次等待任务和旁路提问结束，共用原有 10 秒等待预算，避免任务引擎通过 `DrainSide` 回调组件。
+- **旁路提问**　[组件](component/siderequest/commands.go)在预留期间复核任务删除屏障和请求幂等性，确认模型和并发额度后展开引用。[旁路运行模块](internal/runtime/siderequest/admission.go)按顺序写入快照和问题，登记取消能力后接管[回答执行和收尾](internal/runtime/siderequest/execution.go)。[快照刷盘](internal/runtime/siderequest/maintenance.go)沿用[每 250 毫秒一次](server/cron/snapshots.go)的调度，保留最新版本、失败重试和退出前最终刷新。删除和归档由相应组件依次等待任务和旁路提问结束，共用 10 秒等待预算。
 
 ### 待迁移的反向依赖
 
@@ -38,7 +38,7 @@ Runtime 不导入 Component，也不保存组件接口、方法值或闭包来�
 | [exploration](internal/runtime/exploration/publisher.go) | 活动写入 |
 | [hosttool](internal/runtime/hosttool/) | Agent 选项、Skill、同步、流量查询和证据处理 |
 
-还需检查跨包回调，尤其是[旁路回答](internal/runtime/siderequest/state.go)、[独立会话](internal/runtime/conversation/execution.go)、[Skill 同步](internal/runtime/skillsync/source.go)、[更新执行](internal/runtime/update/runtime.go)、[规则加载](internal/runtime/intercept/state.go)及[任务提交](internal/runtime/task/registry_lifecycle.go)。检查范围包括经 Agent 或启动装配间接调用组件的路径。
+还需检查跨包回调，尤其是[独立会话](internal/runtime/conversation/execution.go)、[Skill 同步](internal/runtime/skillsync/source.go)、[更新执行](internal/runtime/update/runtime.go)、[规则加载](internal/runtime/intercept/state.go)及[任务提交](internal/runtime/task/registry_lifecycle.go)。检查范围包括经 Agent 或启动装配间接调用组件的路径。
 
 ## 当前架构
 
@@ -68,7 +68,7 @@ Runtime 不导入 Component，也不保存组件接口、方法值或闭包来�
 - **任务启动**　[调度器](internal/runtime/task/scheduler.go) 在恢复时按需查询已有目标，查询失败时避免重复拆解。[第 0 轮](internal/runtime/task/goals.go) 沿用任务的取消上下文和模型链执行拆解。[目标组件](component/tasks/goals.go) 整理拆解结果，仅在没有有效结果时补写非空的原始目标。
 - **执行存储**　[意图组件](component/tasks/intents.go) 封装领取和条件状态更新。[活动组件](component/activity/writer.go) 处理写入重试和失败诊断，提交成功后由活动发布器广播。[工作循环](internal/runtime/task/workers.go) 通过 `db.LLMStore` 读取当前全局重试配置。任务组件通过 [db.TaskStore](db/tasks.go) 创建和加载任务，运行模块通过同一 Store 接口提交暂停、准入、排队、规划和超时收尾的状态。Store 接口统一定义在 db 包。
 - **写入与恢复**　跨 Store 事务由 `db` 协调，复用当前事务执行器并保持锁顺序。[生命周期写入](internal/runtime/task/writes.go) 提交后，在句柄锁内一次更新本次写入涉及的字段，保留元数据和继承范围。首次运行时间、截止时间和完成时间均取自 PostgreSQL 同一次写入的 `RETURNING` 结果。文件单独暂存，失败时逆序恢复，提交后清理。
-- **删除与归档**　共用[准入屏障](internal/runtime/task/scheduler.go)，[等待任务、聊天和旁路提问结束](internal/runtime/task/engine_lifecycle.go)的总时限为 10 秒，支持取消。提交前失败恢复屏障。[任务组件](component/tasks/delete.go) 协调文件、流量和数据库写入。删除提交后先移除句柄和引用，再停止执行并清缓存。提交后清理失败时返回告警，继续完成运行状态清理。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。
+- **删除与归档**　共用[准入屏障](internal/runtime/task/scheduler.go)，等待[任务和主对话](internal/runtime/task/engine_lifecycle.go)及[旁路提问](internal/runtime/siderequest/maintenance.go)结束的总时限为 10 秒，支持取消。提交前失败恢复屏障。[任务组件](component/tasks/delete.go) 协调文件、流量和数据库写入。删除提交后先移除句柄和引用，再停止执行并清缓存。提交后清理失败时返回告警，继续完成运行状态清理。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。
 
 ## 任务执行循环
 

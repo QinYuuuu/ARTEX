@@ -44,12 +44,19 @@ func (s *State) LatestSnapshot(parent dto.SideQuestionParent) *dto.SideQuestionS
 	if !ok {
 		return nil
 	}
+	// The request contains slices and tool schemas. A caller preparing a
+	// submission must not share them with the pending checkpoint.
+	request, err := CloneRequest(snap.Request)
+	if err != nil {
+		return nil
+	}
+	snap.Request = request
 	return &snap
 }
 
-// TakePendingSnapshots transfers one batch to the flusher. The caller holds
-// LockCommands until all completions, preserving serialization with submissions.
-func (s *State) TakePendingSnapshots() map[string]dto.SideQuestionSnapshot {
+// takePendingSnapshots transfers one batch to the flusher. The caller holds
+// the command lock until all completions, preserving serialization with submissions.
+func (s *State) takePendingSnapshots() map[string]dto.SideQuestionSnapshot {
 	c := &s.snapshots
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -58,9 +65,9 @@ func (s *State) TakePendingSnapshots() map[string]dto.SideQuestionSnapshot {
 	return pending
 }
 
-// CompleteSnapshot retains failed writes for retry without replacing newer
+// completeSnapshot retains failed writes for retry without replacing newer
 // publications. retry is false after persistence or when the parent is gone.
-func (s *State) CompleteSnapshot(snap dto.SideQuestionSnapshot, retry bool) {
+func (s *State) completeSnapshot(snap dto.SideQuestionSnapshot, retry bool) {
 	c := &s.snapshots
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -77,7 +84,7 @@ func (s *State) CompleteSnapshot(snap dto.SideQuestionSnapshot, retry bool) {
 	}
 }
 
-func (s *State) HasPendingSnapshots(taskID int64) bool {
+func (s *State) hasPendingSnapshots(taskID int64) bool {
 	c := &s.snapshots
 	c.mu.Lock()
 	defer c.mu.Unlock()

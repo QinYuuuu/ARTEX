@@ -46,15 +46,13 @@ func (e *engine) restoreState(t Handle, state LifecycleState) {
 	}
 }
 
-// DrainTask shares one budget across running operations, chat and side questions.
+// DrainTask uses the caller's shared deletion or archive deadline.
 func (e *engine) DrainTask(ctx context.Context, id, busyMessage string) error {
 	e.chat.Cancel(id, apperrors.AbortTaskDeleted)
-	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := e.waitIdle(drainCtx, id); err != nil {
+	if err := e.waitIdle(ctx, id); err != nil {
 		return errors.New(busyMessage)
 	}
-	return e.drainSide(drainCtx, id)
+	return nil
 }
 
 func (e *engine) waitIdle(ctx context.Context, id string) error {

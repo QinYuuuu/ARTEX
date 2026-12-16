@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
@@ -30,13 +32,27 @@ func TestDeleteAdmission(t *testing.T) {
 			ctx := t.Context()
 			scheduler := mockruntime.NewMockTaskScheduler(t)
 			engine := mockruntime.NewMockEngine(t)
-			s := &service{scheduler: scheduler, engine: engine}
+			side := mockruntime.NewMockSideRuntime(t)
+			s := &service{scheduler: scheduler, engine: engine, side: side}
 			begin := scheduler.EXPECT().BeginDelete("7").Return(!tc.duplicate).Once()
 			if !tc.duplicate {
-				mock.InOrder(begin,
-					engine.EXPECT().DrainTask(ctx, "7", deleteBusy).Return(errors.New(tc.message)).Once(),
-					scheduler.EXPECT().AbortDelete("7").Once(),
-				)
+				var shared context.Context
+				var busy error
+				if tc.name == "busy" {
+					busy = errors.New(tc.message)
+				}
+				calls := []*mock.Call{begin, engine.EXPECT().DrainTask(mock.Anything, "7", deleteBusy).Run(func(ctx context.Context, _ string, _ string) {
+					shared = ctx
+					deadline, ok := ctx.Deadline()
+					require.True(t, ok)
+					require.InDelta(t, 10, time.Until(deadline).Seconds(), 0.5)
+				}).Return(busy).Once()}
+				if tc.name == "side" {
+					calls = append(calls, side.EXPECT().DrainTask(mock.Anything, "7").Run(func(ctx context.Context, _ string) {
+						require.Same(t, shared, ctx)
+					}).Return(errors.New(tc.message)).Once())
+				}
+				mock.InOrder(append(calls, scheduler.EXPECT().AbortDelete("7").Once())...)
 			}
 			out, err := s.Delete(ctx, "7", dto.TaskDeleteOptions{})
 			require.Equal(t, apperrors.New(apperrors.Conflict, tc.message), err)
@@ -47,17 +63,19 @@ func TestDeleteAdmission(t *testing.T) {
 
 func TestDeleteAlreadyRemovedTask(t *testing.T) {
 	ctx := t.Context()
+	side := mockruntime.NewMockSideRuntime(t)
 	registry := mockruntime.NewMockTaskRegistry(t)
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	engine := mockruntime.NewMockEngine(t)
 	store := mockdb.NewMockTaskStore(t)
 	s := &service{
-		registry: registry, scheduler: scheduler, engine: engine, tasks: store,
+		side: side, registry: registry, scheduler: scheduler, engine: engine, tasks: store,
 		recorder: func() (trafficruntime.Recorder, error) { return nil, nil },
 	}
 	mock.InOrder(
 		scheduler.EXPECT().BeginDelete("7").Return(true).Once(),
-		engine.EXPECT().DrainTask(ctx, "7", deleteBusy).Return(nil).Once(),
+		engine.EXPECT().DrainTask(mock.Anything, "7", deleteBusy).Return(nil).Once(),
+		side.EXPECT().DrainTask(mock.Anything, "7").Return(nil).Once(),
 		store.EXPECT().GetTask(int64(7)).Return(nil, nil).Once(),
 		registry.EXPECT().Forget("7", int64(7)).Once(),
 		engine.EXPECT().StopTask("7").Once(),
@@ -81,6 +99,7 @@ func TestDeleteLifecycle(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
+			side := mockruntime.NewMockSideRuntime(t)
 			registry := mockruntime.NewMockTaskRegistry(t)
 			scheduler := mockruntime.NewMockTaskScheduler(t)
 			engine := mockruntime.NewMockEngine(t)
@@ -88,7 +107,7 @@ func TestDeleteLifecycle(t *testing.T) {
 			recorder := mockruntime.NewMockTrafficRecorder(t)
 			stage := mockruntime.NewMockTrafficDeleteStage(t)
 			s := &service{
-				registry: registry, scheduler: scheduler, engine: engine, tasks: store,
+				side: side, registry: registry, scheduler: scheduler, engine: engine, tasks: store,
 				recorder: func() (trafficruntime.Recorder, error) { return recorder, nil },
 			}
 			opts := dto.TaskDeleteOptions{DeleteTraffic: true, DeleteAssets: true, DeleteLLMRecords: true}
@@ -100,7 +119,8 @@ func TestDeleteLifecycle(t *testing.T) {
 				}).Return(db.TaskDeleteResult{AssetsDeleted: 1, AssetsDetached: 2, LLMRecordsDeleted: 3}, tc.storeErr).Once()
 			calls := []*mock.Call{
 				scheduler.EXPECT().BeginDelete("7").Return(true).Once(),
-				engine.EXPECT().DrainTask(ctx, "7", deleteBusy).Return(nil).Once(),
+				engine.EXPECT().DrainTask(mock.Anything, "7", deleteBusy).Return(nil).Once(),
+				side.EXPECT().DrainTask(mock.Anything, "7").Return(nil).Once(),
 				store.EXPECT().GetTask(int64(7)).Return(&db.Task{}, nil).Once(),
 				cascade,
 				recorder.EXPECT().StageDeleteHostsExact(hosts).Return(stage, nil).Once(),

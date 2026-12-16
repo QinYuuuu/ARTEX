@@ -10,7 +10,6 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/internal/lifecycle"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
@@ -26,7 +25,7 @@ func TestNewRequiresInitializedRuntime(t *testing.T) {
 
 func TestNewBorrowsExistingTaskRegistryAndSnapshotState(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
-	runs := sideruntime.New(t.Context(), lifecycle.New())
+	runs := sideruntime.New(t.Context(), lifecycle.New(), nil, 0)
 	snapshot := &dto.SideQuestionSnapshot{RunID: 1}
 	runs.PublishSnapshot(*snapshot)
 	release, err := sideruntime.Bind(cfg, t.Context(), runs)
@@ -38,11 +37,6 @@ func TestNewBorrowsExistingTaskRegistryAndSnapshotState(t *testing.T) {
 	releaseTasks, err := taskruntime.Bind(cfg, registry, nil)
 	require.NoError(t, err)
 	t.Cleanup(releaseTasks)
-	models := &llmruntime.Runtime{}
-	models.Initialize()
-	releaseModels, err := llmruntime.Bind(cfg, models)
-	require.NoError(t, err)
-	t.Cleanup(releaseModels)
 	first, err := New(cfg)
 	require.NoError(t, err)
 	second, err := New(cfg)

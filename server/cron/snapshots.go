@@ -6,7 +6,7 @@ import (
 )
 
 // StartSideSnapshots returns a completion signal covering the final flush.
-// The component flushes snapshots; the runtime owns their state and locks.
+// The side runtime owns both snapshot state and persistence.
 func (g *Manager) StartSideSnapshots(ctx context.Context, flush func()) <-chan struct{} {
 	done := make(chan struct{})
 	if !g.Go(ctx, "side-snapshots", func(ctx context.Context) {

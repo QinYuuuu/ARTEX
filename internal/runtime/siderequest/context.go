@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/common/dto"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -231,7 +230,7 @@ func (b *contextBuilder) compactSnapshot(ctx context.Context, base []llm.Message
 }
 
 func (b *contextBuilder) prepare(ctx context.Context, snapshot dto.SideQuestionSnapshot, question string, force bool) (llm.CompletionRequest, error) {
-	req, err := sideruntime.CloneRequest(snapshot.Request)
+	req, err := CloneRequest(snapshot.Request)
 	if err != nil {
 		return req, err
 	}

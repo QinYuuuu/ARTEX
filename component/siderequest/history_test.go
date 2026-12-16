@@ -8,8 +8,8 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -61,14 +61,11 @@ func TestHistoryPaginationAndSnapshot(t *testing.T) {
 				require.Equal(t, "conv-7", key)
 				return current, nil
 			}).Once()
-			s := &service{
-				executor: fakeExecutor{ProviderFunc: func(model dto.SideQuestionModel) (llm.Provider, error) {
-					calls = append(calls, "model")
-					require.Equal(t, prepared.Snapshot.Model, model)
-					return nil, tc.modelErr
-				}},
-				store: store,
+			runs := mockruntime.NewMockSideRuntime(t)
+			if tc.snapshot {
+				runs.EXPECT().CheckModel(prepared.Snapshot.Model).Run(func(dto.SideQuestionModel) { calls = append(calls, "model") }).Return(tc.modelErr).Once()
 			}
+			s := &service{runs: runs, store: store}
 			out, err := s.History(ctx, prepared, 100)
 			require.NoError(t, err)
 			if tc.count > 20 {

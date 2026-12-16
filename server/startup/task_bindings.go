@@ -11,11 +11,10 @@ import (
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy component.Intercept, runner hosttool.CustomRunner, releases *runtimeReleases) error {
+func (b *runtimeBindings) bindTasks(s *Setup, policy component.Intercept, runner hosttool.CustomRunner, releases *runtimeReleases) error {
 	cfg, ctx := s.runtimeConfig, b.ctx
 	events := &explorationruntime.Publisher{}
 	if s.pg != nil {
@@ -30,7 +29,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy co
 		Context: ctx, Users: s.life.userGroup(),
 		Tasks: s.taskStore, Settings: s.settingsStore, Nodes: s.nodeStore, Profiles: db.NewLLMStoreWithDB(s.pg),
 		Recovery: tasks.NewRecovery(), Intents: tasks.NewIntents(), Goals: tasks.NewGoals(), Interceptor: policy,
-		Events: events, Side: side, DrainSide: b.maintenance.DrainTask,
+		Events: events,
 		Models: s.models, Options: options, Dir: s.dir, Proxy: runner.Proxy, Recorder: b.evidence,
 		RequestReconcile: func(reconcile func()) { jobs.Reconcile(ctx, reconcile) },
 	})
