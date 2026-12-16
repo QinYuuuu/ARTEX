@@ -1,47 +1,70 @@
 package hosttool
 
 import (
-	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 
-	mockfiles "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/file/skills"
+	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSkillTools(t *testing.T) {
-	files := mockfiles.NewMockStore(t)
-	s := Skills{Files: files}
-	files.EXPECT().Stat("my-skill").Return(os.ErrNotExist).Once()
-	files.EXPECT().Create("my-skill", []byte("---\nname: my-skill\ndescription: does X\n---\n## do\n1. a")).Return(nil).Once()
-	in, _ := json.Marshal(map[string]any{
-		"name": "my-skill", "description": "does X", "instructions": "## do\n1. a",
-	})
-	res, err := s.toolCreateSkill().Call(context.Background(), in, nil)
-	if err != nil || res.IsError {
-		t.Fatalf("create_skill: err=%v result=%+v", err, res)
-	}
-	files.EXPECT().Stat("my-skill").Return(nil).Once()
-	if r, _ := s.toolCreateSkill().Call(context.Background(), in, nil); !r.IsError {
-		t.Fatal("duplicate create should error")
-	}
+	svc := mockcomponent.NewMockSkill(t)
+	s := Skills{Service: svc}
+	ctx := t.Context()
+	in := json.RawMessage(`{"name":"my-skill","description":"does X","instructions":"## do\n1. a"}`)
+	create := dto.SkillCreate{Name: "my-skill", Description: "does X", Instructions: "## do\n1. a"}
+	svc.EXPECT().Create(ctx, create).Return(create.Name, nil).Once()
+	res, err := s.toolCreateSkill().Call(ctx, in, nil)
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+	require.Contains(t, res.Flatten(), "skill created: my-skill")
 
-	// invalid name rejected.
-	bad, _ := json.Marshal(map[string]any{"name": "Bad Name", "description": "x"})
-	if r, _ := s.toolCreateSkill().Call(context.Background(), bad, nil); !r.IsError {
-		t.Fatal("invalid skill name should error")
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{apperrors.ErrSkillExists, "skill 已存在: my-skill"},
+		{apperrors.ErrSkillCreateName, "skill 名不合法"},
+		{apperrors.ErrSkillDescription, "description 必填"},
+		{apperrors.New(apperrors.Conflict, "managed"), "managed"},
+	} {
+		svc.EXPECT().Create(ctx, create).Return("", tc.err).Once()
+		res, err = s.toolCreateSkill().Call(ctx, in, nil)
+		require.NoError(t, err)
+		require.True(t, res.IsError)
+		require.Contains(t, res.Flatten(), tc.want)
 	}
+	create.Instructions = "## my-skill\n\n1. \n2. \n3. \n"
+	svc.EXPECT().Create(ctx, create).Return(create.Name, nil).Once()
+	res, err = s.toolCreateSkill().Call(ctx, json.RawMessage(`{"name":"my-skill","description":"does X"}`), nil)
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+}
 
-	files.EXPECT().Stat("my-skill").Return(nil).Twice()
-	files.EXPECT().Mkdir(filepath.Join("my-skill", "scripts")).Return(nil).Once()
-	files.EXPECT().Write(filepath.Join("my-skill", "scripts", "run.py"), []byte("print(1)")).Return(nil).Once()
-	up, _ := json.Marshal(map[string]any{"name": "my-skill", "file": "scripts/run.py", "content": "print(1)"})
-	if r, err := s.toolUpdateSkillFile().Call(context.Background(), up, nil); err != nil || r.IsError {
-		t.Fatalf("update_skill_file: err=%v result=%+v", err, r)
-	}
-	evil, _ := json.Marshal(map[string]any{"name": "my-skill", "file": "../escape.txt", "content": "x"})
-	if r, _ := s.toolUpdateSkillFile().Call(context.Background(), evil, nil); !r.IsError {
-		t.Fatal("path traversal should be rejected")
+func TestSkillWriteDelegatesAndKeepsToolMessages(t *testing.T) {
+	svc := mockcomponent.NewMockSkill(t)
+	s := Skills{Service: svc}
+	ctx := t.Context()
+	for _, tc := range []struct {
+		file, passed string
+		err          error
+		want         string
+	}{
+		{"  ", "SKILL.md", nil, "skill file written: demo/SKILL.md"},
+		{" ./file ", "./file", nil, "skill file written: demo/file"},
+		{"../escape", "../escape", apperrors.New(apperrors.Invalid, "invalid path"), "非法路径: invalid path"},
+		{"", "SKILL.md", apperrors.ErrSkillName, "skill 名不合法"},
+		{"", "SKILL.md", apperrors.New(apperrors.NotFound, "missing"), "skill 不存在: demo"},
+		{"", "SKILL.md", apperrors.New(apperrors.Conflict, "managed"), "managed"},
+	} {
+		svc.EXPECT().WriteFile(ctx, "demo", tc.passed, "new").Return(tc.err).Once()
+		in, _ := json.Marshal(map[string]string{"name": "demo", "file": tc.file, "content": "new"})
+		res, err := s.toolUpdateSkillFile().Call(ctx, in, nil)
+		require.NoError(t, err)
+		require.Equal(t, tc.err != nil, res.IsError)
+		require.Contains(t, res.Flatten(), tc.want)
 	}
 }

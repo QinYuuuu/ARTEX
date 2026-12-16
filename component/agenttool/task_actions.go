@@ -1,4 +1,4 @@
-package hosttool
+package agenttool
 
 import (
 	"context"
@@ -8,7 +8,8 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
-// taskToolActions is the boundary between task tools and live execution handles.
+// Tool assembly precedes task and model publication. Resolve the task
+// component on each call after both execution bindings are available.
 type taskToolActions struct {
 	cfg *config.Config
 }

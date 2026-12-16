@@ -622,3 +622,66 @@ func (_c *MockStore_Write_Call) RunAndReturn(run func(s string, bytes []byte) er
 	_c.Call.Return(run)
 	return _c
 }
+
+// WriteFile provides a mock function for the type MockStore
+func (_mock *MockStore) WriteFile(s string, s1 string, bytes []byte) error {
+	ret := _mock.Called(s, s1, bytes)
+
+	if len(ret) == 0 {
+		panic("no return value specified for WriteFile")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(string, string, []byte) error); ok {
+		r0 = returnFunc(s, s1, bytes)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockStore_WriteFile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'WriteFile'
+type MockStore_WriteFile_Call struct {
+	*mock.Call
+}
+
+// WriteFile is a helper method to define mock.On call
+//   - s string
+//   - s1 string
+//   - bytes []byte
+func (_e *MockStore_Expecter) WriteFile(s any, s1 any, bytes any) *MockStore_WriteFile_Call {
+	return &MockStore_WriteFile_Call{Call: _e.mock.On("WriteFile", s, s1, bytes)}
+}
+
+func (_c *MockStore_WriteFile_Call) Run(run func(s string, s1 string, bytes []byte)) *MockStore_WriteFile_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 string
+		if args[0] != nil {
+			arg0 = args[0].(string)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 []byte
+		if args[2] != nil {
+			arg2 = args[2].([]byte)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockStore_WriteFile_Call) Return(err error) *MockStore_WriteFile_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockStore_WriteFile_Call) RunAndReturn(run func(s string, s1 string, bytes []byte) error) *MockStore_WriteFile_Call {
+	_c.Call.Return(run)
+	return _c
+}

@@ -3,6 +3,7 @@ package skill
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -149,4 +150,34 @@ func TestMetadataPreservesInstructionBody(t *testing.T) {
 	mcps := []string{" new ", ""}
 	files.EXPECT().Write(filename, []byte("---\nname: demo\ncustom: unchanged\nmcps: new\n---\n# Body\n  keep spacing\n")).Return(nil).Once()
 	require.NoError(t, s.UpdateMeta(t.Context(), "demo", dto.SkillMeta{MCPs: &mcps}))
+}
+
+func TestSkillCreateValidationAndDefaultBody(t *testing.T) {
+	files := mockfiles.NewMockStore(t)
+	s := &service{files: files, runtime: runtimeFor("", dto.SkillSyncStatus{})}
+	_, err := s.Create(t.Context(), dto.SkillCreate{Name: "Bad Name"})
+	require.ErrorIs(t, err, apperrors.ErrSkillCreateName)
+	_, err = s.Create(t.Context(), dto.SkillCreate{Name: "demo"})
+	require.ErrorIs(t, err, apperrors.ErrSkillDescription)
+
+	in := dto.SkillCreate{Name: "demo", Description: "description"}
+	files.EXPECT().Stat("demo").Return(nil).Once()
+	_, err = s.Create(t.Context(), in)
+	require.ErrorIs(t, err, apperrors.ErrSkillExists)
+	files.EXPECT().Stat("demo").Return(os.ErrNotExist).Once()
+	files.EXPECT().Create("demo", []byte("---\nname: demo\ndescription: description\n---\n## demo\n\n<!-- Describe step-by-step instructions in Markdown. -->\n\n1. \n2. \n3. \n")).Return(nil).Once()
+	name, err := s.Create(t.Context(), in)
+	require.NoError(t, err)
+	require.Equal(t, "demo", name)
+}
+
+func TestSkillWriteChecksNameAndExistence(t *testing.T) {
+	files := mockfiles.NewMockStore(t)
+	s := &service{files: files, runtime: runtimeFor("", dto.SkillSyncStatus{})}
+	require.ErrorIs(t, s.WriteFile(t.Context(), "bad/name", "file", ""), apperrors.ErrSkillName)
+	files.EXPECT().Stat("missing").Return(os.ErrNotExist).Once()
+	requireKind(t, s.WriteFile(t.Context(), "missing", "file", ""), apperrors.NotFound)
+	files.EXPECT().Stat("demo").Return(nil).Once()
+	files.EXPECT().WriteFile("demo", "docs/file", []byte("new")).Return(nil).Once()
+	require.NoError(t, s.WriteFile(t.Context(), "demo", "docs/file", "new"))
 }

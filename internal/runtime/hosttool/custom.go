@@ -1,22 +1,14 @@
 package hosttool
 
 import (
-	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/builder/python"
+	tooldef "github.com/Autumn-27/artex/builder/tool"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
@@ -53,15 +45,6 @@ type commandExec struct {
 type scriptExec struct {
 	Code      string `json:"code"`
 	TimeoutMs int    `json:"timeout_ms"`
-}
-type httpExec struct {
-	Method            string            `json:"method"`
-	URL               string            `json:"url"`
-	Headers           map[string]string `json:"headers"`
-	Body              string            `json:"body"`
-	TimeoutMs         int               `json:"timeout_ms"`
-	Proxy             string            `json:"proxy"`
-	UseRecordingProxy bool              `json:"use_recording_proxy"`
 }
 
 func timeoutOr(ms, def int) time.Duration {
@@ -106,16 +89,7 @@ func (s CustomRunner) buildCustomTool(t *db.Tool) actool.CoreTool {
 		if params == nil {
 			params = map[string]any{}
 		}
-		switch kind {
-		case "command":
-			return s.runCommandTool(ctx, execRaw, params, tc)
-		case "script":
-			return s.runScriptTool(ctx, key, execRaw, params, tc)
-		case "http":
-			return s.runHTTPTool(ctx, execRaw, params, tc)
-		default:
-			return actool.Errorf("未知自定义工具类型: " + kind), nil
-		}
+		return s.run(ctx, kind, key, execRaw, params, tc)
 	}
 	return actool.Build(actool.Spec{
 		Name: key, Description: t.Description, Schema: schema,
@@ -152,7 +126,7 @@ func (s CustomRunner) runCommandTool(ctx context.Context, execRaw json.RawMessag
 	if strings.TrimSpace(spec.Command) == "" {
 		return actool.Errorf("command 为空"), nil
 	}
-	cmd := renderTemplate(spec.Command, params, shellQuote)
+	cmd := tooldef.RenderCommand(spec.Command, params)
 	// 复用 Bash 也在用的底层 run(经 Bash CoreTool.Call):自动继承安全 floor/超时/
 	// 代理 env/输出溢出。工具与 Bash 平级、共用底层,不经过 Bash 这个工具让模型调。
 	bashIn, _ := json.Marshal(map[string]any{"command": cmd})
@@ -184,180 +158,48 @@ func (s CustomRunner) runScriptTool(ctx context.Context, key string, execRaw jso
 		}
 		sessionEnv = tc.Env
 	}
-	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000))
+	input, env := tooldef.ScriptInput(params)
+	body, err := python.Execute(ctx, interp, python.Script{
+		Key: key, Code: spec.Code, WorkingDir: workDir, Stdin: input,
+		Env: slices.Concat(sessionEnv, env), Timeout: timeoutOr(spec.TimeoutMs, 120000),
+	})
+	return customResult(tc, body, err)
+}
+
+func (s CustomRunner) runHTTPTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+	var spec tooldef.HTTPExec
+	_ = json.Unmarshal(execRaw, &spec)
+	var address, cert string
+	if spec.UseRecordingProxy {
+		address, cert = s.Proxy.Snapshot()
+	}
+	body, err := tooldef.ExecuteHTTP(ctx, spec, params, address, cert)
+	return customResult(tc, body, err)
+}
+
+// Agent runs and management tests share the same output cap.
+func customResult(tc *actool.ToolContext, body string, err error) (actool.Result, error) {
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
 	return actool.Text(actool.Capture(tc, body)), nil
 }
 
-// execPython writes the code to a temp .py under workDir/.tools, runs it via interp
-// with the params JSON on stdin + scalar params mirrored to TOOL_<NAME> env, and
-// returns combined stdout+stderr (with a timeout/exit note). Standalone + testable.
-func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration) (string, error) {
-	toolsDir := filepath.Join(workDir, ".tools")
-	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
-		return "", err
-	}
-	f, err := os.CreateTemp(toolsDir, key+"-*.py")
-	if err != nil {
-		return "", err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if _, err := f.WriteString(code); err != nil {
-		f.Close()
-		return "", err
-	}
-	f.Close()
-
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	c := exec.CommandContext(runCtx, interp, tmp)
-	c.Dir = workDir
-	c.Env = append(os.Environ(), sessionEnv...) // 会话代理 env
-	for k, v := range params {                  // 标量参数镜像成 TOOL_<NAME>
-		if sv, ok := scalarStr(v); ok {
-			c.Env = append(c.Env, "TOOL_"+strings.ToUpper(k)+"="+sv)
-		}
-	}
-	pj, _ := json.Marshal(params)
-	c.Stdin = bytes.NewReader(pj) // 参数 JSON 走 stdin
-	out, err := c.CombinedOutput()
-	body := string(out)
-	if runCtx.Err() == context.DeadlineExceeded {
-		body += "\n... [超时终止] ..."
-	} else if err != nil {
-		body += "\n[exit: " + err.Error() + "]"
-	}
-	return body, nil
-}
-
-// ---------- http:原生请求 + 代理 ----------
-
-func (s CustomRunner) runHTTPTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
-	var spec httpExec
-	_ = json.Unmarshal(execRaw, &spec)
-	method := strings.ToUpper(strings.TrimSpace(spec.Method))
-	if method == "" {
-		method = "GET"
-	}
-	rawURL := renderTemplate(spec.URL, params, identity)
-	if strings.TrimSpace(rawURL) == "" {
-		return actool.Errorf("http url 为空"), nil
-	}
-	var bodyReader io.Reader
-	if spec.Body != "" {
-		bodyReader = strings.NewReader(renderTemplate(spec.Body, params, identity))
-	}
-	runCtx, cancel := context.WithTimeout(ctx, timeoutOr(spec.TimeoutMs, 30000))
-	defer cancel()
-	req, err := http.NewRequestWithContext(runCtx, method, rawURL, bodyReader)
-	if err != nil {
-		return actool.Errorf(err.Error()), nil
-	}
-	for k, v := range spec.Headers {
-		req.Header.Set(k, renderTemplate(v, params, identity))
-	}
-	client := &http.Client{Timeout: timeoutOr(spec.TimeoutMs, 30000)}
-	if tr := s.httpProxyTransport(spec); tr != nil {
-		client.Transport = tr
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return actool.Errorf("请求失败: " + err.Error()), nil
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	out := map[string]any{"status": resp.StatusCode, "body": string(respBody)}
-	b, _ := json.Marshal(out)
-	return actool.Text(actool.Capture(tc, string(b))), nil
-}
-
-// httpProxyTransport builds a Transport for the http tool's proxy config, or nil
-// (direct). use_recording_proxy routes through the recording proxy + trusts its CA.
-func (s CustomRunner) httpProxyTransport(spec httpExec) *http.Transport {
-	proxyStr := strings.TrimSpace(spec.Proxy)
-	var caFile string
-	if spec.UseRecordingProxy {
-		if addr, cert := s.Proxy.Snapshot(); addr != "" {
-			proxyStr = "http://" + addr
-			caFile = cert
-		}
-	}
-	if proxyStr == "" {
-		return nil
-	}
-	pu, err := url.Parse(proxyStr)
-	if err != nil {
-		return nil
-	}
-	tr := &http.Transport{Proxy: http.ProxyURL(pu)}
-	if caFile != "" {
-		if pem, err := os.ReadFile(caFile); err == nil {
-			pool := x509.NewCertPool()
-			if pool.AppendCertsFromPEM(pem) {
-				tr.TLSClientConfig = &tls.Config{RootCAs: pool}
-			}
-		}
-	}
-	return tr
-}
-
-// ---------- helpers ----------
-
-func identity(s string) string { return s }
-
-// shellQuote single-quotes a value for safe shell interpolation.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
-// renderTemplate replaces {name} placeholders with each param's rendered value.
-func renderTemplate(tmpl string, params map[string]any, quote func(string) string) string {
-	out := tmpl
-	for k, v := range params {
-		out = strings.ReplaceAll(out, "{"+k+"}", quote(valToStr(v)))
-	}
-	return out
-}
-
-// valToStr renders a param value: scalars as-is, arrays/objects as compact JSON.
-func valToStr(v any) string {
-	if sv, ok := scalarStr(v); ok {
-		return sv
-	}
-	b, _ := json.Marshal(v)
-	return string(b)
-}
-
-// scalarStr returns (string, true) for scalar values, ("", false) for arrays/objects.
-func scalarStr(v any) (string, bool) {
-	switch x := v.(type) {
-	case string:
-		return x, true
-	case bool:
-		return fmt.Sprintf("%t", x), true
-	case float64:
-		if x == float64(int64(x)) {
-			return fmt.Sprintf("%d", int64(x)), true
-		}
-		return fmt.Sprintf("%g", x), true
-	case nil:
-		return "", true
-	default:
-		return "", false
-	}
-}
-
-func (s CustomRunner) Test(ctx context.Context, in dto.ToolTestInput) dto.ToolTestResult {
-	tc := &actool.ToolContext{WorkingDir: s.Dir}
-	var result actool.Result
-	switch in.Kind {
+func (s CustomRunner) run(ctx context.Context, kind, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+	switch kind {
 	case "command":
-		result, _ = s.runCommandTool(ctx, in.Exec, in.Params, tc)
+		return s.runCommandTool(ctx, execRaw, params, tc)
 	case "script":
-		result, _ = s.runScriptTool(ctx, "test", in.Exec, in.Params, tc)
+		return s.runScriptTool(ctx, key, execRaw, params, tc)
 	case "http":
-		result, _ = s.runHTTPTool(ctx, in.Exec, in.Params, tc)
+		return s.runHTTPTool(ctx, execRaw, params, tc)
+	default:
+		return actool.Errorf("未知自定义工具类型: " + kind), nil
 	}
+}
+
+// Test uses the same dispatch and output capture as an agent call.
+func (s CustomRunner) Test(ctx context.Context, in dto.ToolTestInput) dto.ToolTestResult {
+	result, _ := s.run(ctx, in.Kind, "test", in.Exec, in.Params, &actool.ToolContext{WorkingDir: s.Dir})
 	return dto.ToolTestResult{Output: result.Flatten(), IsError: result.IsError}
 }

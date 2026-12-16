@@ -590,3 +590,18 @@ func TestStartFindingRetestReportsChatAndShutdown(t *testing.T) {
 	require.Equal(t, apperrors.Unavailable, app.Kind)
 	require.Equal(t, "服务正在停止", app.Message)
 }
+
+func TestEvidenceTrafficAccess(t *testing.T) {
+	evidence := &findingEvidence{}
+	task := dto.ExplorationTask{ID: "5", SourceTaskIDs: []int64{7}}
+	own, inherited, other := int64(5), int64(7), int64(8)
+	require.NoError(t, evidence.CheckTrafficAccess(task, &own, true))
+	require.NoError(t, evidence.CheckTrafficAccess(task, &inherited, false))
+	var app *apperrors.Error
+	require.ErrorAs(t, evidence.CheckTrafficAccess(task, &inherited, true), &app)
+	require.Equal(t, apperrors.Forbidden, app.Kind)
+	for _, owner := range []*int64{&other, nil} {
+		require.ErrorAs(t, evidence.CheckTrafficAccess(task, owner, false), &app)
+		require.Equal(t, apperrors.NotFound, app.Kind)
+	}
+}

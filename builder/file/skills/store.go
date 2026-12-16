@@ -23,6 +23,7 @@ type Store interface {
 	Stat(string) error
 	Read(string) ([]byte, error)
 	Write(string, []byte) error
+	WriteFile(string, string, []byte) error
 	Mkdir(string) error
 	Remove(string) error
 	Files(string) ([]string, error)
@@ -43,6 +44,21 @@ func (s *store) Read(p string) ([]byte, error) { return os.ReadFile(filepath.Joi
 func (s *store) Write(p string, b []byte) error {
 	return os.WriteFile(filepath.Join(s.skillDir, p), b, 0o644)
 }
+
+// WriteFile validates the relative path before creating any parent directories.
+// Metadata updates use Write directly and never recreate a missing directory.
+func (s *store) WriteFile(name, file string, content []byte) error {
+	clean, msg := RelativePath(file)
+	if msg != "" {
+		return apperrors.New(apperrors.Invalid, msg)
+	}
+	full := filepath.Join(name, clean)
+	if err := s.Mkdir(filepath.Dir(full)); err != nil {
+		return err
+	}
+	return s.Write(full, content)
+}
+
 func (s *store) Mkdir(p string) error  { return os.MkdirAll(filepath.Join(s.skillDir, p), 0o755) }
 func (s *store) Remove(p string) error { return os.RemoveAll(filepath.Join(s.skillDir, p)) }
 func (s *store) Files(p string) ([]string, error) {

@@ -38,13 +38,22 @@ func (s *service) FindingTrafficAccess(ctx context.Context, id int64, contextTas
 		if !ok {
 			return apperrors.New(apperrors.NotFound, "context task not found")
 		}
-		_, inherited, allowed := FindingProvenance(task, row.TaskID)
-		if !allowed {
-			return apperrors.New(apperrors.NotFound, "finding not available in task context")
-		}
-		if write && inherited {
-			return apperrors.New(apperrors.Forbidden, "继承漏洞只读，请在来源任务中修改")
-		}
+		return checkTrafficAccess(task, row.TaskID, write)
+	}
+	return nil
+}
+
+func (*findingEvidence) CheckTrafficAccess(task dto.ExplorationTask, owner *int64, write bool) error {
+	return checkTrafficAccess(task, owner, write)
+}
+
+func checkTrafficAccess(task dto.ExplorationTask, owner *int64, write bool) error {
+	_, inherited, allowed := FindingProvenance(task, owner)
+	if !allowed {
+		return apperrors.New(apperrors.NotFound, "finding not available in task context")
+	}
+	if write && inherited {
+		return apperrors.New(apperrors.Forbidden, "继承漏洞只读，请在来源任务中修改")
 	}
 	return nil
 }

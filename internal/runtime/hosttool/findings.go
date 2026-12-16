@@ -8,9 +8,8 @@ import (
 	"strconv"
 
 	"github.com/Autumn-27/artex/agent"
-	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	actool "github.com/Autumn-27/norma/tool"
@@ -62,7 +61,7 @@ func (s Findings) toolUpdateFindingReport() actool.CoreTool {
 		})
 }
 
-// deriveTaskStatus mirrors listTasks' status derivation for the list_tasks tool.
+// Omit full headers when returning a list of bindings.
 func trafficSummary(in *db.FindingTraffic) *db.FindingTraffic {
 	out := *in
 	out.Bindings = append([]db.FindingTrafficBinding{}, in.Bindings...)
@@ -120,6 +119,7 @@ func (s Findings) toolGetFindingTraffic() actool.CoreTool {
 			return jsonResult(result)
 		})
 }
+
 func (s Findings) agentFindingTrafficAccess(ctx context.Context, id int64, write bool) error {
 	if id <= 0 {
 		return errors.New("finding_id 必须为独立漏洞记录 ID；不是探索节点 ID")
@@ -132,16 +132,21 @@ func (s Findings) agentFindingTrafficAccess(ctx context.Context, id int64, write
 		return fmt.Errorf("%w：finding_id=%d。证据工具使用独立漏洞记录 ID，请从 list_task_findings / get_task_node_detail 的 finding_id 字段读取；不要传 id / finding_node_id", db.ErrFindingNotFound, id)
 	}
 	if ri := agent.RunInfoFrom(ctx); ri.TaskID > 0 {
-		task := s.Registry.Resolve(strconv.FormatInt(ri.TaskID, 10))
-		if task == nil {
+		task, ok := s.Registry.ResolveExplorationTask(strconv.FormatInt(ri.TaskID, 10))
+		if !ok {
 			return errors.New("任务不存在")
 		}
-		_, inherited, allowed := exploration.FindingProvenance(dto.ExplorationTask{ID: task.TaskID(), SourceTaskIDs: task.Snapshot().Lifecycle.SourceTaskIDs}, f.TaskID)
-		if !allowed {
-			return errors.New("当前任务不可读取该漏洞")
-		}
-		if write && inherited {
-			return errors.New("继承漏洞的流量证据只读，请到来源任务修改")
+		if err := s.Evidence.CheckTrafficAccess(task, f.TaskID, write); err != nil {
+			var app *apperrors.Error
+			if errors.As(err, &app) {
+				switch app.Kind {
+				case apperrors.NotFound:
+					return errors.New("当前任务不可读取该漏洞")
+				case apperrors.Forbidden:
+					return errors.New("继承漏洞的流量证据只读，请到来源任务修改")
+				}
+			}
+			return err
 		}
 	}
 	return nil

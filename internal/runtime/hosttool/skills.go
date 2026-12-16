@@ -3,22 +3,21 @@ package hosttool
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/Autumn-27/artex/builder/file/skills"
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	skillcomponent "github.com/Autumn-27/artex/component/skill"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
 type Skills struct {
 	Context context.Context
 	Sync    component.SkillSync
-	Files   skills.Store
+	Service component.Skill
 }
 
 func (s Skills) Tools() []actool.CoreTool {
@@ -29,10 +28,6 @@ func (s Skills) Tools() []actool.CoreTool {
 		s.toolSyncSkillGitSource(),
 		s.toolPushSkillChanges(),
 	}
-}
-
-func (s Skills) managedSkills() bool {
-	return s.Sync != nil && s.Sync.Status().Managed
 }
 
 func (s Skills) toolGetSkillGitSource() actool.CoreTool {
@@ -96,6 +91,7 @@ func (s Skills) toolPushSkillChanges() actool.CoreTool {
 			return jsonResult(out)
 		})
 }
+
 func (s Skills) toolCreateSkill() actool.CoreTool {
 	return wrTool("create_skill",
 		"创建一个新 skill(写 SKILL.md，agentskills.io 规范)。name 小写字母/数字/连字符。",
@@ -104,35 +100,24 @@ func (s Skills) toolCreateSkill() actool.CoreTool {
 			"description":  strParam("skill 描述(必填，说明它做什么/何时用)"),
 			"instructions": strParam("Markdown 正文说明(可选)"),
 		}, "name", "description"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Name, Description, Instructions string }
-			if s.managedSkills() {
-				return actool.Errorf(skillcomponent.ManagedMessage), nil
-			}
 			_ = json.Unmarshal(in, &a)
-			if !skillcomponent.ValidName(a.Name) {
+			if strings.TrimSpace(a.Instructions) == "" {
+				a.Instructions = fmt.Sprintf("## %s\n\n1. \n2. \n3. \n", a.Name)
+			}
+			name, err := s.Service.Create(ctx, dto.SkillCreate{Name: a.Name, Description: a.Description, Instructions: a.Instructions})
+			switch {
+			case errors.Is(err, apperrors.ErrSkillCreateName):
 				return actool.Errorf("skill 名不合法(小写字母开头，仅字母/数字/连字符，≤64)"), nil
-			}
-			if strings.TrimSpace(a.Description) == "" {
+			case errors.Is(err, apperrors.ErrSkillDescription):
 				return actool.Errorf("description 必填"), nil
-			}
-			if err := s.Files.Stat(a.Name); err == nil {
+			case errors.Is(err, apperrors.ErrSkillExists):
 				return actool.Errorf("skill 已存在: " + a.Name), nil
-			}
-			var b strings.Builder
-			b.WriteString("---\n")
-			fmt.Fprintf(&b, "name: %s\n", a.Name)
-			fmt.Fprintf(&b, "description: %s\n", a.Description)
-			b.WriteString("---\n")
-			if strings.TrimSpace(a.Instructions) != "" {
-				b.WriteString(a.Instructions)
-			} else {
-				fmt.Fprintf(&b, "## %s\n\n1. \n2. \n3. \n", a.Name)
-			}
-			if err := s.Files.Create(a.Name, []byte(b.String())); err != nil {
+			case err != nil:
 				return actool.Errorf(err.Error()), nil
 			}
-			return actool.Text("skill created: " + a.Name), nil
+			return actool.Text("skill created: " + name), nil
 		})
 }
 
@@ -144,33 +129,26 @@ func (s Skills) toolUpdateSkillFile() actool.CoreTool {
 			"file":    strParam("相对路径(可选，默认 SKILL.md，如 scripts/run.py)"),
 			"content": strParam("文件完整内容"),
 		}, "name", "content"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Name, File, Content string }
-			if s.managedSkills() {
-				return actool.Errorf(skillcomponent.ManagedMessage), nil
-			}
 			_ = json.Unmarshal(in, &a)
-			if !skillcomponent.ValidName(a.Name) {
-				return actool.Errorf("skill 名不合法"), nil
+			file := strings.TrimSpace(a.File)
+			if file == "" {
+				file = "SKILL.md"
 			}
-			if err := s.Files.Stat(a.Name); os.IsNotExist(err) {
-				return actool.Errorf("skill 不存在: " + a.Name), nil
+			if err := s.Service.WriteFile(ctx, a.Name, file, a.Content); err != nil {
+				var app *apperrors.Error
+				switch {
+				case errors.Is(err, apperrors.ErrSkillName):
+					return actool.Errorf("skill 名不合法"), nil
+				case errors.As(err, &app) && app.Kind == apperrors.NotFound:
+					return actool.Errorf("skill 不存在: " + a.Name), nil
+				case errors.As(err, &app) && app.Kind == apperrors.Invalid:
+					return actool.Errorf("非法路径: " + err.Error()), nil
+				default:
+					return actool.Errorf(err.Error()), nil
+				}
 			}
-			rel := strings.TrimSpace(a.File)
-			if rel == "" {
-				rel = "SKILL.md"
-			}
-			clean, msg := skillcomponent.RelativePath(rel)
-			if msg != "" {
-				return actool.Errorf("非法路径: " + msg), nil
-			}
-			full := filepath.Join(a.Name, clean)
-			if err := s.Files.Mkdir(filepath.Dir(full)); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			if err := s.Files.Write(full, []byte(a.Content)); err != nil {
-				return actool.Errorf(err.Error()), nil
-			}
-			return actool.Text("skill file written: " + a.Name + "/" + clean), nil
+			return actool.Text("skill file written: " + a.Name + "/" + filepath.Clean(file)), nil
 		})
 }

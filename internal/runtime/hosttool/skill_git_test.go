@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component/skillsync"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 )
 
 type skillSourceStub struct {
@@ -36,13 +34,13 @@ func (s *skillSourceStub) PushChanges(ctx context.Context, change dto.SkillChang
 func TestPushSkillToolKeepsPublicationSeparateFromSync(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		t.Run(fmt.Sprint(conflict), func(t *testing.T) {
-			stub := &skillSourceStub{startErr: skillsync.ErrBusy}
+			stub := &skillSourceStub{startErr: apperrors.ErrSkillSyncBusy}
 			stub.pushFn = func(_ context.Context, c dto.SkillChangeSet) (dto.SkillPushResult, error) {
 				if c.BaseCommit != "base" || len(c.Files) != 1 || c.Files[0].Path != "example/SKILL.md" {
 					t.Fatalf("input lost: %+v", c)
 				}
 				if conflict {
-					return dto.SkillPushResult{Conflict: true, DraftPath: "draft"}, skillsync.ErrConflict
+					return dto.SkillPushResult{Conflict: true, DraftPath: "draft"}, errors.New("branch changed")
 				}
 				return dto.SkillPushResult{Published: true, Commit: "new"}, nil
 			}
@@ -68,35 +66,5 @@ func TestSkillGitSourceToolUsesOneSnapshot(t *testing.T) {
 	b, _ := json.Marshal(result)
 	if !strings.Contains(string(b), "captured-root") || strings.Contains(string(b), "newer-root") {
 		t.Fatal("commit and file root came from different snapshots")
-	}
-}
-
-func TestSkillGitManagedWritesAndReads(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "example"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "example", "SKILL.md"), []byte("snapshot content"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	s := Skills{Sync: &skillSourceStub{root: root, status: dto.SkillSyncStatus{Managed: true}}}
-	for _, tool := range []struct {
-		name  string
-		input string
-	}{
-		{"create", `{"name":"new","description":"x"}`},
-		{"update", `{"name":"example","content":"overwrite"}`},
-	} {
-		var failed bool
-		if tool.name == "create" {
-			result, _ := s.toolCreateSkill().Call(t.Context(), json.RawMessage(tool.input), nil)
-			failed = result.IsError
-		} else {
-			result, _ := s.toolUpdateSkillFile().Call(t.Context(), json.RawMessage(tool.input), nil)
-			failed = result.IsError
-		}
-		if !failed {
-			t.Fatalf("%s allowed managed write", tool.name)
-		}
 	}
 }

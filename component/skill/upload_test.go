@@ -37,34 +37,6 @@ func TestValidSkillName(t *testing.T) {
 	}
 }
 
-func TestSkillRelPath(t *testing.T) {
-	ok := map[string]string{
-		"SKILL.md":           "SKILL.md",
-		"scripts/run.py":     "scripts/run.py",
-		"参考/中文说明.md":         "参考/中文说明.md",
-		"references/a b.txt": "references/a b.txt",
-		"./SKILL.md":         "SKILL.md",
-		"assets/图片-1_v2.png": "assets/图片-1_v2.png",
-	}
-	for in, want := range ok {
-		got, msg := RelativePath(in)
-		if msg != "" || got != want {
-			t.Errorf("RelativePath(%q) = (%q, %q), want (%q, \"\")", in, got, msg, want)
-		}
-	}
-	bad := []string{
-		"", "../etc/passwd", "a/../../b", "/abs/path", "a//b", `..\..\x`,
-		"%2e%2e/x", "a\x00b", "中文 名.md", "中‮文.md", "a#b.md", "a?b.md",
-		"a:b.md", string([]byte{0xd6, 0xd0}) + ".md", // 裸 GBK 字节：非法 UTF-8
-		strings.Repeat("a", maxSkillPathLen+1),
-	}
-	for _, in := range bad {
-		if got, msg := RelativePath(in); msg == "" {
-			t.Errorf("RelativePath(%q) = (%q, \"\"), want rejection", in, got)
-		}
-	}
-}
-
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
@@ -209,12 +181,5 @@ func TestUploadSkillRejectsTraversal(t *testing.T) {
 	requireKind(t, err, apperrors.Invalid)
 	if msg := err.Error(); !strings.Contains(msg, "非法路径") {
 		t.Fatalf("error = %q, want 非法路径", msg)
-	}
-}
-
-func TestSkillNameFromFrontmatterQuoted(t *testing.T) {
-	got := skillNameFromFrontmatter([]byte("---\nname: \"中文技能\"\ndescription: x\n---\n"))
-	if got != "中文技能" {
-		t.Fatalf("name = %q, want 中文技能", got)
 	}
 }
