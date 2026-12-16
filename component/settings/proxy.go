@@ -11,11 +11,6 @@ import (
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
-type proxySource interface {
-	Snapshot() (string, string)
-	SetUpstreamProxy(string) error
-}
-
 // SyncBrowserProxy applies the persisted settings once at application startup.
 func SyncBrowserProxy(cfg *config.Config) {
 	proxy, err := trafficruntime.Lookup(cfg)
@@ -35,7 +30,7 @@ const browserMCPName = "browser"
 // recording proxy (--proxy-server) and trust its MITM CA (NODE_EXTRA_CA_CERTS);
 // capture off → strip both. Idempotent, and a no-op if the user deleted/renamed the
 // MCP. Settings snapshots release their lock before this performs I/O.
-func syncBrowserMCPProxy(store db.MCPStore, source proxySource) {
+func syncBrowserMCPProxy(store db.MCPStore, source trafficruntime.Proxy) {
 	if store == nil {
 		return
 	}

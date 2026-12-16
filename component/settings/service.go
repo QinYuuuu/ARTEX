@@ -21,7 +21,7 @@ import (
 
 type service struct {
 	Reader
-	proxy     proxySource
+	proxy     trafficruntime.Proxy
 	mcp       db.MCPStore
 	scheduler taskruntime.Scheduler
 	models    llmruntime.ModelRuntime

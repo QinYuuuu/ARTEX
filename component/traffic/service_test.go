@@ -15,7 +15,6 @@ import (
 	"github.com/Autumn-27/artex/builder/store/database/sqlite"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/stretchr/testify/require"
 )
 
@@ -27,9 +26,10 @@ func requireKind(t *testing.T, err error, kind apperrors.Kind) {
 }
 func TestListPreservesQueryAndPartialFailures(t *testing.T) {
 	store := mocksqlite.NewMockExchangeStore(t)
-	state := mockruntime.NewMockSettingsState(t)
-	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: "upstream"}).Twice()
-	s := &service{exchanges: store, runtime: trafficruntime.AgentProxy{Settings: state}}
+	proxy := mockruntime.NewMockTrafficProxy(t)
+	proxy.EXPECT().State().Return(dto.TrafficState{Proxy: "upstream"}).Once()
+	proxy.EXPECT().State().Return(dto.TrafficState{Enabled: true, Proxy: "capture"}).Once()
+	s := &service{exchanges: store, proxy: proxy}
 	q := dto.TrafficQuery{Host: "example", Method: "post", Query: "text", Body: "body", Path: "path", Status: "4xx", RespMin: -1, RespMax: 100, Sort: "resp_len", Order: "asc", Page: -2, Size: 999}
 	filter := sqlite.PageQuery{Host: q.Host, Method: q.Method, Query: q.Query, Body: q.Body, Path: q.Path, Status: q.Status, RespMin: q.RespMin, RespMax: q.RespMax, Sort: q.Sort, Order: q.Order}
 	store.EXPECT().Page(filter, -2, 999).Return([]sqlite.ExchangeMeta{{ID: "flow", TS: 1, Host: "example", Method: "POST", URL: "https://example/path", Status: 404, ContentType: "text/plain", RespLen: 50}}, 7, nil).Once()
@@ -46,6 +46,8 @@ func TestListPreservesQueryAndPartialFailures(t *testing.T) {
 	store.EXPECT().Page(filter, -2, 999).Return(nil, 3, errors.New("page failed")).Once()
 	store.EXPECT().Count().Return(0, errors.New("count failed")).Once()
 	out = s.List(t.Context(), q)
+	require.True(t, out.Enabled)
+	require.Equal(t, "capture", out.Proxy)
 	require.Equal(t, 3, out.Total)
 	require.NotNil(t, out.Exchanges)
 	require.Empty(t, out.Exchanges)
@@ -80,7 +82,7 @@ func TestDisabledAndHostNullContracts(t *testing.T) {
 	require.Equal(t, []dto.TrafficHost{{Host: "x", Count: 2}}, hosts)
 }
 func TestDeletionRulesAndFailurePropagation(t *testing.T) {
-	store := mockruntime.NewMockRecording(t)
+	store := mockruntime.NewMockTrafficRecorder(t)
 	s := &service{exchanges: mocksqlite.NewMockExchangeStore(t), recorder: store}
 	_, err := s.DeleteHost(t.Context(), "  ")
 	requireKind(t, err, apperrors.Invalid)

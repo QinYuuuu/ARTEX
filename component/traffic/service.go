@@ -19,8 +19,8 @@ type service struct {
 	exchanges sqlite.ExchangeReader
 	files     trafficfile.Reader
 	bodies    sqlite.ExchangeBodyStore
-	recorder  trafficruntime.Recording
-	runtime   trafficruntime.AgentProxy
+	recorder  trafficruntime.Recorder
+	proxy     trafficruntime.Proxy
 	downloads trafficruntime.Downloads
 }
 
@@ -31,7 +31,7 @@ func New(cfg *config.Config) (component.Traffic, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &service{runtime: runtime, downloads: trafficruntime.Get()}
+	s := &service{proxy: runtime, downloads: trafficruntime.Get()}
 	if recorder := runtime.Recorder; recorder != nil {
 		s.exchanges = recorder.Exchanges()
 		s.files = recorder.Files()
@@ -55,7 +55,7 @@ func (s *service) List(_ context.Context, q dto.TrafficQuery) dto.TrafficPage {
 	}
 	rows, matched, _ := s.exchanges.Page(sqlite.PageQuery{Host: q.Host, Method: q.Method, Query: q.Query, Body: q.Body, Path: q.Path, Status: q.Status, RespMin: q.RespMin, RespMax: q.RespMax, Sort: q.Sort, Order: q.Order}, q.Page, q.Size)
 	count, _ := s.exchanges.Count()
-	state := s.runtime.State()
+	state := s.proxy.State()
 	out.Available = true
 	out.Enabled = state.Enabled
 	out.Proxy = state.Proxy

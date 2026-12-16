@@ -63,7 +63,7 @@ type fixture struct {
 	events        []string
 	recording     bool
 	rebuildErr    error
-	proxyErr      error
+	proxy         *mockruntime.MockTrafficProxy
 }
 
 func newFixture(t *testing.T, snapshots ...dto.WebSearchState) *fixture {
@@ -101,16 +101,15 @@ func newFixture(t *testing.T, snapshots ...dto.WebSearchState) *fixture {
 	}).Maybe()
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	scheduler.EXPECT().Reconcile().Run(func() { f.events = append(f.events, "reconcile") }).Maybe()
-	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: state}, models: models, scheduler: scheduler, proxy: f}
+	f.proxy = mockruntime.NewMockTrafficProxy(t)
+	f.s = &service{Reader: Reader{store: f.store, profiles: f.store, state: state}, models: models, scheduler: scheduler, proxy: f.proxy}
 	return f
 }
 
-func (f *fixture) Snapshot() (string, string) {
-	return f.runtime.GlobalProxy, ""
-}
-func (f *fixture) SetUpstreamProxy(address string) error {
-	f.events = append(f.events, "apply:"+address)
-	return f.proxyErr
+func (f *fixture) expectUpstreamProxy(address string, err error) {
+	f.proxy.EXPECT().SetUpstreamProxy(address).Run(func(applied string) {
+		f.events = append(f.events, "apply:"+applied)
+	}).Return(err).Once()
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -182,6 +181,7 @@ func TestUpdateNormalizesAndKeepsPartialValues(t *testing.T) {
 
 func TestUpdateEffectsFollowPersistence(t *testing.T) {
 	f := newFixture(t)
+	f.expectUpstreamProxy("http://localhost:8080", nil)
 	out, err := f.s.Update(t.Context(), dto.SettingsPatch{
 		ConstraintsInjectPlanner: ptr(false), ConstraintsInjectWorker: ptr(false), NoaCompaction: ptr(true), NotifyEnabled: ptr(false),
 		LLMRecord: ptr(true), LLMPoolEnabled: ptr(true), LLMPoolBindFallback: ptr(true),
@@ -276,7 +276,7 @@ func TestFailurePreservesEarlierWritesAndPublications(t *testing.T) {
 	})
 	t.Run("proxy effect failure", func(t *testing.T) {
 		f := newFixture(t)
-		f.proxyErr = errors.New("proxy apply failed")
+		f.expectUpstreamProxy("http://localhost:80", errors.New("proxy apply failed"))
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{GlobalProxy: ptr("http://localhost:80")})
 		require.EqualError(t, err, "proxy apply failed")
 		require.Equal(t, "http://localhost:80", f.runtime.GlobalProxy)
@@ -299,7 +299,7 @@ func TestEmptyUpdateAndUnavailable(t *testing.T) {
 func TestRecordingUsesSharedModelStateAfterPersistence(t *testing.T) {
 	f := newFixture(t)
 	models := f.s.models
-	reader := &service{Reader: f.s.Reader, scheduler: f.s.scheduler, proxy: f, models: models}
+	reader := &service{Reader: f.s.Reader, scheduler: f.s.scheduler, proxy: f.proxy, models: models}
 	// The live recorder state, rather than a persisted or Server snapshot, is authoritative.
 	f.recording = true
 	out, err := reader.Get(t.Context())
@@ -345,7 +345,7 @@ func TestPublicationPrecedesRuntimeEffects(t *testing.T) {
 		f.events = append(f.events, "sync")
 		return nil, nil
 	}).Once()
-	f.proxyErr = errors.New("transport failed")
+	f.expectUpstreamProxy("http://proxy:80", errors.New("transport failed"))
 	_, err := f.s.Update(t.Context(), dto.SettingsPatch{TrafficCapture: ptr(true), GlobalProxy: ptr(" http://proxy:80 ")})
 	require.EqualError(t, err, "transport failed")
 	require.Equal(t, []string{"write:" + settingTrafficCapture, "publish:traffic", "sync", "write:" + settingGlobalProxy, "publish:proxy", "apply:http://proxy:80"}, f.events)

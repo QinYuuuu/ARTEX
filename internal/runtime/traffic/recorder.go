@@ -13,27 +13,22 @@ import (
 
 // Recorder is borrowed by components. Only Register owns its lifetime.
 type Recorder interface {
-	Recording
-	ArchiveStore
-	EvidenceReader
-	StageDeleteHostsExact([]string) (DeleteStage, error)
 	Exchanges() sqlite.ExchangeReader
 	Bodies() sqlite.ExchangeBodyStore
 	Files() trafficfile.Reader
-}
+	ReadEvidence(context.Context, []string, func(EvidenceExchange) error) error
 
-type Recording interface {
 	DeleteHost(string) (int64, error)
 	DeleteHostsExact([]string) (int64, error)
 	DeleteAll() (int64, int64, error)
-}
+	StageDeleteHostsExact([]string) (DeleteStage, error)
 
-type ArchiveStore interface {
 	ExportHosts([]string, string) (int64, error)
 	ImportArchive(string) (int64, error)
 	StageDeleteHostsExactForArchive([]string, int64, int64) (DeleteStage, error)
 }
 
+// EvidenceReader gives finding preparation read-only access to captured exchanges.
 type EvidenceReader interface {
 	ReadEvidence(context.Context, []string, func(EvidenceExchange) error) error
 }

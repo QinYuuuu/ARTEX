@@ -15,24 +15,19 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-type companyRuntime interface {
-	CommitCompanyDeletion(int64, func() (int64, error)) (int64, error)
-}
-
 type service struct {
-	store   db.CompanyStore
-	runtime companyRuntime
+	store    db.CompanyStore
+	registry taskruntime.Registry
 }
 
 var _ component.Company = (*service)(nil)
 
 func New(cfg *config.Config) (component.Company, error) {
-	runtime, err := taskruntime.Lookup(cfg)
+	registry, err := taskruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
-	s := &service{store: db.NewCompanyStore(), runtime: runtime}
-	return s, nil
+	return &service{store: db.NewCompanyStore(), registry: registry}, nil
 }
 
 func (s *service) Ready(context.Context) error {
@@ -152,7 +147,7 @@ func (s *service) Delete(ctx context.Context, id int64, deleteAssets bool) (int6
 	if err := s.Ready(ctx); err != nil {
 		return 0, err
 	}
-	n, err := s.runtime.CommitCompanyDeletion(id, func() (int64, error) {
+	n, err := s.registry.CommitCompanyDeletion(id, func() (int64, error) {
 		return s.store.DeleteCompanyWithAssets(id, deleteAssets)
 	})
 	return n, classify(err)
