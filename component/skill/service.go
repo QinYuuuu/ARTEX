@@ -17,9 +17,9 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/skillsync"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	skillsyncruntime "github.com/Autumn-27/artex/internal/runtime/skillsync"
 )
 
 const ManagedMessage = "当前 Skill 由 Git 仓库管理；bot 请用 get_skill_git_source 读取版本，再通过 push_skill_changes 提交修改。页面内容只读，Agent 可见性仍可单独配置"
@@ -33,7 +33,7 @@ type service struct {
 }
 
 func New(cfg *config.Config) (component.Skill, error) {
-	runtime, err := skillsyncruntime.Get(cfg)
+	runtime, err := skillsync.NewSource(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create skill component: %w", err)
 	}

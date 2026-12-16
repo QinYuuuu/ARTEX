@@ -499,6 +499,36 @@ packages:
           pkgname: mock_trafficfile
           structname: MockDeleteStage
           filename: delete_stage.go
+  github.com/Autumn-27/artex/internal/runtime/conversation:
+    interfaces:
+      Runtime:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockConversationRuntime
+          filename: conversation_runtime.go
+  github.com/Autumn-27/artex/internal/runtime/skillsync:
+    interfaces:
+      Runtime:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockSkillRuntime
+          filename: skill_runtime.go
+  github.com/Autumn-27/artex/internal/runtime/intercept:
+    interfaces:
+      Control:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime/intercept"
+          pkgname: mock_runtime
+          structname: MockInterceptControl
+          filename: intercept_control.go
+      Policy:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime/intercept"
+          pkgname: mock_runtime
+          structname: MockInterceptPolicy
+          filename: intercept_policy.go
   github.com/Autumn-27/artex/internal/runtime/settings:
     interfaces:
       State:

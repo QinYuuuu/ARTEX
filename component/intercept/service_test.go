@@ -7,27 +7,21 @@ import (
 	"time"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime/intercept"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	"github.com/stretchr/testify/require"
 )
 
 func validRule() dto.InterceptRuleInput {
 	return dto.InterceptRuleInput{Name: "review", MatchTarget: "tool_name", MatchType: "regex", Pattern: "Read", Action: "ask", TimeoutAction: "deny"}
 }
+
 func TestRuleValidationAndPublication(t *testing.T) {
 	store := mocks.NewMockInterceptStore(t)
-	state := &interceptruntime.State{}
-	loads := 0
-	load := func() ([]interceptruntime.CompiledRule, map[string]bool, error) {
-		loads++
-		return []interceptruntime.CompiledRule{}, map[string]bool{}, nil
-	}
-	_, err := state.Rules(load)
-	require.NoError(t, err)
-	s := &service{store: store, engine: &engine{store: store, state: state}}
+	state := mockruntime.NewMockInterceptControl(t)
+	s := &service{store: store, runtime: state}
 	in := validRule()
 	for _, mutate := range []func(*dto.InterceptRuleInput){func(v *dto.InterceptRuleInput) { v.Name = "" }, func(v *dto.InterceptRuleInput) { v.MatchTarget = "bad" }, func(v *dto.InterceptRuleInput) { v.MatchType = "bad" }, func(v *dto.InterceptRuleInput) { v.Pattern = "" }, func(v *dto.InterceptRuleInput) { v.Pattern = "[" }, func(v *dto.InterceptRuleInput) { v.Action = "bad" }} {
 		bad := in
@@ -39,35 +33,30 @@ func TestRuleValidationAndPublication(t *testing.T) {
 	}
 	failed := errors.New("write failed")
 	store.EXPECT().CreateInterceptRule(in.Name, in.MatchTarget, in.MatchType, in.Pattern, in.Action, in.Message, in.Priority, in.Enabled, in.TimeoutEnabled, in.TimeoutSeconds, in.TimeoutAction).Return(db.InterceptRule{ID: 7}, nil).Once()
+	state.EXPECT().Invalidate().Once()
 	out, err := s.CreateRule(t.Context(), in)
 	require.NoError(t, err)
 	require.Equal(t, int64(7), out.ID)
-	_, err = state.Rules(load)
-	require.NoError(t, err)
-	require.Equal(t, 2, loads)
+
 	store.EXPECT().UpdateInterceptRule(int64(7), in.Name, in.MatchTarget, in.MatchType, in.Pattern, in.Action, in.Message, in.Priority, in.Enabled, in.TimeoutEnabled, in.TimeoutSeconds, in.TimeoutAction).Return(db.InterceptRule{}, failed).Once()
 	_, err = s.UpdateRule(t.Context(), 7, in)
 	require.ErrorIs(t, err, failed)
-	_, err = state.Rules(load)
-	require.NoError(t, err)
-	require.Equal(t, 2, loads)
+
 	store.EXPECT().DeleteInterceptRule(int64(7)).Return(failed).Once()
 	require.ErrorIs(t, s.DeleteRule(t.Context(), 7), failed)
-	_, err = state.Rules(load)
-	require.NoError(t, err)
-	require.Equal(t, 2, loads)
+
 	store.EXPECT().ToggleInterceptRule(int64(7), true).Return(nil).Once()
+	state.EXPECT().Invalidate().Once()
 	require.NoError(t, s.ToggleRule(t.Context(), 7, true))
-	_, err = state.Rules(load)
-	require.NoError(t, err)
-	require.Equal(t, 3, loads)
 }
+
 func requireKind(t *testing.T, err error, kind apperrors.Kind) {
 	t.Helper()
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
 	require.Equal(t, kind, app.Kind)
 }
+
 func TestHistoryCompatibility(t *testing.T) {
 	store := mocks.NewMockInterceptStore(t)
 	s := &service{store: store}
@@ -106,6 +95,7 @@ func TestHistoryCompatibility(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, pending)
 }
+
 func TestExecutionErrorsAndDTO(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -146,19 +136,24 @@ func TestExecutionErrorsAndDTO(t *testing.T) {
 	got, _ := json.Marshal(detail)
 	require.JSONEq(t, string(want), string(got))
 }
+
 func TestDecisionConfigurationAndUnavailable(t *testing.T) {
 	store := mocks.NewMockInterceptStore(t)
 	settings := mocks.NewMockSettingsStore(t)
-	state := &interceptruntime.State{}
-	s := &service{store: store, engine: &engine{store: store, settings: settings, state: state}}
+	state := mockruntime.NewMockInterceptControl(t)
+	s := &service{store: store, settings: settings, runtime: state}
 	requireKind(t, s.Decide(t.Context(), 1, "allow"), apperrors.Invalid)
-	wait := state.AddPending(1)
+	failure := errors.New("commit failed")
+	store.EXPECT().ResolveIntercept(int64(1), "allowed", "allow", "人工允许执行").Return(false, failure).Once()
+	require.ErrorIs(t, s.Decide(t.Context(), 1, "allowed"), failure)
+	state.EXPECT().ResolvePending(int64(1), true).Once()
 	store.EXPECT().ResolveIntercept(int64(1), "allowed", "allow", "人工允许执行").Return(true, nil).Once()
 	require.NoError(t, s.Decide(t.Context(), 1, "allowed"))
-	require.True(t, <-wait)
+
 	store.EXPECT().ResolveIntercept(int64(1), "denied", "deny", "人工拒绝执行").Return(false, nil).Once()
 	requireKind(t, s.Decide(t.Context(), 1, "denied"), apperrors.Conflict)
 	settings.EXPECT().SetSetting("intercept_enabled_tools", "[]").Return(nil).Once()
+	state.EXPECT().Invalidate().Once()
 	require.NoError(t, s.SetToolConfig(t.Context(), nil))
 	requireKind(t, s.SetJudgeConfig(t.Context(), dto.InterceptJudgeConfig{}), apperrors.Invalid)
 	requireKind(t, s.SetJudgeConfig(t.Context(), dto.InterceptJudgeConfig{FailAction: "ask"}), apperrors.Invalid)

@@ -23,7 +23,6 @@ import (
 	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 )
 
 // defaultEnabledTools is the hard-coded set of tools that enter the intercept
@@ -40,23 +39,22 @@ type engine struct {
 	conversations db.ConversationStore
 	profiles      db.LLMStore
 	settings      db.SettingsStore
-	state         *interceptruntime.State
+	state         *State
 }
 
-func (i *engine) Invalidate()                                     { i.state.Invalidate() }
-func (i *engine) rules() ([]interceptruntime.CompiledRule, error) { return i.state.Rules(i.load) }
-func (i *engine) IsToolEnabled(name string) bool                  { return i.state.ToolEnabled(name, i.load) }
-func (i *engine) load() ([]interceptruntime.CompiledRule, map[string]bool, error) {
+func (i *engine) rules() ([]compiledRule, error) { return i.state.cachedRules(i.load) }
+func (i *engine) IsToolEnabled(name string) bool { return i.state.toolEnabled(name, i.load) }
+func (i *engine) load() ([]compiledRule, map[string]bool, error) {
 	rules, err := i.store.ListInterceptRules()
 	if err != nil {
 		return nil, nil, err
 	}
-	var out []interceptruntime.CompiledRule
+	var out []compiledRule
 	for _, r := range rules {
 		if !r.Enabled {
 			continue
 		}
-		cr := interceptruntime.CompiledRule{InterceptRule: dto.InterceptRule(r)}
+		cr := compiledRule{InterceptRule: dto.InterceptRule(r)}
 		if r.MatchType == "regex" {
 			re, err := regexp.Compile(r.Pattern)
 			if err != nil {
@@ -69,7 +67,7 @@ func (i *engine) load() ([]interceptruntime.CompiledRule, map[string]bool, error
 	var enabledTools map[string]bool
 
 	// Load enabled-tools set from settings, falling back to hard-coded defaults.
-	val, ok, _ := i.settings.GetSetting("intercept_enabled_tools")
+	val, ok, _ := i.settings.GetSetting(SettingEnabledTools)
 	if !ok {
 		m := make(map[string]bool, len(defaultEnabledTools))
 		for _, n := range defaultEnabledTools {
@@ -95,7 +93,7 @@ func (i *engine) load() ([]interceptruntime.CompiledRule, map[string]bool, error
 // configured to enter the intercept rule system. When the setting has never been
 // saved the hard-coded default list is returned.
 func (i *engine) GetEnabledTools() ([]string, error) {
-	val, ok, err := i.settings.GetSetting("intercept_enabled_tools")
+	val, ok, err := i.settings.GetSetting(SettingEnabledTools)
 	if err != nil {
 		return nil, err
 	}
@@ -111,33 +109,16 @@ func (i *engine) GetEnabledTools() ([]string, error) {
 	return names, nil
 }
 
-// SetEnabledTools persists the list of tool names that should enter the intercept
-// rule system, then invalidates the cache so the next call picks up the new list.
-func (i *engine) SetEnabledTools(tools []string) error {
-	b, err := json.Marshal(tools)
-	if err != nil {
-		return err
-	}
-	if err := i.settings.SetSetting("intercept_enabled_tools", string(b)); err != nil {
-		return err
-	}
-	i.Invalidate()
-	return nil
-}
-
-// dto.InterceptDecision is the outcome of a successful rule match.
-
-// --- LLM fallback judge ---
-
-// Judge settings keys (stored in the settings KV table). See docs §3.
+// Persisted keys used for both configuration writes and live evaluation.
 const (
-	settingJudgeEnabled          = "llm_judge_enabled"
-	settingJudgeProfileID        = "llm_judge_profile_id"
-	settingJudgePrompt           = "llm_judge_prompt"
-	settingJudgeTimeoutSecs      = "llm_judge_timeout_seconds"
-	settingJudgeFailAction       = "llm_judge_fail_action"
-	settingJudgeAskTimeoutSecs   = "llm_judge_ask_timeout_seconds"
-	settingJudgeAskTimeoutAction = "llm_judge_ask_timeout_action"
+	SettingEnabledTools          = "intercept_enabled_tools"
+	SettingJudgeEnabled          = "llm_judge_enabled"
+	SettingJudgeProfileID        = "llm_judge_profile_id"
+	SettingJudgePrompt           = "llm_judge_prompt"
+	SettingJudgeTimeoutSecs      = "llm_judge_timeout_seconds"
+	SettingJudgeFailAction       = "llm_judge_fail_action"
+	SettingJudgeAskTimeoutSecs   = "llm_judge_ask_timeout_seconds"
+	SettingJudgeAskTimeoutAction = "llm_judge_ask_timeout_action"
 )
 
 // Judge default values.
@@ -153,15 +134,15 @@ const (
 // follows dwarfs a few KV reads, and freshness avoids a cache-invalidation path.
 func (i *engine) judgeConfig() dto.InterceptJudgeConfig {
 	c := dto.InterceptJudgeConfig{
-		Enabled:           i.settings.GetBool(settingJudgeEnabled, false),
-		ProfileID:         int64(i.getSettingInt(settingJudgeProfileID, 0)),
-		TimeoutSeconds:    i.getSettingInt(settingJudgeTimeoutSecs, defaultJudgeTimeoutSecs),
-		FailAction:        i.getSettingChoice(settingJudgeFailAction, defaultJudgeFailAction, "allow", "ask", "deny"),
-		AskTimeoutSeconds: i.getSettingInt(settingJudgeAskTimeoutSecs, defaultJudgeAskTimeoutSecs),
-		AskTimeoutAction:  i.getSettingChoice(settingJudgeAskTimeoutAction, defaultJudgeAskTimeoutAction, "allow", "deny"),
+		Enabled:           i.settings.GetBool(SettingJudgeEnabled, false),
+		ProfileID:         int64(i.getSettingInt(SettingJudgeProfileID, 0)),
+		TimeoutSeconds:    i.getSettingInt(SettingJudgeTimeoutSecs, defaultJudgeTimeoutSecs),
+		FailAction:        i.getSettingChoice(SettingJudgeFailAction, defaultJudgeFailAction, "allow", "ask", "deny"),
+		AskTimeoutSeconds: i.getSettingInt(SettingJudgeAskTimeoutSecs, defaultJudgeAskTimeoutSecs),
+		AskTimeoutAction:  i.getSettingChoice(SettingJudgeAskTimeoutAction, defaultJudgeAskTimeoutAction, "allow", "deny"),
 	}
 	// Prompt: stored value if non-empty, else the built-in template.
-	if v, ok, _ := i.settings.GetSetting(settingJudgePrompt); ok && strings.TrimSpace(v) != "" {
+	if v, ok, _ := i.settings.GetSetting(SettingJudgePrompt); ok && strings.TrimSpace(v) != "" {
 		c.Prompt = v
 	} else {
 		c.Prompt = DefaultJudgePrompt
@@ -204,39 +185,6 @@ func (i *engine) getSettingChoice(key, def string, allowed ...string) string {
 // GetJudgeConfig returns the resolved judge configuration for the API/UI. Prompt
 // is the effective prompt (built-in template when unset), so the UI can prefill.
 func (i *engine) GetJudgeConfig() dto.InterceptJudgeConfig { return i.judgeConfig() }
-
-// SetJudgeConfig persists the judge configuration. An empty Prompt clears the
-// override (the built-in template is used again).
-func (i *engine) SetJudgeConfig(c dto.InterceptJudgeConfig) error {
-	if err := i.settings.SetBool(settingJudgeEnabled, c.Enabled); err != nil {
-		return err
-	}
-	if err := i.settings.SetSetting(settingJudgeProfileID, strconv.FormatInt(c.ProfileID, 10)); err != nil {
-		return err
-	}
-	// Store the prompt only when it differs from the built-in template, so version
-	// updates to DefaultJudgePrompt flow through for users who never customized it.
-	promptToStore := ""
-	if strings.TrimSpace(c.Prompt) != "" && strings.TrimSpace(c.Prompt) != strings.TrimSpace(DefaultJudgePrompt) {
-		promptToStore = c.Prompt
-	}
-	if err := i.settings.SetSetting(settingJudgePrompt, promptToStore); err != nil {
-		return err
-	}
-	if err := i.settings.SetSetting(settingJudgeTimeoutSecs, strconv.Itoa(c.TimeoutSeconds)); err != nil {
-		return err
-	}
-	if err := i.settings.SetSetting(settingJudgeFailAction, c.FailAction); err != nil {
-		return err
-	}
-	if err := i.settings.SetSetting(settingJudgeAskTimeoutSecs, strconv.Itoa(c.AskTimeoutSeconds)); err != nil {
-		return err
-	}
-	if err := i.settings.SetSetting(settingJudgeAskTimeoutAction, c.AskTimeoutAction); err != nil {
-		return err
-	}
-	return nil
-}
 
 // Judge runs the LLM fallback judge for a tool call that matched no rule. It
 // returns (dto.InterceptDecision, true) when the judge produced a terminal verdict, or
@@ -283,14 +231,14 @@ func (i *engine) Judge(ctx context.Context, tool string, arguments json.RawMessa
 	out.RuleID = 0
 	if len(modelInput) > 0 {
 		out.ModelInput = modelInput
-		out.ModelInputDigest = interceptruntime.DigestInput(modelInput)
+		out.ModelInputDigest = DigestInput(modelInput)
 	}
 	if out.ProfileID != 0 {
 		cfg.ProfileID = out.ProfileID
 	}
 	out.ProfileID = cfg.ProfileID
 	configJSON, _ := json.Marshal(cfg)
-	out.ConfigDigest = interceptruntime.DigestInput(configJSON)
+	out.ConfigDigest = DigestInput(configJSON)
 	if out.Message == "" {
 		out.Message = "[模型] " + judgeActionLabel(out.Action)
 	} else if !strings.HasPrefix(out.Message, "[模型]") {
@@ -333,7 +281,7 @@ func (i *engine) Match(toolName string, input []byte) (dto.InterceptDecision, bo
 			}
 			configJSON, _ := json.Marshal(r.InterceptRule)
 			return dto.InterceptDecision{
-				RuleName: r.Name, ConfigDigest: interceptruntime.DigestInput(configJSON),
+				RuleName: r.Name, ConfigDigest: DigestInput(configJSON),
 				Action:         r.Action,
 				Message:        msg,
 				RuleID:         r.ID,
@@ -346,7 +294,7 @@ func (i *engine) Match(toolName string, input []byte) (dto.InterceptDecision, bo
 	return dto.InterceptDecision{}, false
 }
 
-func ruleMatches(r interceptruntime.CompiledRule, toolName string, input []byte) bool {
+func ruleMatches(r compiledRule, toolName string, input []byte) bool {
 	var subject string
 	switch r.MatchTarget {
 	case "tool_name":
@@ -380,7 +328,7 @@ func defaultMessage(action, name string) string {
 // error is swallowed so logging never changes the tool call's outcome. The pending list
 // (status='pending') is unaffected, so it still shows only asks awaiting a decision.
 func (i *engine) Log(ctx context.Context, convID int64, dec dto.InterceptDecision, toolName string, input []byte, status string) {
-	taskID, agentName := interceptruntime.TaskInfo(ctx)
+	taskID, agentName := TaskInfo(ctx)
 	audit := auditFor(ctx, dec, input, status)
 	id, err := i.store.CreateDecidedIntercept(dec.RuleID, convID, taskID, agentName, toolName, input, status, dec.Message, audit)
 	if err == nil {
@@ -398,8 +346,8 @@ func (i *engine) Log(ctx context.Context, convID int64, dec dto.InterceptDecisio
 // like in a chat session — the user must visit the approvals page to unblock it.
 func (i *engine) HandleAsk(ctx context.Context, convID int64, dec dto.InterceptDecision, toolName string, input []byte) bool {
 	ruleID := dec.RuleID
-	taskID, agentName := interceptruntime.TaskInfo(ctx)
-	taskEmit := interceptruntime.TaskEmitter(ctx)
+	taskID, agentName := TaskInfo(ctx)
+	taskEmit := TaskEmitter(ctx)
 
 	audit := auditFor(ctx, dec, input, "pending")
 	pendingID, err := i.store.CreateInterceptPending(ruleID, convID, taskID, agentName, toolName, input, dec.Message, audit)
@@ -408,8 +356,8 @@ func (i *engine) HandleAsk(ctx context.Context, convID int64, dec dto.InterceptD
 	}
 
 	i.bindResult(ctx, pendingID, audit)
-	ch := i.state.AddPending(pendingID)
-	defer i.state.RemovePending(pendingID)
+	ch := i.state.addPending(pendingID)
+	defer i.state.removePending(pendingID)
 	// Polling clients can decide after INSERT commits but before the channel is
 	// registered. Re-read after registration so that decision cannot be lost;
 	// later decisions will be delivered through ch.
@@ -478,25 +426,4 @@ func (i *engine) HandleAsk(ctx context.Context, convID int64, dec dto.InterceptD
 		_ = i.store.CompleteIntercept(pendingID, audit.RunID, audit.ToolUseID, "not_executed", "执行前工作已取消", false)
 		return false
 	}
-}
-
-// Decide resolves a pending request. Called by the HTTP decide endpoint.
-func (i *engine) Decide(pendingID int64, allowed bool) error {
-	status := "denied"
-	if allowed {
-		status = "allowed"
-	}
-	action, reason := "deny", "人工拒绝执行"
-	if allowed {
-		action, reason = "allow", "人工允许执行"
-	}
-	resolved, err := i.store.ResolveIntercept(pendingID, status, action, reason)
-	if err != nil {
-		return err
-	}
-	if !resolved {
-		return errAlreadyDecided
-	}
-	i.state.ResolvePending(pendingID, allowed)
-	return nil
 }

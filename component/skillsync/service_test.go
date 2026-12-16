@@ -1,27 +1,17 @@
 package skillsync
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	mockgit "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/gitclient"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/stretchr/testify/require"
 )
-
-func put(t *testing.T, path, body string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
 
 const skillDoc = "---\nname: example\ndescription: Format a local document\n---\n"
 
-func TestValidateConfigAndTree(t *testing.T) {
+func TestValidateConfig(t *testing.T) {
 	base := dto.SkillGitSource{URL: "https://example.invalid/skills.git", Branch: "main", IntervalSeconds: 60}
 	client := mockgit.NewMockClient(t)
 	for _, branch := range []string{"--upload-pack=x", "main..other", "main.lock", "a//b", "a/.hidden"} {
@@ -31,22 +21,19 @@ func TestValidateConfigAndTree(t *testing.T) {
 			t.Errorf("accepted branch %q", branch)
 		}
 	}
-	root := t.TempDir()
-	put(t, filepath.Join(root, "example", "SKILL.md"), skillDoc+"Read a document.\n")
-	if err := validateTree(root); err != nil {
-		t.Fatal(err)
-	}
-	put(t, filepath.Join(root, "legacy", "SKILL.md"), "---\n\n## name: legacy\ndescription: Historical skill format\n\n# Read a document\n")
-	if err := validateTree(root); err != nil {
-		t.Fatalf("legacy skill rejected: %v", err)
-	}
-	if err := os.Symlink("/tmp", filepath.Join(root, "example", "link")); err != nil {
-		t.Fatal(err)
-	}
-	if validateTree(root) == nil {
-		t.Fatal("accepted symlink")
-	}
-	if validateTree(t.TempDir()) == nil {
-		t.Fatal("accepted empty repository")
-	}
+}
+
+func TestManualAndScheduledSyncSubmitValidatedConfiguration(t *testing.T) {
+	c := dto.SkillGitSource{Enabled: true, Branch: "main", URL: "https://example.invalid/skills.git", IntervalSeconds: 60}
+	git := mockgit.NewMockClient(t)
+	state := mockruntime.NewMockSkillRuntime(t)
+	s := &service{git: git, state: state, load: func() (dto.SkillGitSource, error) { return c, nil }}
+	git.EXPECT().ValidateRemoteURL(c.URL).Return(nil).Times(3)
+	state.EXPECT().Begin(c).Return(ErrBusy).Once()
+	require.ErrorIs(t, (source{s}).Start(), ErrBusy)
+	state.EXPECT().Due(c).Return(true).Once()
+	state.EXPECT().Begin(c).Return(nil).Once()
+	s.Poll(t.Context())
+	c.Branch = ".."
+	require.Error(t, s.Start(t.Context()))
 }

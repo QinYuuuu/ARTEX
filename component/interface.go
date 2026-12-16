@@ -437,9 +437,8 @@ type AssetIntercept interface {
 	CheckAssetInputs(ctx context.Context, taskID int64, inputs []dto.AssetInterceptTarget) map[int]string
 }
 
-// Intercept checks tool calls and manages approval rules, records and live configuration.
+// Intercept manages approval rules, records and live configuration.
 type Intercept interface {
-	Check(context.Context, string, []byte) dto.InterceptCheck
 	Ready(context.Context) error
 	ListRules(ctx context.Context) ([]dto.InterceptRule, error)
 	CreateRule(ctx context.Context, in dto.InterceptRuleInput) (dto.InterceptRule, error)

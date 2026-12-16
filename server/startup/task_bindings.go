@@ -1,18 +1,18 @@
 package startup
 
 import (
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/agenttool"
 	"github.com/Autumn-27/artex/db"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
+	"github.com/Autumn-27/artex/internal/runtime/intercept"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-func (b *runtimeBindings) bindTasks(s *Setup, policy component.Intercept, runner hosttool.CustomRunner, releases *runtimeReleases) error {
+func (b *runtimeBindings) bindTasks(s *Setup, policy intercept.Policy, runner hosttool.CustomRunner, releases *runtimeReleases) error {
 	cfg, ctx := s.runtimeConfig, b.ctx
 	events := &explorationruntime.Publisher{
 		Activities:   db.NewExplorationActivityStoreWithDB(s.pg),

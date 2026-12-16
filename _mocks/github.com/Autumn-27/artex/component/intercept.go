@@ -47,69 +47,6 @@ func (_m *MockIntercept) EXPECT() *MockIntercept_Expecter {
 	return &MockIntercept_Expecter{mock: &_m.Mock}
 }
 
-// Check provides a mock function for the type MockIntercept
-func (_mock *MockIntercept) Check(context1 context.Context, s string, bytes []byte) dto.InterceptCheck {
-	ret := _mock.Called(context1, s, bytes)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Check")
-	}
-
-	var r0 dto.InterceptCheck
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, []byte) dto.InterceptCheck); ok {
-		r0 = returnFunc(context1, s, bytes)
-	} else {
-		r0 = ret.Get(0).(dto.InterceptCheck)
-	}
-	return r0
-}
-
-// MockIntercept_Check_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Check'
-type MockIntercept_Check_Call struct {
-	*mock.Call
-}
-
-// Check is a helper method to define mock.On call
-//   - context1 context.Context
-//   - s string
-//   - bytes []byte
-func (_e *MockIntercept_Expecter) Check(context1 any, s any, bytes any) *MockIntercept_Check_Call {
-	return &MockIntercept_Check_Call{Call: _e.mock.On("Check", context1, s, bytes)}
-}
-
-func (_c *MockIntercept_Check_Call) Run(run func(context1 context.Context, s string, bytes []byte)) *MockIntercept_Check_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 []byte
-		if args[2] != nil {
-			arg2 = args[2].([]byte)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockIntercept_Check_Call) Return(interceptCheck dto.InterceptCheck) *MockIntercept_Check_Call {
-	_c.Call.Return(interceptCheck)
-	return _c
-}
-
-func (_c *MockIntercept_Check_Call) RunAndReturn(run func(context1 context.Context, s string, bytes []byte) dto.InterceptCheck) *MockIntercept_Check_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // CreateRule provides a mock function for the type MockIntercept
 func (_mock *MockIntercept) CreateRule(ctx context.Context, in dto.InterceptRuleInput) (dto.InterceptRule, error) {
 	ret := _mock.Called(ctx, in)

@@ -1,0 +1,163 @@
+package skillsync
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
+	"github.com/Autumn-27/artex/builder/gitclient"
+	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/config"
+)
+
+// Worker owns the restored checkpoint, admission state and the Git client.
+type Worker struct {
+	state syncState
+	root  string
+	load  func() (dto.SkillGitSource, error)
+	git   gitclient.Client
+}
+
+// New restores the last published snapshot even when automatic sync is disabled
+// or the remote is offline. An invalid state is reported instead of replaced.
+func New(cfg *config.Config) (*Worker, error) {
+	return newWorker(cfg.SkillDir, skillfiles.NewSourceConfig(cfg).Read, gitclient.NewClient())
+}
+
+func newWorker(root string, load func() (dto.SkillGitSource, error), git gitclient.Client) (*Worker, error) {
+	if git == nil {
+		return nil, errors.New("git client is required")
+	}
+	if load == nil {
+		return nil, errors.New("skill source config loader is required")
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	s := &Worker{root: root, load: load, git: git}
+	b, err := os.ReadFile(s.statePath())
+	if err == nil {
+		var snapshot dto.SkillSnapshot
+		if err := json.Unmarshal(b, &snapshot); err != nil {
+			return nil, fmt.Errorf("read skill snapshot: %w", err)
+		}
+		if !strings.HasPrefix(snapshot.Directory, "snapshot-") || filepath.Base(snapshot.Directory) != snapshot.Directory || !gitclient.ValidCommit(snapshot.Commit) {
+			return nil, errors.New("invalid skill snapshot state")
+		}
+		if err := skillfiles.ValidateTree(filepath.Join(s.cacheDir(), snapshot.Directory)); err != nil {
+			return nil, fmt.Errorf("restore skill snapshot: %w", err)
+		}
+		_ = s.state.publish(snapshot, nil)
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read skill snapshot: %w", err)
+	}
+	return s, nil
+}
+
+func (s *Worker) cacheDir() string  { return filepath.Join(s.root, ".git-sync") }
+func (s *Worker) statePath() string { return filepath.Join(s.cacheDir(), "current.json") }
+
+func (s *Worker) sync(ctx context.Context, c dto.SkillGitSource) error {
+	remote, err := s.git.Run(ctx, c.URL, c.TokenEnv, "", "ls-remote", "--exit-code", "--heads", c.URL, "refs/heads/"+c.Branch)
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(remote)
+	if len(fields) != 2 || !gitclient.ValidCommit(fields[0]) || fields[1] != "refs/heads/"+c.Branch {
+		return errors.New("仓库没有返回指定分支的有效版本")
+	}
+	current := s.state.Snapshot().Current
+	if current != nil && current.URL == gitclient.PublicURL(c.URL) && current.Branch == c.Branch && current.Commit == fields[0] {
+		return nil
+	}
+	if err := os.MkdirAll(s.cacheDir(), 0o700); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(s.cacheDir(), "snapshot-")
+	if err != nil {
+		return err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	if _, err := s.git.Run(ctx, c.URL, c.TokenEnv, "", "clone", "--depth=1", "--single-branch", "--no-checkout", "--branch", c.Branch, "--", c.URL, dir); err != nil {
+		return err
+	}
+	commit, err := s.git.Run(ctx, c.URL, c.TokenEnv, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	commit = strings.TrimSpace(commit)
+	if !gitclient.ValidCommit(commit) {
+		return errors.New("invalid Git commit")
+	}
+	// Reject links/submodules before checking out any remote content.
+	tree, err := s.git.Run(ctx, c.URL, c.TokenEnv, dir, "ls-tree", "-rz", "HEAD")
+	if err != nil {
+		return err
+	}
+	for _, entry := range strings.Split(tree, "\x00") {
+		if entry == "" {
+			continue
+		}
+		if !strings.HasPrefix(entry, "100644 blob ") && !strings.HasPrefix(entry, "100755 blob ") {
+			return errors.New("Skill 仓库不支持符号链接或子模块")
+		}
+	}
+	if _, err := s.git.Run(ctx, c.URL, c.TokenEnv, dir, "checkout", "--detach", "HEAD"); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+		return err
+	}
+	if err := skillfiles.ValidateTree(dir); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	latest, err := s.load()
+	if err != nil {
+		return err
+	}
+	if latest != c {
+		return errors.New("同步期间配置已变化，已保留当前版本，请重新同步")
+	}
+	snapshot := dto.SkillSnapshot{URL: gitclient.PublicURL(c.URL), Branch: c.Branch, Commit: commit, Directory: filepath.Base(dir)}
+	b, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(s.cacheDir(), ".current-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(b)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	// Publish one small pointer, not a partially copied directory. Old snapshots
+	// remain available for running sessions which captured their absolute paths.
+	if err := s.state.publish(snapshot, func() error { return os.Rename(file.Name(), s.statePath()) }); err != nil {
+		return err
+	}
+	keep = true
+	return nil
+}

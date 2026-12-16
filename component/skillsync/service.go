@@ -4,12 +4,8 @@ package skillsync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
 	"path/filepath"
-	"strings"
 
 	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
 	"github.com/Autumn-27/artex/builder/gitclient"
@@ -26,50 +22,49 @@ type service struct {
 	git   gitclient.Client
 	root  string
 	load  func() (dto.SkillGitSource, error)
-	state skillsyncruntime.State
+	state skillsyncruntime.Runtime
 }
 
 var _ component.SkillSync = (*service)(nil)
 
-// New restores the last published snapshot even when automatic sync is disabled
-// or the remote is offline. An invalid state is reported instead of replaced.
+// New borrows the one worker registered for this application.
 func New(cfg *config.Config) (component.SkillSync, error) {
-	return newService(cfg.SkillDir, skillfiles.NewSourceConfig(cfg).Read, gitclient.NewClient())
-}
-
-func newService(root string, load func() (dto.SkillGitSource, error), git gitclient.Client) (component.SkillSync, error) {
-	if git == nil {
-		return nil, errors.New("git client is required")
-	}
-	if load == nil {
-		return nil, errors.New("skill source config loader is required")
-	}
-	root, err := filepath.Abs(root)
+	s, err := lookup(cfg)
 	if err != nil {
 		return nil, err
-	}
-	s := &service{root: root, load: load, git: git}
-	b, err := os.ReadFile(s.statePath())
-	if err == nil {
-		var snapshot dto.SkillSnapshot
-		if err := json.Unmarshal(b, &snapshot); err != nil {
-			return nil, fmt.Errorf("read skill snapshot: %w", err)
-		}
-		if !strings.HasPrefix(snapshot.Directory, "snapshot-") || filepath.Base(snapshot.Directory) != snapshot.Directory || !commitPattern.MatchString(snapshot.Commit) {
-			return nil, errors.New("invalid skill snapshot state")
-		}
-		if err := validateTree(filepath.Join(s.cacheDir(), snapshot.Directory)); err != nil {
-			return nil, fmt.Errorf("restore skill snapshot: %w", err)
-		}
-		_ = s.state.Publish(snapshot, nil)
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read skill snapshot: %w", err)
 	}
 	return s, nil
 }
 
-func (s *service) cacheDir() string  { return filepath.Join(s.root, ".git-sync") }
-func (s *service) statePath() string { return filepath.Join(s.cacheDir(), "current.json") }
+func lookup(cfg *config.Config) (*service, error) {
+	state, err := skillsyncruntime.Get(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &service{root: state.Directory(), load: skillfiles.NewSourceConfig(cfg).Read, git: gitclient.NewClient(), state: state}, nil
+}
+
+// The management API also supports local-only applications without a worker.
+type source struct{ *service }
+
+func NewSource(cfg *config.Config) (component.SkillSource, error) {
+	s, err := lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return source{s}, nil
+}
+
+func (s source) Status() (dto.SkillSyncStatus, bool) {
+	if !s.state.Available() {
+		return dto.SkillSyncStatus{}, false
+	}
+	return s.service.Status(), true
+}
+
+func (s source) Start() error { return s.submit() }
+
+func (s *service) cacheDir() string { return filepath.Join(s.root, ".git-sync") }
 
 func (s *service) Root() string {
 	if current := s.state.Snapshot().Current; current != nil {
@@ -82,7 +77,7 @@ func (s *service) Status() dto.SkillSyncStatus {
 	out := s.state.Snapshot()
 	out.SkillRoot = s.root
 	if out.Current != nil {
-		out.Current.URL = publicURL(out.Current.URL)
+		out.Current.URL = gitclient.PublicURL(out.Current.URL)
 		out.SkillRoot = filepath.Join(s.cacheDir(), out.Current.Directory)
 	}
 	c, err := s.load()
@@ -92,7 +87,7 @@ func (s *service) Status() dto.SkillSyncStatus {
 	if err != nil {
 		out.ConfigError = err.Error()
 	} else {
-		c.URL = publicURL(c.URL)
+		c.URL = gitclient.PublicURL(c.URL)
 		out.Config = c
 	}
 	return out
@@ -110,9 +105,15 @@ func (s *service) Poll(ctx context.Context) {
 	}
 }
 
-// Start returns after admission. Its context must be the server lifetime, not
-// the HTTP request's context. The mutex excludes manual/timer overlap.
+// Start checks the caller before submission. The worker uses its application lifetime.
 func (s *service) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.submit()
+}
+
+func (s *service) submit() error {
 	c, err := s.load()
 	if err != nil {
 		return err
@@ -123,107 +124,8 @@ func (s *service) Start(ctx context.Context) error {
 	if c.URL == "" {
 		return errors.New("请先在 config.json 的 skill_git_source 中配置仓库地址")
 	}
-	return s.state.Start(ctx, c, func(ctx context.Context) error { return s.sync(ctx, c) })
+	return s.state.Begin(c)
 }
 
 // Stop joins the shared operation before the polling lifecycle releases resources.
 func (s *service) Stop() { s.state.Stop() }
-
-func (s *service) sync(ctx context.Context, c dto.SkillGitSource) error {
-	remote, err := s.git.Run(ctx, c.URL, c.TokenEnv, "", "ls-remote", "--exit-code", "--heads", c.URL, "refs/heads/"+c.Branch)
-	if err != nil {
-		return err
-	}
-	fields := strings.Fields(remote)
-	if len(fields) != 2 || !commitPattern.MatchString(fields[0]) || fields[1] != "refs/heads/"+c.Branch {
-		return errors.New("仓库没有返回指定分支的有效版本")
-	}
-	current := s.state.Snapshot().Current
-	if current != nil && current.URL == publicURL(c.URL) && current.Branch == c.Branch && current.Commit == fields[0] {
-		return nil
-	}
-	if err := os.MkdirAll(s.cacheDir(), 0o700); err != nil {
-		return err
-	}
-	dir, err := os.MkdirTemp(s.cacheDir(), "snapshot-")
-	if err != nil {
-		return err
-	}
-	keep := false
-	defer func() {
-		if !keep {
-			_ = os.RemoveAll(dir)
-		}
-	}()
-	if _, err := s.git.Run(ctx, c.URL, c.TokenEnv, "", "clone", "--depth=1", "--single-branch", "--no-checkout", "--branch", c.Branch, "--", c.URL, dir); err != nil {
-		return err
-	}
-	commit, err := s.git.Run(ctx, c.URL, c.TokenEnv, dir, "rev-parse", "HEAD")
-	if err != nil {
-		return err
-	}
-	commit = strings.TrimSpace(commit)
-	if !commitPattern.MatchString(commit) {
-		return errors.New("invalid Git commit")
-	}
-	// Reject links/submodules before checking out any remote content.
-	tree, err := s.git.Run(ctx, c.URL, c.TokenEnv, dir, "ls-tree", "-rz", "HEAD")
-	if err != nil {
-		return err
-	}
-	for _, entry := range strings.Split(tree, "\x00") {
-		if entry == "" {
-			continue
-		}
-		if !strings.HasPrefix(entry, "100644 blob ") && !strings.HasPrefix(entry, "100755 blob ") {
-			return errors.New("Skill 仓库不支持符号链接或子模块")
-		}
-	}
-	if _, err := s.git.Run(ctx, c.URL, c.TokenEnv, dir, "checkout", "--detach", "HEAD"); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
-		return err
-	}
-	if err := validateTree(dir); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	latest, err := s.load()
-	if err != nil {
-		return err
-	}
-	if latest != c {
-		return errors.New("同步期间配置已变化，已保留当前版本，请重新同步")
-	}
-	snapshot := dto.SkillSnapshot{URL: publicURL(c.URL), Branch: c.Branch, Commit: commit, Directory: filepath.Base(dir)}
-	b, err := json.Marshal(snapshot)
-	if err != nil {
-		return err
-	}
-	file, err := os.CreateTemp(s.cacheDir(), ".current-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(b)
-	if writeErr == nil {
-		writeErr = file.Sync()
-	}
-	closeErr := file.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	// Publish one small pointer, not a partially copied directory. Old snapshots
-	// remain available for running sessions which captured their absolute paths.
-	if err := s.state.Publish(snapshot, func() error { return os.Rename(file.Name(), s.statePath()) }); err != nil {
-		return err
-	}
-	keep = true
-	return nil
-}

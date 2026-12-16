@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/Autumn-27/artex/builder/updateclient"
 	"github.com/Autumn-27/artex/common/dto"
 )
 
@@ -16,16 +19,22 @@ var (
 	ErrStopped = errors.New("update runtime is not running")
 )
 
+type Installation struct {
+	Current, Proxy string
+	Release        dto.Release
+}
+
 type Runtime interface {
 	Boot() dto.UpdateBootState
-	Apply(string, func(context.Context, func(string, int, string)) error) error
-	Rollback(func() error) error
+	Apply(Installation) error
+	Rollback() error
 	Open() dto.UpdateStream
 	Next(context.Context, uint64) (dto.UpdateProgress, error)
 	Close(uint64)
 }
 
 type runtime struct {
+	installer     updateclient.Installer
 	mu            sync.Mutex
 	ctx           context.Context
 	cancel        context.CancelFunc
@@ -44,8 +53,9 @@ type runtime struct {
 
 func newRuntime() *runtime {
 	return &runtime{
-		cur:  dto.UpdateProgress{Phase: "idle", Percent: -1},
-		subs: make(map[uint64]chan dto.UpdateProgress), restart: make(chan struct{}),
+		installer: updateclient.NewInstaller(),
+		cur:       dto.UpdateProgress{Phase: "idle", Percent: -1},
+		subs:      make(map[uint64]chan dto.UpdateProgress), restart: make(chan struct{}),
 		applyDelay: 1500 * time.Millisecond, rollbackDelay: 500 * time.Millisecond,
 	}
 }
@@ -103,19 +113,25 @@ func (r *runtime) ready() error {
 	return nil
 }
 
-func (r *runtime) Apply(version string, work func(context.Context, func(string, int, string)) error) error {
+func (r *runtime) Apply(in Installation) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.ready(); err != nil {
 		return err
 	}
+	in.Release.Assets = slices.Clone(in.Release.Assets)
 	r.running = true
-	r.cur = dto.UpdateProgress{Phase: "downloading", Percent: 0, Message: "准备中…", Version: version}
+	r.cur = dto.UpdateProgress{Phase: "downloading", Percent: 0, Message: "准备中…", Version: in.Release.TagName}
 	r.fanout()
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		err := work(r.ctx, r.publish)
+		err := r.installer.Stage(r.ctx, in.Proxy, &in.Release, in.Current, r.publish)
+		if err != nil {
+			log.Printf("[update] 更新失败：%v", err)
+		} else {
+			log.Printf("[update] %s → %s 已暂存，即将退出以完成换装", in.Current, in.Release.TagName)
+		}
 		r.finish(err)
 		if err == nil {
 			r.restartAfter(r.applyDelay)
@@ -124,7 +140,7 @@ func (r *runtime) Apply(version string, work func(context.Context, func(string, 
 	return nil
 }
 
-func (r *runtime) Rollback(work func() error) error {
+func (r *runtime) Rollback() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.ready(); err != nil {
@@ -132,7 +148,7 @@ func (r *runtime) Rollback(work func() error) error {
 	}
 	// Keep the exclusion lock through the file operation so apply cannot start
 	// between checking running and replacing the executable.
-	if err := work(); err != nil {
+	if err := r.installer.Rollback(); err != nil {
 		return err
 	}
 	r.wg.Add(1)

@@ -74,11 +74,11 @@ func TestReviewerErrorsPreserveEffectiveProfile(t *testing.T) {
 	}
 }
 
-// These tests construct the private component with mocked infrastructure only.
+// These tests construct the private runtime with mocked infrastructure only.
 func judgeSettings(t *testing.T, enabled bool, values map[string]string) *mockdb.MockSettingsStore {
 	t.Helper()
 	settings := mockdb.NewMockSettingsStore(t)
-	settings.EXPECT().GetBool(settingJudgeEnabled, false).Return(enabled).Once()
+	settings.EXPECT().GetBool(SettingJudgeEnabled, false).Return(enabled).Once()
 	settings.EXPECT().GetSetting(mock.Anything).RunAndReturn(func(key string) (string, bool, error) {
 		value, ok := values[key]
 		return value, ok, nil
@@ -90,7 +90,7 @@ func TestJudgeClientFailurePolicies(t *testing.T) {
 	for _, action := range []string{"allow", "ask", "deny"} {
 		t.Run(action, func(t *testing.T) {
 			models := mockclient.NewMockReviewClient(t)
-			settings := judgeSettings(t, true, map[string]string{settingJudgeProfileID: "9", settingJudgeFailAction: action, settingJudgeAskTimeoutSecs: "42", settingJudgeAskTimeoutAction: "allow"})
+			settings := judgeSettings(t, true, map[string]string{SettingJudgeProfileID: "9", SettingJudgeFailAction: action, SettingJudgeAskTimeoutSecs: "42", SettingJudgeAskTimeoutAction: "allow"})
 			models.EXPECT().Ready().Return(true).Once()
 			var requestCtx context.Context
 			models.EXPECT().Complete(mock.Anything, int64(9), mock.Anything, mock.Anything).RunAndReturn(func(ctx context.Context, _ int64, prompt string, input dto.InterceptReviewInput) (string, error) {

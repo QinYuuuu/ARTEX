@@ -94,9 +94,9 @@ func TestBindingFailureUnwindsOnlyItsOwnRegistrations(t *testing.T) {
 	s.shutdownForTest()
 	_, err = trafficruntime.Lookup(cfg)
 	require.Error(t, err)
-	_, err = interceptruntime.Get(cfg)
+	_, err = interceptruntime.Lookup(cfg)
 	require.Error(t, err)
-	_, err = llmruntime.NewReviewClient(cfg)
+	_, err = interceptruntime.LookupPolicy(cfg)
 	require.Error(t, err)
 }
 
