@@ -95,7 +95,7 @@ func (s *service) DeleteProfile(ctx context.Context, id int64) error {
 	}
 	s.models.InvalidateProfiles()
 	s.models.ResetHealth(id)
-	s.tasks.restoreAfterDelete(s.models)
+	s.registry.RestoreAfterLLMProfileDelete()
 	s.models.ReapplyActive()
 	return nil
 }

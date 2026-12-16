@@ -17,13 +17,13 @@ import (
 type service struct {
 	store    db.LLMStore
 	settings db.SettingsStore
-	tasks    profileTasks
+	registry taskruntime.Registry
 	models   llmruntime.ModelRuntime
 	client   llmclient.Client
 }
 
 func New(cfg *config.Config) (component.LLM, error) {
-	registry, err := taskruntime.Lookup(cfg)
+	registry, _, err := taskruntime.LookupExecution(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create LLM component: %w", err)
 	}
@@ -33,8 +33,8 @@ func New(cfg *config.Config) (component.LLM, error) {
 	}
 	return &service{
 		store: db.NewLLMStore(), settings: db.NewSettingsStore(),
-		tasks:  profileTasks{registry: registry, store: db.NewTaskStore(), nodes: db.NewExplorationNodeStore()},
-		models: models, client: llmclient.New(),
+		registry: registry,
+		models:   models, client: llmclient.New(),
 	}, nil
 }
 

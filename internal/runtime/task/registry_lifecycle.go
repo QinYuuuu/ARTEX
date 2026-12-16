@@ -2,8 +2,10 @@ package task
 
 import (
 	"log"
+	"strconv"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/runtime/guard"
 )
 
@@ -115,6 +117,34 @@ func (r *taskRegistry) CommitTaskLLMState(id string, state LLMState) bool {
 		}
 	})
 	return published
+}
+
+// RestoreAfterLLMProfileDelete refreshes committed chains before the global
+// model is reapplied. Database reads and provider checks run outside registry locks.
+func (r *taskRegistry) RestoreAfterLLMProfileDelete() {
+	if r.execution == nil {
+		return
+	}
+	s := r.execution.Scheduler
+	for _, task := range r.Ordered() {
+		id := task.TaskID()
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			continue
+		}
+		row, err := s.Store.GetTask(n)
+		if err != nil || row == nil || !r.CommitTaskLLMState(id, ModelState(row)) {
+			continue
+		}
+		// A manual switch may have published a newer revision during the read.
+		live := r.exact(id)
+		if live != nil && !live.LifecycleState().Terminal && s.engine.agents.modelsAvailable(live.TaskLLMState(), "planner", "worker") {
+			if _, err := s.Nodes.ReopenIntentsByBlockedReason(live.Info().ExplorationID, db.IntentBlockedLLMQuota); err != nil {
+				log.Printf("[llm-profile] task %s reopen quota-blocked intents after profile delete: %v", id, err)
+			}
+		}
+		r.Notify(id)
+	}
 }
 
 // CommitMetadata orders name and pin changes with other task state writes.

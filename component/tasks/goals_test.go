@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -12,40 +11,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGoalsNeedConfirmedAbsenceBeforeInitialization(t *testing.T) {
-	nodes := mockdb.NewMockExplorationNodeStore(t)
-	g := taskGoals{nodes: nodes}
-	for _, tc := range []struct {
-		rows []*db.Node
-		err  error
-		want bool
-	}{
-		{nil, nil, true},
-		{[]*db.Node{{ID: 12}}, nil, false},
-		{nil, errors.New("read failed"), false},
-	} {
-		nodes.EXPECT().ListByKind(int64(70), db.KindGoal, 1).Return(tc.rows, tc.err).Once()
-		require.Equal(t, tc.want, g.NeedsInitialization(70))
-	}
-}
-
 func TestInitializeGoalsReportsPersistedResultsWithoutRewriting(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70, Description: "task", Goal: "original"}
-	ctx := t.Context()
 	g := taskGoals{
 		nodes: mockdb.NewMockExplorationNodeStore(t),
 		edges: mockdb.NewMockExplorationEdgeStore(t),
-		decompose: func(got context.Context, in dto.TaskInfo) []dto.GoalInput {
-			require.Same(t, ctx, got)
-			require.Equal(t, info, in)
-			return []dto.GoalInput{
-				{Text: " first "},
-				{Text: " \n", VulnClass: "ignored"},
-				{Text: "second", VulnClass: "class"},
-			}
-		},
 	}
-	require.Equal(t, []string{" first ", "[class] second"}, g.Initialize(ctx, info))
+	goals := []dto.GoalInput{
+		{Text: " first "},
+		{Text: " \n", VulnClass: "ignored"},
+		{Text: "second", VulnClass: "class"},
+	}
+	require.Equal(t, []string{" first ", "[class] second"}, g.Initialize(info, goals))
 }
 
 func TestInitializeGoalsSingleFallback(t *testing.T) {
@@ -70,19 +47,16 @@ func TestInitializeGoalsSingleFallback(t *testing.T) {
 			if tc.origin > 0 && tc.id > 0 {
 				edges.EXPECT().Link(info.ExplorationID, tc.origin, db.RelSpawns, tc.id).Return(tc.linkErr).Once().NotBefore(add)
 			}
-			g := taskGoals{nodes: nodes, edges: edges, decompose: func(context.Context, dto.TaskInfo) []dto.GoalInput {
-				return []dto.GoalInput{{Text: "  "}}
-			}}
-			require.Equal(t, []string{"first / second"}, g.Initialize(t.Context(), info))
+			g := taskGoals{nodes: nodes, edges: edges}
+			require.Equal(t, []string{"first / second"}, g.Initialize(info, []dto.GoalInput{{Text: "  "}}))
 		})
 	}
 }
 
 func TestInitializeGoalsSkipsEmptyFallback(t *testing.T) {
 	g := taskGoals{
-		nodes:     mockdb.NewMockExplorationNodeStore(t),
-		edges:     mockdb.NewMockExplorationEdgeStore(t),
-		decompose: func(context.Context, dto.TaskInfo) []dto.GoalInput { return nil },
+		nodes: mockdb.NewMockExplorationNodeStore(t),
+		edges: mockdb.NewMockExplorationEdgeStore(t),
 	}
-	require.Nil(t, g.Initialize(t.Context(), dto.TaskInfo{Goal: " \t"}))
+	require.Nil(t, g.Initialize(dto.TaskInfo{Goal: " \t"}, nil))
 }

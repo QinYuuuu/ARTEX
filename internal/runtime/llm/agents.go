@@ -6,7 +6,6 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/internal/runtime/guard"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
@@ -111,43 +110,17 @@ func (r *Runtime) AgentBindingProvider(key string) (llm.Provider, dto.ModelConfi
 	return nil, dto.ModelConfig{}, false
 }
 
-// An exhausted explicit chain is a hard stop for unbound roles.
-func (r *Runtime) TaskAvailable(state taskruntime.LLMState, roles ...string) bool {
-	if len(roles) == 0 {
-		return false
-	}
-	unboundReady := r.Ready()
-	if len(state.ProfileIDs) > 0 {
-		unboundReady = state.ActiveID != nil && r.ProfileAvailable(*state.ActiveID)
-	}
-	for _, key := range roles {
-		if _, _, ok := r.AgentBindingProvider(key); !ok && !unboundReady {
-			return false
-		}
-	}
-	return true
-}
+// AgentRevision identifies the model and options used to construct dependent agents.
+func (r *Runtime) AgentRevision() uint64 { return r.agentRevision.Load() }
 
-func (r *Runtime) EvictTask(id string) {
-	r.taskMu.Lock()
-	delete(r.tasks, id)
-	r.taskMu.Unlock()
-}
-
-func (r *Runtime) invalidateTasks() {
-	r.taskMu.Lock()
-	r.tasks = nil
-	r.taskMu.Unlock()
-}
-
-// InvalidateProfiles drops providers and their chat agents as one generation,
-// then discards task agents. Existing turns may finish on their old references.
+// InvalidateProfiles drops providers and their chat agents as one generation.
+// Existing calls may finish on their old references.
 func (r *Runtime) InvalidateProfiles() {
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	r.provCacheMu.Lock()
 	r.provCacheGen++
 	r.provByProfile = make(map[int64]*provEntry)
+	r.agentRevision.Add(1)
 	r.provCacheMu.Unlock()
-	r.invalidateTasks()
 }

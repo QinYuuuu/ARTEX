@@ -1,4 +1,4 @@
-package llm
+package task
 
 import (
 	"context"
@@ -12,15 +12,20 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/db"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-type routeHandle struct{ taskruntime.Handle }
+type auditEngine struct {
+	Engine
+	emit func(Handle, Activity)
+}
 
-func (*routeHandle) TaskID() string { return "7" }
+func (e auditEngine) EmitActivity(h Handle, a Activity) dto.Activity {
+	e.emit(h, a)
+	return dto.Activity{}
+}
 
 type completeProvider struct {
 	llm.Provider
@@ -32,38 +37,41 @@ func (p completeProvider) Complete(ctx context.Context, _ llm.CompletionRequest)
 }
 
 func TestCompletePublishesCommittedStateBeforeAuditAndResolvesNextProfile(t *testing.T) {
-	e, env, _ := agentFixture(t)
-	tasks := mockdb.NewMockTaskStore(t)
-	e.taskStore = tasks
-	original := &routeHandle{}
-	router := e.router("7", "worker")
+	e, models, _ := agentFixture(t)
+	tasks := e.store.(*mockdb.MockTaskStore)
+	profiles := mockdb.NewMockLLMStore(t)
+	e.profiles = profiles
+	profiles.EXPECT().ProfileByID(int64(1)).Return(&db.LLMProfile{ID: 1, Name: "active", Format: "openai", Model: "first"}, nil).Once()
+	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, Name: "other", Format: "openai", Model: "second"}, nil).Once()
+	original := newTestHandle(dto.TaskInfo{ID: "7"})
+	registry := e.registry.(*taskRegistry)
+	registry.write(func(w registryWriter) { w.Put(original) })
 	old := &db.Task{ID: 7, LLMProfileIDs: []int64{1, 2}, ActiveLLMProfileID: new(int64(1)), LLMChainRevision: 4, LLMFailoverState: "original"}
 	next := &db.Task{ID: 7, LLMProfileIDs: []int64{1, 2}, ActiveLLMProfileID: new(int64(2)), LLMChainRevision: 5, LLMFailoverState: "updated"}
-	initial := taskruntime.LLMState{ProfileIDs: []int64{1, 2}, ActiveID: new(int64(1)), ChainRevision: 4, FailoverState: "original"}
-	updated := taskruntime.LLMState{ProfileIDs: []int64{1, 2}, ActiveID: new(int64(2)), ChainRevision: 5, FailoverState: "updated"}
-	var activity taskruntime.Activity
+	initial := LLMState{ProfileIDs: []int64{1, 2}, ActiveID: new(int64(1)), ChainRevision: 4, FailoverState: "original"}
+	updated := LLMState{ProfileIDs: []int64{1, 2}, ActiveID: new(int64(2)), ChainRevision: 5, FailoverState: "updated"}
+	var activity Activity
+	replacement := newTestHandle(dto.TaskInfo{ID: "7"})
+	e.engine = auditEngine{emit: func(h Handle, a Activity) {
+		require.Same(t, original, h)
+		require.Equal(t, updated, replacement.TaskLLMState())
+		activity = a
+	}}
+	router := e.router("7", "worker")
 	mock.InOrder(
 		tasks.EXPECT().GetTask(int64(7)).Return(old, nil).Once(),
-		env.tasks.EXPECT().CommitTaskLLMState("7", initial).Return(true).Once(),
-		env.tasks.EXPECT().Resolve("7").Return(original).Once(),
 		tasks.EXPECT().MarkTaskLLMProfileQuotaExhaustedAtRevision(int64(7), int64(1), int64(4), "insufficient_quota").
 			Return(db.TaskLLMTransition{PreviousProfileID: 1, NextProfileID: next.ActiveLLMProfileID, Advanced: true}, nil).Once(),
-		tasks.EXPECT().GetTask(int64(7)).Return(next, nil).Once(),
-		env.tasks.EXPECT().CommitTaskLLMState("7", updated).Return(true).Once(),
-		env.engine.EXPECT().EmitActivity(mock.Anything, mock.Anything).Run(func(h taskruntime.Handle, a taskruntime.Activity) {
-			require.Same(t, original, h)
-			activity = a
-		}).Return(dto.Activity{}).Once(),
-		tasks.EXPECT().GetTask(int64(7)).Return(next, nil).Once(),
-		env.tasks.EXPECT().CommitTaskLLMState("7", updated).Return(true).Once(),
-		env.tasks.EXPECT().Resolve("7").Return(&routeHandle{}).Once(),
+		tasks.EXPECT().GetTask(int64(7)).Return(next, nil).Twice(),
 	)
-	e.provByProfile[1] = &provEntry{prov: completeProvider{call: func(ctx context.Context) error {
+	models.profiles[1] = testProvider{prov: completeProvider{call: func(ctx context.Context) error {
 		require.Equal(t, "7", llmcontext.TaskIDFrom(ctx))
+		require.Equal(t, initial, original.TaskLLMState())
+		registry.write(func(w registryWriter) { w.Put(replacement) })
 		return errors.New("insufficient_quota")
 	}}}
 	attempts := 0
-	e.provByProfile[2] = &provEntry{cfg: dto.ModelConfig{Retry: dto.ModelRetryConfig{StreamAttempts: 1, StreamInterval: time.Nanosecond}}, prov: completeProvider{call: func(ctx context.Context) error {
+	models.profiles[2] = testProvider{cfg: dto.ModelConfig{Retry: dto.ModelRetryConfig{StreamAttempts: 1, StreamInterval: time.Nanosecond}}, prov: completeProvider{call: func(ctx context.Context) error {
 		require.Equal(t, "7", llmcontext.TaskIDFrom(ctx))
 		attempts++
 		if attempts == 1 {
@@ -82,21 +90,16 @@ func TestCompletePublishesCommittedStateBeforeAuditAndResolvesNextProfile(t *tes
 }
 
 func TestTaskRouterBindingChainAndFallback(t *testing.T) {
-	e, env, profiles := agentFixture(t)
-	tasks := mockdb.NewMockTaskStore(t)
-	e.taskStore = tasks
-	env.tasks.EXPECT().CommitTaskLLMState("7", mock.Anything).Return(true).Times(4)
-	env.tasks.EXPECT().Resolve("7").Return(nil).Times(4)
-	profiles.profiles[1].ContextWindowK = 48
-	profiles.profiles[2].ContextWindowK = 96
+	e, models, _ := agentFixture(t)
+	tasks := e.store.(*mockdb.MockTaskStore)
 	row := &db.Task{ID: 7, LLMProfileIDs: []int64{2, 1}, ActiveLLMProfileID: new(int64(1))}
 	tasks.EXPECT().GetTask(int64(7)).Return(row, nil)
 	tasks.EXPECT().TaskLLMProfiles(int64(7)).Return([]db.TaskLLMProfile{{ProfileID: 2}, {ProfileID: 1}}, nil).Once()
 	quota := errors.New("insufficient_quota")
 	bound := &scriptedLLMProvider{err: quota}
-	e.provByProfile[2] = &provEntry{prov: bound, cfg: dto.ModelConfig{ContextWindowK: 96, MaxTokens: 20}}
-	e.provByProfile[1] = &provEntry{prov: &scriptedLLMProvider{}, cfg: dto.ModelConfig{Stream: true, MaxTokens: 10}}
-	e.publish(currentModel{provider: &scriptedLLMProvider{err: quota}, config: dto.ModelConfig{MaxTokens: 30}})
+	models.profiles[2] = testProvider{prov: bound, cfg: dto.ModelConfig{ContextWindowK: 96, MaxTokens: 20}}
+	models.profiles[1] = testProvider{prov: &scriptedLLMProvider{}, cfg: dto.ModelConfig{Stream: true, MaxTokens: 10, ContextWindowK: 48}}
+	models.global = testProvider{prov: &scriptedLLMProvider{err: quota}, cfg: dto.ModelConfig{MaxTokens: 30}}
 	binding := e.router("7", "bound")
 	_, err := collectTaskLLMStream(binding.Stream(t.Context(), llm.CompletionRequest{}))
 	require.ErrorIs(t, err, quota)
@@ -122,12 +125,13 @@ func TestTaskRouterBindingChainAndFallback(t *testing.T) {
 }
 
 func TestTaskRouterExhaustedActivityAndMissingProfile(t *testing.T) {
-	e, env, _ := agentFixture(t)
-	handle := &routeHandle{}
-	var activity taskruntime.Activity
-	env.engine.EXPECT().EmitActivity(handle, mock.Anything).Run(func(_ taskruntime.Handle, a taskruntime.Activity) {
-		activity = a
-	}).Return(dto.Activity{}).Once()
+	e, _, _ := agentFixture(t)
+	handle := newTestHandle(dto.TaskInfo{ID: "7"})
+	profiles := mockdb.NewMockLLMStore(t)
+	profiles.EXPECT().ProfileByID(int64(9)).Return(nil, nil).Once()
+	e.profiles = profiles
+	var activity Activity
+	e.engine = auditEngine{emit: func(h Handle, a Activity) { require.Same(t, handle, h); activity = a }}
 	router := e.router("7", "worker")
 	router.emitTaskLLMTransition(handle, db.TaskLLMTransition{PreviousProfileID: 9, ChainExhausted: true}, errors.New("quota"))
 	require.True(t, activity.IsError)

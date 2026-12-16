@@ -519,17 +519,19 @@ func TestPromotionCandidatesUseNanosecondsAndLegacyCreationTime(t *testing.T) {
 }
 
 func TestResumeAdmissionMode(t *testing.T) {
-	goals := mockcomponent.NewMockTaskGoals(t)
-	s := &scheduler{Goals: goals}
+	nodes := mockdb.NewMockExplorationNodeStore(t)
+	s := &scheduler{Nodes: nodes}
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	require.Equal(t, "resume", s.resumeAdmissionMode(nil))
 	require.Equal(t, "bootstrap", s.resumeAdmissionMode(admissionTask(info, LifecycleSnapshot{QueueMode: "bootstrap"})))
 	require.Equal(t, "resume", s.resumeAdmissionMode(admissionTask(info, LifecycleSnapshot{FirstRunAt: 10})))
 
 	legacy := admissionTask(info, LifecycleSnapshot{Queued: true})
-	goals.EXPECT().NeedsInitialization(info.ExplorationID).Return(true).Once()
+	nodes.EXPECT().ListByKind(info.ExplorationID, db.KindGoal, 1).Return(nil, nil).Once()
 	require.Equal(t, "bootstrap", s.resumeAdmissionMode(legacy))
-	goals.EXPECT().NeedsInitialization(info.ExplorationID).Return(false).Once()
+	nodes.EXPECT().ListByKind(info.ExplorationID, db.KindGoal, 1).Return([]*db.Node{{ID: 12}}, nil).Once()
+	require.Equal(t, "resume", s.resumeAdmissionMode(legacy))
+	nodes.EXPECT().ListByKind(info.ExplorationID, db.KindGoal, 1).Return(nil, errors.New("read failed")).Once()
 	require.Equal(t, "resume", s.resumeAdmissionMode(legacy))
 }
 
@@ -551,13 +553,15 @@ func TestBootstrapStopsWhenDeletedDuringInitialization(t *testing.T) {
 	round := activity.EXPECT().Append(info, dto.ActivityEvent{
 		Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解",
 	}).Return(1, nil).Once()
-	goals.EXPECT().Initialize(mock.Anything, info).RunAndReturn(func(ctx context.Context, _ dto.TaskInfo) []string {
+	s.decompose = func(ctx context.Context, got dto.TaskInfo) []dto.GoalInput {
+		require.Equal(t, info, got)
 		require.NoError(t, ctx.Err())
 		require.True(t, s.BeginDelete(info.ID))
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 		require.NoError(t, s.engine.appCtx.Err())
-		return []string{"discarded"}
-	}).Once().NotBefore(round)
+		return nil
+	}
+	goals.EXPECT().Initialize(info, []dto.GoalInput(nil)).Return([]string{"discarded"}).Once().NotBefore(round)
 
 	s.bootstrapTask(admissionTask(info, LifecycleSnapshot{}))
 	require.False(t, s.Runs.Started(info.ID))
@@ -580,9 +584,15 @@ func TestBootstrapPublishesSummariesBeforeWakingPlanner(t *testing.T) {
 			require.Empty(t, task.Wakeups())
 		}).Return(1, nil).Once()
 	}
+	inputs := []dto.GoalInput{{Text: "first"}, {Text: "second", VulnClass: "class"}}
+	s.decompose = func(ctx context.Context, got dto.TaskInfo) []dto.GoalInput {
+		require.Same(t, s.Runs.ExecContext(s.engine.appCtx, info.ID), ctx)
+		require.Equal(t, info, got)
+		return inputs
+	}
 	mock.InOrder(
 		expect("round", "第 0 轮目标拆解"),
-		goals.EXPECT().Initialize(s.Runs.ExecContext(s.engine.appCtx, info.ID), info).Return([]string{"first", "[class] second"}).Once(),
+		goals.EXPECT().Initialize(info, inputs).Return([]string{"first", "[class] second"}).Once(),
 		expect("text", "first"),
 		expect("text", "[class] second"),
 	)
@@ -618,12 +628,13 @@ func TestPromotedBootstrapHoldsOperationUntilInitializationStops(t *testing.T) {
 		store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").
 			Return(db.TaskAdmissionState{}, nil).Once(),
 		activity.EXPECT().Append(info, dto.ActivityEvent{Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解"}).Return(1, nil).Once(),
-		goals.EXPECT().Initialize(mock.Anything, info).RunAndReturn(func(ctx context.Context, _ dto.TaskInfo) []string {
-			entered <- ctx
-			<-ctx.Done()
-			return []string{"discarded"}
-		}).Once(),
+		goals.EXPECT().Initialize(info, []dto.GoalInput(nil)).Return([]string{"discarded"}).Once(),
 	)
+	s.decompose = func(ctx context.Context, _ dto.TaskInfo) []dto.GoalInput {
+		entered <- ctx
+		<-ctx.Done()
+		return nil
+	}
 	s.ReconcileNow()
 	defer s.Runs.CancelExec("7", context.Canceled)
 	select {

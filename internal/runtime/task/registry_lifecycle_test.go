@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
 )
 
@@ -424,23 +425,51 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 	}
 }
 
-func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
-	h := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Paused: true}}
-	s, _, _, _ := controlFixture(t, h)
-	r := s.registry
-	require.Equal(t, []string{"7"}, r.OrderedIDs())
-	require.True(t, r.CommitTaskLLMState("7", LLMState{ChainRevision: 7}))
-	exp, state, ok := r.LLMRecoveryTarget("7")
-	require.True(t, ok)
-	require.EqualValues(t, 70, exp)
-	require.EqualValues(t, 7, state.ChainRevision)
-	h.state.Status = "done"
-	_, _, ok = r.LLMRecoveryTarget("7")
-	require.False(t, ok)
-	r.Forget("7", 7)
-	require.False(t, r.CommitTaskLLMState("7", LLMState{}))
-	_, _, ok = r.LLMRecoveryTarget("7")
-	require.False(t, ok)
+func TestRestoreAfterLLMProfileDelete(t *testing.T) {
+	paused := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}, LifecycleSnapshot{Paused: true}, LLMState{}, nil)
+	terminal := NewHandle(dto.TaskInfo{ID: "6", ExplorationID: 60}, LifecycleSnapshot{Status: "done"}, LLMState{}, nil)
+	switched := newTestHandle(dto.TaskInfo{ID: "5", ExplorationID: 50})
+	removed := newTestHandle(dto.TaskInfo{ID: "4"})
+	missing := newTestHandle(dto.TaskInfo{ID: "3"})
+	failed := newTestHandle(dto.TaskInfo{ID: "2"})
+	running := newTestHandle(dto.TaskInfo{ID: "1", ExplorationID: 10})
+	s, store, _ := admissionFixture(t, paused, terminal, switched, removed, missing, failed, running, fixtureHandle("invalid"))
+	nodes := mockdb.NewMockExplorationNodeStore(t)
+	s.Nodes = nodes
+	s.engine.agents = &agentCache{models: &testModels{global: testProvider{prov: &scriptedLLMProvider{}}}}
+	r := s.registry.forBinding(s.engine, &execution{Scheduler: s})
+
+	store.EXPECT().GetTask(int64(7)).Return(&db.Task{LLMChainRevision: 7}, nil).Once()
+	nodes.EXPECT().ReopenIntentsByBlockedReason(int64(70), db.IntentBlockedLLMQuota).Run(func(int64, string) {
+		require.EqualValues(t, 7, paused.TaskLLMState().ChainRevision)
+		require.Empty(t, paused.Wakeups())
+	}).Return(0, errors.New("best effort")).Once()
+	store.EXPECT().GetTask(int64(6)).Return(&db.Task{LLMChainRevision: 6}, nil).Once()
+	newer := LLMState{ChainRevision: 8, ProfileIDs: []int64{4}}
+	store.EXPECT().GetTask(int64(5)).Run(func(int64) {
+		// The concurrent switch exhausts the chain before the old row returns.
+		require.True(t, r.CommitTaskLLMState("5", newer))
+	}).Return(&db.Task{LLMChainRevision: 5}, nil).Once()
+	store.EXPECT().GetTask(int64(4)).Run(func(int64) { r.Forget("4", 4) }).Return(&db.Task{LLMChainRevision: 4}, nil).Once()
+	store.EXPECT().GetTask(int64(3)).Return(nil, nil).Once()
+	store.EXPECT().GetTask(int64(2)).Return(nil, errors.New("read failed")).Once()
+	store.EXPECT().GetTask(int64(1)).Return(&db.Task{LLMChainRevision: 1}, nil).Once()
+	nodes.EXPECT().ReopenIntentsByBlockedReason(int64(10), db.IntentBlockedLLMQuota).Return(1, nil).Once()
+
+	// A registry without an execution binding must not borrow this application's stores.
+	s.registry.RestoreAfterLLMProfileDelete()
+	require.Empty(t, paused.Wakeups())
+	r.RestoreAfterLLMProfileDelete()
+	require.True(t, paused.LifecycleState().Paused)
+	require.EqualValues(t, 6, terminal.TaskLLMState().ChainRevision)
+	require.Equal(t, newer, switched.TaskLLMState())
+	require.False(t, r.Exists("4"))
+	for _, h := range []Handle{paused, terminal, switched, running} {
+		require.Len(t, h.Wakeups(), 1, h.TaskID())
+	}
+	for _, h := range []Handle{removed, missing, failed} {
+		require.Empty(t, h.Wakeups(), h.TaskID())
+	}
 }
 
 func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {

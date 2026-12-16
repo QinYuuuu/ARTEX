@@ -5,8 +5,8 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/norma/hook"
+	"github.com/Autumn-27/norma/llm"
 )
 
 // Registry manages task membership, queries, live handles and state publication.
@@ -27,6 +27,7 @@ type Registry interface {
 
 	TaskLLMState(string) (LLMState, bool)
 	CommitTaskLLMState(string, LLMState) bool
+	RestoreAfterLLMProfileDelete()
 	// Exact task IDs only.
 	Exists(string) bool
 	TaskQueued(string) (queued, exists bool)
@@ -52,9 +53,7 @@ type Registry interface {
 	LookupExact(string) (Handle, bool)
 	Resolve(string) Handle
 	Ordered() []Handle
-	OrderedIDs() []string
 	LifecycleStatus(string) string
-	LLMRecoveryTarget(string) (int64, LLMState, bool)
 	NotifyActive()
 	Forget(string, int64)
 }
@@ -76,6 +75,7 @@ type Engine interface {
 	// Agent operations.
 	BeginTurn(context.Context) (context.Context, func(), bool)
 	LookupExact(string) (Handle, bool)
+	MainAgent(Handle) *agent.MainAgent
 	BeginLLMCall(string)
 	EndLLMCall(string)
 	EmitActivity(Handle, Activity) dto.Activity
@@ -129,7 +129,6 @@ type Scheduler interface {
 	// ReconcileNow runs a synchronous pass for startup and periodic jobs.
 	ReconcileNow()
 	WorkerCount() int
-	SetGoals(component.TaskGoals)
 	Engine() Engine
 }
 
@@ -215,15 +214,13 @@ type ArchiveLifecycle interface {
 	LoadRestoredTask(int64)
 }
 
-// Models provides the current retry policy and owns cached agents.
+// Models supplies shared providers and configuration without owning task state.
 type Models interface {
 	Ready() bool
-	WorkerRetryRules() (intent, empty dto.RetryRule)
-	EvictTask(string)
-}
-
-// Agents resolves the current task model chain on each turn.
-type Agents interface {
-	ResolveTaskAgents(Handle) (*agent.Planner, *agent.Worker)
-	DecomposeGoals(context.Context, dto.TaskInfo) []dto.GoalInput
+	ProfileAvailable(int64) bool
+	AgentBindingProvider(string) (llm.Provider, dto.ModelConfig, bool)
+	AgentRevision() uint64
+	GlobalProvider() (llm.Provider, dto.ModelConfig, bool)
+	ProviderForProfile(int64) (llm.Provider, dto.ModelConfig, bool)
+	LoadProfileConfig(int64) (dto.ModelConfig, bool)
 }

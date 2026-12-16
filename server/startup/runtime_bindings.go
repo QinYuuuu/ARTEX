@@ -11,13 +11,8 @@ import (
 	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/component/intercept"
 	"github.com/Autumn-27/artex/component/siderequest"
-	"github.com/Autumn-27/artex/component/tasks"
-	"github.com/Autumn-27/artex/db"
-	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
-	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
-	modelassembly "github.com/Autumn-27/artex/internal/runtime/llm/assembly"
 	notifyruntime "github.com/Autumn-27/artex/internal/runtime/notify"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
@@ -37,7 +32,7 @@ type runtimeBindings struct {
 	skills      component.SkillSync
 	maintenance component.SideRequestMaintenance
 	evidence    component.FindingEvidence
-	agents      *llmruntime.TaskExecution
+	agents      *llmruntime.Execution
 }
 
 func (b *runtimeBindings) bind(s *Setup) error {
@@ -87,9 +82,6 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err != nil {
 		return err
 	}
-	if err := b.bindTasks(s, side, policy, releases); err != nil {
-		return err
-	}
 	triggerState, err := triggerruntime.New(ctx, &life.users)
 	if err != nil {
 		return err
@@ -115,29 +107,5 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err != nil {
 		return err
 	}
-	tools := hosttool.Resources{Context: ctx, Evidence: b.evidence, Sync: b.skills, Runner: runner}
-	if s.pg != nil {
-		tools.Engine = s.scheduler.Engine()
-	}
-	if err := releases.add(modelassembly.Bind(cfg, s.models, b.agents, policy, tools)); err != nil {
-		return err
-	}
-	// NewGoals resolves the model operation from the task binding above.
-	goals, err := tasks.NewGoals(cfg)
-	if err != nil {
-		return err
-	}
-	s.scheduler.SetGoals(goals)
-	return nil
-}
-
-func (b *runtimeBindings) bindChats(s *Setup, turns *chatruntime.State, releases *runtimeReleases) error {
-	if err := releases.add(chatruntime.Bind(s.runtimeConfig, turns, llmruntime.TaskChatExecution{
-		Context: b.ctx, Models: b.agents, Scheduler: s.scheduler, Sessions: db.NewMainSessionStoreWithDB(s.pg),
-	})); err != nil {
-		return err
-	}
-	return releases.add(convruntime.Bind(s.runtimeConfig, b.ctx, &convruntime.State{}, llmruntime.ConversationExecution{
-		Admission: &s.life.users, Models: &b.agents.Execution,
-	}))
+	return b.bindTasks(s, side, policy, runner, releases)
 }

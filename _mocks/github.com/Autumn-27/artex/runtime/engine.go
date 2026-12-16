@@ -7,6 +7,7 @@ package mock_runtime
 import (
 	"context"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/internal/runtime/task"
 	mock "github.com/stretchr/testify/mock"
@@ -874,6 +875,59 @@ func (_c *MockEngine_LookupExact_Call) Return(handle task.Handle, b bool) *MockE
 }
 
 func (_c *MockEngine_LookupExact_Call) RunAndReturn(run func(s string) (task.Handle, bool)) *MockEngine_LookupExact_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// MainAgent provides a mock function for the type MockEngine
+func (_mock *MockEngine) MainAgent(handle task.Handle) *agent.MainAgent {
+	ret := _mock.Called(handle)
+
+	if len(ret) == 0 {
+		panic("no return value specified for MainAgent")
+	}
+
+	var r0 *agent.MainAgent
+	if returnFunc, ok := ret.Get(0).(func(task.Handle) *agent.MainAgent); ok {
+		r0 = returnFunc(handle)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*agent.MainAgent)
+		}
+	}
+	return r0
+}
+
+// MockEngine_MainAgent_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'MainAgent'
+type MockEngine_MainAgent_Call struct {
+	*mock.Call
+}
+
+// MainAgent is a helper method to define mock.On call
+//   - handle task.Handle
+func (_e *MockEngine_Expecter) MainAgent(handle any) *MockEngine_MainAgent_Call {
+	return &MockEngine_MainAgent_Call{Call: _e.mock.On("MainAgent", handle)}
+}
+
+func (_c *MockEngine_MainAgent_Call) Run(run func(handle task.Handle)) *MockEngine_MainAgent_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 task.Handle
+		if args[0] != nil {
+			arg0 = args[0].(task.Handle)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockEngine_MainAgent_Call) Return(mainAgent *agent.MainAgent) *MockEngine_MainAgent_Call {
+	_c.Call.Return(mainAgent)
+	return _c
+}
+
+func (_c *MockEngine_MainAgent_Call) RunAndReturn(run func(handle task.Handle) *agent.MainAgent) *MockEngine_MainAgent_Call {
 	_c.Call.Return(run)
 	return _c
 }

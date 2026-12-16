@@ -1,4 +1,4 @@
-package llm
+package task
 
 import (
 	"errors"
@@ -8,25 +8,29 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
 )
 
 // Each cached role resolves the current provider afresh for every model call.
 // The selection retains only the task handle and revision for that call.
 type taskRouter struct {
-	models           *Runtime
-	registry         ModelTasks
-	engine           taskruntime.Engine
+	models           Models
+	store            db.TaskStore
+	profiles         db.LLMStore
+	registry         Registry
+	engine           Engine
 	taskID, agentKey string
 }
 
-func (e TaskExecution) router(id, role string) *taskRouter {
-	return &taskRouter{models: e.Runtime, registry: e.Tasks, engine: e.Engine, taskID: id, agentKey: role}
+func (e *agentCache) router(id, role string) *taskRouter {
+	return &taskRouter{
+		models: e.models, store: e.store, profiles: e.profiles,
+		registry: e.registry, engine: e.engine, taskID: id, agentKey: role,
+	}
 }
 
 type taskLLMSelection struct {
-	task      taskruntime.Handle
+	task      Handle
 	profileID int64
 	revision  int64
 	provider  llm.Provider
@@ -46,7 +50,7 @@ func (r *taskRouter) current() (taskLLMSelection, error) {
 	if err != nil {
 		return taskLLMSelection{}, err
 	}
-	pt, err := r.models.taskStore.GetTask(taskNum)
+	pt, err := r.store.GetTask(taskNum)
 	if err != nil {
 		return taskLLMSelection{}, err
 	}
@@ -90,7 +94,7 @@ func (r *taskRouter) activeCfg() (dto.ModelConfig, bool) {
 	if err != nil {
 		return dto.ModelConfig{}, false
 	}
-	pt, err := r.models.taskStore.GetTask(taskNum)
+	pt, err := r.store.GetTask(taskNum)
 	if err != nil || pt == nil {
 		return dto.ModelConfig{}, false
 	}
@@ -140,7 +144,7 @@ func (r *taskRouter) CompactionWindow() int {
 	if err != nil {
 		return (dto.ModelConfig{}).CompactionWindow()
 	}
-	chain, err := r.models.taskStore.TaskLLMProfiles(taskNum)
+	chain, err := r.store.TaskLLMProfiles(taskNum)
 	if err != nil {
 		return (dto.ModelConfig{}).CompactionWindow()
 	}
@@ -165,10 +169,10 @@ func (r *taskRouter) CompactionWindow() int {
 	return minimum
 }
 
-// TaskState maps the committed row for manual edits, deletion recovery and
+// ModelState maps the committed row for manual edits, deletion recovery and
 // automatic failover. The task handle copies the IDs when accepting a revision.
-func TaskState(row *db.Task) taskruntime.LLMState {
-	return taskruntime.LLMState{
+func ModelState(row *db.Task) LLMState {
+	return LLMState{
 		ProfileID: row.LLMProfileID, ActiveID: row.ActiveLLMProfileID,
 		ProfileIDs: row.LLMProfileIDs, ChainRevision: row.LLMChainRevision,
 		FailoverState: row.LLMFailoverState, FailoverReason: row.LLMFailoverReason,
@@ -176,5 +180,5 @@ func TaskState(row *db.Task) taskruntime.LLMState {
 }
 
 func (r *taskRouter) syncTaskLLMState(pt *db.Task) {
-	r.registry.CommitTaskLLMState(strconv.FormatInt(pt.ID, 10), TaskState(pt))
+	r.registry.CommitTaskLLMState(strconv.FormatInt(pt.ID, 10), ModelState(pt))
 }

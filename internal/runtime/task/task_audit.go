@@ -1,4 +1,4 @@
-package llm
+package task
 
 import (
 	"encoding/json"
@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type llmAuditProfile struct {
@@ -34,19 +33,19 @@ type auditProfiles interface {
 
 // ManualSwitchActivity uses the same public profile fields and metadata
 // envelope as automatic transitions. The caller owns publication.
-func ManualSwitchActivity(profiles auditProfiles, previousID, nextID *int64) taskruntime.Activity {
+func ManualSwitchActivity(profiles auditProfiles, previousID, nextID *int64) Activity {
 	previous := auditProfile(profiles, previousID)
 	next := auditProfile(profiles, nextID)
 	summary := fmt.Sprintf("用户手动将任务 LLM 从 %s 切换到 %s", llmAuditProfileLabel(previous), llmAuditProfileLabel(next))
 	return transitionActivity("manual", "用户手动切换任务 LLM", previous, next, summary, false)
 }
 
-func (r *taskRouter) emitTaskLLMTransition(t taskruntime.Handle, transition db.TaskLLMTransition, cause error) {
+func (r *taskRouter) emitTaskLLMTransition(t Handle, transition db.TaskLLMTransition, cause error) {
 	if t == nil {
 		return
 	}
-	previous := auditProfile(r.models.profiles, &transition.PreviousProfileID)
-	next := auditProfile(r.models.profiles, transition.NextProfileID)
+	previous := auditProfile(r.profiles, &transition.PreviousProfileID)
+	next := auditProfile(r.profiles, transition.NextProfileID)
 	mode := "automatic"
 	summary := fmt.Sprintf("%s 额度不足", llmAuditProfileLabel(previous))
 	if transition.NextProfileID != nil {
@@ -59,7 +58,7 @@ func (r *taskRouter) emitTaskLLMTransition(t taskruntime.Handle, transition db.T
 	log.Printf("[llm-failover] task %s: %s", t.TaskID(), summary)
 }
 
-func transitionActivity(mode, reason string, previous, next *llmAuditProfile, summary string, failed bool) taskruntime.Activity {
+func transitionActivity(mode, reason string, previous, next *llmAuditProfile, summary string, failed bool) Activity {
 	metadata, _ := json.Marshal(llmActivityMetadata{LLMTransition: llmTransitionAudit{
 		Mode: mode, Reason: reason, Previous: previous, Next: next,
 	}})
@@ -70,7 +69,7 @@ func transitionActivity(mode, reason string, previous, next *llmAuditProfile, su
 	if mode == "manual" {
 		detail = summary
 	}
-	return taskruntime.Activity{Worker: "system", Kind: kind, IsError: failed, Summary: summary, Detail: detail, Metadata: metadata}
+	return Activity{Worker: "system", Kind: kind, IsError: failed, Summary: summary, Detail: detail, Metadata: metadata}
 }
 
 func auditProfile(profiles auditProfiles, id *int64) *llmAuditProfile {

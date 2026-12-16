@@ -368,27 +368,6 @@ func (r *taskRegistry) LastActivity(id string) int64 {
 	return engine.LastActivity(id)
 }
 
-// OrderedIDs snapshots task membership without resolving agents or exposing
-// live handles to a component.
-func (r *taskRegistry) OrderedIDs() []string {
-	tasks := r.Ordered()
-	ids := make([]string, len(tasks))
-	for i, task := range tasks {
-		ids[i] = task.TaskID()
-	}
-	return ids
-}
-
-// LLMRecoveryTarget observes the revision accepted by the live task. A
-// concurrent manual switch may already have superseded the row just loaded.
-func (r *taskRegistry) LLMRecoveryTarget(id string) (int64, LLMState, bool) {
-	task := r.exact(id)
-	if task == nil || task.LifecycleState().Terminal {
-		return 0, LLMState{}, false
-	}
-	return task.Info().ExplorationID, task.TaskLLMState(), true
-}
-
 // TaskLLMState reads the live provider chain for one exact task.
 func (r *taskRegistry) TaskLLMState(id string) (LLMState, bool) {
 	task := r.exact(id)

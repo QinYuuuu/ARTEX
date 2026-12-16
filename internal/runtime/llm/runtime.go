@@ -25,18 +25,15 @@ type Runtime struct {
 	currentMu sync.RWMutex
 	current   currentModel
 
-	taskMu sync.Mutex
-	tasks  map[string]*TaskAgents
-
-	taskStore db.TaskStore
-	agents    db.AgentStore
-	init      sync.Once
-	pg        *db.DB
-	store     db.ModelRuntimeStore
-	profiles  db.LLMStore
-	settings  db.SettingsStore
-	jobs      lifecycle.Group
-	recording atomic.Bool
+	agentRevision atomic.Uint64
+	agents        db.AgentStore
+	init          sync.Once
+	pg            *db.DB
+	store         db.ModelRuntimeStore
+	profiles      db.LLMStore
+	settings      db.SettingsStore
+	jobs          lifecycle.Group
+	recording     atomic.Bool
 
 	provCacheMu   sync.Mutex
 	provByProfile map[int64]*provEntry
@@ -64,7 +61,6 @@ func (r *Runtime) initialize(pg *db.DB, store db.ModelRuntimeStore, profiles db.
 		r.pg, r.store = pg, store
 		r.profiles, r.settings = profiles, settings
 		r.agents = db.NewAgentStoreWithDB(pg)
-		r.taskStore = db.NewTaskStoreWithDB(pg)
 		r.provByProfile = make(map[int64]*provEntry)
 		r.llmHealth = llmpool.NewRegistry(r.persistHealth, r.forgetHealth)
 		if r.store == nil {
@@ -133,16 +129,6 @@ func (r *Runtime) HealthSnapshot() map[int64]dto.LLMHealthState {
 	return out
 }
 func (r *Runtime) ResetHealth(id int64) { r.llmHealth.Reset(id) }
-
-// WorkerRetryRules reads the live global rules, independent of profile changes
-// that can occur during a single worker run.
-func (r *Runtime) WorkerRetryRules() (intent, empty dto.RetryRule) {
-	if r.profiles == nil {
-		return dto.RetryRule{}, dto.RetryRule{}
-	}
-	p := r.profiles.LLMRetryPolicy()
-	return dto.RetryRule(p.Intent), dto.RetryRule(p.Empty)
-}
 
 func (r *Runtime) ApplyRetryPolicy() {
 	var pol db.LLMRetryPolicy
@@ -325,8 +311,6 @@ func resolveRetry(o db.RetryOverride, pol db.LLMRetryPolicy) dto.ModelRetryConfi
 		StreamAttempts: stream.Attempts, StreamInterval: stream.Interval(),
 	}
 }
-
-func IsQuotaExhaustedMessage(message string) bool { return llmclient.IsQuotaExhaustedMessage(message) }
 
 func (r *Runtime) ProviderForProfile(id int64) (llm.Provider, dto.ModelConfig, bool) {
 	if e := r.profileEntry(id); e != nil {

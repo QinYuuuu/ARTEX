@@ -12,9 +12,7 @@ import (
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 )
 
-// ConversationExecution borrows model resources and application admission. Models
-// points to the owner's execution slot so binding may precede its initialization;
-// it does not copy an uninitialized slot or create a separate model cache.
+// ConversationExecution borrows the shared model execution and application admission.
 type ConversationExecution struct {
 	convruntime.Admission
 	Models *Execution

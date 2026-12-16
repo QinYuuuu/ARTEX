@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	mockassembly "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent/assembly"
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
@@ -15,15 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type bindingModels struct{}
+type testProxy struct{}
 
-func (bindingModels) Ready() bool { return false }
-func (bindingModels) WorkerRetryRules() (dto.RetryRule, dto.RetryRule) {
-	return dto.RetryRule{}, dto.RetryRule{}
-}
-func (bindingModels) EvictTask(string)                                             {}
-func (bindingModels) ResolveTaskAgents(Handle) (*agent.Planner, *agent.Worker)     { return nil, nil }
-func (bindingModels) DecomposeGoals(context.Context, dto.TaskInfo) []dto.GoalInput { return nil }
+func (testProxy) Snapshot() (string, string) { return "", "" }
 
 func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 	registry := NewRegistry()
@@ -31,35 +26,57 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 		cfg := &config.Config{RuntimeID: t.Name() + id}
 		users := &lifecycle.Group{}
 		settings := mockdb.NewMockSettingsStore(t)
-		s, release, err := BindExecution(cfg, registry, ExecutionConfig{
+		nodes := mockdb.NewMockExplorationNodeStore(t)
+		pending, err := PrepareExecution(registry, ExecutionConfig{
 			Context: t.Context(), Users: users, Tasks: mockdb.NewMockTaskStore(t),
-			Settings: settings, Recovery: mockcomponent.NewMockTaskRecovery(t),
+			Settings: settings, Nodes: nodes, Recovery: mockcomponent.NewMockTaskRecovery(t),
 			Intents: mockcomponent.NewMockTaskIntents(t), Events: &explorationruntime.Publisher{},
 			Chat: drainChat{}, Side: siderequest.New(t.Context(), users),
 			DrainSide:        func(context.Context, string) error { return nil },
-			RequestReconcile: func(func()) {}, Models: bindingModels{}, Agents: bindingModels{},
+			RequestReconcile: func(func()) {}, Models: &testModels{}, Proxy: testProxy{},
+			Goals: mockcomponent.NewMockTaskGoals(t), Options: mockcomponent.NewMockAgentOptions(t),
 		})
 		require.NoError(t, err)
-		t.Cleanup(release)
+		_, err = Lookup(cfg)
+		require.Error(t, err)
+		tools := mockassembly.NewMockToolAssembler(t)
+		_, _, err = pending.Bind(nil, tools)
+		require.Error(t, err)
+		s, release, err := pending.Bind(cfg, tools)
+		require.NoError(t, err)
+		require.Same(t, pending.Engine(), s.Engine())
+		_, _, err = pending.Bind(cfg, nil)
+		require.Error(t, err)
 		r, bound, err := LookupExecution(cfg)
 		require.NoError(t, err)
 		require.Same(t, s, bound)
 		e := s.Engine().(*engine)
+		require.Same(t, tools, e.agents.assembler)
 		exec := r.(*taskRegistry).execution
 		require.Same(t, registry, exec.Scheduler.registry)
 		require.Same(t, exec.Scheduler.registry, e.resources.Runs.Registry)
 		require.Same(t, r.(*taskRegistry).state(), exec.Scheduler.registry.state())
 		require.Same(t, e, exec.Scheduler.engine)
 		require.Same(t, settings, exec.Scheduler.Settings)
+		require.Same(t, nodes, exec.Scheduler.Nodes)
 		require.Same(t, settings, e.settings)
 		require.Same(t, e.resources, e.planner.resources)
 		require.Same(t, e.resources, e.workers.resources)
 		require.Same(t, e.resources.Runs, exec.Scheduler.Runs)
 		require.Same(t, e.resources.Deadlines, exec.Scheduler.Deadlines)
+		t.Cleanup(func() {
+			release()
+			require.Empty(t, e.agents.tasks)
+		})
 		return s
 	}
 
 	first, second := bindApp("1"), bindApp("2")
+	firstCache := first.Engine().(*engine).agents
+	secondCache := second.Engine().(*engine).agents
+	require.NotSame(t, firstCache, secondCache)
+	firstCache.tasks = map[string]*taskAgents{"1": {}}
+	require.Empty(t, secondCache.tasks)
 	require.True(t, first.BeginDelete("7"))
 	require.True(t, first.Engine().IsDeleting("7"))
 	_, ok := first.Engine().BeginOperation("7")
@@ -211,14 +228,10 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	_, err = LookupGoalDecomposer(cfg)
-	require.ErrorIs(t, err, errExecutionUnavailable)
 	release()
 	release, err = bindExecution(cfg, registry, exec)
 	require.NoError(t, err)
 	t.Cleanup(release)
-	_, err = LookupGoalDecomposer(cfg)
-	require.ErrorIs(t, err, errExecutionUnavailable)
 	ops, firstScheduler, err := LookupExecution(cfg)
 	require.NoError(t, err)
 	bound, err := Lookup(cfg)
@@ -247,18 +260,9 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	next.engine.appCtx = otherCtx
 	next.engine.resources.Intents.(*mockcomponent.MockTaskIntents).EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
 	next.engine.resources.Resolve = readyForAdmission
-	other.Goals = func(ctx context.Context, info dto.TaskInfo) []dto.GoalInput {
-		require.Same(t, otherCtx, ctx)
-		return []dto.GoalInput{{Text: info.Goal}}
-	}
 	releaseOther, err := bindExecution(otherCfg, registry, other)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
-	decompose, err := LookupGoalDecomposer(otherCfg)
-	require.NoError(t, err)
-	require.Equal(t, []dto.GoalInput{{Text: "original"}}, decompose(otherCtx, dto.TaskInfo{Goal: "original"}))
-	_, err = LookupGoalDecomposer(cfg)
-	require.ErrorIs(t, err, errExecutionUnavailable)
 	second, secondScheduler, err := LookupExecution(otherCfg)
 	require.NoError(t, err)
 	require.NotSame(t, ops, second)

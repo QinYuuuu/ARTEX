@@ -11,9 +11,11 @@ import (
 	"time"
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/require"
@@ -146,13 +148,23 @@ func TestWorkerLLMRetryPolicy(t *testing.T) {
 	require.Equal(t, modelErrorRetryBackoff, backoff)
 	require.Equal(t, defaultEmptyTurnNudges, workers.emptyTurnNudgeLimit())
 
-	workers.RetryRules = func() (dto.RetryRule, dto.RetryRule) {
-		return dto.RetryRule{Attempts: 4, IntervalMS: 250}, dto.RetryRule{Attempts: -1}
-	}
+	profiles := mockdb.NewMockLLMStore(t)
+	workers.profiles = profiles
+	profiles.EXPECT().LLMRetryPolicy().Return(db.LLMRetryPolicy{
+		Intent: db.RetryRule{Attempts: 4, IntervalMS: 250}, Empty: db.RetryRule{Attempts: -1},
+	}).Twice()
 	retries, backoff = workers.modelErrorRetryPolicy()
 	require.Equal(t, 4, retries)
 	require.Equal(t, 250*time.Millisecond, backoff)
 	require.Zero(t, workers.emptyTurnNudgeLimit())
+
+	profiles.EXPECT().LLMRetryPolicy().Return(db.LLMRetryPolicy{
+		Intent: db.RetryRule{Attempts: -1}, Empty: db.RetryRule{Attempts: 3},
+	}).Twice()
+	retries, backoff = workers.modelErrorRetryPolicy()
+	require.Zero(t, retries)
+	require.Equal(t, modelErrorRetryBackoff, backoff)
+	require.Equal(t, 3, workers.emptyTurnNudgeLimit())
 }
 
 func TestWorkerDoesNotReplayHandledModelFailure(t *testing.T) {
