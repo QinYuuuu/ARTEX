@@ -6,6 +6,13 @@ import (
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 )
 
+// Proxy reports capture state and effective proxy settings and applies upstream changes.
+type Proxy interface {
+	Snapshot() (address, caCert string)
+	State() dto.TrafficState
+	SetUpstreamProxy(address string) error
+}
+
 // AgentProxy borrows the existing recorder and live settings. Read address
 // and CA from the same snapshot so a capture toggle cannot split the pair.
 type AgentProxy struct {
@@ -13,6 +20,8 @@ type AgentProxy struct {
 	Listener trafficproxy.Proxy
 	Recorder Recorder
 }
+
+var _ Proxy = AgentProxy{}
 
 func (p AgentProxy) Snapshot() (address, caCert string) {
 	return p.snapshot(p.Settings.RuntimeSnapshot())

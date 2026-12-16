@@ -30,7 +30,7 @@ type worker struct {
 	evidence     component.FindingEvidence
 	runtime      taskruntime.ArchiveLifecycle
 	notifyWorker func()
-	traffic      trafficruntime.ArchiveStore
+	traffic      trafficruntime.Recorder
 	activity     pgdb.ExplorationActivityStore
 }
 

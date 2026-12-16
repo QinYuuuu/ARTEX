@@ -27,6 +27,10 @@ func TestBrowserSyncUsesPublishedSettingsAndPreservesOtherFields(t *testing.T) {
 
 	for _, address := range []string{"http://localhost:8080", "http://localhost:8080", ""} {
 		f.events = nil
+		f.expectUpstreamProxy(address, nil)
+		f.proxy.EXPECT().Snapshot().RunAndReturn(func() (string, string) {
+			return f.runtime.GlobalProxy, ""
+		}).Once()
 		_, err := f.s.Update(t.Context(), dto.SettingsPatch{GlobalProxy: &address})
 		require.NoError(t, err)
 		require.Equal(t, []string{"write:" + settingGlobalProxy, "publish:proxy", "apply:" + address, "sync", "rebuild"}, f.events)
@@ -38,4 +42,19 @@ func TestBrowserSyncUsesPublishedSettingsAndPreservesOtherFields(t *testing.T) {
 		}
 	}
 	require.Equal(t, &db.MCPServer{Name: "other"}, other)
+}
+
+func TestBrowserSyncUsesCaptureProxyAndCAFromSameSnapshot(t *testing.T) {
+	f := newFixture(t)
+	store := mockdb.NewMockMCPStore(t)
+	f.s.mcp = store
+	browser := &db.MCPServer{ID: 4, Name: "browser"}
+	store.EXPECT().List(mock.Anything).Return([]*db.MCPServer{browser}, nil).Once()
+	f.proxy.EXPECT().Snapshot().Return("http://capture:8080", "capture.pem").Once()
+	store.EXPECT().Save(mock.Anything, browser).Return(browser.ID, nil).Once()
+
+	_, err := f.s.Update(t.Context(), dto.SettingsPatch{TrafficCapture: ptr(true)})
+	require.NoError(t, err)
+	require.JSONEq(t, `["--proxy-server","http://capture:8080"]`, string(browser.Args))
+	require.JSONEq(t, `{"NODE_EXTRA_CA_CERTS":"capture.pem"}`, string(browser.Env))
 }

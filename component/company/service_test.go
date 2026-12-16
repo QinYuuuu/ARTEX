@@ -126,8 +126,8 @@ func TestDeleteUsesRuntimeCriticalSection(t *testing.T) {
 	for _, failure := range []error{nil, db.ErrCompanyNotFound, errors.New("commit failed")} {
 		store := mocks.NewMockCompanyStore(t)
 		inside := false
-		runtime := mockruntime.NewMockCompanyRuntime(t)
-		runtime.EXPECT().CommitCompanyDeletion(int64(7), mock.Anything).RunAndReturn(
+		registry := mockruntime.NewMockTaskRegistry(t)
+		registry.EXPECT().CommitCompanyDeletion(int64(7), mock.Anything).RunAndReturn(
 			func(_ int64, commit func() (int64, error)) (int64, error) {
 				inside = true
 				defer func() { inside = false }()
@@ -135,7 +135,7 @@ func TestDeleteUsesRuntimeCriticalSection(t *testing.T) {
 				require.ErrorIs(t, err, failure)
 				return n, err
 			}).Once()
-		s := &service{store: store, runtime: runtime}
+		s := &service{store: store, registry: registry}
 		store.EXPECT().DeleteCompanyWithAssets(int64(7), true).RunAndReturn(func(int64, bool) (int64, error) { require.True(t, inside); return 3, failure }).Once()
 		n, err := s.Delete(t.Context(), 7, true)
 		if failure == nil {

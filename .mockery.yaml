@@ -529,6 +529,12 @@ packages:
           filename: settings_state.go
   github.com/Autumn-27/artex/internal/runtime/traffic:
     interfaces:
+      Proxy:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockTrafficProxy
+          filename: traffic_proxy.go
       Recorder:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
@@ -541,12 +547,6 @@ packages:
           pkgname: mock_runtime
           structname: MockTrafficDeleteStage
           filename: traffic_delete_stage.go
-      Recording:
-        config:
-          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
-          pkgname: mock_runtime
-          structname: MockRecording
-          filename: recording.go
   github.com/Autumn-27/artex/internal/runtime/llm:
     interfaces:
       ModelRuntime:
@@ -581,11 +581,3 @@ packages:
           pkgname: mock_runtime
           structname: MockTaskRegistry
           filename: task_registry.go
-  github.com/Autumn-27/artex/component/company:
-    interfaces:
-      companyRuntime:
-        config:
-          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
-          pkgname: mock_runtime
-          structname: MockCompanyRuntime
-          filename: company_runtime.go
