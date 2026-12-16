@@ -23,7 +23,7 @@ Runtime 不导入 Component，也不保存组件接口、方法值或闭包来�
 
 ### 迁移示例
 
-- **任务主对话**　[聊天组件](component/chat/service.go) 准备原始消息、展开后的消息、附件和指定对话段。目标是一次提交后由 Runtime 固定任务句柄、登记忙碌状态、写入用户活动并启动模型执行。模型回复和错误记录沿用同一对话段。组件无需启动 goroutine、获取 Agent 或调用 `Finish`。无可用模型时保留[规则模式](component/chat/fallback.go)的同步回复，避免重复写入用户消息。
+- **任务主对话**　[聊天组件](component/chat/service.go) 展开消息引用，按原文[解析规则指令](component/chat/fallback.go)，将原文、展开后的消息、附件、指定对话段和备用指令一次提交给 [`BeginTurn`](internal/runtime/task/chat.go)。有可用模型时返回受理结果，模型不可用时同步返回规则回复。两条路径都只写入一次用户消息。
 - **旁路提问**　[旁路运行模块](internal/runtime/siderequest/) 独立于任务包，接管回答执行、取消、快照缓存和刷盘。将[快照持久化](component/siderequest/maintenance.go)交给该模块调用 Store，保留最新版本、失败重试和退出前最终刷新。保留[每 250 毫秒触发一次](server/cron/snapshots.go)的频率，避免重复启动定时任务。删除和归档由相应组件依次等待任务和旁路提问结束，共用原有 10 秒等待预算，避免任务引擎通过 `DrainSide` 回调组件。
 
 ### 待迁移的反向依赖
@@ -78,7 +78,7 @@ Runtime 不导入 Component，也不保存组件接口、方法值或闭包来�
 - **工作**　[工作循环](internal/runtime/task/workers.go) 统一处理池内领取和用户消息续跑，两条路径共用重试、取消和结果写回逻辑。
 - **模型与控制**　[模型运行时](internal/runtime/llm/runtime.go) 按配置管理 Provider、限流与健康状态。[任务引擎](internal/runtime/task/task_agents.go) 按任务缓存 Agent，模型配置或 Agent 选项变更后按新版本重建。[任务模型路由](internal/runtime/task/task_router.go) 在每次调用时解析角色绑定、任务模型链和全局配置，负责故障转移。[启动绑定](internal/runtime/task/bindings.go) 在工具装配完成后发布调度器和引擎，组件通过 `Scheduler.Engine()` 获取同一应用的引擎，登记在途操作、控制 Worker 并发布活动。引擎使用应用上下文启动任务循环和超时计时，停止时等待循环退出后清理 Agent 缓存。[Registry](internal/runtime/task/interface.go) 管理任务成员、选中项、快照查询和已提交状态的发布。
 
-- **任务主对话**　[聊天组件](component/chat/service.go) 目前仍负责选择对话段、启动模型协程和在最后一次写入后通知运行模块释放占用。取消后保持忙碌直到收尾完成。新增目标通过同一调度器请求准入。
+- **任务主对话**　[任务运行模块](internal/runtime/task/chat.go) 固定任务句柄并登记取消能力，在写入用户消息前确定对话段。模型协程使用应用上下文，回复和错误记录沿用同一对话段。取消后保持忙碌直到最后一次写入和清理完成。新增目标通过同一调度器请求准入。
 - **宿主工具**　[任务工具](component/agenttool/task_actions.go) 在调用时获取任务组件，避免在调度器绑定前查找运行实例。暂停时保留编排器专用的取消原因。
 - **活动发布**　[Publisher](internal/runtime/exploration/publisher.go) 为聊天、任务准入和执行循环提供同一条写入与广播路径。写入失败只更新心跳和丢弃计数。任务停止后清理这两项状态。
 - **任务生命周期**　[运行状态](internal/runtime/task/runs.go) 管理执行上下文、暂停与删除屏障、在途操作、模型调用计数和任务协程。删除失败时保留原有暂停状态或唤醒运行中的任务。删除成功后先取消并等待循环退出，再清理状态并释放屏障。

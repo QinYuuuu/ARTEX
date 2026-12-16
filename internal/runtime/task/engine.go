@@ -38,7 +38,7 @@ type Activity struct {
 
 type engine struct {
 	appCtx      context.Context
-	chat        ChatTurns
+	chat        Chat
 	drainSide   func(context.Context, string) error
 	agents      *agentCache
 	evictAgents func(string)
@@ -66,16 +66,7 @@ func (e *engine) ActiveLLMCalls(id string) int64 { return e.resources.Runs.Activ
 func (e *engine) LastActivity(id string) int64   { return e.resources.Events.LastActivity(id) }
 func (e *engine) Settling(id string) bool        { return e.resources.Deadlines.IsSettling(id) }
 
-func (e *engine) BeginTurn(ctx context.Context) (context.Context, func(), bool) {
-	return e.resources.Runs.BeginTurn(ctx)
-}
-
-func (e *engine) LookupExact(id string) (Handle, bool) {
-	return e.resources.Runs.LookupExact(id)
-}
-
-func (e *engine) BeginLLMCall(id string) { e.resources.Runs.BeginLLMCall(id) }
-func (e *engine) EndLLMCall(id string)   { e.resources.Runs.EndLLMCall(id) }
+func (e *engine) Chat() Chat { return e.chat }
 
 func (e *engine) BeginOperation(id string) (func(), bool) {
 	return e.resources.Runs.BeginOperation(id)
@@ -94,12 +85,6 @@ func (e *engine) Pause(id string, cause PauseCause) {
 
 func (e *engine) Resume(t Handle) { e.resources.Runs.Resume(t) }
 
-func (e *engine) KillWork(intentID int64) error { return e.control.KillWork(intentID) }
-
-func (e *engine) SteerWork(intentID int64, message string) error {
-	return e.control.SteerWork(intentID, message)
-}
-
 func (e *engine) ControlWork(ctx context.Context, intentID int64, action string) error {
 	return e.control.ControlWork(ctx, intentID, action)
 }
@@ -107,7 +92,7 @@ func (e *engine) ControlWork(ctx context.Context, intentID int64, action string)
 // WorkerGate applies the lifecycle gates that precede a worker message. It
 // returns conflict errors directly so the component keeps their HTTP meaning.
 func (e *engine) WorkerGate(id string) error {
-	task, ok := e.LookupExact(id)
+	task, ok := e.resources.Runs.Registry.LookupExact(id)
 	if !ok {
 		return apperrors.New(apperrors.NotFound, "task not found")
 	}
@@ -129,7 +114,7 @@ func (e *engine) WorkerGate(id string) error {
 }
 
 func (e *engine) RunDetachedIntent(ctx context.Context, id string, intentID int64, requestID, message, agentMessage string) error {
-	t, ok := e.LookupExact(id)
+	t, ok := e.resources.Runs.Registry.LookupExact(id)
 	if !ok {
 		return apperrors.New(apperrors.NotFound, "task not found")
 	}
@@ -141,26 +126,26 @@ func (e *engine) CancelWorkerSide(taskID string, expID, iid int64) {
 }
 
 func (e *engine) NotifyCancelled(id string, iid int64, summary, reason string) {
-	if task, ok := e.LookupExact(id); ok {
+	if task, ok := e.resources.Runs.Registry.LookupExact(id); ok {
 		task.NotifyCancelled(iid, summary, reason)
 	}
 }
 
 func (e *engine) Touch(id string) {
-	if _, ok := e.LookupExact(id); ok {
+	if _, ok := e.resources.Runs.Registry.LookupExact(id); ok {
 		e.resources.Events.Touch(id)
 	}
 }
 
 func (e *engine) EmitTaskActivity(id string, activity Activity) (dto.Activity, error) {
-	task, ok := e.LookupExact(id)
+	task, ok := e.resources.Runs.Registry.LookupExact(id)
 	if !ok {
 		return dto.Activity{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
-	return e.EmitActivity(task, activity), nil
+	return e.resources.emitActivity(task, activity), nil
 }
 
-func (e *engine) EmitActivity(h Handle, a Activity) dto.Activity {
+func (e *loopResources) emitActivity(h Handle, a Activity) dto.Activity {
 	record := dto.ActivityEvent{
 		IsError:  a.IsError,
 		Worker:   a.Worker,
@@ -169,7 +154,7 @@ func (e *engine) EmitActivity(h Handle, a Activity) dto.Activity {
 		Detail:   a.Detail,
 		Metadata: a.Metadata,
 	}
-	return activity.FromEvent(e.resources.Events.Emit(h.Info(), record))
+	return activity.FromEvent(e.Events.Emit(h.Info(), record))
 }
 
 func (e *engine) startDeadline(t Handle) {

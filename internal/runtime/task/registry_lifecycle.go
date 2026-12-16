@@ -30,7 +30,7 @@ func (c createdTask) BeginOperation() (func(), bool) {
 }
 
 func (c createdTask) Admit(mode string) (bool, error) {
-	return c.scheduler.AdmitHandle(c.task, mode)
+	return c.scheduler.admit(c.task, mode, nil)
 }
 
 func (c createdTask) Snapshot() TaskSnapshot {

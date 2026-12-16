@@ -371,11 +371,3 @@ func (e *runState) InflightCount(taskID string) int64 {
 	}
 	return 0
 }
-
-func (e *runState) BeginTurn(ctx context.Context) (context.Context, func(), bool) {
-	return e.Users.Begin(ctx)
-}
-
-func (e *runState) LookupExact(id string) (Handle, bool) {
-	return e.Registry.LookupExact(id)
-}

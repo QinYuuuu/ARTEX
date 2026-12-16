@@ -31,7 +31,7 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 			Context: t.Context(), Users: users, Tasks: mockdb.NewMockTaskStore(t),
 			Settings: settings, Nodes: nodes, Recovery: mockcomponent.NewMockTaskRecovery(t),
 			Intents: mockcomponent.NewMockTaskIntents(t), Events: &explorationruntime.Publisher{},
-			Chat: drainChat{}, Side: siderequest.New(t.Context(), users),
+			Side:             siderequest.New(t.Context(), users),
 			DrainSide:        func(context.Context, string) error { return nil },
 			RequestReconcile: func(func()) {}, Models: &testModels{}, Proxy: testProxy{},
 			Goals: mockcomponent.NewMockTaskGoals(t), Options: mockcomponent.NewMockAgentOptions(t),
@@ -60,6 +60,7 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 		require.Same(t, settings, exec.Scheduler.Settings)
 		require.Same(t, nodes, exec.Scheduler.Nodes)
 		require.Same(t, settings, e.settings)
+		require.Same(t, e.resources, e.agents.resources)
 		require.Same(t, e.resources, e.planner.resources)
 		require.Same(t, e.resources, e.workers.resources)
 		require.Same(t, e.resources.Runs, exec.Scheduler.Runs)
@@ -75,6 +76,7 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 	firstCache := first.Engine().(*engine).agents
 	secondCache := second.Engine().(*engine).agents
 	require.NotSame(t, firstCache, secondCache)
+	require.NotSame(t, first.Engine().Chat(), second.Engine().Chat())
 	firstCache.tasks = map[string]*taskAgents{"1": {}}
 	require.Empty(t, secondCache.tasks)
 	require.True(t, first.BeginDelete("7"))
@@ -84,15 +86,16 @@ func TestBindExecutionSharesResourcesWithinEachApplication(t *testing.T) {
 	require.False(t, second.Engine().IsDeleting("7"))
 
 	control := first.Engine().(*engine).workers.control
+	require.Same(t, control, firstCache.control)
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
 	control.RegisterWork(42, cancel)
-	require.Error(t, second.Engine().SteerWork(42, "other"))
-	require.NoError(t, first.Engine().SteerWork(42, "next"))
+	require.Error(t, secondCache.control.SteerWork(42, "other"))
+	require.NoError(t, control.SteerWork(42, "next"))
 	message, ok := control.DrainSteer(42)
 	require.True(t, ok)
 	require.Equal(t, "next", message)
-	require.NoError(t, first.Engine().KillWork(42))
+	require.NoError(t, control.KillWork(42))
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortKilledByPlanner)
 	_, complete := control.DetachWork(42)
 	complete(nil)

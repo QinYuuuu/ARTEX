@@ -44,7 +44,7 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	captured := registry.Resolve("active")
 	require.True(t, registry.SelectActive("8"))
 
-	result := control.EmitActivity(captured, Activity{Kind: "text", Summary: "event"})
+	result := control.resources.emitActivity(captured, Activity{Kind: "text", Summary: "event"})
 	require.EqualValues(t, 42, result.Seq)
 	require.Len(t, events, 1)
 	require.Equal(t, result.Seq, (<-events).ID)
@@ -121,13 +121,12 @@ func TestSchedulerSharesEngineWithTaskQueries(t *testing.T) {
 	require.NoError(t, err)
 	observation, ok := reader.ResolveTask("7")
 	require.True(t, ok)
-	execution := s.Engine()
-	h, ok := execution.LookupExact("7")
+	h, ok := reader.LookupExact("7")
 	require.True(t, ok)
 	require.Same(t, task, h)
-	execution.BeginLLMCall("7")
+	e.resources.Runs.BeginLLMCall("7")
 	require.EqualValues(t, 1, observation.State().ActiveCalls)
-	execution.EndLLMCall("7")
+	e.resources.Runs.EndLLMCall("7")
 	require.Zero(t, observation.State().ActiveCalls)
 }
 

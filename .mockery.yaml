@@ -573,6 +573,12 @@ packages:
           filename: model_runtime.go
   github.com/Autumn-27/artex/internal/runtime/task:
     interfaces:
+      Chat:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockTaskChat
+          filename: task_chat.go
       Engine:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"

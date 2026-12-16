@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -10,7 +9,6 @@ import (
 	chatfile "github.com/Autumn-27/artex/builder/file/chat"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
 	"github.com/stretchr/testify/require"
 )
 
@@ -19,22 +17,20 @@ func TestStatusAndStopShareTurnState(t *testing.T) {
 		t.Run("key="+key, func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
 			registry.EXPECT().ResolveTask(key).Return(taskObservation{id: "7"}, true)
-			ctx, cancel := context.WithCancelCause(t.Context())
-			defer cancel(nil)
-			state := &chatruntime.State{}
-			require.NoError(t, state.WithLock(func(v *chatruntime.Locked) error { v.Start("7", cancel); return nil }))
-			s := &service{registry: registry, state: state}
+			chat := mockruntime.NewMockTaskChat(t)
+			chat.EXPECT().Busy("7").Return(true).Twice()
+			chat.EXPECT().Cancel("7", apperrors.AbortChatStoppedByUser).Return(true).Once()
+			chat.EXPECT().Cancel("7", apperrors.AbortChatStoppedByUser).Return(false).Once()
+			s := &service{registry: registry, chat: chat}
 			running, err := s.Status(t.Context(), key)
 			require.NoError(t, err)
 			require.True(t, running)
 			status, err := s.Stop(t.Context(), key)
 			require.NoError(t, err)
 			require.Equal(t, "stopping", status)
-			require.ErrorIs(t, context.Cause(ctx), apperrors.AbortChatStoppedByUser)
 			running, err = s.Status(t.Context(), key)
 			require.NoError(t, err)
 			require.True(t, running, "cancellation is not completion")
-			state.Finish("7", cancel, context.Canceled)
 			status, err = s.Stop(t.Context(), key)
 			require.NoError(t, err)
 			require.Equal(t, "idle", status)
@@ -69,13 +65,13 @@ func TestPrepareUploadValidationBeforeFilesystemAndAdmission(t *testing.T) {
 	for _, exists := range []bool{false, true} {
 		t.Run(map[bool]string{false: "missing", true: "deleting"}[exists], func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
-			engine := mockruntime.NewMockEngine(t)
+			chat := mockruntime.NewMockTaskChat(t)
 
 			registry.EXPECT().ResolveTask("7").Return(taskObservation{id: "7"}, exists).Once()
 			if exists {
-				engine.EXPECT().BeginOperation("7").Return(nil, false).Once()
+				chat.EXPECT().BeginUpload("7").Return("", false).Once()
 			}
-			s := &service{registry: registry, engine: engine}
+			s := &service{registry: registry, chat: chat}
 			target, err := s.PrepareUpload(t.Context(), "task", "7")
 			require.Equal(t, dto.ChatUploadTarget{}, target)
 			var app *apperrors.Error
@@ -93,14 +89,14 @@ func TestUploadOperationReleaseAndDirectoryFailure(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "directory failure"}[fail], func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
-			engine := mockruntime.NewMockEngine(t)
+			chat := mockruntime.NewMockTaskChat(t)
 
 			registry.EXPECT().ResolveTask("7").Return(taskObservation{id: "7"}, true).Once()
 			released := 0
-			engine.EXPECT().BeginOperation("7").Return(func() { released++ }, true).Once()
+			chat.EXPECT().BeginUpload("7").Return("token", true).Once()
+			chat.EXPECT().FinishUpload("token").Run(func(string) { released++ }).Once()
 			dirErr := errors.New("read only filesystem")
-			state := &chatruntime.State{}
-			s := &service{registry: registry, engine: engine, state: state, workDir: "root", files: directoryStore{mkdir: func(path string) error {
+			s := &service{registry: registry, chat: chat, workDir: "root", files: directoryStore{mkdir: func(path string) error {
 				require.Equal(t, filepath.Join("root", "tasks", "7", "uploads"), path)
 				require.Zero(t, released)
 				if fail {
@@ -119,8 +115,7 @@ func TestUploadOperationReleaseAndDirectoryFailure(t *testing.T) {
 				require.NotEmpty(t, target.OperationID)
 				require.Zero(t, released)
 				// A different component instance releases through the same state.
-				other := &service{state: state}
-				other.FinishUpload(t.Context(), target)
+				other := &service{chat: chat}
 				other.FinishUpload(t.Context(), target)
 			}
 			require.Equal(t, 1, released)
@@ -130,7 +125,9 @@ func TestUploadOperationReleaseAndDirectoryFailure(t *testing.T) {
 
 func TestSessionAndStagingUploadsNeedNoTaskOperation(t *testing.T) {
 	for scope, sub := range map[string]string{"session": "sessions", "staging": "drafts"} {
-		s := &service{workDir: "root", state: &chatruntime.State{}, files: directoryStore{mkdir: func(path string) error {
+		chat := mockruntime.NewMockTaskChat(t)
+		chat.EXPECT().FinishUpload("").Once()
+		s := &service{workDir: "root", chat: chat, files: directoryStore{mkdir: func(path string) error {
 			require.Equal(t, filepath.Join("root", sub, "new-draft_1", "uploads"), path)
 			return nil
 		}}}

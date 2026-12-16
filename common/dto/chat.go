@@ -14,6 +14,27 @@ type ChatInput struct {
 	Seg         *int
 }
 
+// ChatSubmission keeps expanded mentions out of the human transcript.
+type ChatSubmission struct {
+	Input        ChatInput
+	AgentMessage string
+	Fallback     ChatFallback
+}
+
+// ChatFallback describes the synchronous action if no main agent is available.
+type ChatFallback struct {
+	Action ChatFallbackAction
+	Text   string
+}
+
+type ChatFallbackAction uint8
+
+const (
+	ChatSummary ChatFallbackAction = iota
+	ChatAddIntent
+	ChatAddHint
+)
+
 type ChatResult struct {
 	Accepted bool
 	Reply    string

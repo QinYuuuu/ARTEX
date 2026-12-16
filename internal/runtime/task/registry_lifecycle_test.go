@@ -497,6 +497,7 @@ func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {
 }
 
 type drainChat struct {
+	Chat
 	cancel func(string, error)
 	busy   func(string) bool
 }

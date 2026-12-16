@@ -18,14 +18,15 @@ type taskRouter struct {
 	store            db.TaskStore
 	profiles         db.LLMStore
 	registry         Registry
-	engine           Engine
+	emit             func(Handle, Activity) dto.Activity
 	taskID, agentKey string
 }
 
 func (e *agentCache) router(id, role string) *taskRouter {
 	return &taskRouter{
 		models: e.models, store: e.store, profiles: e.profiles,
-		registry: e.registry, engine: e.engine, taskID: id, agentKey: role,
+		registry: e.resources.Runs.Registry, emit: e.resources.emitActivity,
+		taskID: id, agentKey: role,
 	}
 }
 

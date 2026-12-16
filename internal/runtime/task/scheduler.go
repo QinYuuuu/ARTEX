@@ -153,12 +153,7 @@ func (s *scheduler) runningTaskCount(excludeID string) int {
 
 // Admit captures the exact task before waiting for the admission lock.
 func (s *scheduler) Admit(id, mode string) (bool, error) {
-	return s.AdmitHandle(s.registry.exact(id), mode)
-}
-
-// AdmitHandle preserves the original task across archival and restoration.
-func (s *scheduler) AdmitHandle(t Handle, mode string) (bool, error) {
-	return s.admit(t, mode, nil)
+	return s.admit(s.registry.exact(id), mode, nil)
 }
 
 // CommitPause keeps validation, the temporary execution barrier and publication
@@ -369,7 +364,7 @@ func (s *scheduler) GoalAdditionTarget(id string) (explorationID int64, publish 
 	}
 	return task.Info().ExplorationID, func(text string) {
 		task.NotifyGoal([]string{text})
-		Revive(s, task)
+		s.revive(task)
 	}, true
 }
 
@@ -382,7 +377,7 @@ func (s *scheduler) GoalEditTarget(id string) (explorationID int64, publish func
 	}
 	return task.Info().ExplorationID, func(oldText, newText string) {
 		task.NotifyGoalEdited(oldText, newText)
-		Revive(s, task)
+		s.revive(task)
 	}, true
 }
 
@@ -396,12 +391,12 @@ func (s *scheduler) GoalDeletionTarget(id string) (explorationID int64, notify f
 	return task.Info().ExplorationID, task.NotifyGoalDeleted, true
 }
 
-// Revive is best effort because the goal write has already committed.
-func Revive(s Scheduler, task Handle) {
+// revive is best effort because the goal write has already committed.
+func (s *scheduler) revive(task Handle) {
 	if task == nil {
 		return
 	}
-	if _, err := s.AdmitHandle(task, "resume"); err != nil {
+	if _, err := s.admit(task, "resume", nil); err != nil {
 		log.Printf("[revive] task %s 恢复失败: %v", task.TaskID(), err)
 	}
 }

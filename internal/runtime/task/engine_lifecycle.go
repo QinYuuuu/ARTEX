@@ -11,7 +11,7 @@ import (
 
 // RunTask uses the application lifetime even when selection was requested via HTTP.
 func (e *engine) RunTask(id string) {
-	if task, ok := e.LookupExact(id); ok {
+	if task, ok := e.resources.Runs.Registry.LookupExact(id); ok {
 		e.run(task)
 	}
 }
