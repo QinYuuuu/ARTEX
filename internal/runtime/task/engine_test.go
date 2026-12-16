@@ -14,13 +14,14 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
 )
 
 func testEngine() *engine {
 	pool := testWorkers()
 	pool.resources.Events = &explorationruntime.Publisher{}
-	pool.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }
+	pool.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) { return nil, nil }
 	return &engine{
 		evictAgents: func(string) {},
 		resources:   pool.resources, control: pool.control, globalReady: func() bool { return false },
@@ -30,18 +31,18 @@ func testEngine() *engine {
 
 func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	// A caller can wrap a handle without depending on its private implementation.
-	type wrapped struct{ Handle }
+	type wrapped struct{ taskstate.Handle }
 	task := &wrapped{newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})}
 	other := newTestHandle(dto.TaskInfo{ID: "8", ExplorationID: 80})
 	control := testEngine()
-	registry := control.resources.Runs.Registry
-	registry.write(func(w registryWriter) { w.Put(task); w.Put(other); w.SetActive("7") })
+	registry := &taskRegistry{data: control.resources.Runs.Index}
+	registry.state().Write(func(w taskstate.Writer) { w.Put(task); w.Put(other); w.SetActive("7") })
 	store := mockcomponent.NewMockActivityWriter(t)
 	store.EXPECT().Append(task.Info(), dto.ActivityEvent{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
 	control.resources.Events.Writer = store
 	events, unsubscribe := control.resources.Events.Subscribe("7")
 	defer unsubscribe()
-	captured := registry.Resolve("active")
+	captured := registry.state().Resolve("active")
 	require.True(t, registry.SelectActive("8"))
 
 	result := control.resources.emitActivity(captured, Activity{Kind: "text", Summary: "event"})
@@ -59,7 +60,7 @@ func TestEngineReadyForTaskOverride(t *testing.T) {
 	if e.Ready() {
 		t.Fatal("engine without a global provider must not be globally ready")
 	}
-	e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+	e.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	}
 	if !e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
@@ -71,13 +72,13 @@ func TestAuthoritativeTaskResolverDoesNotFallBackWhenChainUnavailable(t *testing
 	t.Parallel()
 	e := testEngine()
 	e.globalReady = func() bool { return true }
-	e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+	e.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) {
 		return &agent.Planner{}, &agent.Worker{}
 	}
 	if !e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
 		t.Fatal("an available authoritative chain should make the task ready")
 	}
-	e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+	e.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) {
 		return nil, nil
 	}
 	if e.ReadyForTask(newTestHandle(dto.TaskInfo{ID: "7"})) {
@@ -105,11 +106,11 @@ func TestControlKeepsPauseCauseAndSharedState(t *testing.T) {
 
 func TestSchedulerSharesEngineWithTaskQueries(t *testing.T) {
 	e := testEngine()
-	registry := e.resources.Runs.Registry
-	s := &scheduler{engine: e, registry: registry}
+	registry := &taskRegistry{data: e.resources.Runs.Index}
+	s := &scheduler{engine: e}
 	task := newTestHandle(dto.TaskInfo{ID: "7"})
-	registry.write(func(w registryWriter) { w.Put(task) })
-	registry.read(func(v registryView) {
+	registry.state().Write(func(w taskstate.Writer) { w.Put(task) })
+	registry.state().Read(func(v taskstate.View) {
 		require.Same(t, task, v.Get("7"))
 	})
 
@@ -121,7 +122,7 @@ func TestSchedulerSharesEngineWithTaskQueries(t *testing.T) {
 	require.NoError(t, err)
 	observation, ok := reader.ResolveTask("7")
 	require.True(t, ok)
-	h, ok := reader.LookupExact("7")
+	h, ok := reader.(*taskRegistry).state().LookupExact("7")
 	require.True(t, ok)
 	require.Same(t, task, h)
 	e.resources.Runs.BeginLLMCall("7")
@@ -130,11 +131,11 @@ func TestSchedulerSharesEngineWithTaskQueries(t *testing.T) {
 	require.Zero(t, observation.State().ActiveCalls)
 }
 
-func runnerFixture(t *testing.T, task Handle) *engine {
+func runnerFixture(t *testing.T, task taskstate.Handle) *engine {
 	t.Helper()
 	e := testEngine()
 	e.appCtx = t.Context()
-	e.resources.Runs.Registry.write(func(w registryWriter) { w.Put(task) })
+	e.resources.Runs.Index.Write(func(w taskstate.Writer) { w.Put(task) })
 	e.settings = mockdb.NewMockSettingsStore(t)
 	return e
 }
@@ -146,7 +147,7 @@ func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
 		runner.settings.(*mockdb.MockSettingsStore).EXPECT().GetSetting("workers").Return("2", true, nil)
 		intents := mockcomponent.NewMockTaskIntents(t)
 		runner.resources.Intents = intents
-		runner.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+		runner.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) {
 			return &agent.Planner{}, &agent.Worker{}
 		}
 		intents.EXPECT().HasActiveIntent(int64(70)).Return(false, nil).Once()
@@ -236,7 +237,7 @@ func TestEngineOperationsRequireExactLiveTask(t *testing.T) {
 	require.Zero(t, e.LastActivity("7"))
 	require.NoError(t, e.WorkerGate("7"))
 	e.NotifyCancelled("7", 9, "summary", "reason")
-	s.registry.Forget("7", 7)
+	s.Runs.Index.Forget("7", 7)
 	rejected("7")
 	require.Equal(t, []string{"summary/reason"}, task.cancelled)
 }

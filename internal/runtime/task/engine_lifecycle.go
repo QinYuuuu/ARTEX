@@ -7,11 +7,12 @@ import (
 	"time"
 
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 )
 
 // RunTask uses the application lifetime even when selection was requested via HTTP.
 func (e *engine) RunTask(id string) {
-	if task, ok := e.resources.Runs.Registry.LookupExact(id); ok {
+	if task, ok := e.resources.Runs.Index.LookupExact(id); ok {
 		e.run(task)
 	}
 }
@@ -28,7 +29,7 @@ func (e *engine) restoreOnStartup(r *taskRegistry) {
 	}
 	// Start every admitted task, including idle paused loops, after restoring
 	// all barriers. The active UI selection does not determine execution.
-	for _, t := range r.Ordered() {
+	for _, t := range r.state().Ordered() {
 		state := t.LifecycleState()
 		if !state.Queued && !state.Terminal {
 			e.run(t)
@@ -37,7 +38,7 @@ func (e *engine) restoreOnStartup(r *taskRegistry) {
 }
 
 // Absolute deadlines remain active during pauses and while waiting in FIFO.
-func (e *engine) restoreState(t Handle, state LifecycleState) {
+func (e *engine) restoreState(t taskstate.Handle, state LifecycleState) {
 	if state.Paused {
 		e.Pause(t.TaskID(), PauseOnReload)
 	}

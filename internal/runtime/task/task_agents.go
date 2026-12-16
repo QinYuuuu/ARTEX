@@ -9,6 +9,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/Autumn-27/norma/transcript"
 )
 
@@ -57,7 +58,7 @@ func (e *agentCache) modelsAvailable(state LLMState, roles ...string) bool {
 	return true
 }
 
-func (e *agentCache) resolve(t Handle) (*agent.Planner, *agent.Worker) {
+func (e *agentCache) resolve(t taskstate.Handle) (*agent.Planner, *agent.Worker) {
 	if t == nil || !e.modelsAvailable(t.TaskLLMState(), "planner", "worker") {
 		return nil, nil
 	}
@@ -65,7 +66,7 @@ func (e *agentCache) resolve(t Handle) (*agent.Planner, *agent.Worker) {
 	return agents.Planner, agents.Worker
 }
 
-func (e *agentCache) mainAgent(t Handle) taskChatAgent {
+func (e *agentCache) mainAgent(t taskstate.Handle) taskChatAgent {
 	if t == nil || !e.modelsAvailable(t.TaskLLMState(), "mainagent") {
 		return nil
 	}

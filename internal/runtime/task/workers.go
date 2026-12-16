@@ -15,6 +15,7 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -27,7 +28,7 @@ type workers struct {
 	profiles  db.LLMStore
 }
 
-func (e *workers) Loop(ctx context.Context, t Handle, name string) {
+func (e *workers) Loop(ctx context.Context, t taskstate.Handle, name string) {
 	resources := e.resources
 	id := t.TaskID()
 	for {
@@ -55,7 +56,7 @@ func (e *workers) Loop(ctx context.Context, t Handle, name string) {
 			}
 			continue // 任务超时收尾中:不再领新意图(在跑的自行收尾,协调器等其 drain)
 		}
-		if dto.IsTaskTerminal(resources.Runs.Registry.LifecycleStatus(id)) {
+		if dto.IsTaskTerminal(resources.Runs.Index.LifecycleStatus(id)) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
 				return
 			}
@@ -76,7 +77,7 @@ func (e *workers) Loop(ctx context.Context, t Handle, name string) {
 // runWorkerStep claims one intent from the frontier and fully settles it via
 // runIntent. Returns false when nothing was claimable. The pool worker loop is its
 // only caller.
-func (e *workers) runWorkerStep(ctx context.Context, t Handle, name string, worker *agent.Worker) bool {
+func (e *workers) runWorkerStep(ctx context.Context, t taskstate.Handle, name string, worker *agent.Worker) bool {
 	intent := e.resources.Intents.ClaimNext(t.Info().ExplorationID, name)
 	if intent == nil {
 		return false
@@ -93,7 +94,7 @@ func (e *workers) runWorkerStep(ctx context.Context, t Handle, name string, work
 // transcript marker that dedups re-injection across model_error retries. The caller
 // must already hold one task-operation admission for the whole sequence so a delete
 // cannot observe quiescence between the LLM return and the final DB writes.
-func (e *workers) runIntent(ctx context.Context, t Handle, name string, worker *agent.Worker, intent *dto.WorkerIntent, requestID, message string) bool {
+func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string, worker *agent.Worker, intent *dto.WorkerIntent, requestID, message string) bool {
 	resources := e.resources
 	info := t.Info()
 	board := agent.NewBlackboard(info.ExplorationID)
@@ -221,7 +222,7 @@ func (e *workers) runIntent(ctx context.Context, t Handle, name string, worker *
 	}
 	// 任务已判完成(done via 常规路径)→ 上面 CancelExec 取消了本 run。意图结果已无意义,
 	// 标 stopped(不是 blocked),别污染已完成任务的意图状态。
-	if ectx.Err() != nil && dto.IsTaskTerminal(resources.Runs.Registry.LifecycleStatus(info.ID)) {
+	if ectx.Err() != nil && dto.IsTaskTerminal(resources.Runs.Index.LifecycleStatus(info.ID)) {
 		if err := resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, "stopped"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 终态停止落库失败: %v", name, info.ID, intent.ID, err)
 		}
@@ -280,7 +281,7 @@ func (e *workers) runIntent(ctx context.Context, t Handle, name string, worker *
 // server root, never the HTTP request, so a disconnect cannot strand the run while
 // task pause/delete/shutdown still stops it). Returns an error if the run could not
 // be started; the intent is left untouched in that case.
-func (e *workers) RunDetachedIntent(ctx context.Context, t Handle, intentID int64, requestID, message, agentMessage string) error {
+func (e *workers) RunDetachedIntent(ctx context.Context, t taskstate.Handle, intentID int64, requestID, message, agentMessage string) error {
 	resources := e.resources
 	info := t.Info()
 	// Keep the existing task context as the execution parent: a short-lived

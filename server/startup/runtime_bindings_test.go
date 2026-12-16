@@ -117,10 +117,10 @@ func TestBindingSharesStartupState(t *testing.T) {
 	require.Same(t, models, borrowed)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	task := createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "7"}})
-	require.Empty(t, task.Wakeups())
+	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "7"}})
+	require.NotNil(t, s.agents.OnApplied)
 	s.agents.OnApplied()
-	require.Len(t, task.Wakeups(), 1)
+	require.Equal(t, "7", s.registry.ActiveID())
 	require.NotSame(t, taskruntime.Get(), s.registry)
 }
 

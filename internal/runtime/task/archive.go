@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 )
 
 // The durable queue remains the source of truth.
@@ -73,7 +74,7 @@ func (w archiveWorker) LoadRestoredTask(id int64) {
 	// A refresh may load several tasks. Restore barriers only for the requested
 	// ID, including when a previous refresh already published its handle.
 	key := strconv.FormatInt(id, 10)
-	var restored Handle
+	var restored taskstate.Handle
 	for _, t := range w.registry.loadExisting() {
 		if t.TaskID() == key {
 			restored = t
@@ -81,7 +82,7 @@ func (w archiveWorker) LoadRestoredTask(id int64) {
 		}
 	}
 	if restored == nil {
-		restored = w.registry.exact(key)
+		restored = w.registry.state().Exact(key)
 	}
 	if restored != nil {
 		w.scheduler.engine.restoreState(restored, restored.LifecycleState())

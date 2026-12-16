@@ -9,6 +9,7 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/require"
 )
@@ -108,7 +109,7 @@ func TestTaskAvailabilityHonorsBindingAndExhaustion(t *testing.T) {
 	state.ProfileIDs = []int64{1}
 	state.ActiveID = &state.ProfileIDs[0]
 	require.True(t, cache.modelsAvailable(state, "worker", "bound"))
-	task := NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, state, nil)
+	task := taskstate.NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, state, nil)
 	for _, key := range []string{"worker", "planner", "mainagent"} {
 		options.EXPECT().RoleOptions(key).Return(dto.AgentRunOptions{}).Once()
 	}

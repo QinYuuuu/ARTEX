@@ -11,6 +11,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/internal/lifecycle"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,10 +33,10 @@ func requireTaskExited(t *testing.T, runs *runState, id string) {
 
 func TestRunsAbortDeleteReopensAndWakesOnlyRunningTasks(t *testing.T) {
 	runs := newRuns()
-	task := NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, LLMState{}, nil)
+	task := taskstate.NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, LLMState{}, nil)
 	id := task.TaskID()
-	runs.Registry = &taskRegistry{}
-	runs.Registry.write(func(w registryWriter) { w.Put(task) })
+	runs.Index = &taskstate.Index{}
+	runs.Index.Write(func(w taskstate.Writer) { w.Put(task) })
 	exec := runs.ExecContext(t.Context(), id)
 	require.True(t, runs.BeginDelete(id))
 	require.ErrorIs(t, context.Cause(exec), apperrors.AbortTaskDeleted)
@@ -52,7 +53,7 @@ func TestRunsAbortDeleteReopensAndWakesOnlyRunningTasks(t *testing.T) {
 
 func TestRunsStartOnceAndDrainBeforeCleanup(t *testing.T) {
 	runs := newRuns()
-	task := NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, LLMState{}, nil)
+	task := taskstate.NewHandle(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}, LLMState{}, nil)
 	id := task.TaskID()
 	var starts, exits atomic.Int32
 	var wg sync.WaitGroup
@@ -184,7 +185,7 @@ func TestResumeYieldsFreshContext(t *testing.T) {
 	if old.Err() == nil {
 		t.Fatal("Pause did not cancel old context")
 	}
-	e.Resume(NewHandle(dto.TaskInfo{ID: "t1"}, LifecycleSnapshot{}, LLMState{}, nil))
+	e.Resume(taskstate.NewHandle(dto.TaskInfo{ID: "t1"}, LifecycleSnapshot{}, LLMState{}, nil))
 	if fresh := e.ExecContext(context.Background(), "t1"); fresh.Err() != nil {
 		t.Fatal("resume did not create a fresh execution context")
 	}
@@ -192,7 +193,7 @@ func TestResumeYieldsFreshContext(t *testing.T) {
 
 func TestResumeDoesNotClearDeleteBarrier(t *testing.T) {
 	e := newRuns()
-	task := NewHandle(dto.TaskInfo{ID: "t1"}, LifecycleSnapshot{}, LLMState{}, nil)
+	task := taskstate.NewHandle(dto.TaskInfo{ID: "t1"}, LifecycleSnapshot{}, LLMState{}, nil)
 	e.BeginDelete(task.TaskID())
 	e.Resume(task)
 	if !e.IsPaused(task.TaskID()) {

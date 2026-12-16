@@ -16,17 +16,18 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
 )
 
 func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	r := &taskRegistry{}
-	r.write(func(w registryWriter) { w.Put(fixtureHandle("1")); w.SetActive("1") })
+	r.state().Write(func(w taskstate.Writer) { w.Put(fixtureHandle("1")); w.SetActive("1") })
 	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}}
 	failure := errors.New("insert failed")
 	insertErr := failure
 	commit := func() (dto.TaskInitialState, error) {
-		require.False(t, r.state().companyMu.TryLock())
+		requireLockHeld(t, r.state().LockCompanyChange)
 		require.Equal(t, "1", r.ActiveID())
 		require.False(t, r.Exists("7"))
 		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", Description: in.Description, Goal: in.Goal, ParentRef: "1"}}, insertErr
@@ -35,8 +36,7 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	_, err := r.CommitCreation(true, commit)
 	require.ErrorIs(t, err, failure)
 	require.False(t, r.Exists("7"))
-	require.True(t, r.state().companyMu.TryLock())
-	r.state().companyMu.Unlock()
+	r.state().LockCompanyChange()()
 	insertErr = nil
 	created, err := r.CommitCreation(true, commit)
 	require.NoError(t, err)
@@ -45,14 +45,13 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	require.Equal(t, "7", created.Info().ID)
 	require.Equal(t, "1", created.Info().ParentRef)
 	require.Equal(t, in.Description, created.Info().Description)
-	require.True(t, r.state().companyMu.TryLock())
-	r.state().companyMu.Unlock()
+	r.state().LockCompanyChange()()
 }
 
 func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
-	restored := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
+	restored := taskstate.NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
 	s, _, _ := admissionFixture(t)
-	r := s.registry
+	r := &taskRegistry{data: s.Runs.Index}
 	r.execution = &execution{Scheduler: s}
 	created, err := r.CommitCreation(false, func() (dto.TaskInitialState, error) {
 		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}}, nil
@@ -65,7 +64,7 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	release, ok := created.BeginOperation()
 	require.True(t, ok)
 	release()
-	r.write(func(w registryWriter) { w.Put(restored) })
+	r.state().Write(func(w taskstate.Writer) { w.Put(restored) })
 	_, ok = created.BeginOperation()
 	require.False(t, ok)
 	require.Zero(t, s.Runs.InflightCount("7"))
@@ -77,13 +76,13 @@ func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 
 func TestDeleteDrainAndStop(t *testing.T) {
 	r := &taskRegistry{}
-	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")); w.Put(fixtureHandle("8")); w.SetActive("7") })
+	r.state().Write(func(w taskstate.Writer) { w.Put(fixtureHandle("7")); w.Put(fixtureHandle("8")); w.SetActive("7") })
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	var events []string
 	e := testEngine()
-	e.resources.Runs.Registry = r
-	startIdleTask(t, e.resources.Runs, r.exact("7"))
+	e.resources.Runs.Index = r.state()
+	startIdleTask(t, e.resources.Runs, r.state().Exact("7"))
 	e.chat = drainChat{
 		cancel: func(id string, cause error) {
 			require.Equal(t, "7", id)
@@ -108,10 +107,10 @@ func TestDeleteDrainAndStop(t *testing.T) {
 func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 	recovery := mockcomponent.NewMockTaskRecovery(t)
 	registry := &taskRegistry{execution: &execution{Recovery: recovery}}
-	first := NewHandle(dto.TaskInfo{ID: "1"}, LifecycleSnapshot{Name: "live"}, LLMState{}, nil)
+	first := taskstate.NewHandle(dto.TaskInfo{ID: "1"}, LifecycleSnapshot{Name: "live"}, LLMState{}, nil)
 	first.NotifyGoal([]string{"pending goal"})
 	wakeups := first.Wakeups()
-	registry.write(func(w registryWriter) { w.Put(first); w.SetActive("1") })
+	registry.state().Write(func(w taskstate.Writer) { w.Put(first); w.SetActive("1") })
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
 		{Info: dto.TaskInfo{ID: "1"}, Lifecycle: dto.TaskLifecycle{Name: "stale persisted value"}},
 		{Info: dto.TaskInfo{ID: "2", CreatedAt: 100}, Lifecycle: dto.TaskLifecycle{Name: "newer"}},
@@ -119,10 +118,10 @@ func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 	loaded := registry.loadExisting()
 	require.Len(t, loaded, 1)
 	require.Equal(t, "2", loaded[0].TaskID())
-	require.Same(t, first, registry.Resolve("active"))
-	require.Equal(t, "live", registry.Resolve("1").SnapshotLifecycle().Name)
+	require.Same(t, first, registry.state().Resolve("active"))
+	require.Equal(t, "live", registry.state().Resolve("1").SnapshotLifecycle().Name)
 	require.Empty(t, registry.loadExisting())
-	require.Same(t, loaded[0], registry.Resolve("2"))
+	require.Same(t, loaded[0], registry.state().Resolve("2"))
 	require.Equal(t, wakeups, first.Wakeups())
 	require.Len(t, wakeups, 1)
 	require.Equal(t, []dto.TaskTriggerEvent{{Kind: "goal", Goals: []string{"pending goal"}}}, first.DrainTriggers())
@@ -135,14 +134,14 @@ func TestTaskRestoreIsolatesExecution(t *testing.T) {
 	old := registry.newHandle(initial)
 	old.NotifyHint([]string{"old hint"})
 	old.Hooks().PreToolUse(t.Context(), "Read", nil)
-	registry.write(func(w registryWriter) { w.Put(old); w.SetActive("7") })
+	registry.state().Write(func(w taskstate.Writer) { w.Put(old); w.SetActive("7") })
 	registry.Forget("7", 7)
 
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{initial}, nil).Once()
 	loaded := registry.loadExisting()
 	require.Len(t, loaded, 1)
 	current := loaded[0]
-	require.Same(t, current, registry.Resolve("active"))
+	require.Same(t, current, registry.state().Resolve("active"))
 	require.Equal(t, old.Info(), current.Info())
 	require.NotSame(t, old, current)
 	require.Empty(t, current.Wakeups())
@@ -176,12 +175,11 @@ func TestLoadExistingPublishesOnlyAfterSuccessfulRead(t *testing.T) {
 	}
 	recovery.EXPECT().ListTasks().Return(rows, errors.New("read failed")).Once()
 	require.Empty(t, registry.loadExisting())
-	require.Empty(t, registry.Ordered())
+	require.Empty(t, registry.state().Ordered())
 	require.Empty(t, registry.ActiveID())
 
 	recovery.EXPECT().ListTasks().Run(func() {
-		require.True(t, registry.state().mu.TryLock(), "task reads must run outside the membership lock")
-		registry.state().mu.Unlock()
+		requireMembershipUnlocked(t, registry.state())
 	}).Return(rows, nil).Once()
 	require.Len(t, registry.loadExisting(), 2)
 	require.Equal(t, "2", registry.ActiveID())
@@ -206,7 +204,7 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 		}).Return(1, nil).Once()
 	}
 	s, _, _ := admissionFixture(t)
-	r := s.registry
+	r := &taskRegistry{data: s.Runs.Index}
 	r.execution = &execution{Recovery: recovery, Scheduler: s}
 	s.engine.appCtx = app
 	s.engine.resources.Intents = intents
@@ -219,14 +217,14 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 			events = append(events, "run "+strconv.Itoa(int(exp)))
 		}).Return(true, nil).Once()
 	}
-	existing := NewHandle(fixtureHandle("5").Info(), LifecycleSnapshot{Status: "running"}, LLMState{}, nil)
-	r.write(func(w registryWriter) { w.Put(existing); w.SetActive("5") })
+	existing := taskstate.NewHandle(fixtureHandle("5").Info(), LifecycleSnapshot{Status: "running"}, LLMState{}, nil)
+	r.state().Write(func(w taskstate.Writer) { w.Put(existing); w.SetActive("5") })
 	s.engine.restoreOnStartup(r)
 	require.Equal(t, []string{"reset 1", "reset 2", "reset 3", "reset 4", "run 70", "run 20", "run 10"}, events)
 	require.False(t, s.engine.Started("3"))
 	require.False(t, s.engine.Started("4"))
 	require.False(t, s.Deadlines.Started("4"))
-	require.Same(t, existing, r.exact("5"))
+	require.Same(t, existing, r.state().Exact("5"))
 }
 
 func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
@@ -237,7 +235,7 @@ func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
 	}, nil).Twice()
 	recovery.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
 	s, _, _ := admissionFixture(t)
-	r := s.registry
+	r := &taskRegistry{data: s.Runs.Index}
 	r.execution = &execution{Recovery: recovery, Scheduler: s}
 	archive := archiveWorker{registry: r, scheduler: s}
 	archive.LoadRestoredTask(7)
@@ -245,10 +243,10 @@ func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
 	require.False(t, s.engine.IsPaused("8"))
 	require.False(t, s.Deadlines.Started("7"))
 	require.False(t, s.Deadlines.Started("8"))
-	before := r.exact("8")
+	before := r.state().Exact("8")
 	require.NotNil(t, before)
 	archive.LoadRestoredTask(8)
-	require.Same(t, before, r.exact("8"))
+	require.Same(t, before, r.state().Exact("8"))
 	require.True(t, s.engine.IsPaused("8"))
 	require.True(t, s.Deadlines.Started("8"))
 	archive.LoadRestoredTask(9)
@@ -272,8 +270,8 @@ type controlHandle struct {
 	cancelled []string
 }
 
-func (h *controlHandle) LifecycleState() LifecycleState                  { return controlState(h.state) }
-func (h *controlHandle) updateLifecycle(update func(*LifecycleSnapshot)) { update(&h.state) }
+func (h *controlHandle) LifecycleState() LifecycleState                  { return taskstate.ControlState(h.state) }
+func (h *controlHandle) UpdateLifecycle(update func(*LifecycleSnapshot)) { update(&h.state) }
 func (h *controlHandle) TaskLLMState() LLMState                          { return h.llm }
 func (h *controlHandle) SetTaskLLMState(state LLMState)                  { h.llm = state }
 func (h *controlHandle) NotifyCancelled(iid int64, summary, reason string) {
@@ -285,7 +283,7 @@ func controlFixture(t *testing.T, task *controlHandle) (*scheduler, *engine, *in
 	s, store, _ := admissionFixture(t, task)
 	reconciled := 0
 	s.requestReconcile = func(func()) { reconciled++ }
-	s.registry.SelectActive(task.TaskID())
+	s.Runs.Index.SelectActive(task.TaskID())
 	return s, s.engine, &reconciled, store
 }
 
@@ -330,12 +328,12 @@ func TestPauseTaskKeepsExistingEnginePause(t *testing.T) {
 func TestControlValidationUnderAdmissionLock(t *testing.T) {
 	h := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "done", Paused: true})
 	s, _, _ := admissionFixture(t, h)
-	r := s.registry
+	r := &taskRegistry{data: s.Runs.Index}
 	engine := s.engine
 	rejected := errors.New("rejected")
 	validate := func(state LifecycleState) error {
 		require.Equal(t, LifecycleState{Status: "done", Terminal: true, Paused: true}, state)
-		require.False(t, r.state().admissionMu.TryLock())
+		requireLockHeld(t, r.state().LockAdmission)
 		require.EqualValues(t, 1, s.Runs.InflightCount("7"))
 		return rejected
 	}
@@ -372,7 +370,7 @@ func TestWorkerGateRejectsSettling(t *testing.T) {
 func TestLLMStatePublicationAndActivity(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
 	s, engine, _, _ := controlFixture(t, task)
-	registry := s.registry
+	registry := &taskRegistry{data: s.Runs.Index}
 	profile := int64(4)
 	registry.CommitTaskLLMState("7", LLMState{ProfileIDs: []int64{4}, ActiveID: &profile})
 	state, ok := registry.TaskLLMState("7")
@@ -418,8 +416,8 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 }
 
 func TestRestoreAfterLLMProfileDelete(t *testing.T) {
-	paused := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}, LifecycleSnapshot{Paused: true}, LLMState{}, nil)
-	terminal := NewHandle(dto.TaskInfo{ID: "6", ExplorationID: 60}, LifecycleSnapshot{Status: "done"}, LLMState{}, nil)
+	paused := taskstate.NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}, LifecycleSnapshot{Paused: true}, LLMState{}, nil)
+	terminal := taskstate.NewHandle(dto.TaskInfo{ID: "6", ExplorationID: 60}, LifecycleSnapshot{Status: "done"}, LLMState{}, nil)
 	switched := newTestHandle(dto.TaskInfo{ID: "5", ExplorationID: 50})
 	removed := newTestHandle(dto.TaskInfo{ID: "4"})
 	missing := newTestHandle(dto.TaskInfo{ID: "3"})
@@ -429,7 +427,8 @@ func TestRestoreAfterLLMProfileDelete(t *testing.T) {
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	s.Nodes = nodes
 	s.engine.agents = &agentCache{models: &testModels{global: testProvider{prov: &scriptedLLMProvider{}}}}
-	r := s.registry.forBinding(s.engine, &execution{Scheduler: s})
+	owner := &taskRegistry{data: s.Runs.Index}
+	r := owner.forBinding(s.engine, &execution{Scheduler: s})
 
 	store.EXPECT().GetTask(int64(7)).Return(&db.Task{LLMChainRevision: 7}, nil).Once()
 	nodes.EXPECT().ReopenIntentsByBlockedReason(int64(70), db.IntentBlockedLLMQuota).Run(func(int64, string) {
@@ -449,17 +448,17 @@ func TestRestoreAfterLLMProfileDelete(t *testing.T) {
 	nodes.EXPECT().ReopenIntentsByBlockedReason(int64(10), db.IntentBlockedLLMQuota).Return(1, nil).Once()
 
 	// A registry without an execution binding must not borrow this application's stores.
-	s.registry.RestoreAfterLLMProfileDelete()
+	owner.RestoreAfterLLMProfileDelete()
 	require.Empty(t, paused.Wakeups())
 	r.RestoreAfterLLMProfileDelete()
 	require.True(t, paused.LifecycleState().Paused)
 	require.EqualValues(t, 6, terminal.TaskLLMState().ChainRevision)
 	require.Equal(t, newer, switched.TaskLLMState())
 	require.False(t, r.Exists("4"))
-	for _, h := range []Handle{paused, terminal, switched, running} {
+	for _, h := range []taskstate.Handle{paused, terminal, switched, running} {
 		require.Len(t, h.Wakeups(), 1, h.TaskID())
 	}
-	for _, h := range []Handle{removed, missing, failed} {
+	for _, h := range []taskstate.Handle{removed, missing, failed} {
 		require.Empty(t, h.Wakeups(), h.TaskID())
 	}
 }

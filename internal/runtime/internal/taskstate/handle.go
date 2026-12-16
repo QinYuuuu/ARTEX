@@ -1,4 +1,5 @@
-package task
+// Package taskstate owns task membership and live handles shared by runtime modules.
+package taskstate
 
 import (
 	"strings"
@@ -8,16 +9,53 @@ import (
 	"github.com/Autumn-27/norma/hook"
 )
 
-// LLMState is the live provider-chain state attached to one task handle.
-type LLMState = dto.TaskLLMState
+// Handle identifies a live task and exposes detached values and synchronized
+// state publication. Components read detached snapshots through Registry.
+type Handle interface {
+	TaskID() string
+	// Info returns identity and creation-time configuration by value.
+	Info() dto.TaskInfo
+	// Snapshot returns detached values; handles never assemble API results.
+	Snapshot() dto.TaskSnapshot
+	// LifecycleState returns the live pause/queue/terminal flags used by control.
+	LifecycleState() dto.TaskLifecycleState
+	SnapshotLifecycle() dto.TaskLifecycle
+	// UpdateLifecycle applies a change under the handle lock. The callback
+	// must not perform I/O or re-enter the handle or registry.
+	UpdateLifecycle(func(*dto.TaskLifecycle))
+	// TaskLLMState returns a detached provider-chain snapshot.
+	TaskLLMState() dto.TaskLLMState
+	// SetTaskLLMState publishes a committed chain; revision ordering is enforced
+	// by the handle.
+	SetTaskLLMState(dto.TaskLLMState)
+	RemoveSource(int64)
+	AuditSnapshot() (dto.TaskAudit, bool)
+	Hooks() *hook.Registry
+	Wakeups() <-chan struct{}
+	DrainTriggers() []dto.TaskTriggerEvent
+	NotifyDone(int64)
+	NotifyFinding(int64, string)
+	NotifyHint([]string)
+	Notify()
+	NotifyCancelled(int64, string, string)
+	NotifyGoal([]string)
+	NotifyGoalEdited(oldText, newText string)
+	NotifyGoalDeleted(string)
+	SetMetadata(dto.TaskMetadata)
+	// UpdateCompanyIDs runs update under the handle's state lock. The callback
+	// must not retain the input slice or re-enter the handle or registry.
+	UpdateCompanyIDs(update func([]int64) []int64)
+	// UpdateCategory runs update under the handle's state lock. The callback
+	// must not retain the ID pointer or re-enter the handle or registry.
+	UpdateCategory(update func(*int64, string) (*int64, string))
+}
 
-// LifecycleState is the live lifecycle snapshot task control needs. Terminal is
-// derived from the same status snapshot as the pause and queue flags.
-type LifecycleState struct {
-	Status   string
-	Paused   bool
-	Queued   bool
-	Terminal bool
+// Guard keeps execution hooks and their audit trail on the same task. The
+// implementation owns the log and returns detached entries and counts.
+type Guard interface {
+	Hooks() *hook.Registry
+	Audit() []dto.TaskAuditEntry
+	Attributions() map[string]int
 }
 
 // liveHandle owns one incarnation of a task. Only the immutable creation
@@ -31,17 +69,17 @@ type liveHandle struct {
 
 // NewHandle takes ownership of copies before the registry publishes the task.
 // The pointer identity distinguishes a restored task from a stale handle.
-func NewHandle(info dto.TaskInfo, lifecycle LifecycleSnapshot, llm LLMState, guard Guard) Handle {
+func NewHandle(info dto.TaskInfo, lifecycle dto.TaskLifecycle, llm dto.TaskLLMState, guard Guard) Handle {
 	h := &liveHandle{TaskInfo: info, guard: guard}
 	h.lifecycle = cloneLifecycle(lifecycle)
 	h.SetLLMState(llm)
 	return h
 }
 
-func (h *liveHandle) TaskID() string                 { return h.ID }
-func (h *liveHandle) Info() dto.TaskInfo             { return h.TaskInfo }
-func (h *liveHandle) Snapshot() TaskSnapshot         { return h.taskState.Snapshot(h.Info()) }
-func (h *liveHandle) SetTaskLLMState(state LLMState) { h.SetLLMState(state) }
+func (h *liveHandle) TaskID() string                         { return h.ID }
+func (h *liveHandle) Info() dto.TaskInfo                     { return h.TaskInfo }
+func (h *liveHandle) Snapshot() dto.TaskSnapshot             { return h.taskState.Snapshot(h.Info()) }
+func (h *liveHandle) SetTaskLLMState(state dto.TaskLLMState) { h.SetLLMState(state) }
 
 func (h *liveHandle) Hooks() *hook.Registry {
 	if h.guard == nil {
@@ -64,9 +102,9 @@ func (h *liveHandle) AuditSnapshot() (dto.TaskAudit, bool) {
 // Lifecycle, model and trigger locks are never held together.
 type taskState struct {
 	lifecycleMu sync.RWMutex
-	lifecycle   LifecycleSnapshot
+	lifecycle   dto.TaskLifecycle
 	llmMu       sync.RWMutex
-	llm         LLMState
+	llm         dto.TaskLLMState
 
 	notifyOnce sync.Once
 	notify     chan struct{}
@@ -76,11 +114,7 @@ type taskState struct {
 	pendingTriggers []dto.TaskTriggerEvent
 }
 
-// LifecycleSnapshot shares the creation and recovery representation. The handle
-// owns its copy and detaches pointer and slice fields on every read and update.
-type LifecycleSnapshot = dto.TaskLifecycle
-
-func cloneLifecycle(state LifecycleSnapshot) LifecycleSnapshot {
+func cloneLifecycle(state dto.TaskLifecycle) dto.TaskLifecycle {
 	state.SourceTaskIDs = append([]int64(nil), state.SourceTaskIDs...)
 	state.CompanyIDs = append([]int64(nil), state.CompanyIDs...)
 	state.CategoryID = cloneInt64Ptr(state.CategoryID)
@@ -88,28 +122,29 @@ func cloneLifecycle(state LifecycleSnapshot) LifecycleSnapshot {
 }
 
 // LifecycleState reads only the control flags without copying inherited scope.
-func (s *taskState) LifecycleState() LifecycleState {
+func (s *taskState) LifecycleState() dto.TaskLifecycleState {
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()
-	return controlState(s.lifecycle)
+	return ControlState(s.lifecycle)
 }
 
-func controlState(l LifecycleSnapshot) LifecycleState {
-	return LifecycleState{
+// ControlState derives control flags from the same snapshot used for admission.
+func ControlState(l dto.TaskLifecycle) dto.TaskLifecycleState {
+	return dto.TaskLifecycleState{
 		Status: l.Status, Paused: l.Paused, Queued: l.Queued,
 		Terminal: dto.IsTaskTerminal(l.Status),
 	}
 }
 
-func (s *taskState) SnapshotLifecycle() LifecycleSnapshot {
+func (s *taskState) SnapshotLifecycle() dto.TaskLifecycle {
 	s.lifecycleMu.RLock()
 	defer s.lifecycleMu.RUnlock()
 	return cloneLifecycle(s.lifecycle)
 }
 
-// updateLifecycle atomically updates a detached copy and copies it back before
+// UpdateLifecycle atomically updates a detached copy and copies it back before
 // publication. The callback must not re-enter taskState or the registry, or do I/O.
-func (s *taskState) updateLifecycle(update func(*LifecycleSnapshot)) {
+func (s *taskState) UpdateLifecycle(update func(*dto.TaskLifecycle)) {
 	if update == nil {
 		return
 	}
@@ -122,7 +157,7 @@ func (s *taskState) updateLifecycle(update func(*LifecycleSnapshot)) {
 
 // RemoveSource publishes inherited-scope removal under the lifecycle lock.
 func (s *taskState) RemoveSource(id int64) {
-	s.updateLifecycle(func(state *LifecycleSnapshot) {
+	s.UpdateLifecycle(func(state *dto.TaskLifecycle) {
 		kept := state.SourceTaskIDs[:0]
 		for _, source := range state.SourceTaskIDs {
 			if source != id {
@@ -134,25 +169,25 @@ func (s *taskState) RemoveSource(id int64) {
 }
 
 func (s *taskState) SetMetadata(metadata dto.TaskMetadata) {
-	s.updateLifecycle(func(state *LifecycleSnapshot) {
+	s.UpdateLifecycle(func(state *dto.TaskLifecycle) {
 		state.Name = metadata.Name
 		state.PinnedAt = metadata.PinnedAt
 	})
 }
 
 func (s *taskState) UpdateCompanyIDs(update func([]int64) []int64) {
-	s.updateLifecycle(func(state *LifecycleSnapshot) {
+	s.UpdateLifecycle(func(state *dto.TaskLifecycle) {
 		state.CompanyIDs = update(state.CompanyIDs)
 	})
 }
 
 func (s *taskState) UpdateCategory(update func(*int64, string) (*int64, string)) {
-	s.updateLifecycle(func(state *LifecycleSnapshot) {
+	s.UpdateLifecycle(func(state *dto.TaskLifecycle) {
 		state.CategoryID, state.CategoryName = update(state.CategoryID, state.CategoryName)
 	})
 }
 
-func cloneLLM(state LLMState) LLMState {
+func cloneLLM(state dto.TaskLLMState) dto.TaskLLMState {
 	state.ProfileID = cloneInt64Ptr(state.ProfileID)
 	state.ActiveID = cloneInt64Ptr(state.ActiveID)
 	// Model chains have always serialized as [] rather than null.
@@ -160,7 +195,7 @@ func cloneLLM(state LLMState) LLMState {
 	return state
 }
 
-func (s *taskState) TaskLLMState() LLMState {
+func (s *taskState) TaskLLMState() dto.TaskLLMState {
 	s.llmMu.RLock()
 	defer s.llmMu.RUnlock()
 	return cloneLLM(s.llm)
@@ -169,7 +204,7 @@ func (s *taskState) TaskLLMState() LLMState {
 // SetLLMState accepts equal revisions (failover within the same chain), but
 // rejects a delayed publication from an older chain. Caller-owned values are
 // copied so neither publication nor a snapshot exposes the live state.
-func (s *taskState) SetLLMState(state LLMState) bool {
+func (s *taskState) SetLLMState(state dto.TaskLLMState) bool {
 	s.llmMu.Lock()
 	defer s.llmMu.Unlock()
 	if state.ChainRevision < s.llm.ChainRevision {
@@ -187,20 +222,10 @@ func cloneInt64Ptr(value *int64) *int64 {
 	return &copy
 }
 
-// TaskSnapshot is a detached runtime read model, not an HTTP response. Lifecycle
-// timestamps retain their original units (QueuedAt is nanoseconds, others seconds).
-// Status is the resolved runtime status; the component assembles the business DTO.
-type TaskSnapshot struct {
-	Info      dto.TaskInfo
-	Lifecycle LifecycleSnapshot
-	LLM       LLMState
-	Status    string
-}
-
 // Snapshot copies each state domain under its own lock, preserving the existing
 // lock order. It does not claim atomicity across lifecycle and model publications.
-func (s *taskState) Snapshot(info dto.TaskInfo) TaskSnapshot {
-	return TaskSnapshot{Info: info, Lifecycle: s.SnapshotLifecycle(), LLM: s.TaskLLMState()}
+func (s *taskState) Snapshot(info dto.TaskInfo) dto.TaskSnapshot {
+	return dto.TaskSnapshot{Info: info, Lifecycle: s.SnapshotLifecycle(), LLM: s.TaskLLMState()}
 }
 
 // notificationChannel initializes one buffered wakeup channel for the lifetime

@@ -7,13 +7,14 @@ import (
 
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/internal/lifecycle"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 )
 
 // runState owns execution state shared by task loops, deadlines and request handlers.
 // The scheduler serializes admission separately from these per-operation barriers.
 type runState struct {
-	Registry *taskRegistry
-	Users    lifecycle.Group
+	Index *taskstate.Index
+	Users lifecycle.Group
 
 	inflight sync.Map // task ID -> *atomic.Int64
 	started  sync.Map // taskID -> bool, so Run is idempotent per task
@@ -145,8 +146,8 @@ func (e *runState) AbortDelete(taskID string, keepPaused bool) {
 		e.paused.Delete(taskID)
 	}
 	e.deleteMu.Unlock()
-	if !keepPaused && e.Registry != nil {
-		if t, ok := e.Registry.LookupExact(taskID); ok {
+	if !keepPaused && e.Index != nil {
+		if t, ok := e.Index.LookupExact(taskID); ok {
 			t.Notify()
 		}
 	}
@@ -196,7 +197,7 @@ func (e *runState) reserve(ctx context.Context, id string, started *sync.Map, co
 }
 
 // StartLoops starts the planner and workers together, or signals an existing planner.
-func (e *runState) StartLoops(ctx context.Context, t Handle, onStart func(), loops ...func(context.Context)) bool {
+func (e *runState) StartLoops(ctx context.Context, t taskstate.Handle, onStart func(), loops ...func(context.Context)) bool {
 	rt, duplicate := e.reserve(ctx, t.TaskID(), &e.started, len(loops))
 	if duplicate {
 		t.Notify()
@@ -262,7 +263,7 @@ func (e *runState) CancelExec(taskID string, cause error) {
 
 // Resume un-pauses a task and nudges a fresh planning round. The next exec under
 // it gets a fresh (uncancelled) context.
-func (e *runState) Resume(t Handle) {
+func (e *runState) Resume(t taskstate.Handle) {
 	// BeginDelete owns the pause barrier once deletion starts. A concurrent
 	// resume must never clear it and let a planner/worker re-enter while cleanup
 	// is waiting for task operations to drain.

@@ -9,6 +9,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
 )
 
@@ -53,7 +54,7 @@ func TestArchiveNotificationsFollowApplicationBinding(t *testing.T) {
 func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	cfg := &config.Config{RuntimeID: t.Name()}
 	s, store, _ := admissionFixture(t)
-	r := s.registry
+	r := &taskRegistry{data: s.Runs.Index}
 	release, err := Bind(cfg, r, nil)
 	require.NoError(t, err)
 	t.Cleanup(release)
@@ -71,8 +72,8 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 			events = append(events, name)
 		}
 	}
-	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")); w.SetActive("7") })
-	startIdleTask(t, s.Runs, r.exact("7"))
+	r.state().Write(func(w taskstate.Writer) { w.Put(fixtureHandle("7")); w.SetActive("7") })
+	startIdleTask(t, s.Runs, r.state().Exact("7"))
 	store.EXPECT().GetTask(int64(7)).Return(&db.Task{}, nil).Once()
 	recovery := mockcomponent.NewMockTaskRecovery(t)
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{

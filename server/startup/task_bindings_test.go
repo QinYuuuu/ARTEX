@@ -9,41 +9,44 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func createTaskForTest(t *testing.T, registry taskruntime.Registry, initial dto.TaskInitialState) taskruntime.Handle {
+func createTaskForTest(t *testing.T, registry taskruntime.Registry, initial dto.TaskInitialState) {
 	t.Helper()
 	_, err := registry.CommitCreation(false, func() (dto.TaskInitialState, error) { return initial, nil })
 	require.NoError(t, err)
-	task, ok := registry.LookupExact(initial.Info.ID)
-	require.True(t, ok)
-	return task
+	require.True(t, registry.Exists(initial.Info.ID))
 }
 
 func TestAssembliesShareRegistryWithoutResettingSelection(t *testing.T) {
 	a := testAssembly(&Setup{life: &Resources{}})
 	registry, err := taskruntime.Lookup(a.bindForTest(t))
 	require.NoError(t, err)
-	first := createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "1"}})
-	second := createTaskForTest(t, registry, dto.TaskInitialState{
+	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "1"}})
+	createTaskForTest(t, registry, dto.TaskInitialState{
 		Info: dto.TaskInfo{ID: "2"}, Lifecycle: dto.TaskLifecycle{SourceTaskIDs: []int64{1}},
 	})
 	require.True(t, a.registry.SelectActive("1"))
 	b := testAssembly(&Setup{life: &Resources{}, registry: a.registry})
-	b.bindForTest(t)
-	require.False(t, b.scheduler.Engine().Started("1"), "binding must not start existing tasks")
-	require.Same(t, first, b.registry.Resolve("active"))
+	other, err := taskruntime.Lookup(b.bindForTest(t))
+	require.NoError(t, err)
+	view, ok := other.ResolveTask("1")
+	require.True(t, ok)
+	require.False(t, view.State().Started, "binding must not start existing tasks")
+	require.Equal(t, "1", b.registry.ActiveID())
 	require.True(t, b.registry.SelectActive("2"))
-	require.Same(t, second, a.registry.Resolve("active"))
+	require.Equal(t, "2", a.registry.ActiveID())
 	require.False(t, a.registry.SelectActive("unknown"))
 	require.False(t, a.registry.SelectActive(""))
-	require.Same(t, second, b.registry.Resolve("active"))
+	require.Equal(t, "2", b.registry.ActiveID())
 	a.registry.Forget("1", 1)
-	require.Equal(t, []taskruntime.Handle{second}, b.registry.Ordered())
-	require.Empty(t, second.SnapshotLifecycle().SourceTaskIDs)
+	remaining := b.registry.List()
+	require.Len(t, remaining, 1)
+	require.Equal(t, "2", remaining[0].Info.ID)
+	require.Empty(t, b.registry.TaskSources("2"))
 	a.shutdownForTest()
-	require.Same(t, second, b.registry.Resolve("active"), "a borrower must not reset shared task state on close")
+	require.Equal(t, "2", b.registry.ActiveID(), "a borrower must not reset shared task state on close")
 	b.registry.Forget("2", 2)
-	require.Nil(t, a.registry.Resolve("active"))
-	require.NotNil(t, a.registry.Ordered(), "empty task lists remain an empty slice")
+	require.Empty(t, a.registry.ActiveID())
+	require.NotNil(t, a.registry.List(), "empty task lists remain an empty slice")
 }
 
 func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
@@ -59,7 +62,7 @@ func TestTaskArchiveRuntimeLifecycle(t *testing.T) {
 	bound, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
 	require.Same(t, registry, bound)
-	require.Same(t, s.registry.Resolve("2"), registry.Resolve("2"))
+	require.Equal(t, s.registry.Get("2").Info, registry.Get("2").Info)
 	sources := registry.TaskSources("2")
 	require.Equal(t, []int64{1}, sources)
 	sources[0] = 99
@@ -82,12 +85,14 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	cfg := s.bindForTest(t)
 	runtime, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	task := createTaskForTest(t, runtime, dto.TaskInitialState{
+	createTaskForTest(t, runtime, dto.TaskInitialState{
 		Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{CategoryID: &id, CategoryName: "before", Status: "done"},
 	})
 	require.NoError(t, runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) { return &dto.TaskCategory{ID: id, Name: "after"}, nil }))
-	require.Equal(t, "after", task.SnapshotLifecycle().CategoryName)
-	require.False(t, s.scheduler.Engine().Started("7"))
+	require.Equal(t, "after", runtime.Get("7").Lifecycle.CategoryName)
+	view, ok := runtime.ResolveTask("7")
+	require.True(t, ok)
+	require.False(t, view.State().Started)
 	s.shutdownForTest()
 	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
@@ -107,7 +112,7 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	})
 	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "2", ExplorationID: 20}})
 	require.True(t, registry.SelectActive("1"))
-	require.Same(t, s.registry.Resolve("1"), registry.Resolve("1"))
+	require.Equal(t, s.registry.Get("1").Info, registry.Get("1").Info)
 	task, ok := registry.ResolveExplorationTask("active")
 	require.True(t, ok)
 	require.Equal(t, dto.ExplorationTask{ID: "1", ExplorationID: 10, Description: "first", SourceTaskIDs: []int64{3}}, task)
@@ -153,7 +158,9 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	require.Equal(t, []int64{2}, registry.Get("7").LLM.ProfileIDs)
 	require.Nil(t, registry.Get("007"))
 	require.Zero(t, registry.LastActivity("7"))
-	require.False(t, s.scheduler.Engine().Started("7"), "publishing a task must not start work")
+	view, ok := registry.ResolveTask("7")
+	require.True(t, ok)
+	require.False(t, view.State().Started, "publishing a task must not start work")
 	s.shutdownForTest()
 	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")

@@ -13,6 +13,7 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/google/uuid"
 )
 
@@ -37,7 +38,7 @@ func newTaskChat(s *scheduler) *taskChat {
 
 type chatTurn struct {
 	chat    *taskChat
-	task    Handle
+	task    taskstate.Handle
 	ctx     context.Context
 	cancel  context.CancelCauseFunc
 	release func()
@@ -50,7 +51,7 @@ func (c *taskChat) reserve(id string) (*chatTurn, error) {
 	// started, it either observes this turn or we reject admission here.
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	task := s.registry.exact(id)
+	task := s.Runs.Index.Exact(id)
 	if task == nil || s.Runs.IsDeleting(id) {
 		return nil, apperrors.New(apperrors.Conflict, "任务正在删除，无法发送新消息")
 	}
@@ -149,7 +150,7 @@ func (c *taskChat) BeginTurn(id string, submission dto.ChatSubmission) (dto.Chat
 	s.Events.Emit(info, userActivity(in, seg))
 	main := s.engine.agents.mainAgent(turn.task)
 	if main == nil {
-		if s.registry.exact(id) != turn.task {
+		if s.Runs.Index.Exact(id) != turn.task {
 			return dto.ChatResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法发送新消息")
 		}
 		reply := c.ruleReply(info.ExplorationID, submission.Fallback)

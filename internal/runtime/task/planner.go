@@ -12,6 +12,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 )
 
 // planner owns round numbering for both normal and final planning.
@@ -52,7 +53,7 @@ func resetPlannerTimer(timer *time.Timer, d time.Duration) {
 	timer.Reset(d)
 }
 
-func (e *planner) Loop(ctx context.Context, t Handle) {
+func (e *planner) Loop(ctx context.Context, t taskstate.Handle) {
 	resources := e.resources
 	info := t.Info()
 	interval := plannerHeartbeatInterval(info)
@@ -111,7 +112,7 @@ func (e *planner) Loop(ctx context.Context, t Handle) {
 			if active, err := resources.Intents.HasActiveIntent(info.ExplorationID); err == nil && !active {
 				// frontier 抽干且无在跑意图 → 收尾。用 Guarded 版做 CAS，避免踩到并发的
 				// pause/delete/超时收尾的状态转换。
-				if won, err := setStatusGuarded(resources.Runs.Registry, e.Store, info.ID, "done"); err != nil {
+				if won, err := setStatusGuarded(resources.Runs.Index, e.Store, info.ID, "done"); err != nil {
 					log.Printf("[goalless] task %s 收尾落 done 失败: %v", info.ID, err)
 				} else if won {
 					resources.Events.Emit(info, dto.ActivityEvent{Worker: "system", Kind: "text",
@@ -145,7 +146,7 @@ func (e *planner) Loop(ctx context.Context, t Handle) {
 		case met:
 			log.Printf("[planner] task %s 判定目标达成: %s", info.ID, reason)
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
-			if err := setStatus(resources.Runs.Registry, e.Store, info.ID, "done"); err != nil {
+			if err := setStatus(resources.Runs.Index, e.Store, info.ID, "done"); err != nil {
 				log.Printf("[planner] task %s 标记完成落库失败: %v", info.ID, err)
 			}
 			// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
@@ -175,7 +176,7 @@ func (e *planner) Loop(ctx context.Context, t Handle) {
 
 // finalRound lets the coordinator retry readiness checks until a
 // planner is available. Once a round runs, its verdict is final even on error.
-func (e *planner) finalRound(ctx context.Context, t Handle) (met, ready bool) {
+func (e *planner) finalRound(ctx context.Context, t taskstate.Handle) (met, ready bool) {
 	resources := e.resources
 	info := t.Info()
 	planner, _ := resources.Resolve(t)

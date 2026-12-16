@@ -16,18 +16,19 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/require"
 )
 
-func newTestHandle(info dto.TaskInfo) Handle {
-	return NewHandle(info, LifecycleSnapshot{}, LLMState{}, nil)
+func newTestHandle(info dto.TaskInfo) taskstate.Handle {
+	return taskstate.NewHandle(info, LifecycleSnapshot{}, LLMState{}, nil)
 }
 
 func testWorkers() *workers {
 	runs := newRuns()
-	runs.Registry = &taskRegistry{}
+	runs.Index = &taskstate.Index{}
 	return &workers{resources: &loopResources{Runs: runs, Deadlines: &deadlines{Runs: runs}}, control: &workControl{}}
 }
 
@@ -35,7 +36,7 @@ func TestDetachedClaimFailureReleasesOperation(t *testing.T) {
 	e := testWorkers()
 	intents := mockcomponent.NewMockTaskIntents(t)
 	e.resources.Intents = intents
-	e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+	e.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) {
 		return nil, &agent.Worker{}
 	}
 	task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})
@@ -51,7 +52,7 @@ func TestDetachedClaimFailureReleasesOperation(t *testing.T) {
 
 // Install the barrier between the worker's initial pause check and admission.
 type deletingOnRead struct {
-	Handle
+	taskstate.Handle
 	once  sync.Once
 	begin func()
 }
@@ -68,10 +69,10 @@ func TestWorkerLoopSurvivesRolledBackDeletion(t *testing.T) {
 			Handle: newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}),
 			begin:  func() { e.resources.Runs.BeginDelete("7") },
 		}
-		e.resources.Runs.Registry.write(func(w registryWriter) { w.Put(task) })
+		e.resources.Runs.Index.Write(func(w taskstate.Writer) { w.Put(task) })
 		intents := mockcomponent.NewMockTaskIntents(t)
 		e.resources.Intents = intents
-		e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} }
+		e.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} }
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		intents.EXPECT().ClaimNext(int64(70), "worker").Run(func(int64, string) { cancel() }).Return(nil).Once()
