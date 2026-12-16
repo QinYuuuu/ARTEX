@@ -7,15 +7,25 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// State is initialized at application startup and borrowed by settings readers.
-// Its zero value disables capture and search, with no credentials or proxy.
-type State struct {
+// State provides snapshots and publishes persisted settings for one application.
+type State interface {
+	RuntimeSnapshot() dto.SettingsState
+	PublishTraffic(bool)
+	PublishGlobalProxy(string)
+	Snapshot() dto.WebSearchState
+	Publish(dto.WebSearchUpdate)
+}
+
+// New creates the state owned by startup. Readers borrow it through Lookup.
+func New() State { return &state{} }
+
+type state struct {
 	mu      sync.RWMutex
 	value   dto.WebSearchState
 	runtime dto.SettingsState
 }
 
-func (s *State) Snapshot() dto.WebSearchState {
+func (s *state) Snapshot() dto.WebSearchState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.value
@@ -23,7 +33,7 @@ func (s *State) Snapshot() dto.WebSearchState {
 
 // Publish changes only supplied fields after their persistence succeeds.
 // Values are copied so callers cannot mutate shared state through input pointers.
-func (s *State) Publish(in dto.WebSearchUpdate) {
+func (s *state) Publish(in dto.WebSearchUpdate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if in.Enabled != nil {
@@ -44,7 +54,7 @@ func (s *State) Publish(in dto.WebSearchUpdate) {
 }
 
 // RuntimeSnapshot returns the capture and egress settings shared by all users.
-func (s *State) RuntimeSnapshot() dto.SettingsState {
+func (s *state) RuntimeSnapshot() dto.SettingsState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.runtime
@@ -52,13 +62,13 @@ func (s *State) RuntimeSnapshot() dto.SettingsState {
 
 // PublishTraffic and PublishGlobalProxy publish persisted values before their
 // external effects run. Neither method performs I/O while holding the state lock.
-func (s *State) PublishTraffic(on bool) {
+func (s *state) PublishTraffic(on bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.runtime.TrafficCapture = on
 }
 
-func (s *State) PublishGlobalProxy(proxy string) {
+func (s *state) PublishGlobalProxy(proxy string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.runtime.GlobalProxy = proxy

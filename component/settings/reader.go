@@ -12,7 +12,7 @@ import (
 type Reader struct {
 	store    db.SettingsStore
 	profiles db.LLMStore
-	state    settingsState
+	state    settingsruntime.State
 }
 
 // NewReader borrows the existing settings state without binding a model.
@@ -43,30 +43,10 @@ func (s *Reader) FindingTrafficBindingEnabled() bool {
 	return s.store != nil && s.store.GetBool(settingAgentTrafficBinding, false)
 }
 
-func (s *Reader) Workers() int {
-	if s.store == nil {
-		return defaultWorkers
-	}
-	v, ok, err := s.store.GetSetting(settingWorkers)
-	if err != nil || !ok {
-		return defaultWorkers
-	}
-	return parseWorkers(v)
-}
+func (s *Reader) Workers() int { return settingsruntime.Workers(s.store) }
 
-func (s *Reader) ConcurrencyLimit() (enabled bool, limit int) {
-	if s.store == nil {
-		return false, 0
-	}
-	on, _, _ := s.store.GetSetting(settingConcurrencyOn)
-	if !parseConcurrencyEnabled(on) {
-		return false, 0
-	}
-	limit = defaultConcurrencyLimit
-	if v, ok, _ := s.store.GetSetting(settingConcurrencyLimit); ok {
-		limit = parseConcurrencyLimit(v)
-	}
-	return true, limit
+func (s *Reader) ConcurrencyLimit() (bool, int) {
+	return settingsruntime.ConcurrencyLimit(s.store)
 }
 
 func (s *Reader) NoaCompactionEnabled() bool {

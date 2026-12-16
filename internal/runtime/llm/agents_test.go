@@ -13,7 +13,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/stretchr/testify/require"
@@ -95,7 +94,9 @@ func agentFixture(t *testing.T) (TaskExecution, *agentEnv, *agentProfiles) {
 			env.roles = append(env.roles, role)
 		}).Return(dto.AgentRunOptions{MaxTurns: 4, RunSeconds: 23}).Maybe()
 	}
-	execution := Execution{Runtime: r, Dir: t.TempDir(), Proxy: trafficruntime.AgentProxy{Settings: &settingsruntime.State{}}, Options: env.options, Tasks: env.tasks}
+	settings := mockruntime.NewMockSettingsState(t)
+	settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{}).Maybe()
+	execution := Execution{Runtime: r, Dir: t.TempDir(), Proxy: trafficruntime.AgentProxy{Settings: settings}, Options: env.options, Tasks: env.tasks}
 	return TaskExecution{Execution: execution, Engine: env.engine}, env, store
 }
 

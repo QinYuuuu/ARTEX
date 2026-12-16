@@ -9,7 +9,6 @@ import (
 	"github.com/Autumn-27/artex/builder/websearch"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,9 +29,7 @@ func TestWebSearchSavedFallbackAndUnsavedOverrides(t *testing.T) {
 		{"form overrides", dto.WebSearchTestInput{Backend: " brave-free ", BraveKey: " new-brave ", TavilyKey: "new-tavily", Proxy: " http://proxy:80 "}, websearch.Config{Backend: " brave-free ", BraveAPIKey: " new-brave ", TavilyAPIKey: "new-tavily", Proxy: "http://proxy:80"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			f.settingsState.State.Publish(dto.WebSearchUpdate{Backend: ptr("tavily"), BraveKey: ptr("saved-brave"), TavilyKey: ptr("saved-tavily"), Proxy: ptr("http://saved:80")})
-			before := f.settingsState.Snapshot()
+			f := newFixture(t, dto.WebSearchState{WebSearchBackend: "tavily", BraveKey: "saved-brave", TavilyKey: "saved-tavily", WebSearchProxy: "http://saved:80"})
 			var probeCtx context.Context
 			f.s.search = probeFunc(func(ctx context.Context, cfg websearch.Config, query string, limit int) (int, error) {
 				probeCtx = ctx
@@ -46,7 +43,7 @@ func TestWebSearchSavedFallbackAndUnsavedOverrides(t *testing.T) {
 			})
 			out := f.s.TestWebSearch(t.Context(), tc.in)
 			require.Equal(t, dto.WebSearchTestResult{OK: true, Count: 2, Backend: tc.want.Backend}, out)
-			require.Equal(t, before, f.settingsState.Snapshot())
+			require.Empty(t, f.searchUpdates)
 			require.Empty(t, f.events)
 			require.Empty(t, f.store.values)
 			require.ErrorIs(t, probeCtx.Err(), context.Canceled, "release the timeout context after probing")
@@ -120,28 +117,25 @@ func TestSearchPublicationPreservesPartialWriteBoundaries(t *testing.T) {
 	old := dto.WebSearchState{WebSearchBackend: "tavily", BraveKey: "old-brave", TavilyKey: "old-tavily", WebSearchProxy: "old-proxy"}
 	for i, failKey := range []string{settingWebSearchOn, settingWebSearchBackend, settingBraveKey, settingTavilyKey, settingWebSearchProxy} {
 		t.Run(failKey, func(t *testing.T) {
-			f := newFixture(t)
-			state := &settingsruntime.State{}
-			state.Publish(dto.WebSearchUpdate{Backend: &old.WebSearchBackend, BraveKey: &old.BraveKey, TavilyKey: &old.TavilyKey, Proxy: &old.WebSearchProxy})
-			f.s.state = state
+			f := newFixture(t, old)
 			f.store.failKey = failKey
 			_, err := f.s.Update(t.Context(), dto.SettingsPatch{
 				WebSearchEnabled: ptr(true), WebSearchBackend: ptr("ddgs"),
 				BraveKey: ptr("new-brave"), TavilyKey: ptr("new-tavily"), WebSearchProxy: ptr("new-proxy"),
 			})
 			require.EqualError(t, err, "write failed")
-			want := old
-			// Enabled/backend publish together only after both writes succeed.
+			// The first two writes must both succeed before their joint publication.
+			var want []dto.WebSearchUpdate
 			if i >= 2 {
-				want.WebSearchEnabled, want.WebSearchBackend = true, "ddgs"
+				want = append(want, dto.WebSearchUpdate{Enabled: ptr(true), Backend: ptr("ddgs")})
 			}
 			if i >= 3 {
-				want.BraveKey = "new-brave"
+				want = append(want, dto.WebSearchUpdate{BraveKey: ptr("new-brave")})
 			}
 			if i >= 4 {
-				want.TavilyKey = "new-tavily"
+				want = append(want, dto.WebSearchUpdate{TavilyKey: ptr("new-tavily")})
 			}
-			require.Equal(t, want, state.Snapshot())
+			require.Equal(t, want, f.searchUpdates)
 			if i > 0 {
 				require.Equal(t, "true", f.store.values[settingWebSearchOn], "earlier writes are not rolled back")
 			}

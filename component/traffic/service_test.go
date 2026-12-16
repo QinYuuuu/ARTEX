@@ -15,7 +15,6 @@ import (
 	"github.com/Autumn-27/artex/builder/store/database/sqlite"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/stretchr/testify/require"
 )
@@ -28,8 +27,8 @@ func requireKind(t *testing.T, err error, kind apperrors.Kind) {
 }
 func TestListPreservesQueryAndPartialFailures(t *testing.T) {
 	store := mocksqlite.NewMockExchangeStore(t)
-	state := &settingsruntime.State{}
-	state.PublishGlobalProxy("upstream")
+	state := mockruntime.NewMockSettingsState(t)
+	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: "upstream"}).Twice()
 	s := &service{exchanges: store, runtime: trafficruntime.AgentProxy{Settings: state}}
 	q := dto.TrafficQuery{Host: "example", Method: "post", Query: "text", Body: "body", Path: "path", Status: "4xx", RespMin: -1, RespMax: 100, Sort: "resp_len", Order: "asc", Page: -2, Size: 999}
 	filter := sqlite.PageQuery{Host: q.Host, Method: q.Method, Query: q.Query, Body: q.Body, Path: q.Path, Status: q.Status, RespMin: q.RespMin, RespMax: q.RespMax, Sort: q.Sort, Order: q.Order}

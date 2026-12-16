@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 )
 
 // scheduler serializes admission, FIFO promotion and deletion on the registry's
@@ -23,7 +24,7 @@ type scheduler struct {
 	registry         *taskRegistry
 	engine           *engine
 	Store            db.TaskStore
-	Settings         component.Settings
+	Settings         db.SettingsStore
 	Goals            component.TaskGoals
 	Events           *explorationruntime.Publisher
 	Deadlines        *deadlines
@@ -31,7 +32,7 @@ type scheduler struct {
 }
 
 func (s *scheduler) Engine() Engine   { return s.engine }
-func (s *scheduler) WorkerCount() int { return s.Settings.Workers() }
+func (s *scheduler) WorkerCount() int { return settingsruntime.Workers(s.Settings) }
 
 // SetGoals completes startup after the goal component resolves the bound model.
 func (s *scheduler) SetGoals(goals component.TaskGoals) { s.Goals = goals }
@@ -236,7 +237,7 @@ func (s *scheduler) admitLocked(t Handle, id, mode string, validate func(Lifecyc
 		}
 		mode = s.resumeAdmissionMode(t)
 	}
-	enabled, limit := s.Settings.ConcurrencyLimit()
+	enabled, limit := settingsruntime.ConcurrencyLimit(s.Settings)
 	state := admissionState{
 		Lifecycle:    lifecycle,
 		EnginePaused: s.Runs.IsPaused(id),
@@ -412,7 +413,7 @@ func (s *scheduler) ReconcileNow() {
 }
 
 func (s *scheduler) reconcileLocked() {
-	enabled, limit := s.Settings.ConcurrencyLimit()
+	enabled, limit := settingsruntime.ConcurrencyLimit(s.Settings)
 
 	// A task whose provider chain becomes unavailable cannot do useful work and
 	// must not reserve a limited running slot forever. Park it persistently so a

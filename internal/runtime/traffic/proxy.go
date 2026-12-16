@@ -9,7 +9,7 @@ import (
 // AgentProxy borrows the existing recorder and live settings. Read address
 // and CA from the same snapshot so a capture toggle cannot split the pair.
 type AgentProxy struct {
-	Settings *settingsruntime.State
+	Settings settingsruntime.State
 	Listener trafficproxy.Proxy
 	Recorder Recorder
 }

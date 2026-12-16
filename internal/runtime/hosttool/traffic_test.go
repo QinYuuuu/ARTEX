@@ -6,8 +6,8 @@ import (
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
-	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/stretchr/testify/require"
 )
 
@@ -16,10 +16,12 @@ func TestTrafficToolsShareDefaultsAndRespectCaptureSwitch(t *testing.T) {
 	catalog.EXPECT().ListCustomTools().Return(nil, nil).Times(3)
 	svc := mockcomponent.NewMockTraffic(t)
 	p := &Provider{platform: Platform{Catalog: catalog}, traffic: Traffic{Service: svc}}
-	state := &settingsruntime.State{}
+	state := mockruntime.NewMockSettingsState(t)
+	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{}).Once()
+	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{TrafficCapture: true}).Once()
+	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{}).Once()
 	p.runner.Proxy.Settings = state
 	disabled, _ := p.Tools()
-	state.PublishTraffic(true)
 	enabled, _ := p.Tools()
 	defaults := TrafficDefaults()
 	require.Len(t, defaults, 3)
@@ -33,7 +35,6 @@ func TestTrafficToolsShareDefaultsAndRespectCaptureSwitch(t *testing.T) {
 		require.JSONEq(t, string(raw), string(defaults[i].Schema))
 		require.Equal(t, []string{"worker"}, defaults[i].Agents)
 	}
-	state.PublishTraffic(false)
 	again, _ := p.Tools()
 	require.Len(t, again, len(disabled))
 }

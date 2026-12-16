@@ -17,11 +17,6 @@ func (s *service) Get(context.Context) (dto.Settings, error) {
 	if s.store == nil {
 		return dto.Settings{}, apperrors.New(apperrors.Unavailable, "database unavailable")
 	}
-	bound, err := s.withRuntime()
-	if err != nil {
-		return dto.Settings{}, err
-	}
-	s = bound
 	on, backend, braveKey, tavilyKey, proxy := s.webSearch()
 	pyStored, _, _ := s.store.GetSetting(settingPythonInterp)
 	concOn, concLimit := s.ConcurrencyLimit()

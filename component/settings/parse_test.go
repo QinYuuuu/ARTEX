@@ -2,45 +2,15 @@ package settings
 
 import "testing"
 
-func TestParsePositiveSettings(t *testing.T) {
-	for _, parser := range []struct {
-		name     string
-		parse    func(string) int
-		fallback int
-	}{
-		{"workers", parseWorkers, 3},
-		{"concurrency", parseConcurrencyLimit, 5},
-		{"digest", parseNotifyDigestMinutes, 30},
-	} {
-		t.Run(parser.name, func(t *testing.T) {
-			for _, raw := range []string{"", " \n", "invalid", "0", "-1", "1.5", "99999999999999999999999"} {
-				if got := parser.parse(raw); got != parser.fallback {
-					t.Errorf("parse(%q) = %d, want fallback %d", raw, got, parser.fallback)
-				}
-			}
-			for _, tc := range []struct {
-				raw  string
-				want int
-			}{{"1", 1}, {" 7\n", 7}, {"+8", 8}, {"1441", 1441}} {
-				if got := parser.parse(tc.raw); got != tc.want {
-					t.Errorf("parse(%q) = %d, want %d", tc.raw, got, tc.want)
-				}
-			}
-		})
+func TestParseNotifyDigestMinutes(t *testing.T) {
+	for _, raw := range []string{"", " \n", "invalid", "0", "-1", "1.5", "99999999999999999999999"} {
+		if got := parseNotifyDigestMinutes(raw); got != 30 {
+			t.Errorf("parse(%q) = %d, want fallback 30", raw, got)
+		}
 	}
-}
-
-func TestParseConcurrencyEnabled(t *testing.T) {
-	for _, tc := range []struct {
-		raw         string
-		concurrency bool
-	}{
-		{"", false}, {"true", true}, {"1", false},
-		{" true\n", true}, {" 1 ", false}, {"TRUE", false},
-		{"false", false}, {"0", false}, {"invalid", false},
-	} {
-		if got := parseConcurrencyEnabled(tc.raw); got != tc.concurrency {
-			t.Errorf("concurrency(%q) = %v, want %v", tc.raw, got, tc.concurrency)
+	for raw, want := range map[string]int{"1": 1, " 7\n": 7, "+8": 8, "1441": 1441} {
+		if got := parseNotifyDigestMinutes(raw); got != want {
+			t.Errorf("parse(%q) = %d, want %d", raw, got, want)
 		}
 	}
 }

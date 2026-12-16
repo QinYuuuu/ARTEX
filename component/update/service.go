@@ -17,13 +17,11 @@ import (
 	updateruntime "github.com/Autumn-27/artex/internal/runtime/update"
 )
 
-type settingsReader interface{ RuntimeSnapshot() dto.SettingsState }
-
 type service struct {
 	version   string
 	releases  component.Release
 	installer updateclient.Installer
-	settings  settingsReader
+	settings  settingsruntime.State
 	runtime   updateruntime.Runtime
 }
 

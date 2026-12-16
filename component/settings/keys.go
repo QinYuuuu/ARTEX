@@ -1,6 +1,9 @@
 package settings
 
+import settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
+
 const (
+	defaultConcurrencyLimit         = settingsruntime.DefaultConcurrencyLimit
 	settingTrafficCapture           = "traffic_capture"
 	settingAgentTrafficBinding      = "agent_traffic_binding"
 	settingWebSearchOn              = "web_search_enabled"
@@ -9,12 +12,12 @@ const (
 	settingTavilyKey                = "tavily_search_api_key"
 	settingWebSearchProxy           = "web_search_proxy"
 	settingGlobalProxy              = "global_proxy"
-	settingWorkers                  = "workers"
+	settingWorkers                  = settingsruntime.WorkersKey
 	settingLLMRecord                = "llm_record"
 	settingLLMPoolOn                = "llm_pool_enabled"
 	settingLLMPoolBindFallback      = "llm_pool_bind_fallback"
-	settingConcurrencyOn            = "task_concurrency_enabled"
-	settingConcurrencyLimit         = "task_concurrency_limit"
+	settingConcurrencyOn            = settingsruntime.ConcurrencyEnabledKey
+	settingConcurrencyLimit         = settingsruntime.ConcurrencyLimitKey
 	settingNoaCompaction            = "noa_compaction"
 	settingConstraintsInjectPlanner = "constraints_inject_planner"
 	settingConstraintsInjectWorker  = "constraints_inject_worker"

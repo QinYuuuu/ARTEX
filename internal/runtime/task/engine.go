@@ -9,7 +9,9 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/activity"
+	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
 
@@ -43,7 +45,7 @@ type engine struct {
 	planner     *planner
 	workers     *workers
 	control     *workControl
-	settings    component.Settings
+	settings    db.SettingsStore
 	side        *siderequest.State
 	globalReady func() bool
 }
@@ -185,7 +187,7 @@ func (e *engine) StopTask(id string) {
 
 func (e *engine) run(t Handle) {
 	info := t.Info()
-	workers := e.settings.Workers()
+	workers := settingsruntime.Workers(e.settings)
 	loops := make([]func(context.Context), 0, 1+workers)
 	loops = append(loops, func(ctx context.Context) { e.planner.Loop(ctx, t) })
 	for i := range workers {

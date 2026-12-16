@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/Autumn-27/artex/builder/trafficproxy"
 	"github.com/Autumn-27/artex/builder/websearch"
@@ -16,72 +15,41 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
-	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 type service struct {
 	Reader
-	cfg        *config.Config
-	bindingsMu sync.Mutex // protects borrowed runtime references, not settings values
-	proxy      proxySource
-	mcp        db.MCPStore
-	scheduler  interface{ Reconcile() }
-	models     llmruntime.ModelRuntime
-	search     websearch.Client
+	proxy     proxySource
+	mcp       db.MCPStore
+	scheduler taskruntime.Scheduler
+	models    llmruntime.ModelRuntime
+	search    websearch.Client
 }
 
-type settingsState interface {
-	RuntimeSnapshot() dto.SettingsState
-	PublishTraffic(bool)
-	PublishGlobalProxy(string)
-	Snapshot() dto.WebSearchState
-	Publish(dto.WebSearchUpdate)
-}
-
-// New borrows the initialized database without reading settings or starting work.
-// Runtime bindings are resolved on first use so startup reads can use the same
-// component before the application has published all of its runtime resources.
-func New(cfg *config.Config) component.Settings {
-	return &service{cfg: cfg, Reader: Reader{store: db.NewSettingsStore(), profiles: db.NewLLMStore()}, mcp: db.NewMCPStore(), search: websearch.New()}
-}
-
-// withRuntime retains successfully borrowed resources across binding release.
-// Failed lookups can be retried; each operation uses a copy without sharing the
-// binding lock. This never initializes or resets the resources themselves.
-func (s *service) withRuntime() (*service, error) {
-	s.bindingsMu.Lock()
-	defer s.bindingsMu.Unlock()
-	bound := &service{cfg: s.cfg, Reader: s.Reader, search: s.search,
-		proxy: s.proxy, mcp: s.mcp, scheduler: s.scheduler, models: s.models}
-	var err error
-	if bound.state == nil {
-		bound.state, err = settingsruntime.Lookup(s.cfg)
-		if err != nil {
-			return nil, apperrors.New(apperrors.Unavailable, err.Error())
-		}
+// New borrows the runtime resources registered before HTTP handlers are built.
+func New(cfg *config.Config) (component.Settings, error) {
+	reader, err := NewReader(cfg)
+	if err != nil {
+		return nil, err
 	}
-	if bound.models == nil {
-		bound.models, err = llmruntime.LookupExecution(s.cfg)
-		if err != nil {
-			return nil, apperrors.New(apperrors.Unavailable, err.Error())
-		}
+	models, err := llmruntime.LookupExecution(cfg)
+	if err != nil {
+		return nil, err
 	}
-	if bound.proxy == nil {
-		bound.proxy, err = trafficruntime.Lookup(s.cfg)
-		if err != nil {
-			return nil, apperrors.New(apperrors.Unavailable, err.Error())
-		}
+	proxy, err := trafficruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
 	}
-	if bound.scheduler == nil {
-		_, bound.scheduler, err = taskruntime.LookupExecution(s.cfg)
-		if err != nil {
-			return nil, apperrors.New(apperrors.Unavailable, err.Error())
-		}
+	_, scheduler, err := taskruntime.LookupExecution(cfg)
+	if err != nil {
+		return nil, err
 	}
-	s.proxy, s.scheduler, s.models, s.state = bound.proxy, bound.scheduler, bound.models, bound.state
-	return bound, nil
+	return &service{
+		Reader: *reader, models: models, proxy: proxy, scheduler: scheduler,
+		mcp: db.NewMCPStore(), search: websearch.New(),
+	}, nil
 }
 
 // Update intentionally retains sequential partial writes; it is not a transaction.
@@ -90,11 +58,6 @@ func (s *service) Update(ctx context.Context, req dto.SettingsPatch) (dto.Settin
 	if s.store == nil {
 		return dto.Settings{}, apperrors.New(apperrors.Unavailable, "database unavailable")
 	}
-	bound, err := s.withRuntime()
-	if err != nil {
-		return dto.Settings{}, err
-	}
-	s = bound
 	if req.ConstraintsInjectPlanner != nil {
 		if err := s.store.SetBool(settingConstraintsInjectPlanner, *req.ConstraintsInjectPlanner); err != nil {
 			return dto.Settings{}, err

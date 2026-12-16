@@ -35,7 +35,7 @@ type ExecutionConfig struct {
 	Users            *lifecycle.Group
 	Tasks            db.TaskStore
 	Recovery         component.TaskRecovery
-	Settings         component.Settings
+	Settings         db.SettingsStore
 	Intents          component.TaskIntents
 	Interceptor      component.Intercept
 	Events           *explorationruntime.Publisher

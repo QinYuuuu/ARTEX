@@ -22,10 +22,10 @@ func admissionTask(info dto.TaskInfo, state LifecycleSnapshot) Handle {
 	return NewHandle(info, state, LLMState{}, nil)
 }
 
-func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTaskStore, *mockcomponent.MockSettings) {
+func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTaskStore, *mockdb.MockSettingsStore) {
 	t.Helper()
 	store := mockdb.NewMockTaskStore(t)
-	settings := mockcomponent.NewMockSettings(t)
+	settings := mockdb.NewMockSettingsStore(t)
 	e := testEngine()
 	e.appCtx = t.Context()
 	e.chat = drainChat{}
@@ -33,8 +33,11 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 	e.settings = settings
 	e.planner.Store = store
 	e.resources.Deadlines.Store = store
-	e.resources.Intents = mockcomponent.NewMockTaskIntents(t)
-	settings.EXPECT().Workers().Return(0).Maybe()
+	// Admission tests start real loops. Keep the single worker idle.
+	settings.EXPECT().GetSetting("workers").Return("1", true, nil).Maybe()
+	intents := mockcomponent.NewMockTaskIntents(t)
+	intents.EXPECT().ClaimNext(mock.Anything, "work#1").Return(nil).Maybe()
+	e.resources.Intents = intents
 	runs := e.resources.Runs
 	registry := runs.Registry
 	registry.write(func(w registryWriter) {
@@ -48,6 +51,20 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 		registry: registry, Runs: runs, engine: e,
 		Store: store, Settings: settings, Events: e.resources.Events, Deadlines: e.resources.Deadlines,
 	}, store, settings
+}
+
+func expectSingleSlot(settings *mockdb.MockSettingsStore, reads int) {
+	settings.EXPECT().GetSetting("task_concurrency_enabled").Return("true", true, nil).Times(reads)
+	settings.EXPECT().GetSetting("task_concurrency_limit").Return("1", true, nil).Times(reads)
+}
+
+func TestSchedulerReadsCurrentWorkerCount(t *testing.T) {
+	settings := mockdb.NewMockSettingsStore(t)
+	s := &scheduler{Settings: settings}
+	settings.EXPECT().GetSetting("workers").Return(" 7 ", true, nil).Once()
+	require.Equal(t, 7, s.WorkerCount())
+	settings.EXPECT().GetSetting("workers").Return("", false, errors.New("unavailable")).Once()
+	require.Equal(t, 3, s.WorkerCount())
 }
 
 func readyForAdmission(Handle) (*agent.Planner, *agent.Worker) {
@@ -74,7 +91,7 @@ func TestSchedulerReconcileDefersPassToApplication(t *testing.T) {
 	s.requestReconcile = func(run func()) { pass = run }
 	s.Reconcile()
 	require.NotNil(t, pass)
-	settings.EXPECT().ConcurrencyLimit().Return(false, 0).Once()
+	settings.EXPECT().GetSetting("task_concurrency_enabled").Return("false", true, nil).Once()
 	pass()
 }
 
@@ -111,7 +128,7 @@ func TestReconcileRechecksQueuedTaskBeforePromotion(t *testing.T) {
 				task.updateLifecycle(func(state *LifecycleSnapshot) { state.Status = status })
 			}
 			s, _, settings := admissionFixture(t, task)
-			settings.EXPECT().ConcurrencyLimit().Return(false, 0).Once()
+			settings.EXPECT().GetSetting("task_concurrency_enabled").Return("false", true, nil).Once()
 			s.ReconcileNow()
 			require.Equal(t, status, task.LifecycleState().Status)
 			require.True(t, task.LifecycleState().Queued)
@@ -132,7 +149,7 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 		}))
 	}
 	s, store, settings := admissionFixture(t, tasks...)
-	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Once()
+	expectSingleSlot(settings, 1)
 	s.engine.resources.Resolve = func(h Handle) (*agent.Planner, *agent.Worker) {
 		if h.TaskID() == "7" {
 			return nil, nil
@@ -166,7 +183,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 		}))
 	}
 	s, store, settings := admissionFixture(t, tasks...)
-	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
+	expectSingleSlot(settings, 2)
 	s.engine.resources.Resolve = readyForAdmission
 	for _, task := range tasks {
 		startIdleTask(t, s.Runs, task)
@@ -221,7 +238,7 @@ func TestAdmissionFailureRestoresOnlyNewBarrier(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			task := admissionTask(dto.TaskInfo{ID: "7"}, tc.state)
 			s, store, settings := admissionFixture(t, task)
-			settings.EXPECT().ConcurrencyLimit().Return(true, 1).Once()
+			expectSingleSlot(settings, 1)
 			if tc.held {
 				s.Runs.Pause("7", context.Canceled)
 			}
@@ -242,7 +259,7 @@ func TestAdmissionFailureRestoresOnlyNewBarrier(t *testing.T) {
 func TestReconcileUnavailableModelWaitsForCallsAndCompensatesOnFailure(t *testing.T) {
 	task := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "running", FirstRunAt: 1})
 	s, store, settings := admissionFixture(t, task)
-	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
+	expectSingleSlot(settings, 2)
 	s.Runs.BeginLLMCall("7")
 	s.ReconcileNow()
 	require.False(t, s.Runs.IsPaused("7"))
@@ -261,7 +278,7 @@ func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 	task := admissionTask(dto.TaskInfo{ID: "7", ExplorationID: 70}, LifecycleSnapshot{Status: "running", FirstRunAt: 1})
 	s, store, settings := admissionFixture(t, task)
 	startIdleTask(t, s.Runs, task)
-	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
+	expectSingleSlot(settings, 2)
 	at := time.Unix(20, 1)
 	activity := mockcomponent.NewMockActivityWriter(t)
 	s.Events.Writer = activity
@@ -366,10 +383,11 @@ func TestTimeoutRevivalWaitsBehindReadyBacklog(t *testing.T) {
 	})
 	s, store, settings := admissionFixture(t, older, task)
 	s.engine.resources.Resolve = readyForAdmission
-	s.engine.resources.Intents.(*mockcomponent.MockTaskIntents).EXPECT().HasActiveIntent(int64(0)).Return(true, nil).Once()
+	intents := s.engine.resources.Intents.(*mockcomponent.MockTaskIntents)
+	intents.EXPECT().HasActiveIntent(int64(0)).Return(true, nil).Once()
 	s.Deadlines.markSettling("7")
 	require.EqualValues(t, 70, s.Deadlines.Deadline(task))
-	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
+	expectSingleSlot(settings, 2)
 	at := time.Unix(80, 1)
 	activity := mockcomponent.NewMockActivityWriter(t)
 	s.Events.Writer = activity
@@ -590,7 +608,7 @@ func TestPromotedBootstrapHoldsOperationUntilInitializationStops(t *testing.T) {
 	task := admissionTask(info, LifecycleSnapshot{Status: "running", Queued: true, QueueMode: "bootstrap"})
 	s, store, settings := admissionFixture(t, task)
 	s.Runs.Pause("7", context.Canceled)
-	settings.EXPECT().ConcurrencyLimit().Return(false, 0).Once()
+	settings.EXPECT().GetSetting("task_concurrency_enabled").Return("false", true, nil).Once()
 	activity := mockcomponent.NewMockActivityWriter(t)
 	s.Events.Writer = activity
 	goals := mockcomponent.NewMockTaskGoals(t)

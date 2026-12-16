@@ -15,7 +15,7 @@ import (
 // InitializeSettings loads persisted values once, before publishing runtime
 // bindings or accepting requests. Ordinary component construction never resets
 // this state. Missing or unreadable settings retain the existing startup defaults.
-func InitializeSettings(state *settingsruntime.State) {
+func InitializeSettings(state settingsruntime.State) {
 	runtime, search := readSettings(db.NewSettingsStore())
 	state.PublishTraffic(runtime.TrafficCapture)
 	state.Publish(dto.WebSearchUpdate{

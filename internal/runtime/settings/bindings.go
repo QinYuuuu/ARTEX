@@ -7,12 +7,12 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
-type binding struct{ state *State }
+type binding struct{ state State }
 
 var bindings sync.Map
 
 // Bind publishes existing state without initializing or resetting configuration.
-func Bind(cfg *config.Config, state *State) (func(), error) {
+func Bind(cfg *config.Config, state State) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("settings runtime ID is required")
 	}
@@ -26,7 +26,7 @@ func Bind(cfg *config.Config, state *State) (func(), error) {
 	return func() { bindings.CompareAndDelete(id, value) }, nil
 }
 
-func Lookup(cfg *config.Config) (*State, error) {
+func Lookup(cfg *config.Config) (State, error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("settings runtime ID is required")
 	}

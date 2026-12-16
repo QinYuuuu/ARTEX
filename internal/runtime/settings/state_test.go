@@ -10,7 +10,7 @@ import (
 )
 
 func TestPublicationCopiesValuesAndPreservesOmittedFields(t *testing.T) {
-	var state State
+	state := New()
 	on, backend, key, proxy := true, "tavily", "saved", "http://proxy:80"
 	state.Publish(dto.WebSearchUpdate{Enabled: &on, Backend: &backend, TavilyKey: &key, Proxy: &proxy})
 	want := dto.WebSearchState{WebSearchEnabled: true, WebSearchBackend: "tavily", TavilyKey: "saved", WebSearchProxy: "http://proxy:80"}
@@ -28,7 +28,7 @@ func TestPublicationCopiesValuesAndPreservesOmittedFields(t *testing.T) {
 }
 
 func TestConcurrentPublicationKeepsSnapshotsConsistent(t *testing.T) {
-	var state State
+	state := New()
 	var wg sync.WaitGroup
 	for _, key := range []string{"first", "second"} {
 		wg.Go(func() {
@@ -51,7 +51,7 @@ func TestConcurrentPublicationKeepsSnapshotsConsistent(t *testing.T) {
 }
 
 func TestRuntimeSnapshotCopiesValuesAndClearsFields(t *testing.T) {
-	var state State
+	state := New()
 	state.PublishTraffic(true)
 	state.PublishGlobalProxy("http://proxy:80")
 	snapshot := state.RuntimeSnapshot()
@@ -68,7 +68,7 @@ func TestBindingIsolationAndRelease(t *testing.T) {
 	for _, cfg := range []*config.Config{nil, {}} {
 		_, err := Lookup(cfg)
 		require.ErrorContains(t, err, "ID is required")
-		_, err = Bind(cfg, &State{})
+		_, err = Bind(cfg, New())
 		require.ErrorContains(t, err, "ID is required")
 	}
 	cfg := &config.Config{RuntimeID: t.Name()}
@@ -76,7 +76,7 @@ func TestBindingIsolationAndRelease(t *testing.T) {
 	require.ErrorContains(t, err, "not initialized")
 	_, err = Bind(cfg, nil)
 	require.ErrorContains(t, err, "state is required")
-	state := &State{}
+	state := New()
 	on := true
 	state.Publish(dto.WebSearchUpdate{Enabled: &on})
 	state.PublishTraffic(true)
@@ -84,7 +84,7 @@ func TestBindingIsolationAndRelease(t *testing.T) {
 	release, err := Bind(cfg, state)
 	require.NoError(t, err)
 	t.Cleanup(release)
-	_, err = Bind(cfg, &State{})
+	_, err = Bind(cfg, New())
 	require.ErrorContains(t, err, "already registered")
 	for range 2 {
 		got, err := Lookup(cfg)
@@ -93,7 +93,7 @@ func TestBindingIsolationAndRelease(t *testing.T) {
 		require.True(t, got.Snapshot().WebSearchEnabled)
 	}
 	otherCfg := &config.Config{RuntimeID: t.Name() + "/other"}
-	other := &State{}
+	other := New()
 	releaseOther, err := Bind(otherCfg, other)
 	require.NoError(t, err)
 	t.Cleanup(releaseOther)
