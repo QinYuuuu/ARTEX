@@ -565,6 +565,12 @@ packages:
           pkgname: mock_runtime
           structname: MockCreatedTask
           filename: created_task.go
+      Scheduler:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockTaskScheduler
+          filename: task_scheduler.go
       Registry:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"

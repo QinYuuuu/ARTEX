@@ -82,11 +82,16 @@ func TestShellQuote(t *testing.T) {
 
 // TestExecPython runs a real Python script end-to-end: it must read params from
 // stdin JSON and the mirrored env var, then print — verifying the whole script
-// param-passing path. Skips if no python3.
+// param-passing path. Falls back to uv if python3 cannot run.
 func TestExecPython(t *testing.T) {
-	interp, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
+	interp := "python3"
+	// A version manager's shim may be on PATH without a configured Python.
+	if err := exec.CommandContext(t.Context(), interp, "--version").Run(); err != nil {
+		path, err := exec.CommandContext(t.Context(), "uv", "python", "find", "3").Output()
+		if err != nil {
+			t.Skipf("python3 unavailable and uv could not find Python 3: %v", err)
+		}
+		interp = strings.TrimSpace(string(path))
 	}
 	code := `import json,sys,os
 a = json.load(sys.stdin)

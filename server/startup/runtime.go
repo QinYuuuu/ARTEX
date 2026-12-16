@@ -19,7 +19,7 @@ import (
 // Setup borrows the application's process resources. Each runtime module
 // owns its mutable state and publishes it under the same application ID.
 type Setup struct {
-	scheduler     taskruntime.Scheduler
+	scheduler     taskruntime.RuntimeScheduler
 	ctx           context.Context
 	finish        func()
 	proxy         trafficruntime.AgentProxy

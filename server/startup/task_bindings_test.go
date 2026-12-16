@@ -137,15 +137,17 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	s := testAssembly(&Setup{life: &Resources{}})
 	cfg := s.bindForTest(t)
-	registry, err := taskruntime.LookupExecution(cfg)
+	registry, scheduler, err := taskruntime.LookupExecution(cfg)
 	require.NoError(t, err)
 	createTaskForTest(t, registry, dto.TaskInitialState{
 		Info: dto.TaskInfo{ID: "7"}, Lifecycle: dto.TaskLifecycle{Status: "done", SourceTaskIDs: []int64{1}},
 		LLM: dto.TaskLLMState{ProfileIDs: []int64{2}},
 	})
-	shared, err := taskruntime.LookupExecution(cfg)
+	shared, sameScheduler, err := taskruntime.LookupExecution(cfg)
 	require.NoError(t, err)
 	require.Same(t, registry, shared)
+	require.Same(t, s.scheduler, scheduler)
+	require.Same(t, scheduler, sameScheduler)
 	require.Equal(t, "7", s.registry.ActiveID())
 	require.Len(t, registry.List(), 1)
 	snapshot := registry.Get("7")
@@ -160,6 +162,6 @@ func TestTasksRuntimeLifecycleAndSnapshots(t *testing.T) {
 	s.shutdownForTest()
 	_, err = taskruntime.Lookup(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	_, err = taskruntime.LookupExecution(cfg)
+	_, _, err = taskruntime.LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }

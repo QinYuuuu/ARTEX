@@ -49,6 +49,29 @@ func admissionFixture(t *testing.T, tasks ...Handle) (*scheduler, *mockdb.MockTa
 
 func readyForAdmission(Handle) bool { return true }
 
+func TestSchedulerRequiresExactTaskID(t *testing.T) {
+	task := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Paused: true})
+	s, _, _ := admissionFixture(t, task)
+	require.True(t, s.Runs.Registry.SelectActive("7"))
+	for _, id := range []string{"", "active", "007", "missing"} {
+		_, err := s.Admit(id, "resume")
+		require.EqualError(t, err, "task not found")
+		_, err = s.ResumePaused(id, allowControl)
+		require.EqualError(t, err, "task not found")
+	}
+	require.True(t, task.LifecycleState().Paused)
+}
+
+func TestSchedulerReconcileDefersPassToApplication(t *testing.T) {
+	s, _, settings := admissionFixture(t)
+	var pass func()
+	s.requestReconcile = func(run func()) { pass = run }
+	s.Reconcile()
+	require.NotNil(t, pass)
+	settings.EXPECT().ConcurrencyLimit().Return(false, 0).Once()
+	pass()
+}
+
 // Keep admission tests on the already-started path without starting agents.
 func startIdleTask(t *testing.T, e *runState, task Handle) {
 	t.Helper()
@@ -83,7 +106,7 @@ func TestReconcileRechecksQueuedTaskBeforePromotion(t *testing.T) {
 			}
 			s, _, settings := admissionFixture(t, task)
 			settings.EXPECT().ConcurrencyLimit().Return(false, 0).Once()
-			s.Reconcile()
+			s.ReconcileNow()
 			require.Equal(t, status, task.LifecycleState().Status)
 			require.True(t, task.LifecycleState().Queued)
 			require.Empty(t, task.Wakeups())
@@ -113,7 +136,7 @@ func TestReconcileSkipsUnavailableAndConflictedEntries(t *testing.T) {
 		store.EXPECT().ApplyTaskAdmission(int64(2), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, sql.ErrNoRows).Once(),
 		store.EXPECT().ApplyTaskAdmission(int64(10), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, nil).Once(),
 	)
-	s.Reconcile()
+	s.ReconcileNow()
 	for _, task := range tasks {
 		id := task.TaskID()
 		promoted := id == "10"
@@ -156,7 +179,7 @@ func TestConcurrentResumesShareOneSlot(t *testing.T) {
 	for i, task := range tasks {
 		wg.Go(func() {
 			<-start
-			queued[i], errs[i] = s.ResumePaused(task, allowControl)
+			queued[i], errs[i] = s.ResumePaused(task.TaskID(), allowControl)
 		})
 	}
 	close(start)
@@ -196,7 +219,7 @@ func TestAdmissionFailureRestoresOnlyNewBarrier(t *testing.T) {
 					require.True(t, s.Runs.IsPaused("7"))
 					require.Equal(t, tc.state, task.SnapshotLifecycle())
 				}).Return(db.TaskAdmissionState{}, failure).Once()
-			_, err := s.Admit(task, "resume")
+			_, err := s.Admit(task.TaskID(), "resume")
 			require.ErrorIs(t, err, failure)
 			require.Equal(t, tc.state, task.SnapshotLifecycle())
 			require.Equal(t, tc.held, s.Runs.IsPaused("7"))
@@ -210,14 +233,14 @@ func TestReconcileUnavailableModelWaitsForCallsAndCompensatesOnFailure(t *testin
 	s, store, settings := admissionFixture(t, task)
 	settings.EXPECT().ConcurrencyLimit().Return(true, 1).Twice()
 	s.Runs.BeginLLMCall("7")
-	s.Reconcile()
+	s.ReconcileNow()
 	require.False(t, s.Runs.IsPaused("7"))
 	require.Equal(t, 1, s.runningTaskCount(""))
 	s.Runs.EndLLMCall("7")
 	store.EXPECT().EnqueueTask(int64(7), "resume").Run(func(int64, string) {
 		require.True(t, s.Runs.IsPaused("7"))
 	}).Return(time.Time{}, "", errors.New("queue failed")).Once()
-	s.Reconcile()
+	s.ReconcileNow()
 	require.False(t, task.LifecycleState().Queued)
 	require.False(t, s.Runs.IsPaused("7"))
 	require.Len(t, task.Wakeups(), 1)
@@ -237,7 +260,7 @@ func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 			Worker: "system", Kind: "text", Summary: "已排队：当前没有可运行的 LLM 配置，配置恢复后自动开始",
 		}).Return(1, nil).Once(),
 	)
-	s.Reconcile()
+	s.ReconcileNow()
 	parked := task.SnapshotLifecycle()
 	require.True(t, parked.Queued)
 	require.Equal(t, at.UnixNano(), parked.QueuedAt)
@@ -247,7 +270,7 @@ func TestReconcileParksAndPromotesWhenModelRecovers(t *testing.T) {
 
 	s.engine.(*controlEngine).readyFor = readyForAdmission
 	store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").Return(db.TaskAdmissionState{}, nil).Once()
-	s.Reconcile()
+	s.ReconcileNow()
 	require.False(t, task.LifecycleState().Queued)
 	require.Zero(t, task.SnapshotLifecycle().QueuedAt)
 	require.False(t, s.Runs.IsPaused("7"))
@@ -258,7 +281,7 @@ func TestAdmissionRejectsStaleHandleAfterRestore(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	old, current := admissionTask(info, LifecycleSnapshot{}), admissionTask(info, LifecycleSnapshot{})
 	s, _, _ := admissionFixture(t, current)
-	_, err := s.Admit(old, "resume")
+	_, err := s.AdmitHandle(old, "resume")
 	require.ErrorContains(t, err, "being deleted")
 	require.Empty(t, current.Wakeups())
 	require.Zero(t, s.Runs.InflightCount(info.ID))
@@ -311,7 +334,7 @@ func TestTaskAdmissionRechecksDeleteBarrierAfterAdmissionLock(t *testing.T) {
 	admitDone := make(chan error, 1)
 	go func() {
 		close(started)
-		_, err := s.Admit(task, "resume")
+		_, err := s.Admit(task.TaskID(), "resume")
 		admitDone <- err
 	}()
 	<-started
@@ -351,13 +374,13 @@ func TestTimeoutRevivalWaitsBehindReadyBacklog(t *testing.T) {
 		store.EXPECT().ApplyTaskAdmission(int64(1), "running", false, "", false, "running").
 			Return(db.TaskAdmissionState{}, nil).Once(),
 	)
-	queued, err := s.Admit(task, "resume")
+	queued, err := s.Admit(task.TaskID(), "resume")
 	require.NoError(t, err)
 	require.True(t, queued)
 	require.False(t, s.Deadlines.IsSettling("7"))
 	require.Zero(t, s.Deadlines.Deadline(task))
 	require.Equal(t, LifecycleSnapshot{Status: "running", Queued: true, QueueMode: "resume", QueuedAt: at.UnixNano()}, task.SnapshotLifecycle())
-	s.Reconcile()
+	s.ReconcileNow()
 	require.True(t, s.Runs.Started("1"))
 	require.False(t, s.Runs.Started("7"))
 	require.True(t, s.Runs.IsPaused("7"))
@@ -389,4 +412,202 @@ func TestAbortDeleteRestoresCommittedBarrier(t *testing.T) {
 			require.Equal(t, !tc.wantPaused, len(task.Wakeups()) > 0)
 		})
 	}
+}
+
+func TestAdmissionDecisions(t *testing.T) {
+	running := LifecycleSnapshot{Status: "running"}
+	for _, tc := range []struct {
+		name  string
+		state admissionState
+		want  admissionDecision
+	}{
+		{
+			"free slot",
+			admissionState{Lifecycle: running, Limited: true, Limit: 2, Running: 1, Ready: true},
+			admissionDecision{Status: "running", ResumeOnFailure: true},
+		},
+		{
+			"last slot occupied",
+			admissionState{Lifecycle: running, Limited: true, Limit: 2, Running: 2, Ready: true},
+			admissionDecision{Status: "running", Reason: atCapacity, Pause: true, ResumeOnFailure: true},
+		},
+		{
+			"backlog precedes capacity",
+			admissionState{Lifecycle: running, Limited: true, Limit: 1, Running: 2, Ready: true, ReadyBacklog: true},
+			admissionDecision{Status: "running", Reason: readyBacklog, Pause: true, ResumeOnFailure: true},
+		},
+		{
+			"missing model precedes backlog",
+			admissionState{Lifecycle: running, Limited: true, Limit: 1, Started: true, ReadyBacklog: true},
+			admissionDecision{Status: "running", Reason: modelUnavailable, Pause: true, ResumeOnFailure: true},
+		},
+		{
+			"running task keeps its slot when limit falls",
+			admissionState{Lifecycle: running, Limited: true, Limit: 1, Running: 2, Started: true, Ready: true, ReadyBacklog: true},
+			admissionDecision{Status: "running"},
+		},
+		{
+			"unlimited does not wait for a model",
+			admissionState{Lifecycle: running, ReadyBacklog: true},
+			admissionDecision{Status: "running", ResumeOnFailure: true},
+		},
+		{
+			"revival changes terminal status",
+			admissionState{Lifecycle: LifecycleSnapshot{Status: "timeout"}, Started: true},
+			admissionDecision{Status: "running", Pause: true, ResumeOnFailure: true},
+		},
+		{
+			"existing engine barrier survives failure",
+			admissionState{Lifecycle: running, Started: true, EnginePaused: true},
+			admissionDecision{Status: "running", Pause: true},
+		},
+		{
+			"queued loops require admission",
+			admissionState{Lifecycle: LifecycleSnapshot{Status: "running", Queued: true}, Started: true, Limited: true, Ready: true, Limit: 1, Running: 1},
+			admissionDecision{Status: "running", Reason: atCapacity, Pause: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, tc.state.Decide())
+		})
+	}
+}
+
+func TestPromotionCandidatesUseNanosecondsAndLegacyCreationTime(t *testing.T) {
+	at := int64(30 * time.Second)
+	queued := func(id string, stamp int64) Handle {
+		return NewHandle(dto.TaskInfo{ID: id, CreatedAt: 30}, LifecycleSnapshot{Queued: true, QueuedAt: stamp}, LLMState{}, nil)
+	}
+	first, second := queued("20", at-1), queued("2", 0)
+	third, last := queued("10", at), queued("1", at+1)
+	s, _, _ := admissionFixture(t, last, third, second, first,
+		admissionTask(dto.TaskInfo{ID: "3"}, LifecycleSnapshot{}),
+		admissionTask(dto.TaskInfo{ID: "4"}, LifecycleSnapshot{Queued: true, Paused: true}),
+		admissionTask(dto.TaskInfo{ID: "5"}, LifecycleSnapshot{Queued: true, Status: "done"}),
+	)
+	require.Equal(t, []Handle{first, second, third, last}, s.promotionCandidates())
+}
+
+func TestResumeAdmissionMode(t *testing.T) {
+	goals := mockcomponent.NewMockTaskGoals(t)
+	s := &scheduler{Goals: goals}
+	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
+	require.Equal(t, "resume", s.resumeAdmissionMode(nil))
+	require.Equal(t, "bootstrap", s.resumeAdmissionMode(admissionTask(info, LifecycleSnapshot{QueueMode: "bootstrap"})))
+	require.Equal(t, "resume", s.resumeAdmissionMode(admissionTask(info, LifecycleSnapshot{FirstRunAt: 10})))
+
+	legacy := admissionTask(info, LifecycleSnapshot{Queued: true})
+	goals.EXPECT().NeedsInitialization(info.ExplorationID).Return(true).Once()
+	require.Equal(t, "bootstrap", s.resumeAdmissionMode(legacy))
+	goals.EXPECT().NeedsInitialization(info.ExplorationID).Return(false).Once()
+	require.Equal(t, "resume", s.resumeAdmissionMode(legacy))
+}
+
+func TestBootstrapSkipsMissingOrPausedTask(t *testing.T) {
+	s, _, _ := admissionFixture(t)
+	s.bootstrapTask(nil)
+	s.Runs.Pause("7", context.Canceled)
+	s.bootstrapTask(admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{}))
+	require.False(t, s.Runs.Started("7"))
+}
+
+func TestBootstrapStopsWhenDeletedDuringInitialization(t *testing.T) {
+	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
+	s, _, _ := admissionFixture(t)
+	goals := mockcomponent.NewMockTaskGoals(t)
+	s.Goals = goals
+	activity := mockcomponent.NewMockActivityWriter(t)
+	s.Events.Writer = activity
+	round := activity.EXPECT().Append(info, dto.ActivityEvent{
+		Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解",
+	}).Return(1, nil).Once()
+	goals.EXPECT().Initialize(mock.Anything, info).RunAndReturn(func(ctx context.Context, _ dto.TaskInfo) []string {
+		require.NoError(t, ctx.Err())
+		require.True(t, s.BeginDelete(info.ID))
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		require.NoError(t, s.Context.Err())
+		return []string{"discarded"}
+	}).Once().NotBefore(round)
+
+	s.bootstrapTask(admissionTask(info, LifecycleSnapshot{}))
+	require.False(t, s.Runs.Started(info.ID))
+}
+
+func TestBootstrapPublishesSummariesBeforeWakingPlanner(t *testing.T) {
+	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
+	task := admissionTask(info, LifecycleSnapshot{})
+	s, _, _ := admissionFixture(t)
+	// Use the already-running path so Run only wakes the task.
+	startIdleTask(t, s.Runs, task)
+	goals := mockcomponent.NewMockTaskGoals(t)
+	s.Goals = goals
+	activity := mockcomponent.NewMockActivityWriter(t)
+	s.Events.Writer = activity
+	expect := func(kind, summary string) *mock.Call {
+		return activity.EXPECT().Append(info, dto.ActivityEvent{
+			Worker: "planner", Kind: kind, Summary: summary,
+		}).Run(func(dto.TaskInfo, dto.ActivityEvent) {
+			require.Empty(t, task.Wakeups())
+		}).Return(1, nil).Once()
+	}
+	mock.InOrder(
+		expect("round", "第 0 轮目标拆解"),
+		goals.EXPECT().Initialize(s.Runs.ExecContext(s.Context, info.ID), info).Return([]string{"first", "[class] second"}).Once(),
+		expect("text", "first"),
+		expect("text", "[class] second"),
+	)
+	s.bootstrapTask(task)
+	require.Len(t, task.Wakeups(), 1)
+}
+
+func TestBootstrapAdmissionClearsQueuedPauseBarrier(t *testing.T) {
+	task := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{})
+	s, _, _ := admissionFixture(t, task)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.Context = ctx
+	s.Runs.Pause(task.TaskID(), context.Canceled)
+	s.startAdmittedTask(task, "bootstrap")
+	s.Runs.Users.Wait()
+	require.False(t, s.Runs.IsPaused(task.TaskID()))
+	require.Zero(t, s.Runs.InflightCount(task.TaskID()))
+}
+
+func TestPromotedBootstrapHoldsOperationUntilInitializationStops(t *testing.T) {
+	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
+	task := admissionTask(info, LifecycleSnapshot{Status: "running", Queued: true, QueueMode: "bootstrap"})
+	s, store, settings := admissionFixture(t, task)
+	s.Runs.Pause("7", context.Canceled)
+	settings.EXPECT().ConcurrencyLimit().Return(false, 0).Once()
+	activity := mockcomponent.NewMockActivityWriter(t)
+	s.Events.Writer = activity
+	goals := mockcomponent.NewMockTaskGoals(t)
+	s.Goals = goals
+	entered := make(chan context.Context, 1)
+	mock.InOrder(
+		store.EXPECT().ApplyTaskAdmission(int64(7), "running", false, "", false, "running").
+			Return(db.TaskAdmissionState{}, nil).Once(),
+		activity.EXPECT().Append(info, dto.ActivityEvent{Worker: "planner", Kind: "round", Summary: "第 0 轮目标拆解"}).Return(1, nil).Once(),
+		goals.EXPECT().Initialize(mock.Anything, info).RunAndReturn(func(ctx context.Context, _ dto.TaskInfo) []string {
+			entered <- ctx
+			<-ctx.Done()
+			return []string{"discarded"}
+		}).Once(),
+	)
+	s.ReconcileNow()
+	defer s.Runs.CancelExec("7", context.Canceled)
+	select {
+	case ctx := <-entered:
+		require.NoError(t, ctx.Err())
+		require.False(t, task.LifecycleState().Queued)
+		require.False(t, s.Runs.IsPaused("7"))
+		require.EqualValues(t, 1, s.Runs.InflightCount("7"))
+		require.True(t, s.BeginDelete("7"))
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("bootstrap did not start after promotion")
+	}
+	s.Runs.Users.Wait()
+	require.Zero(t, s.Runs.InflightCount("7"))
+	require.False(t, s.Runs.Started("7"))
 }

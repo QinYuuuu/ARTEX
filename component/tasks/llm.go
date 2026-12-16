@@ -76,7 +76,7 @@ func (s *service) replaceLLM(id string, ids []int64, active int64) (dto.TaskLLMU
 	// Profile edits affect only subsequent LLM calls. Existing in-flight calls
 	// retain their provider; reconciling lets an idle task resume promptly.
 	s.registry.Notify(id)
-	s.registry.Reconcile()
+	s.scheduler.Reconcile()
 	after, _ := s.registry.TaskLLMState(id)
 	out := dto.TaskLLMUpdateResult{
 		ID:                 id,

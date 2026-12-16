@@ -19,12 +19,13 @@ func TestUpdateLLMValidationAndMapping(t *testing.T) {
 	tasks := mockdb.NewMockTaskStore(t)
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := registryWithTask(t, "7")
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	ids := []int64{8, 2}
 	active := int64(2)
 	before := taskruntime.LLMState{ActiveID: &active}
 	after := taskruntime.LLMState{ProfileIDs: ids, ActiveID: &active, FailoverState: "ok"}
 	s := &service{
-		registry: registry, profiles: profiles, tasks: tasks,
+		registry: registry, scheduler: scheduler, profiles: profiles, tasks: tasks,
 		nodes: nodes,
 	}
 
@@ -42,7 +43,7 @@ func TestUpdateLLMValidationAndMapping(t *testing.T) {
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	nodes.EXPECT().ReopenIntentsByBlockedReason(int64(70), db.IntentBlockedLLMQuota).Return(int64(2), nil).Once()
 	registry.EXPECT().Notify("7").Once()
-	registry.EXPECT().Reconcile().Once()
+	scheduler.EXPECT().Reconcile().Once()
 	registry.EXPECT().TaskLLMState("7").Return(after, true).Once()
 
 	out, err := s.UpdateLLM(t.Context(), "7", dto.TaskLLMPatch{LLMProfileIDs: ids, ActiveLLMProfileID: &active})
@@ -57,10 +58,11 @@ func TestUpdateLLMTerminalTaskDoesNotReopenIntents(t *testing.T) {
 	profiles := mockdb.NewMockLLMStore(t)
 	tasks := mockdb.NewMockTaskStore(t)
 	registry := registryWithTask(t, "7")
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	active := int64(2)
 	before := taskruntime.LLMState{ActiveID: &active}
 	after := taskruntime.LLMState{ActiveID: &active}
-	s := &service{registry: registry, profiles: profiles, tasks: tasks}
+	s := &service{registry: registry, scheduler: scheduler, profiles: profiles, tasks: tasks}
 
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{APIKey: "key"}, nil).Once()
 	registry.EXPECT().TaskLLMState("7").Return(before, true).Once()
@@ -68,7 +70,7 @@ func TestUpdateLLMTerminalTaskDoesNotReopenIntents(t *testing.T) {
 	tasks.EXPECT().GetTask(int64(7)).Return(&db.Task{ID: 7, Status: "done", LLMProfileIDs: []int64{2}, ActiveLLMProfileID: &active}, nil).Once()
 	registry.EXPECT().CommitTaskLLMState("7", mock.Anything).Return(true).Once()
 	registry.EXPECT().Notify("7").Once()
-	registry.EXPECT().Reconcile().Once()
+	scheduler.EXPECT().Reconcile().Once()
 	registry.EXPECT().TaskLLMState("7").Return(after, true).Once()
 
 	out, err := s.UpdateLLM(t.Context(), "7", dto.TaskLLMPatch{LLMProfileIDs: []int64{2}, ActiveLLMProfileID: &active})
@@ -81,10 +83,11 @@ func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	tasks := mockdb.NewMockTaskStore(t)
 	nodes := mockdb.NewMockExplorationNodeStore(t)
 	registry := registryWithTask(t, "7")
+	scheduler := mockruntime.NewMockTaskScheduler(t)
 	previous, next := int64(4), int64(2)
 	before := taskruntime.LLMState{ActiveID: &previous}
 	after := taskruntime.LLMState{ActiveID: &next}
-	s := &service{registry: registry, profiles: profiles, tasks: tasks,
+	s := &service{registry: registry, scheduler: scheduler, profiles: profiles, tasks: tasks,
 		nodes: nodes}
 
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, APIKey: "key"}, nil).Once()
@@ -95,7 +98,7 @@ func TestUpdateLLMEmitsSwitchActivity(t *testing.T) {
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	nodes.EXPECT().ReopenIntentsByBlockedReason(int64(70), db.IntentBlockedLLMQuota).Return(int64(0), nil).Once()
 	registry.EXPECT().Notify("7").Once()
-	registry.EXPECT().Reconcile().Once()
+	scheduler.EXPECT().Reconcile().Once()
 	registry.EXPECT().TaskLLMState("7").Return(after, true).Once()
 	profiles.EXPECT().ProfileByID(int64(4)).Return(&db.LLMProfile{ID: 4, Name: "old", Format: "openai", Model: "m1"}, nil).Once()
 	profiles.EXPECT().ProfileByID(int64(2)).Return(&db.LLMProfile{ID: 2, Name: "new", Format: "openai", Model: "m2"}, nil).Once()

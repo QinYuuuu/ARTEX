@@ -132,72 +132,6 @@ func (_c *MockTaskRegistry_ActiveID_Call) RunAndReturn(run func() string) *MockT
 	return _c
 }
 
-// Admit provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) Admit(s string, s1 string) (bool, error) {
-	ret := _mock.Called(s, s1)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Admit")
-	}
-
-	var r0 bool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, string) (bool, error)); ok {
-		return returnFunc(s, s1)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, string) bool); ok {
-		r0 = returnFunc(s, s1)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, string) error); ok {
-		r1 = returnFunc(s, s1)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockTaskRegistry_Admit_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Admit'
-type MockTaskRegistry_Admit_Call struct {
-	*mock.Call
-}
-
-// Admit is a helper method to define mock.On call
-//   - s string
-//   - s1 string
-func (_e *MockTaskRegistry_Expecter) Admit(s any, s1 any) *MockTaskRegistry_Admit_Call {
-	return &MockTaskRegistry_Admit_Call{Call: _e.mock.On("Admit", s, s1)}
-}
-
-func (_c *MockTaskRegistry_Admit_Call) Run(run func(s string, s1 string)) *MockTaskRegistry_Admit_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_Admit_Call) Return(queued bool, err error) *MockTaskRegistry_Admit_Call {
-	_c.Call.Return(queued, err)
-	return _c
-}
-
-func (_c *MockTaskRegistry_Admit_Call) RunAndReturn(run func(s string, s1 string) (bool, error)) *MockTaskRegistry_Admit_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // AuditSnapshot provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) AuditSnapshot(s string) (dto.TaskAudit, bool) {
 	ret := _mock.Called(s)
@@ -2019,52 +1953,6 @@ func (_c *MockTaskRegistry_OrderedIDs_Call) RunAndReturn(run func() []string) *M
 	return _c
 }
 
-// PromotionCandidates provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) PromotionCandidates() []task.Handle {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for PromotionCandidates")
-	}
-
-	var r0 []task.Handle
-	if returnFunc, ok := ret.Get(0).(func() []task.Handle); ok {
-		r0 = returnFunc()
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]task.Handle)
-		}
-	}
-	return r0
-}
-
-// MockTaskRegistry_PromotionCandidates_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PromotionCandidates'
-type MockTaskRegistry_PromotionCandidates_Call struct {
-	*mock.Call
-}
-
-// PromotionCandidates is a helper method to define mock.On call
-func (_e *MockTaskRegistry_Expecter) PromotionCandidates() *MockTaskRegistry_PromotionCandidates_Call {
-	return &MockTaskRegistry_PromotionCandidates_Call{Call: _e.mock.On("PromotionCandidates")}
-}
-
-func (_c *MockTaskRegistry_PromotionCandidates_Call) Run(run func()) *MockTaskRegistry_PromotionCandidates_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_PromotionCandidates_Call) Return(handles []task.Handle) *MockTaskRegistry_PromotionCandidates_Call {
-	_c.Call.Return(handles)
-	return _c
-}
-
-func (_c *MockTaskRegistry_PromotionCandidates_Call) RunAndReturn(run func() []task.Handle) *MockTaskRegistry_PromotionCandidates_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // Ready provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) Ready() bool {
 	ret := _mock.Called()
@@ -2106,39 +1994,6 @@ func (_c *MockTaskRegistry_Ready_Call) Return(b bool) *MockTaskRegistry_Ready_Ca
 
 func (_c *MockTaskRegistry_Ready_Call) RunAndReturn(run func() bool) *MockTaskRegistry_Ready_Call {
 	_c.Call.Return(run)
-	return _c
-}
-
-// Reconcile provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) Reconcile() {
-	_mock.Called()
-	return
-}
-
-// MockTaskRegistry_Reconcile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Reconcile'
-type MockTaskRegistry_Reconcile_Call struct {
-	*mock.Call
-}
-
-// Reconcile is a helper method to define mock.On call
-func (_e *MockTaskRegistry_Expecter) Reconcile() *MockTaskRegistry_Reconcile_Call {
-	return &MockTaskRegistry_Reconcile_Call{Call: _e.mock.On("Reconcile")}
-}
-
-func (_c *MockTaskRegistry_Reconcile_Call) Run(run func()) *MockTaskRegistry_Reconcile_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_Reconcile_Call) Return() *MockTaskRegistry_Reconcile_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockTaskRegistry_Reconcile_Call) RunAndReturn(run func()) *MockTaskRegistry_Reconcile_Call {
-	_c.Run(run)
 	return _c
 }
 
@@ -2373,72 +2228,6 @@ func (_c *MockTaskRegistry_ResolveTask_Call) Return(observation task.Observation
 }
 
 func (_c *MockTaskRegistry_ResolveTask_Call) RunAndReturn(run func(s string) (task.Observation, bool)) *MockTaskRegistry_ResolveTask_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ResumePaused provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) ResumePaused(id string, validate func(task.LifecycleState) error) (bool, error) {
-	ret := _mock.Called(id, validate)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ResumePaused")
-	}
-
-	var r0 bool
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, func(task.LifecycleState) error) (bool, error)); ok {
-		return returnFunc(id, validate)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, func(task.LifecycleState) error) bool); ok {
-		r0 = returnFunc(id, validate)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, func(task.LifecycleState) error) error); ok {
-		r1 = returnFunc(id, validate)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockTaskRegistry_ResumePaused_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ResumePaused'
-type MockTaskRegistry_ResumePaused_Call struct {
-	*mock.Call
-}
-
-// ResumePaused is a helper method to define mock.On call
-//   - id string
-//   - validate func(task.LifecycleState) error
-func (_e *MockTaskRegistry_Expecter) ResumePaused(id any, validate any) *MockTaskRegistry_ResumePaused_Call {
-	return &MockTaskRegistry_ResumePaused_Call{Call: _e.mock.On("ResumePaused", id, validate)}
-}
-
-func (_c *MockTaskRegistry_ResumePaused_Call) Run(run func(id string, validate func(task.LifecycleState) error)) *MockTaskRegistry_ResumePaused_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 func(task.LifecycleState) error
-		if args[1] != nil {
-			arg1 = args[1].(func(task.LifecycleState) error)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_ResumePaused_Call) Return(queued bool, err error) *MockTaskRegistry_ResumePaused_Call {
-	_c.Call.Return(queued, err)
-	return _c
-}
-
-func (_c *MockTaskRegistry_ResumePaused_Call) RunAndReturn(run func(id string, validate func(task.LifecycleState) error) (bool, error)) *MockTaskRegistry_ResumePaused_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -2,7 +2,6 @@ package task
 
 import (
 	"context"
-	"sync"
 	"testing"
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
@@ -93,7 +92,7 @@ func TestQueryBindingsKeepEngineWithItsOwner(t *testing.T) {
 	require.True(t, one.SelectActive("7"))
 	require.Equal(t, "7", two.ActiveID())
 	require.Zero(t, r.LastActivity("7"))
-	_, err = LookupExecution(first)
+	_, _, err = LookupExecution(first)
 	require.ErrorIs(t, err, errExecutionUnavailable)
 	require.EqualValues(t, 7, one.LastActivity("7"))
 	require.EqualValues(t, 8, two.LastActivity("7"))
@@ -133,11 +132,10 @@ func TestExecutionBindingAndRun(t *testing.T) {
 				runs++
 			},
 		}},
-		Recovery:         mockcomponent.NewMockTaskRecovery(t),
-		Intents:          mockcomponent.NewMockTaskIntents(t),
-		Admission:        lifecycleAdmission{},
-		RequestReconcile: func() {},
-		EvictAgents:      func(string) {},
+		Recovery:    mockcomponent.NewMockTaskRecovery(t),
+		Intents:     mockcomponent.NewMockTaskIntents(t),
+		Scheduler:   &scheduler{},
+		EvictAgents: func(string) {},
 		Drain: drain{
 			Chat: drainChat{}, Runs: newRuns(),
 			SideQuestions: func(context.Context, string) error { return nil },
@@ -147,7 +145,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Error(t, err)
 	release, err := Bind(cfg, registry, nil)
 	require.NoError(t, err)
-	_, err = LookupExecution(cfg)
+	_, _, err = LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
 	_, err = LookupGoalDecomposer(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
@@ -157,15 +155,16 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	t.Cleanup(release)
 	_, err = LookupGoalDecomposer(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
-	ops, err := LookupExecution(cfg)
+	ops, firstScheduler, err := LookupExecution(cfg)
 	require.NoError(t, err)
 	bound, err := Lookup(cfg)
 	require.NoError(t, err)
 	require.Same(t, bound, ops)
 	require.Same(t, registry.state(), bound.(*taskRegistry).state())
-	again, err := LookupExecution(cfg)
+	again, sameScheduler, err := LookupExecution(cfg)
 	require.NoError(t, err)
 	require.Same(t, ops, again)
+	require.Same(t, firstScheduler, sameScheduler)
 	require.Zero(t, runs)
 	for _, id := range []string{"", "active", "007", "7"} {
 		ops.RunTask(id)
@@ -178,6 +177,7 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	defer stop()
 	otherRuns := 0
 	other := exec
+	other.Scheduler = &scheduler{}
 	other.Context = otherCtx
 	other.Goals = func(ctx context.Context, info dto.TaskInfo) []dto.GoalInput {
 		require.Same(t, otherCtx, ctx)
@@ -208,9 +208,11 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Equal(t, []dto.GoalInput{{Text: "original"}}, decompose(otherCtx, dto.TaskInfo{Goal: "original"}))
 	_, err = LookupGoalDecomposer(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
-	second, err := LookupExecution(otherCfg)
+	second, secondScheduler, err := LookupExecution(otherCfg)
 	require.NoError(t, err)
 	require.NotSame(t, ops, second)
+	require.Same(t, other.Scheduler, secondScheduler)
+	require.NotSame(t, firstScheduler, secondScheduler)
 	end, ok := ops.BeginOperation("7")
 	require.False(t, ok)
 	require.Nil(t, end)
@@ -236,9 +238,9 @@ func TestExecutionBindingAndRun(t *testing.T) {
 	require.Equal(t, 1, otherRuns)
 	cancel()
 	release()
-	_, err = LookupExecution(cfg)
+	_, _, err = LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	second, err = LookupExecution(otherCfg)
+	second, _, err = LookupExecution(otherCfg)
 	require.NoError(t, err)
 	second.RunTask("7")
 	registry.Forget("7", 7)
@@ -255,7 +257,7 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(release)
 
-	_, err = LookupExecution(cfg)
+	_, _, err = LookupExecution(cfg)
 	require.ErrorIs(t, err, errExecutionUnavailable)
 	r, err := Lookup(cfg)
 	require.NoError(t, err)
@@ -271,42 +273,4 @@ func TestBindDoesNotInheritExecution(t *testing.T) {
 	require.ErrorIs(t, r.DrainTask(t.Context(), "7", "busy"), errExecutionUnavailable)
 	r.StopExecution("7")
 	require.True(t, source.Exists("7"))
-}
-
-func TestArchiveNotificationsFollowApplicationBinding(t *testing.T) {
-	registry := NewRegistry()
-	bind := func(id string) (*config.Config, ArchiveSignal, func()) {
-		cfg := &config.Config{RuntimeID: id}
-		release, err := Bind(cfg, registry, nil)
-		require.NoError(t, err)
-		t.Cleanup(release)
-		tasks, signal, err := LookupArchives(cfg)
-		require.NoError(t, err)
-		require.Same(t, registry, tasks)
-		require.Empty(t, signal.Wake())
-		return cfg, signal, release
-	}
-	cfg, first, release := bind(t.Name())
-	_, second, _ := bind(t.Name() + "-other")
-	var wg sync.WaitGroup
-	for range 32 {
-		wg.Go(first.NotifyWorker)
-	}
-	wg.Wait()
-	_, again, err := LookupArchives(cfg)
-	require.NoError(t, err)
-	require.Same(t, first, again)
-	require.Len(t, again.Wake(), 1)
-	require.Empty(t, second.Wake())
-	<-again.Wake()
-	first.NotifyWorker()
-	require.Len(t, again.Wake(), 1)
-
-	release()
-	_, _, err = LookupArchives(cfg)
-	require.ErrorContains(t, err, "not initialized")
-	_, replacement, _ := bind(cfg.RuntimeID)
-	<-first.Wake()
-	first.NotifyWorker()
-	require.Empty(t, replacement.Wake())
 }

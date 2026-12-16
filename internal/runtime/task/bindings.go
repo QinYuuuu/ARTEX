@@ -1,11 +1,85 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"sync"
 
+	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/lifecycle"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
+
+// GoalDecomposer runs the task-bound model and streams its execution activity.
+type GoalDecomposer func(context.Context, dto.TaskInfo) []dto.GoalInput
+
+// execution provides access to the existing execution and storage owners.
+// The bound registry uses this engine for both execution and queries.
+type execution struct {
+	Context     context.Context
+	Recovery    component.TaskRecovery
+	Intents     component.TaskIntents
+	Interceptor component.Intercept
+	Scheduler   RuntimeScheduler
+	Engine      Engine
+	Drain       drain
+	EvictAgents func(string)
+	Goals       GoalDecomposer
+}
+
+var errExecutionUnavailable = apperrors.New(apperrors.Unavailable, "task execution is not initialized")
+
+// ExecutionConfig supplies application resources once at startup. All mutable
+// scheduling, loop and cancellation state is allocated inside the task package.
+type ExecutionConfig struct {
+	Context          context.Context
+	Users            *lifecycle.Group
+	Tasks            db.TaskStore
+	Recovery         component.TaskRecovery
+	Settings         component.Settings
+	Intents          component.TaskIntents
+	Interceptor      component.Intercept
+	Events           *explorationruntime.Publisher
+	Chat             ChatTurns
+	Side             *siderequest.State
+	DrainSide        func(context.Context, string) error
+	RequestReconcile func(func())
+	Models           Models
+	Agents           Agents
+}
+
+// BindExecution publishes a single scheduler and engine for this application.
+// Agent resolution is deferred until the model runtime is ready.
+func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (RuntimeScheduler, func(), error) {
+	if in.Tasks == nil || in.Users == nil || in.Events == nil || in.Settings == nil || in.RequestReconcile == nil ||
+		in.Agents == nil || in.Models == nil || in.Side == nil {
+		return nil, nil, errors.New("task execution resources are incomplete")
+	}
+	owner, _ := registry.(*taskRegistry)
+	runs := newRuns()
+	runs.Registry, runs.Users = owner, in.Users
+	s := &scheduler{
+		Context: in.Context, Runs: runs, Store: in.Tasks, Settings: in.Settings, Events: in.Events,
+		Deadlines:        &deadlines{Runs: runs, Store: in.Tasks},
+		requestReconcile: in.RequestReconcile,
+	}
+	s.initEngine(in)
+	release, err := bindExecution(cfg, owner, execution{
+		Context: in.Context, Recovery: in.Recovery, Intents: in.Intents, Interceptor: in.Interceptor,
+		Scheduler: s, Engine: s.engine,
+		Drain:       drain{Chat: in.Chat, Runs: runs, SideQuestions: in.DrainSide},
+		EvictAgents: in.Models.EvictTask, Goals: in.Agents.DecomposeGoals,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return s, release, nil
+}
 
 type binding struct {
 	registry *taskRegistry
@@ -27,7 +101,7 @@ func Bind(cfg *config.Config, registry Registry, engine Engine) (func(), error) 
 // lifecycle and its read side as one binding.
 func bindExecution(cfg *config.Config, registry *taskRegistry, exec execution) (func(), error) {
 	if exec.Context == nil || exec.Recovery == nil || exec.Intents == nil ||
-		exec.Admission == nil || exec.Engine == nil || exec.RequestReconcile == nil || exec.EvictAgents == nil ||
+		exec.Scheduler == nil || exec.Engine == nil || exec.EvictAgents == nil ||
 		exec.Drain.Chat == nil || exec.Drain.Runs == nil || exec.Drain.SideQuestions == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}
@@ -82,16 +156,16 @@ func lookupBinding(cfg *config.Config) (*binding, error) {
 	return value.(*binding), nil
 }
 
-// LookupExecution requires a registry with full task execution resources.
-func LookupExecution(cfg *config.Config) (Registry, error) {
+// LookupExecution returns the registry and scheduler from the same application binding.
+func LookupExecution(cfg *config.Config) (Registry, Scheduler, error) {
 	b, err := lookupBinding(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if b.registry.execution == nil {
-		return nil, errExecutionUnavailable
+		return nil, nil, errExecutionUnavailable
 	}
-	return b.registry, nil
+	return b.registry, b.registry.execution.Scheduler, nil
 }
 
 // LookupGoalDecomposer borrows only the first-round model operation.
@@ -105,28 +179,4 @@ func LookupGoalDecomposer(cfg *config.Config) (GoalDecomposer, error) {
 		return nil, errExecutionUnavailable
 	}
 	return r.execution.Goals, nil
-}
-
-// The durable queue remains the source of truth.
-type archiveSignal struct {
-	wake chan struct{}
-}
-
-func (s *archiveSignal) NotifyWorker() {
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (s *archiveSignal) Wake() <-chan struct{} { return s.wake }
-
-// LookupArchives pairs the live task registry with the worker for this binding.
-// Applications sharing task membership still have independent workers.
-func LookupArchives(cfg *config.Config) (Registry, ArchiveSignal, error) {
-	b, err := lookupBinding(cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	return b.registry, &b.archives, nil
 }

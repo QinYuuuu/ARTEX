@@ -19,12 +19,11 @@ import (
 )
 
 type chatAdmission struct {
-	taskruntime.Admission
 	admitted taskruntime.Handle
 	mode     string
 }
 
-func (a *chatAdmission) Admit(h taskruntime.Handle, mode string) (bool, error) {
+func (a *chatAdmission) AdmitHandle(h taskruntime.Handle, mode string) (bool, error) {
 	a.admitted, a.mode = h, mode
 	return false, nil
 }
