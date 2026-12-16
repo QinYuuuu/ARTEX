@@ -8,11 +8,10 @@ import (
 	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
-	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime/sidemodel"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/llmcontext"
 	"github.com/Autumn-27/artex/common/tests"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -40,7 +39,7 @@ func TestProviderValidatesPersistedAndCachedIdentity(t *testing.T) {
 		{name: "nil provider", cached: cfg, available: true, nilProvider: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			models := mockruntime.NewMockModelRuntime(t)
+			models := mockruntime.NewMockModels(t)
 			var provider llm.Provider
 			if !tc.nilProvider {
 				provider = &tests.LLMProvider{}
@@ -53,8 +52,8 @@ func TestProviderValidatesPersistedAndCachedIdentity(t *testing.T) {
 			} else {
 				models.EXPECT().DirectProvider().Return(provider, tc.cached, tc.available).Once()
 			}
-			s := &execution{models: models}
-			got, err := s.Provider(sideruntime.ModelForConfig(cfg, tc.profileID, "fixture"))
+			s := &State{models: models}
+			got, err := s.provider(ModelForConfig(cfg, tc.profileID, "fixture"))
 			if tc.valid {
 				require.NoError(t, err)
 				require.Same(t, provider, got)
@@ -66,12 +65,12 @@ func TestProviderValidatesPersistedAndCachedIdentity(t *testing.T) {
 	}
 }
 
-func executionFixture(t *testing.T) (*execution, *mockdb.MockSideRequestStore, dto.SideRequest, dto.SideQuestionSnapshot) {
+func executionFixture(t *testing.T) (*State, *mockdb.MockSideRequestStore, dto.SideRequest, dto.SideQuestionSnapshot) {
 	t.Helper()
 	store := mockdb.NewMockSideRequestStore(t)
 	e := dto.SideRequest{ID: "answer", SessionKey: "task-42-exp-8", Generation: 3, Ordinal: 20, Status: "running"}
 	snap := dto.SideQuestionSnapshot{Parent: dto.SideQuestionParent{TaskID: 42, ExplorationID: 8}, Model: dto.SideQuestionModel{WindowTokens: 200000}, Request: llm.CompletionRequest{Messages: []llm.Message{llm.UserText("main context")}}}
-	return &execution{store: store, outputTokens: 1024}, store, e, snap
+	return &State{store: store, outputTokens: 1024}, store, e, snap
 }
 
 func TestRunPersistsAnswerUsageAndRetriesFinalWrite(t *testing.T) {
@@ -120,7 +119,7 @@ func TestRunPersistsAnswerUsageAndRetriesFinalWrite(t *testing.T) {
 					}
 				},
 			}
-			s.Run(ctx, cancel, e, snap.Parent, provider, snap, "expanded question")
+			s.run(ctx, cancel, e, snap.Parent, provider, snap, "expanded question")
 			require.ErrorIs(t, ctx.Err(), context.Canceled)
 			require.Equal(t, 3, finalAttempts)
 			final := writes[len(writes)-1]
@@ -167,7 +166,7 @@ func TestRunTerminalErrorsPersistOutsideCancelledContext(t *testing.T) {
 				final = row
 				return true, nil
 			})
-			s.Run(ctx, cancel, e, snap.Parent, &tests.LLMProvider{}, snap, "question")
+			s.run(ctx, cancel, e, snap.Parent, &tests.LLMProvider{}, snap, "question")
 			require.Equal(t, tc.status, final.Status)
 			require.Equal(t, tc.message, final.Error)
 		})
@@ -191,7 +190,7 @@ func TestRunCancelsBlockedProviderWhenPersistedRequestDisappears(t *testing.T) {
 		<-ctx.Done()
 		return llm.Message{}, "", llm.Usage{InputTokens: 19}, ctx.Err()
 	}}
-	s.Run(ctx, cancel, e, snap.Parent, provider, snap, "question")
+	s.run(ctx, cancel, e, snap.Parent, provider, snap, "question")
 	require.Equal(t, "cancelled", final.Status)
 	require.Equal(t, 19, final.Usage.InputTokens)
 }
@@ -223,7 +222,7 @@ func TestRunSavesSummaryForAdmittedGeneration(t *testing.T) {
 	provider := &tests.LLMProvider{CompleteFunc: func(context.Context, llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("history summary")}}, "end_turn", llm.Usage{InputTokens: 13}, nil
 	}}
-	s.Run(ctx, cancel, e, snap.Parent, provider, snap, "question")
+	s.run(ctx, cancel, e, snap.Parent, provider, snap, "question")
 	require.Equal(t, "failed", final.Status)
 	require.Equal(t, failure.Error(), final.Error)
 	require.Equal(t, 13, final.Usage.InputTokens)

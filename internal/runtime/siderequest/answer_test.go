@@ -12,7 +12,6 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/tests"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -73,8 +72,8 @@ func TestMainSideConcurrencyAndIndependentCancellation(t *testing.T) {
 			sideCtx, stopSide := context.WithCancel(t.Context())
 			defer stopSide()
 
-			bound := sideruntime.BindProvider(p, dto.ModelConfig{Model: "blocking", Stream: true}, 0, "test")
-			mainCtx, deps := sideruntime.AttachCapture(sideruntime.WithPublisher(mainCtx, func(dto.SideQuestionSnapshot) {}), dto.SideQuestionParent{ConversationID: 3}, harness.QueryDeps{}, bound)
+			bound := BindProvider(p, dto.ModelConfig{Model: "blocking", Stream: true}, 0, "test")
+			mainCtx, deps := AttachCapture(WithPublisher(mainCtx, func(dto.SideQuestionSnapshot) {}), dto.SideQuestionParent{ConversationID: 3}, harness.QueryDeps{}, bound)
 			mainDone, sideDone := make(chan struct{}), make(chan modelAnswer, 1)
 			go func() {
 				defer close(mainDone)

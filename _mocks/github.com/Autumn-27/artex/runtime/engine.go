@@ -161,58 +161,6 @@ func (_c *MockEngine_BeginOperation_Call) RunAndReturn(run func(s string) (func(
 	return _c
 }
 
-// CancelWorkerSide provides a mock function for the type MockEngine
-func (_mock *MockEngine) CancelWorkerSide(s string, n int64, n1 int64) {
-	_mock.Called(s, n, n1)
-	return
-}
-
-// MockEngine_CancelWorkerSide_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CancelWorkerSide'
-type MockEngine_CancelWorkerSide_Call struct {
-	*mock.Call
-}
-
-// CancelWorkerSide is a helper method to define mock.On call
-//   - s string
-//   - n int64
-//   - n1 int64
-func (_e *MockEngine_Expecter) CancelWorkerSide(s any, n any, n1 any) *MockEngine_CancelWorkerSide_Call {
-	return &MockEngine_CancelWorkerSide_Call{Call: _e.mock.On("CancelWorkerSide", s, n, n1)}
-}
-
-func (_c *MockEngine_CancelWorkerSide_Call) Run(run func(s string, n int64, n1 int64)) *MockEngine_CancelWorkerSide_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 int64
-		if args[1] != nil {
-			arg1 = args[1].(int64)
-		}
-		var arg2 int64
-		if args[2] != nil {
-			arg2 = args[2].(int64)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockEngine_CancelWorkerSide_Call) Return() *MockEngine_CancelWorkerSide_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockEngine_CancelWorkerSide_Call) RunAndReturn(run func(s string, n int64, n1 int64)) *MockEngine_CancelWorkerSide_Call {
-	_c.Run(run)
-	return _c
-}
-
 // Chat provides a mock function for the type MockEngine
 func (_mock *MockEngine) Chat() task.Chat {
 	ret := _mock.Called()

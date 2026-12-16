@@ -5,9 +5,9 @@ import (
 	"context"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 )
 
@@ -20,27 +20,41 @@ type run struct {
 // State is shared by submissions, clears, snapshot flushes and task drains.
 // Construct it once with the application's existing resource-user group.
 type State struct {
-	commands  sync.Mutex
-	mu        sync.Mutex
-	runs      map[string]run
-	ctx       context.Context
-	users     lifecycle.Group
-	snapshots snapshotState
+	commands     chan struct{}
+	store        db.SideRequestStore
+	models       Models
+	outputTokens int
+	mu           sync.Mutex
+	runs         map[string]run
+	ctx          context.Context
+	users        lifecycle.Group
+	snapshots    snapshotState
 }
 
-func New(ctx context.Context, users lifecycle.Group) *State {
-	return &State{ctx: ctx, users: users, runs: make(map[string]run)}
+func New(ctx context.Context, users lifecycle.Group, models Models, outputTokens int) *State {
+	return &State{
+		ctx: ctx, users: users, runs: make(map[string]run), commands: make(chan struct{}, 1),
+		store: db.NewSideRequestStore(), models: models, outputTokens: outputTokens,
+	}
 }
 
-func (s *State) Begin() (context.Context, func(), bool) { return s.users.Begin(s.ctx) }
-
-// LockCommands serializes short admission and storage operations, never inference.
-func (s *State) LockCommands() func() {
-	s.commands.Lock()
-	return s.commands.Unlock
+// Serialize submissions, clears and checkpoint writes. DrainTask must also
+// be able to stop waiting for a command when its caller's budget expires.
+func (s *State) lock(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case s.commands <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
-func (s *State) Occupancy(key string) (count int, busy bool) {
+func (s *State) unlock() { <-s.commands }
+
+func (s *State) occupancy(key string) (count int, busy bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range s.runs {
@@ -51,28 +65,6 @@ func (s *State) Occupancy(key string) (count int, busy bool) {
 	return len(s.runs), busy
 }
 
-// Start publishes the run before launching it. The caller holds LockCommands
-// and transfers its Begin reservation to this worker. Completion is published
-// only after execute has finished all persistence and child-goroutine cleanup.
-func (s *State) Start(parent context.Context, timeout time.Duration, id string, p dto.SideQuestionParent, finish func(), execute func(context.Context, context.CancelFunc)) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	r := run{parent: p, cancel: cancel, done: make(chan struct{})}
-	s.mu.Lock()
-	s.runs[id] = r
-	s.mu.Unlock()
-	go func() {
-		defer finish()
-		defer func() {
-			cancel()
-			s.mu.Lock()
-			close(r.done)
-			delete(s.runs, id)
-			s.mu.Unlock()
-		}()
-		execute(ctx, cancel)
-	}()
-}
-
 func (s *State) Cancel(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,7 +73,7 @@ func (s *State) Cancel(id string) {
 	}
 }
 
-func (s *State) CancelWhere(match func(dto.SideQuestionParent) bool) []<-chan struct{} {
+func (s *State) cancelWhere(match func(dto.SideQuestionParent) bool) []<-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var done []<-chan struct{}
@@ -100,7 +92,21 @@ func (s *State) CancelWorker(taskID string, explorationID, intentID int64) {
 	}
 	id, _ := strconv.ParseInt(taskID, 10, 64)
 	parent := dto.SideQuestionParent{TaskID: id, ExplorationID: explorationID, IntentID: intentID}
-	unlock := s.LockCommands()
-	defer unlock()
-	s.CancelWhere(func(p dto.SideQuestionParent) bool { return p == parent })
+	s.lock(context.Background())
+	defer s.unlock()
+	s.cancelWhere(func(p dto.SideQuestionParent) bool { return p == parent })
+}
+
+func (s *State) CancelConversation(id int64) {
+	s.cancelWhere(func(p dto.SideQuestionParent) bool { return p.ConversationID == id })
+}
+
+func (s *State) Clear(ctx context.Context, p dto.SideQuestionParent) error {
+	if err := s.lock(ctx); err != nil {
+		return err
+	}
+	defer s.unlock()
+	key := p.Key()
+	s.cancelWhere(func(parent dto.SideQuestionParent) bool { return parent.Key() == key })
+	return s.store.Clear(ctx, key)
 }

@@ -83,7 +83,6 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 		cancel: func(id string, _ error) { step("cancel")(id) },
 		busy:   func(id string) bool { step("idle")(id); return false },
 	}
-	s.engine.drainSide = func(_ context.Context, id string) error { step("side")(id); return nil }
 	s.engine.evictAgents = func(id string) {
 		require.False(t, s.engine.Started(id))
 		step("evict")(id)
@@ -107,7 +106,7 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	require.Empty(t, r.ActiveID())
 	worker.LoadRestoredTask(7)
 	require.True(t, s.Deadlines.Started("7"))
-	require.Equal(t, []string{"cancel", "idle", "side", "evict"}, events)
+	require.Equal(t, []string{"cancel", "idle", "evict"}, events)
 	cancel()
 	requireTaskExited(t, s.Runs, "7")
 	release()

@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
@@ -41,6 +42,7 @@ type service struct {
 	registry    taskruntime.Registry
 	engine      taskruntime.Engine
 	scheduler   taskruntime.Scheduler
+	side        sideruntime.Runtime
 }
 
 func New(cfg *config.Config) (component.Tasks, error) {
@@ -57,7 +59,12 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		return nil, err
 	}
 
+	side, err := sideruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
 	return &service{
+		side:    side,
 		tasks:   db.NewTaskStore(),
 		dataDir: cfg.DataDir,
 		recorder: func() (trafficruntime.Recorder, error) {

@@ -80,7 +80,6 @@ func TestDeleteDrainAndStop(t *testing.T) {
 	r.write(func(w registryWriter) { w.Put(fixtureHandle("7")); w.Put(fixtureHandle("8")); w.SetActive("7") })
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	wantDeadline, _ := ctx.Deadline()
 	var events []string
 	e := testEngine()
 	e.resources.Runs.Registry = r
@@ -93,12 +92,6 @@ func TestDeleteDrainAndStop(t *testing.T) {
 		},
 		busy: func(string) bool { events = append(events, "wait"); return false },
 	}
-	e.drainSide = func(c context.Context, id string) error {
-		events = append(events, "side")
-		deadline, _ := c.Deadline()
-		require.Equal(t, wantDeadline, deadline)
-		return nil
-	}
 	e.evictAgents = func(id string) {
 		require.False(t, r.Exists(id))
 		require.Equal(t, "8", r.ActiveID())
@@ -109,7 +102,7 @@ func TestDeleteDrainAndStop(t *testing.T) {
 	r.Forget("7", 7)
 	require.True(t, e.Started("7"))
 	e.StopTask("7")
-	require.Equal(t, []string{"cancel", "wait", "side", "evict"}, events)
+	require.Equal(t, []string{"cancel", "wait", "evict"}, events)
 }
 
 func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
@@ -412,7 +405,6 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 		{"scheduler", func(e *execution) { e.Scheduler = nil }},
 		{"chat", func(e *execution) { e.Scheduler.engine.chat = nil }},
 		{"context", func(e *execution) { e.Scheduler.engine.appCtx = nil }},
-		{"side", func(e *execution) { e.Scheduler.engine.drainSide = nil }},
 		{"eviction", func(e *execution) { e.Scheduler.engine.evictAgents = nil }},
 		{"runs", func(e *execution) { e.Scheduler.engine.resources.Runs = nil }},
 	} {
@@ -511,21 +503,18 @@ func (c drainChat) Cancel(id string, cause error) bool {
 }
 func (c drainChat) Busy(id string) bool { return c.busy(id) }
 
-func TestDrainWaitsForChatAndOperationsWithinSharedBudget(t *testing.T) {
+func TestDrainWaitsForChatAndOperations(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		start := time.Now()
 		e := testEngine()
 		runs := e.resources.Runs
 		require.True(t, runs.BeginTaskOperation("7"))
 		var busy atomic.Bool
 		busy.Store(true)
 		var cancelled error
-		var deadline time.Time
 		e.chat = drainChat{
 			cancel: func(id string, cause error) { cancelled = cause },
 			busy:   func(string) bool { return busy.Load() },
 		}
-		e.drainSide = func(ctx context.Context, id string) error { deadline, _ = ctx.Deadline(); return nil }
 		done := make(chan error, 1)
 		go func() { done <- e.DrainTask(t.Context(), "7", "busy") }()
 		synctest.Wait()
@@ -539,7 +528,6 @@ func TestDrainWaitsForChatAndOperationsWithinSharedBudget(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		synctest.Wait()
 		require.NoError(t, <-done)
-		require.Equal(t, start.Add(10*time.Second), deadline)
 	})
 }
 

@@ -535,6 +535,26 @@ packages:
           pkgname: mock_lifecycle
           structname: MockGroup
           filename: group.go
+  github.com/Autumn-27/artex/internal/runtime/siderequest:
+    interfaces:
+      Runtime:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockSideRuntime
+          filename: side_runtime.go
+      Admission:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockSideAdmission
+          filename: side_admission.go
+      Models:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime/sidemodel"
+          pkgname: mock_sidemodel
+          structname: MockModels
+          filename: models.go
   github.com/Autumn-27/artex/internal/runtime/trigger:
     interfaces:
       Queue:

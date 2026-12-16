@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	taskfiles "github.com/Autumn-27/artex/builder/file/task"
 	"github.com/Autumn-27/artex/common/dto"
@@ -37,7 +38,13 @@ func (s *service) Delete(ctx context.Context, id string, opts dto.TaskDeleteOpti
 		}
 	}()
 
-	if err := s.engine.DrainTask(ctx, id, "任务仍有运行中的 Agent，删除已取消"); err != nil {
+	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := s.engine.DrainTask(drainCtx, id, "任务仍有运行中的 Agent，删除已取消")
+	if err == nil {
+		err = s.side.DrainTask(drainCtx, id)
+	}
+	cancel()
+	if err != nil {
 		return dto.TaskDeleteResult{}, apperrors.New(apperrors.Conflict, err.Error())
 	}
 	// Resolve the recorder only after the task has drained.

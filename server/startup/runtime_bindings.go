@@ -3,14 +3,12 @@ package startup
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/component/intercept"
-	"github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	notifyruntime "github.com/Autumn-27/artex/internal/runtime/notify"
@@ -23,14 +21,14 @@ import (
 // runtimeBindings exists only during startup. Published callbacks retain
 // their own dependencies, never the whole assembly.
 type runtimeBindings struct {
-	jobs        Reconciler
-	once        sync.Once
-	err         error
-	ctx         context.Context
-	skills      component.SkillSync
-	maintenance component.SideRequestMaintenance
-	evidence    component.FindingEvidence
-	agents      *llmruntime.Execution
+	jobs     Reconciler
+	once     sync.Once
+	err      error
+	ctx      context.Context
+	skills   component.SkillSync
+	side     *sideruntime.State
+	evidence component.FindingEvidence
+	agents   *llmruntime.Execution
 }
 
 func (b *runtimeBindings) bind(s *Setup) error {
@@ -48,7 +46,7 @@ func (b *runtimeBindings) bind(s *Setup) error {
 			return
 		}
 		// A final write can outlive the periodic worker. Flush before unbinding.
-		releases = append(releases, b.maintenance.Flush)
+		releases = append(releases, b.side.Flush)
 		life.bindings = releases
 	})
 	return b.err
@@ -63,14 +61,10 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 		})
 	}
 	ctx := b.ctx
-	side = sideruntime.New(ctx, life.userGroup())
+	side = sideruntime.New(ctx, life.userGroup(), s.models, cfg.SideRequestOutputTokens)
+	b.side = side
 	if err := releases.add(sideruntime.Bind(cfg, ctx, side)); err != nil {
 		return err
-	}
-	var err error
-	b.maintenance, err = siderequest.NewMaintenance(cfg)
-	if err != nil {
-		return fmt.Errorf("initialize side request maintenance: %w", err)
 	}
 	if err := releases.add(notifyruntime.Register(cfg)); err != nil {
 		return err
@@ -101,5 +95,5 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err != nil {
 		return err
 	}
-	return b.bindTasks(s, side, policy, runner, releases)
+	return b.bindTasks(s, policy, runner, releases)
 }

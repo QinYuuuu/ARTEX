@@ -10,46 +10,44 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/common/llmcontext"
-	"github.com/Autumn-27/artex/db"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
-	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
 
-type executor interface {
-	Provider(dto.SideQuestionModel) (llm.Provider, error)
-	Run(context.Context, context.CancelFunc, dto.SideRequest, dto.SideQuestionParent, llm.Provider, dto.SideQuestionSnapshot, string)
+// Models is the part of the application model runtime used to pin a provider.
+// The model runtime itself uses this package to capture main-agent snapshots.
+type Models interface {
+	LoadProfileConfig(int64) (dto.ModelConfig, bool)
+	ProviderForProfile(int64) (llm.Provider, dto.ModelConfig, bool)
+	DirectProvider() (llm.Provider, dto.ModelConfig, bool)
 }
 
-type execution struct {
-	store        db.SideRequestStore
-	models       llmruntime.ModelRuntime
-	outputTokens int
+func (s *State) CheckModel(model dto.SideQuestionModel) error {
+	_, err := s.provider(model)
+	return err
 }
 
-func (s *execution) Provider(model dto.SideQuestionModel) (llm.Provider, error) {
+func (s *State) provider(model dto.SideQuestionModel) (llm.Provider, error) {
 	var p llm.Provider
 	var cfg dto.ModelConfig
 	var ok bool
 	if model.ProfileID > 0 {
 		// Validate the persisted reference even if a previous provider is cached.
 		current, exists := s.models.LoadProfileConfig(model.ProfileID)
-		if !exists || sideruntime.ModelForConfig(current, model.ProfileID, model.Name).Identity != model.Identity {
+		if !exists || ModelForConfig(current, model.ProfileID, model.Name).Identity != model.Identity {
 			return nil, errors.New("模型配置已删除或变化，请先运行主 Agent 更新上下文")
 		}
 		p, cfg, ok = s.models.ProviderForProfile(model.ProfileID)
 	} else {
 		p, cfg, ok = s.models.DirectProvider()
 	}
-	if !ok || p == nil || sideruntime.ModelForConfig(cfg, model.ProfileID, model.Name).Identity != model.Identity {
+	if !ok || p == nil || ModelForConfig(cfg, model.ProfileID, model.Name).Identity != model.Identity {
 		return nil, errors.New("模型配置已删除或变化，请先运行主 Agent 更新上下文")
 	}
 	return p, nil
 }
 
-func (s *execution) Run(ctx context.Context, cancel context.CancelFunc, e dto.SideRequest, parent dto.SideQuestionParent, provider llm.Provider, snapshot dto.SideQuestionSnapshot, agentQuestion string) {
-	defer cancel()
+func (s *State) run(ctx context.Context, cancel context.CancelFunc, e dto.SideRequest, parent dto.SideQuestionParent, provider llm.Provider, snapshot dto.SideQuestionSnapshot, agentQuestion string) {
 	ctx = transcript.WithSessionID(ctx, fmt.Sprintf("exp%d-btw-%s", parent.ExplorationID, e.ID))
 	if parent.TaskID > 0 {
 		ctx = llmcontext.WithTaskID(ctx, strconv.FormatInt(parent.TaskID, 10))

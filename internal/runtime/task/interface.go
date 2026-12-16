@@ -83,7 +83,6 @@ type Engine interface {
 	WorkerGate(string) error
 	ControlWork(context.Context, int64, string) error
 	RunDetachedIntent(context.Context, string, int64, string, string, string) error
-	CancelWorkerSide(string, int64, int64)
 	NotifyCancelled(string, int64, string, string)
 
 	// Component calls use exact task IDs.

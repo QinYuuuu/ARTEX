@@ -70,10 +70,13 @@ func (r *runtimeRegistry) lookup(cfg *config.Config) (*runtimeEntry, error) {
 }
 
 // Lookup borrows the published state without changing its lifecycle.
-func Lookup(cfg *config.Config) (*State, error) {
+func Lookup(cfg *config.Config) (Runtime, error) {
 	entry, err := runtimes.lookup(cfg)
 	if err != nil {
 		return nil, err
+	}
+	if entry.state == nil {
+		return nil, errors.New("side request runtime is unavailable")
 	}
 	return entry.state, nil
 }

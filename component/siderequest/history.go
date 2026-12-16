@@ -27,7 +27,7 @@ func (s *service) History(ctx context.Context, prepared dto.SideRequestContext, 
 	}
 	out.Items, out.Current = items, current
 	if snap := prepared.Snapshot; snap != nil {
-		_, modelErr := s.executor.Provider(snap.Model)
+		modelErr := s.runs.CheckModel(snap.Model)
 		reason := ""
 		if modelErr != nil {
 			reason = modelErr.Error()

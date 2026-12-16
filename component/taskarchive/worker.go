@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	archivefiles "github.com/Autumn-27/artex/builder/file/taskarchive"
 	"github.com/Autumn-27/artex/common/dto"
@@ -18,6 +19,7 @@ import (
 	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
+	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
@@ -29,6 +31,7 @@ type worker struct {
 	snapshots    component.TaskArchive
 	evidence     component.FindingEvidence
 	runtime      taskruntime.ArchiveLifecycle
+	side         sideruntime.Runtime
 	notifyWorker func()
 	traffic      trafficruntime.Recorder
 	activity     pgdb.ExplorationActivityStore
@@ -49,8 +52,13 @@ func NewWorker(cfg *config.Config, dir string) (component.TaskArchiveWorker, err
 	if err != nil {
 		return nil, err
 	}
+	side, err := sideruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
 	return &worker{
-		dir: dir, store: pgdb.NewTaskArchiveStore(), tasks: pgdb.NewTaskStore(),
+		side: side,
+		dir:  dir, store: pgdb.NewTaskArchiveStore(), tasks: pgdb.NewTaskStore(),
 		snapshots: New(), evidence: evidence, runtime: runtime, notifyWorker: signal.NotifyWorker,
 		traffic: source.Recorder, activity: pgdb.NewExplorationActivityStore(),
 	}, nil
@@ -102,7 +110,13 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 			w.runtime.AbortArchive(taskID)
 		}
 	}()
-	if err := w.runtime.DrainArchive(ctx, taskID); err != nil {
+	drainCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := w.runtime.DrainArchive(drainCtx, taskID)
+	if err == nil {
+		err = w.side.DrainTask(drainCtx, taskID)
+	}
+	cancel()
+	if err != nil {
 		return err
 	}
 	task, err := w.tasks.GetTask(job.TaskID)

@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
-	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
 
 // execution binds task creation and recovery to the application scheduler.
@@ -36,8 +35,6 @@ type ExecutionConfig struct {
 	Intents          component.TaskIntents
 	Interceptor      component.Intercept
 	Events           *explorationruntime.Publisher
-	Side             *siderequest.State
-	DrainSide        func(context.Context, string) error
 	RequestReconcile func(func())
 	Models           Models
 	Goals            component.TaskGoals
@@ -60,7 +57,7 @@ func (p *PreparedExecution) Engine() Engine { return p.exec.Scheduler.engine }
 func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution, error) {
 	owner, _ := registry.(*taskRegistry)
 	if owner == nil || in.Tasks == nil || in.Settings == nil || in.Nodes == nil || in.Users == nil || in.Events == nil ||
-		in.RequestReconcile == nil || in.Models == nil || in.Side == nil || in.Goals == nil || in.Options == nil || in.Proxy == nil {
+		in.RequestReconcile == nil || in.Models == nil || in.Goals == nil || in.Options == nil || in.Proxy == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}
 	runs := newRuns()
@@ -74,11 +71,10 @@ func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution
 	control := &workControl{}
 	e := &engine{
 		appCtx:    in.Context,
-		drainSide: in.DrainSide,
 		resources: resources, control: control,
 		planner:  &planner{resources: resources, Store: in.Tasks},
 		workers:  &workers{resources: resources, control: control, profiles: in.Profiles},
-		settings: in.Settings, side: in.Side, globalReady: in.Models.Ready,
+		settings: in.Settings, globalReady: in.Models.Ready,
 	}
 	e.agents = &agentCache{
 		models: in.Models, store: in.Tasks, profiles: in.Profiles, resources: resources, control: control,
@@ -150,7 +146,7 @@ func bindExecution(cfg *config.Config, registry *taskRegistry, exec execution) (
 	}
 	e := exec.Scheduler.engine
 	if e.appCtx == nil || e.resources == nil || e.resources.Intents == nil || e.resources.Runs == nil ||
-		e.evictAgents == nil || e.chat == nil || e.drainSide == nil {
+		e.evictAgents == nil || e.chat == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}
 	return bind(cfg, registry, e, &exec)

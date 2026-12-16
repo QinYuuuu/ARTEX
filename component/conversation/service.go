@@ -30,7 +30,7 @@ type service struct {
 	profiles  llmprofile.Reader
 	execution convruntime.Execution
 	turns     *convruntime.State
-	sideRuns  *sideruntime.State
+	sideRuns  sideruntime.Runtime
 	mentions  component.ChatMentions
 	ctx       context.Context
 }
@@ -204,7 +204,7 @@ func (s *service) Delete(ctx context.Context, c dto.Conversation) error {
 
 func (s *service) cancelSide(id int64) {
 	if s.sideRuns != nil {
-		s.sideRuns.CancelWhere(func(p dto.SideQuestionParent) bool { return p.ConversationID == id })
+		s.sideRuns.CancelConversation(id)
 	}
 }
 
