@@ -52,8 +52,63 @@ func newRuns() *runState {
 type taskRuntime struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
 	closed chan struct{}
+
+	mu       sync.Mutex
+	stopping bool
+	wg       sync.WaitGroup
+}
+
+func newTaskRuntime(parent context.Context, users *lifecycle.Group, count int) *taskRuntime {
+	finish := func() {}
+	if users != nil {
+		var ok bool
+		parent, finish, ok = users.Begin(parent)
+		if !ok {
+			return nil
+		}
+	}
+	ctx, cancel := context.WithCancel(parent)
+	rt := &taskRuntime{ctx: ctx, cancel: cancel, closed: make(chan struct{})}
+	// The first batch is already admitted, even if parent is canceled.
+	rt.wg.Add(count)
+	context.AfterFunc(ctx, func() { rt.shutdown(finish) })
+	return rt
+}
+
+func (rt *taskRuntime) reserve(count int) bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	// Cancellation can be visible before the shutdown callback runs.
+	if rt.stopping || rt.ctx.Err() != nil {
+		return false
+	}
+	rt.wg.Add(count)
+	return true
+}
+
+func (rt *taskRuntime) launch(loops ...func(context.Context)) {
+	for _, loop := range loops {
+		go func() {
+			defer rt.wg.Done()
+			loop(rt.ctx)
+		}()
+	}
+}
+
+func (rt *taskRuntime) shutdown(finish func()) {
+	rt.mu.Lock()
+	rt.stopping = true
+	rt.mu.Unlock()
+
+	rt.wg.Wait()
+	finish()
+	close(rt.closed)
+}
+
+func (rt *taskRuntime) stopAndWait() {
+	rt.cancel()
+	<-rt.closed
 }
 
 // Pause stops a task: marks it paused AND cancels any in-flight planner/worker run
@@ -102,39 +157,24 @@ func (e *runState) IsDeleting(taskID string) bool {
 	return ok
 }
 
-// registerTaskRoutines reserves count goroutines in the task runtime. Callers
-// hold deleteMu for reading so StopTask cannot race WaitGroup.Add with Wait.
+// The caller holds deleteMu for reading, keeping the runtime registered
+// while we reserve additional loops outside the registry lock.
 func (e *runState) registerTaskRoutines(parent context.Context, taskID string, count int) *taskRuntime {
 	e.runtimeMu.Lock()
-	defer e.runtimeMu.Unlock()
 	rt := e.runtimes[taskID]
-	if rt == nil {
-		finish := func() {}
-		if e.Users != nil {
-			var ok bool
-			parent, finish, ok = e.Users.Begin(parent)
-			if !ok {
-				return nil
-			}
+	if rt != nil {
+		e.runtimeMu.Unlock()
+		if !rt.reserve(count) {
+			return nil
 		}
-		ctx, cancel := context.WithCancel(parent)
-		rt = &taskRuntime{ctx: ctx, cancel: cancel, closed: make(chan struct{})}
-		e.runtimes[taskID] = rt
-		go func() {
-			<-ctx.Done()
-			// A parent can cancel during the initial registration or between a
-			// later ctx.Err check and Add. Cross the registration lock before
-			// Wait, then leave it free for other tasks while the loops drain.
-			e.runtimeMu.Lock()
-			e.runtimeMu.Unlock()
-			rt.wg.Wait()
-			finish()
-			close(rt.closed)
-		}()
-	} else if rt.ctx.Err() != nil {
-		return nil
+		return rt
 	}
-	rt.wg.Add(count)
+
+	defer e.runtimeMu.Unlock()
+	rt = newTaskRuntime(parent, e.Users, count)
+	if rt != nil {
+		e.runtimes[taskID] = rt
+	}
 	return rt
 }
 
@@ -153,15 +193,6 @@ func (e *runState) reserve(ctx context.Context, id string, started *sync.Map, co
 		started.Delete(id)
 	}
 	return rt, false
-}
-
-func (rt *taskRuntime) launch(loops ...func(context.Context)) {
-	for _, loop := range loops {
-		go func() {
-			defer rt.wg.Done()
-			loop(rt.ctx)
-		}()
-	}
 }
 
 // StartLoops starts the planner and workers together, or signals an existing planner.
@@ -191,12 +222,9 @@ func (e *runState) StopTask(taskID string, cleanup func()) {
 	e.CancelExec(taskID, apperrors.AbortTaskDeleted)
 	e.runtimeMu.Lock()
 	rt := e.runtimes[taskID]
-	if rt != nil {
-		rt.cancel()
-	}
 	e.runtimeMu.Unlock()
 	if rt != nil {
-		<-rt.closed
+		rt.stopAndWait()
 	}
 
 	e.execMu.Lock()

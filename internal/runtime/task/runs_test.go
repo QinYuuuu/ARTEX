@@ -246,3 +246,33 @@ func TestCancelledParentStillJoinsAcceptedLoop(t *testing.T) {
 		t.Fatal("stop returned before the registered loop exited")
 	}
 }
+
+func TestTaskCancellationWaitsForAdditionalReservation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runs := newRuns()
+		parent, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		// A deadline coordinator can finish before the planner starts.
+		var coordinators sync.Map
+		rt, _ := runs.reserve(parent, "7", &coordinators, 1)
+		require.NotNil(t, rt)
+		rt.launch(func(context.Context) {})
+		synctest.Wait()
+
+		planner, _ := runs.reserve(parent, "7", &runs.started, 1)
+		require.Same(t, rt, planner)
+		cancel()
+		require.False(t, rt.reserve(1))
+		synctest.Wait()
+		select {
+		case <-rt.closed:
+			t.Fatal("runtime closed before the reserved planner launched")
+		default:
+		}
+
+		planner.launch(func(ctx context.Context) { <-ctx.Done() })
+		<-rt.closed
+		require.False(t, rt.reserve(1))
+	})
+}
