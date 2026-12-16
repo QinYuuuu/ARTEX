@@ -309,7 +309,7 @@ func TestAdmissionRejectsStaleHandleAfterRestore(t *testing.T) {
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	old, current := admissionTask(info, LifecycleSnapshot{}), admissionTask(info, LifecycleSnapshot{})
 	s, _, _ := admissionFixture(t, current)
-	_, err := s.AdmitHandle(old, "resume")
+	_, err := s.admit(old, "resume", nil)
 	require.ErrorContains(t, err, "being deleted")
 	require.Empty(t, current.Wakeups())
 	require.Zero(t, s.Runs.InflightCount(info.ID))

@@ -53,8 +53,8 @@ func agentFixture(t *testing.T) (*agentCache, *testModels, *mockcomponent.MockAg
 	options := mockcomponent.NewMockAgentOptions(t)
 	e := testEngine()
 	e.agents = &agentCache{
-		dir: t.TempDir(), options: options, proxy: testProxy{}, engine: e,
-		models: models, registry: e.resources.Runs.Registry, store: mockdb.NewMockTaskStore(t),
+		dir: t.TempDir(), options: options, proxy: testProxy{}, control: e.control,
+		models: models, resources: e.resources, store: mockdb.NewMockTaskStore(t),
 	}
 	return e.agents, models, options
 }
@@ -116,7 +116,7 @@ func TestTaskAvailabilityHonorsBindingAndExhaustion(t *testing.T) {
 	p, w := cache.resolve(task)
 	require.NotNil(t, p)
 	require.NotNil(t, w)
-	require.Same(t, cache.forTask("7").Main, cache.engine.MainAgent(task))
+	require.Same(t, cache.forTask("7").Main, cache.mainAgent(task))
 	models.global = models.profiles[1]
 	require.True(t, cache.modelsAvailable(LLMState{}, "worker"))
 	require.False(t, cache.modelsAvailable(state))
@@ -128,5 +128,5 @@ func TestTaskAvailabilityHonorsBindingAndExhaustion(t *testing.T) {
 	p, w = cache.resolve(task)
 	require.Nil(t, p)
 	require.Nil(t, w)
-	require.Nil(t, cache.engine.MainAgent(task))
+	require.Nil(t, cache.mainAgent(task))
 }

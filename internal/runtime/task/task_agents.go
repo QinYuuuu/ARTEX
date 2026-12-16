@@ -9,7 +9,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
-	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/norma/transcript"
 )
 
@@ -21,8 +20,8 @@ type agentCache struct {
 	tasks    map[string]*taskAgents
 
 	models    Models
-	registry  Registry
-	engine    Engine
+	resources *loopResources
+	control   *workControl
 	store     db.TaskStore
 	profiles  db.LLMStore
 	dir       string
@@ -30,14 +29,13 @@ type agentCache struct {
 	options   component.AgentOptions
 	assembler agent.ToolAssembler
 	recorder  agent.FindingRecorder
-	events    *explorationruntime.Publisher
 }
 
 type taskAgents struct {
 	Goals   *agent.GoalAgent
 	Planner *agent.Planner
 	Worker  *agent.Worker
-	Main    *agent.MainAgent
+	Main    taskChatAgent
 }
 
 // modelsAvailable honors explicit role bindings even if the chain is exhausted.
@@ -67,11 +65,11 @@ func (e *agentCache) resolve(t Handle) (*agent.Planner, *agent.Worker) {
 	return agents.Planner, agents.Worker
 }
 
-func (e *engine) MainAgent(t Handle) *agent.MainAgent {
-	if t == nil || !e.agents.modelsAvailable(t.TaskLLMState(), "mainagent") {
+func (e *agentCache) mainAgent(t Handle) taskChatAgent {
+	if t == nil || !e.modelsAvailable(t.TaskLLMState(), "mainagent") {
 		return nil
 	}
-	return e.agents.forTask(t.TaskID()).Main
+	return e.forTask(t.TaskID()).Main
 }
 
 func (e *agentCache) evict(id string) {
@@ -143,8 +141,8 @@ func (e *agentCache) buildTaskAgents(id string) *taskAgents {
 	po := e.options.RoleOptions("planner")
 	pl := agent.NewPlanner(planner, model, e.dir, tx, planner.CompactionWindow(), po.MaxTurns)
 	e.configureRole(pl, planner, po)
-	pl.SetKillWork(e.engine.KillWork)
-	pl.SetSteerWork(e.engine.SteerWork)
+	pl.SetKillWork(e.control.KillWork)
+	pl.SetSteerWork(e.control.SteerWork)
 	pl.SetConstraintInject(e.options.InjectPlannerConstraints)
 	// Cold-node compaction follows the same task chain as the planner.
 	pl.SetCompactor(agent.NewCompactor(planner, model))
@@ -152,6 +150,6 @@ func (e *agentCache) buildTaskAgents(id string) *taskAgents {
 	mo := e.options.RoleOptions("mainagent")
 	ma := agent.NewMainAgent(main, model, e.dir, tx, main.CompactionWindow(), mo.MaxTurns)
 	e.configureRole(ma, main, mo)
-	ma.SetSteerWork(e.engine.SteerWork)
+	ma.SetSteerWork(e.control.SteerWork)
 	return &taskAgents{Goals: goals, Planner: pl, Worker: wk, Main: ma}
 }

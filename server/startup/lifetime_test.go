@@ -62,14 +62,11 @@ func TestRuntimeReleasesUnwindSuccessfulBindings(t *testing.T) {
 
 func TestResourcesJoinUsersBeforeRelease(t *testing.T) {
 	var app Resources
-	s := testAssembly(&Setup{life: &app})
-	s.bindForTest(t)
-	engine := s.scheduler.Engine()
 	cleaning, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(unblock)
-	ctx, endTurn, ok := engine.BeginTurn(context.Background())
+	ctx, endTurn, ok := app.userGroup().Begin(context.Background())
 	require.True(t, ok)
 	go func() {
 		defer endTurn()
@@ -97,7 +94,7 @@ func TestResourcesJoinUsersBeforeRelease(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("business user was not canceled")
 	}
-	_, _, ok = engine.BeginTurn(context.Background())
+	_, _, ok = app.userGroup().Begin(context.Background())
 	require.False(t, ok, "shutdown must reject late task turns")
 	finish()
 	select {

@@ -525,8 +525,8 @@ func TestObservationKeepsSelectionAcrossRegistryChanges(t *testing.T) {
 	startIdleTask(t, e.resources.Runs, r.exact("7"))
 	e.resources.Runs.Registry = r
 	e.Touch("7")
-	e.BeginLLMCall("7")
-	e.BeginLLMCall("7")
+	e.resources.Runs.BeginLLMCall("7")
+	e.resources.Runs.BeginLLMCall("7")
 	require.False(t, r.Ready())
 	obs, ok := r.ResolveTask("active")
 	require.True(t, ok)

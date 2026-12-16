@@ -6,7 +6,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
@@ -83,8 +82,6 @@ func TestBindingFailureUnwindsOnlyItsOwnRegistrations(t *testing.T) {
 	require.Nil(t, b.agents)
 	_, err = taskruntime.Lookup(cfg)
 	require.Error(t, err)
-	_, err = chatruntime.Lookup(cfg)
-	require.Error(t, err)
 	_, err = sideruntime.Lookup(cfg)
 	require.Error(t, err)
 	_, err = settingsruntime.Lookup(cfg)
@@ -159,28 +156,11 @@ func TestChatRuntimeBindingLifecycle(t *testing.T) {
 	s := testAssembly(&Setup{life: &Resources{}})
 	cfg := s.bindForTest(t)
 
-	state, err := chatruntime.Lookup(cfg)
+	_, scheduler, err := taskruntime.LookupExecution(cfg)
 	require.NoError(t, err)
-	require.NoError(t, state.WithLock(func(turns *chatruntime.Locked) error {
-		turns.Start("7", nil)
-		return nil
-	}))
-	again, err := chatruntime.Lookup(cfg)
-	require.NoError(t, err)
-	require.Same(t, state, again)
-	require.True(t, state.Busy("7"))
-	execution, err := chatruntime.LookupExecution(cfg)
-	require.NoError(t, err)
-	require.IsType(t, chatruntime.TaskChatExecution{}, execution)
-	chat := execution.(chatruntime.TaskChatExecution)
-	require.Equal(t, s.dir, chat.Dir)
-	require.Same(t, s.scheduler, chat.Scheduler)
-	require.NotNil(t, chat.Events)
+	require.Same(t, s.scheduler.Engine().Chat(), scheduler.Engine().Chat())
 	require.Nil(t, db.GetDB())
-	require.NotEmpty(t, s.life.bindings)
 	s.shutdownForTest()
-	_, err = chatruntime.LookupExecution(cfg)
-	require.ErrorContains(t, err, "not initialized")
-	_, err = chatruntime.Lookup(cfg)
+	_, _, err = taskruntime.LookupExecution(cfg)
 	require.ErrorContains(t, err, "not initialized")
 }

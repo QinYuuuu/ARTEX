@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 
-	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/norma/hook"
 	"github.com/Autumn-27/norma/llm"
@@ -72,15 +71,8 @@ type Engine interface {
 	ActiveLLMCalls(string) int64
 	LastActivity(string) int64
 
-	// Agent operations.
-	BeginTurn(context.Context) (context.Context, func(), bool)
-	LookupExact(string) (Handle, bool)
-	MainAgent(Handle) *agent.MainAgent
-	BeginLLMCall(string)
-	EndLLMCall(string)
-	EmitActivity(Handle, Activity) dto.Activity
-	KillWork(intentID int64) error
-	SteerWork(intentID int64, message string) error
+	// Chat shares the engine's deletion barrier and application lifetime.
+	Chat() Chat
 
 	// Task operations share the deletion barrier. Callers release each
 	// admitted operation after completing their writes and notifications.
@@ -94,8 +86,7 @@ type Engine interface {
 	CancelWorkerSide(string, int64, int64)
 	NotifyCancelled(string, int64, string, string)
 
-	// Component calls use exact task IDs. EmitActivity above keeps agent
-	// callbacks bound to the handle captured before the model call.
+	// Component calls use exact task IDs.
 	EmitTaskActivity(string, Activity) (dto.Activity, error)
 	// Touch updates the clock without writing or broadcasting another audit row.
 	Touch(string)
@@ -111,8 +102,6 @@ type ArchiveSignal interface {
 type Scheduler interface {
 	// Admit requires an exact task ID.
 	Admit(id, mode string) (queued bool, err error)
-	// AdmitHandle keeps creation and agent callbacks bound to the original instance.
-	AdmitHandle(Handle, string) (queued bool, err error)
 	// Pause and resume validate the current handle under the admission lock.
 	CommitPause(id string, cause PauseCause, validate func(LifecycleState) error) error
 	ResumePaused(id string, validate func(LifecycleState) error) (queued bool, err error)
@@ -198,10 +187,15 @@ type Observation interface {
 	State() EngineState
 }
 
-// ChatTurns keeps a cancelled turn busy until its final writes finish.
-type ChatTurns interface {
-	Busy(string) bool
-	Cancel(string, error) bool
+// Chat owns main-agent turn admission, cancellation and attachment operations.
+type Chat interface {
+	// BeginTurn returns after launching the model turn or completing the
+	// synchronous rule reply. The runtime owns both paths through cleanup.
+	BeginTurn(id string, submission dto.ChatSubmission) (dto.ChatResult, error)
+	Busy(id string) bool
+	Cancel(id string, cause error) bool
+	BeginUpload(id string) (token string, ok bool)
+	FinishUpload(token string)
 }
 
 // ArchiveLifecycle uses the same admission barrier as deletion. Only workers

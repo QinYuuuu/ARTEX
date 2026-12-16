@@ -36,7 +36,6 @@ type ExecutionConfig struct {
 	Intents          component.TaskIntents
 	Interceptor      component.Intercept
 	Events           *explorationruntime.Publisher
-	Chat             ChatTurns
 	Side             *siderequest.State
 	DrainSide        func(context.Context, string) error
 	RequestReconcile func(func())
@@ -74,16 +73,16 @@ func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution
 	}
 	control := &workControl{}
 	e := &engine{
-		appCtx: in.Context,
-		chat:   in.Chat, drainSide: in.DrainSide,
+		appCtx:    in.Context,
+		drainSide: in.DrainSide,
 		resources: resources, control: control,
 		planner:  &planner{resources: resources, Store: in.Tasks},
 		workers:  &workers{resources: resources, control: control, profiles: in.Profiles},
 		settings: in.Settings, side: in.Side, globalReady: in.Models.Ready,
 	}
 	e.agents = &agentCache{
-		models: in.Models, store: in.Tasks, profiles: in.Profiles, registry: owner, engine: e,
-		dir: in.Dir, proxy: in.Proxy, options: in.Options, recorder: in.Recorder, events: in.Events,
+		models: in.Models, store: in.Tasks, profiles: in.Profiles, resources: resources, control: control,
+		dir: in.Dir, proxy: in.Proxy, options: in.Options, recorder: in.Recorder,
 	}
 	e.evictAgents = e.agents.evict
 	resources.Resolve = e.agents.resolve
@@ -93,6 +92,7 @@ func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution
 		Store: in.Tasks, Settings: in.Settings, Nodes: in.Nodes, Events: in.Events,
 		Deadlines: resources.Deadlines, requestReconcile: in.RequestReconcile,
 	}
+	e.chat = newTaskChat(s)
 	return &PreparedExecution{exec: execution{
 		Recovery: in.Recovery, Interceptor: in.Interceptor, Scheduler: s,
 	}}, nil
