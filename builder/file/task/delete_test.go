@@ -3,6 +3,7 @@ package task
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -148,5 +149,28 @@ func assertPathExists(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); err != nil {
 		t.Fatalf("expected %s to remain: %v", path, err)
+	}
+}
+
+func TestRollbackPreservesStagedFilesOnRestoreConflict(t *testing.T) {
+	dataDir := t.TempDir()
+	workspace := filepath.Join(dataDir, "tasks", "77")
+	if err := os.MkdirAll(filepath.Join(workspace, "subagents"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	stage, err := StageDelete(dataDir, "77", 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(workspace, []byte("conflict"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := stage.Rollback(); err == nil || !strings.Contains(err.Error(), "destination already exists") {
+		t.Fatalf("rollback err=%v, want restore conflict", err)
+	}
+	staged, globErr := filepath.Glob(filepath.Join(dataDir, ".delete-staging", "task-77-*", "0-77"))
+	if globErr != nil || len(staged) != 1 {
+		t.Fatalf("staged workspace was lost after failed restore: paths=%v err=%v", staged, globErr)
 	}
 }

@@ -16,13 +16,15 @@ import (
 	"github.com/Autumn-27/artex/db"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
+	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
 const maxTaskNameRunes = 200
 
 type service struct {
 	tasks       db.TaskStore
-	deletion    component.TaskDeletion
+	dataDir     string
+	recorder    func() (trafficruntime.Recorder, error)
 	profiles    db.LLMStore
 	archives    db.TaskArchiveStore
 	assets      db.AssetStore
@@ -55,10 +57,13 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		return nil, err
 	}
 
-	store := db.NewTaskStore()
 	return &service{
-		tasks:       store,
-		deletion:    &deletion{dir: cfg.DataDir, tasks: store, cfg: cfg},
+		tasks:   db.NewTaskStore(),
+		dataDir: cfg.DataDir,
+		recorder: func() (trafficruntime.Recorder, error) {
+			runtime, err := trafficruntime.Lookup(cfg)
+			return runtime.Recorder, err
+		},
 		profiles:    db.NewLLMStore(),
 		archives:    db.NewTaskArchiveStore(),
 		assets:      db.NewAssetStore(),
