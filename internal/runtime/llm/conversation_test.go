@@ -25,10 +25,7 @@ func TestConversationExecutionReadsLiveModelsAndSharesCache(t *testing.T) {
 	require.Equal(t, apperrors.Unavailable, unavailable.Kind)
 	require.EqualError(t, err, models.ChatUnavailableReason())
 
-	// Registration precedes model publication in server startup. Resolve through
-	// the same slot after publication, retaining binding-over-pin precedence.
-	ready, _, _ := agentFixture(t)
-	models = ready.Execution
+	models, _, _ = agentFixture(t)
 	pin := int64(1)
 	first, err := execution.Runner(dto.Conversation{AgentKey: "bound", LLMProfileID: &pin})
 	require.NoError(t, err)

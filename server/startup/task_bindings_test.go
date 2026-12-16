@@ -6,7 +6,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
 )
@@ -102,9 +101,9 @@ func TestExplorationRuntimeLifecycleAndActiveTask(t *testing.T) {
 	require.NoError(t, err)
 	chat, err := chatruntime.LookupExecution(cfg)
 	require.NoError(t, err)
-	agents := chat.(llmruntime.TaskChatExecution).Models
-	require.Same(t, &agents.Execution, exploration.Chat)
-	require.Same(t, s.models, agents.Runtime)
+	require.Same(t, s.agents, exploration.Chat)
+	require.Same(t, s.models, s.agents.Runtime)
+	require.Same(t, s.scheduler, chat.(chatruntime.TaskChatExecution).Scheduler)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
 	createTaskForTest(t, registry, dto.TaskInitialState{

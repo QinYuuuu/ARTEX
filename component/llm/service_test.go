@@ -34,20 +34,10 @@ func fixture(t *testing.T) (*service, *mockdb.MockLLMStore, *mockclient.MockClie
 	models.EXPECT().ResetHealth(mock.Anything).Maybe()
 	s := &service{
 		store: store, client: client,
-		tasks:  profileTasks{registry: &observedRegistry{events: &events}},
-		models: models,
+		registry: mockruntime.NewMockTaskRegistry(t),
+		models:   models,
 	}
 	return s, store, client, &events
-}
-
-type observedRegistry struct {
-	recoveryRegistry
-	events *[]string
-}
-
-func (r *observedRegistry) OrderedIDs() []string {
-	*r.events = append(*r.events, "restore")
-	return nil
 }
 
 func TestSaveProfileDefaultsAndNormalization(t *testing.T) {
@@ -125,10 +115,18 @@ func TestDeleteProfileErrorMappingAndPublicationOrder(t *testing.T) {
 			require.Empty(t, *events)
 		})
 	}
-	s, store, _, events := fixture(t)
-	store.On("DeleteProfileContext", mock.Anything, int64(7)).Run(func(mock.Arguments) { *events = append(*events, "commit") }).Return(nil)
+	store := mockdb.NewMockLLMStore(t)
+	models := mockruntime.NewMockModelRuntime(t)
+	registry := mockruntime.NewMockTaskRegistry(t)
+	s := &service{store: store, models: models, registry: registry}
+	mock.InOrder(
+		store.EXPECT().DeleteProfileContext(t.Context(), int64(7)).Return(nil).Once(),
+		models.EXPECT().InvalidateProfiles().Once(),
+		models.EXPECT().ResetHealth(int64(7)).Once(),
+		registry.EXPECT().RestoreAfterLLMProfileDelete().Once(),
+		models.EXPECT().ReapplyActive().Once(),
+	)
 	require.NoError(t, s.DeleteProfile(t.Context(), 7))
-	require.Equal(t, []string{"commit", "invalidate", "restore", "reapply"}, *events)
 }
 
 func TestConfigurePreservesOmittedProfileOptions(t *testing.T) {

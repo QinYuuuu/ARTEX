@@ -555,12 +555,6 @@ packages:
           pkgname: mock_runtime
           structname: MockModelRuntime
           filename: model_runtime.go
-      ModelTasks:
-        config:
-          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
-          pkgname: mock_runtime
-          structname: MockModelTasks
-          filename: model_tasks.go
   github.com/Autumn-27/artex/internal/runtime/task:
     interfaces:
       Engine:

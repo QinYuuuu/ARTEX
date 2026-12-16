@@ -2,7 +2,6 @@ package llm
 
 import (
 	"github.com/Autumn-27/artex/common/dto"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -17,7 +16,6 @@ type ModelRuntime interface {
 	DirectProvider() (llm.Provider, dto.ModelConfig, bool)
 	Ready() bool
 	ChatReady() bool
-	TaskAvailable(taskruntime.LLMState, ...string) bool
 
 	HealthSnapshot() map[int64]dto.LLMHealthState
 	ResetHealth(int64)

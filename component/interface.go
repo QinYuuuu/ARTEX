@@ -180,8 +180,7 @@ type TaskIntents interface {
 
 // TaskGoals prepares initial objectives before the task engine starts.
 type TaskGoals interface {
-	NeedsInitialization(explorationID int64) bool
-	Initialize(context.Context, dto.TaskInfo) []string
+	Initialize(dto.TaskInfo, []dto.GoalInput) []string
 }
 
 // TaskArchive encodes consistent task data into cold archive snapshots.

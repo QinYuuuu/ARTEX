@@ -5,7 +5,6 @@
 package mock_runtime
 
 import (
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/internal/runtime/task"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -711,46 +710,6 @@ func (_c *MockTaskScheduler_ResumePaused_Call) Return(queued bool, err error) *M
 
 func (_c *MockTaskScheduler_ResumePaused_Call) RunAndReturn(run func(id string, validate func(task.LifecycleState) error) (bool, error)) *MockTaskScheduler_ResumePaused_Call {
 	_c.Call.Return(run)
-	return _c
-}
-
-// SetGoals provides a mock function for the type MockTaskScheduler
-func (_mock *MockTaskScheduler) SetGoals(taskGoals component.TaskGoals) {
-	_mock.Called(taskGoals)
-	return
-}
-
-// MockTaskScheduler_SetGoals_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetGoals'
-type MockTaskScheduler_SetGoals_Call struct {
-	*mock.Call
-}
-
-// SetGoals is a helper method to define mock.On call
-//   - taskGoals component.TaskGoals
-func (_e *MockTaskScheduler_Expecter) SetGoals(taskGoals any) *MockTaskScheduler_SetGoals_Call {
-	return &MockTaskScheduler_SetGoals_Call{Call: _e.mock.On("SetGoals", taskGoals)}
-}
-
-func (_c *MockTaskScheduler_SetGoals_Call) Run(run func(taskGoals component.TaskGoals)) *MockTaskScheduler_SetGoals_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 component.TaskGoals
-		if args[0] != nil {
-			arg0 = args[0].(component.TaskGoals)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskScheduler_SetGoals_Call) Return() *MockTaskScheduler_SetGoals_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockTaskScheduler_SetGoals_Call) RunAndReturn(run func(taskGoals component.TaskGoals)) *MockTaskScheduler_SetGoals_Call {
-	_c.Run(run)
 	return _c
 }
 

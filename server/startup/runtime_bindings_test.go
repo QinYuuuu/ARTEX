@@ -3,6 +3,7 @@ package startup
 import (
 	"testing"
 
+	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
@@ -79,7 +80,7 @@ func TestBindingFailureUnwindsOnlyItsOwnRegistrations(t *testing.T) {
 	b := &runtimeBindings{ctx: t.Context()}
 	require.ErrorContains(t, b.bind(s), "model runtime is already registered")
 	require.Empty(t, s.life.bindings)
-	require.Nil(t, b.agents.Runtime)
+	require.Nil(t, b.agents)
 	_, err = taskruntime.Lookup(cfg)
 	require.Error(t, err)
 	_, err = chatruntime.Lookup(cfg)
@@ -119,7 +120,10 @@ func TestBindingSharesStartupState(t *testing.T) {
 	require.Same(t, models, borrowed)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	require.Same(t, registry, s.agents.Tasks)
+	task := createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "7"}})
+	require.Empty(t, task.Wakeups())
+	s.agents.OnApplied()
+	require.Len(t, task.Wakeups(), 1)
 	require.NotSame(t, taskruntime.Get(), s.registry)
 }
 
@@ -167,11 +171,11 @@ func TestChatRuntimeBindingLifecycle(t *testing.T) {
 	require.True(t, state.Busy("7"))
 	execution, err := chatruntime.LookupExecution(cfg)
 	require.NoError(t, err)
-	require.IsType(t, llmruntime.TaskChatExecution{}, execution)
-	chat := execution.(llmruntime.TaskChatExecution)
-	require.Same(t, s.models, chat.Models.Runtime)
+	require.IsType(t, chatruntime.TaskChatExecution{}, execution)
+	chat := execution.(chatruntime.TaskChatExecution)
+	require.Equal(t, s.dir, chat.Dir)
 	require.Same(t, s.scheduler, chat.Scheduler)
-	require.Same(t, s.scheduler.Engine(), chat.Models.Engine)
+	require.NotNil(t, chat.Events)
 	require.Nil(t, db.GetDB())
 	require.NotEmpty(t, s.life.bindings)
 	s.shutdownForTest()

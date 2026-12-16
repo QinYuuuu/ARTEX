@@ -10,7 +10,7 @@ import (
 	"github.com/Autumn-27/norma/llm"
 )
 
-// The task fallback may be a pool. Side requests must always use its concrete
+// The global fallback may be a pool. Side requests must always use its concrete
 // head. Publish both together with the chat fallback and its exact configuration.
 type currentModel struct {
 	config           dto.ModelConfig
@@ -46,10 +46,8 @@ func (r *Runtime) DirectProvider() (llm.Provider, dto.ModelConfig, bool) {
 func (r *Runtime) publish(c currentModel) {
 	r.currentMu.Lock()
 	r.current = c
+	r.agentRevision.Add(1)
 	r.currentMu.Unlock()
-	// Construction takes the task cache lock and may read the current model.
-	// Never take the task lock while holding the publication lock.
-	r.invalidateTasks()
 }
 
 // Execution borrows application resources for agent construction and wakeup.
@@ -61,7 +59,7 @@ type Execution struct {
 	Options     component.AgentOptions
 	Assembler   agent.ToolAssembler
 	Interceptor component.Intercept
-	Tasks       ModelTasks
+	OnApplied   func()
 }
 
 // Apply installs an environment or UI configuration. A matching persisted
@@ -99,7 +97,9 @@ func (e Execution) apply(cfg dto.ModelConfig, name string) error {
 	}
 	chat := e.newChat(prov, cfg)
 	e.publish(currentModel{config: cfg, name: name, provider: prov, direct: direct, chat: chat})
-	e.Tasks.NotifyActive()
+	if e.OnApplied != nil {
+		e.OnApplied()
+	}
 	return nil
 }
 
@@ -128,9 +128,9 @@ func (e Execution) Rebuild() error {
 	return e.apply(cfg, name)
 }
 
-// Agent settings affect task agents even when there is no global provider.
+// Agent settings affect cached agents even when there is no global provider.
 func (e Execution) RefreshAgents() {
-	e.invalidateTasks()
+	e.agentRevision.Add(1)
 	_ = e.Rebuild()
 }
 

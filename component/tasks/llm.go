@@ -9,7 +9,6 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component/internal/llmprofile"
 	"github.com/Autumn-27/artex/db"
-	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
@@ -63,7 +62,7 @@ func (s *service) replaceLLM(id string, ids []int64, active int64) (dto.TaskLLMU
 	}
 	reopened := int64(0)
 	if row != nil {
-		s.registry.CommitTaskLLMState(id, llmruntime.TaskState(row))
+		s.registry.CommitTaskLLMState(id, taskruntime.ModelState(row))
 		// Terminal tasks keep their chain editable but do not reopen blocked
 		// intents: no worker is running, so reopening would create dead state.
 		if !db.IsTerminal(row.Status) {
@@ -86,7 +85,7 @@ func (s *service) replaceLLM(id string, ids []int64, active int64) (dto.TaskLLMU
 		ReopenedIntents:    reopened,
 	}
 	if !sameOptionalID(before.ActiveID, after.ActiveID) {
-		event, emitErr := s.engine.EmitTaskActivity(id, llmruntime.ManualSwitchActivity(s.profiles, before.ActiveID, after.ActiveID))
+		event, emitErr := s.engine.EmitTaskActivity(id, taskruntime.ManualSwitchActivity(s.profiles, before.ActiveID, after.ActiveID))
 		if emitErr == nil {
 			out.SwitchEvent = &event
 		}

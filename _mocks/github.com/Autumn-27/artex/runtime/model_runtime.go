@@ -6,7 +6,6 @@ package mock_runtime
 
 import (
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/Autumn-27/norma/llm"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -893,71 +892,5 @@ func (_c *MockModelRuntime_SetRecordingEnabled_Call) Return() *MockModelRuntime_
 
 func (_c *MockModelRuntime_SetRecordingEnabled_Call) RunAndReturn(run func(b bool)) *MockModelRuntime_SetRecordingEnabled_Call {
 	_c.Run(run)
-	return _c
-}
-
-// TaskAvailable provides a mock function for the type MockModelRuntime
-func (_mock *MockModelRuntime) TaskAvailable(lLMState task.LLMState, strings ...string) bool {
-	var tmpRet mock.Arguments
-	if len(strings) > 0 {
-		tmpRet = _mock.Called(lLMState, strings)
-	} else {
-		tmpRet = _mock.Called(lLMState)
-	}
-	ret := tmpRet
-
-	if len(ret) == 0 {
-		panic("no return value specified for TaskAvailable")
-	}
-
-	var r0 bool
-	if returnFunc, ok := ret.Get(0).(func(task.LLMState, ...string) bool); ok {
-		r0 = returnFunc(lLMState, strings...)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	return r0
-}
-
-// MockModelRuntime_TaskAvailable_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'TaskAvailable'
-type MockModelRuntime_TaskAvailable_Call struct {
-	*mock.Call
-}
-
-// TaskAvailable is a helper method to define mock.On call
-//   - lLMState task.LLMState
-//   - strings ...string
-func (_e *MockModelRuntime_Expecter) TaskAvailable(lLMState any, strings ...any) *MockModelRuntime_TaskAvailable_Call {
-	return &MockModelRuntime_TaskAvailable_Call{Call: _e.mock.On("TaskAvailable",
-		append([]any{lLMState}, strings...)...)}
-}
-
-func (_c *MockModelRuntime_TaskAvailable_Call) Run(run func(lLMState task.LLMState, strings ...string)) *MockModelRuntime_TaskAvailable_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 task.LLMState
-		if args[0] != nil {
-			arg0 = args[0].(task.LLMState)
-		}
-		var arg1 []string
-		var variadicArgs []string
-		if len(args) > 1 {
-			variadicArgs = args[1].([]string)
-		}
-		arg1 = variadicArgs
-		run(
-			arg0,
-			arg1...,
-		)
-	})
-	return _c
-}
-
-func (_c *MockModelRuntime_TaskAvailable_Call) Return(b bool) *MockModelRuntime_TaskAvailable_Call {
-	_c.Call.Return(b)
-	return _c
-}
-
-func (_c *MockModelRuntime_TaskAvailable_Call) RunAndReturn(run func(lLMState task.LLMState, strings ...string) bool) *MockModelRuntime_TaskAvailable_Call {
-	_c.Call.Return(run)
 	return _c
 }

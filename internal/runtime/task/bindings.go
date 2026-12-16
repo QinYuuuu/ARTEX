@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/agent"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/config"
@@ -15,15 +15,11 @@ import (
 	"github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
 
-// GoalDecomposer runs the task-bound model and streams its execution activity.
-type GoalDecomposer func(context.Context, dto.TaskInfo) []dto.GoalInput
-
 // execution binds task creation and recovery to the application scheduler.
 type execution struct {
 	Recovery    component.TaskRecovery
 	Interceptor component.Intercept
 	Scheduler   *scheduler
-	Goals       GoalDecomposer
 }
 
 var errExecutionUnavailable = apperrors.New(apperrors.Unavailable, "task execution is not initialized")
@@ -36,6 +32,7 @@ type ExecutionConfig struct {
 	Tasks            db.TaskStore
 	Recovery         component.TaskRecovery
 	Settings         db.SettingsStore
+	Nodes            db.ExplorationNodeStore
 	Intents          component.TaskIntents
 	Interceptor      component.Intercept
 	Events           *explorationruntime.Publisher
@@ -44,46 +41,85 @@ type ExecutionConfig struct {
 	DrainSide        func(context.Context, string) error
 	RequestReconcile func(func())
 	Models           Models
-	Agents           Agents
+	Goals            component.TaskGoals
+	Options          component.AgentOptions
+	Proxy            interface{ Snapshot() (string, string) }
+	Recorder         agent.FindingRecorder
+	Profiles         db.LLMStore
+	Dir              string
 }
 
-// BindExecution publishes a single scheduler and engine for this application.
-// Agent resolution is deferred until the model runtime is ready.
-func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (Scheduler, func(), error) {
-	if in.Tasks == nil || in.Users == nil || in.Events == nil || in.Settings == nil || in.RequestReconcile == nil ||
-		in.Agents == nil || in.Models == nil || in.Side == nil {
-		return nil, nil, errors.New("task execution resources are incomplete")
-	}
+// PreparedExecution exposes the engine to host tool construction before any
+// application lookup can reach it. Bind installs the tools and publishes once.
+type PreparedExecution struct {
+	exec  execution
+	bound bool // protected by the engine agent cache lock
+}
+
+func (p *PreparedExecution) Engine() Engine { return p.exec.Scheduler.engine }
+
+func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution, error) {
 	owner, _ := registry.(*taskRegistry)
+	if owner == nil || in.Tasks == nil || in.Settings == nil || in.Nodes == nil || in.Users == nil || in.Events == nil ||
+		in.RequestReconcile == nil || in.Models == nil || in.Side == nil || in.Goals == nil || in.Options == nil || in.Proxy == nil {
+		return nil, errors.New("task execution resources are incomplete")
+	}
 	runs := newRuns()
 	runs.Registry, runs.Users = owner, in.Users
 
 	// One execution binding shares its operation barriers, timers and live work.
 	resources := &loopResources{
 		Runs: runs, Deadlines: &deadlines{Runs: runs, Store: in.Tasks},
-		Events: in.Events, Intents: in.Intents, Resolve: in.Agents.ResolveTaskAgents,
+		Events: in.Events, Intents: in.Intents,
 	}
 	control := &workControl{}
 	e := &engine{
-		appCtx: in.Context, evictAgents: in.Models.EvictTask,
-		chat: in.Chat, drainSide: in.DrainSide,
+		appCtx: in.Context,
+		chat:   in.Chat, drainSide: in.DrainSide,
 		resources: resources, control: control,
 		planner:  &planner{resources: resources, Store: in.Tasks},
-		workers:  &workers{resources: resources, control: control, RetryRules: in.Models.WorkerRetryRules},
+		workers:  &workers{resources: resources, control: control, profiles: in.Profiles},
 		settings: in.Settings, side: in.Side, globalReady: in.Models.Ready,
 	}
+	e.agents = &agentCache{
+		models: in.Models, store: in.Tasks, profiles: in.Profiles, registry: owner, engine: e,
+		dir: in.Dir, proxy: in.Proxy, options: in.Options, recorder: in.Recorder, events: in.Events,
+	}
+	e.evictAgents = e.agents.evict
+	resources.Resolve = e.agents.resolve
 	s := &scheduler{
+		Goals: in.Goals, decompose: e.agents.decomposeGoals,
 		registry: owner, Runs: runs, engine: e,
-		Store: in.Tasks, Settings: in.Settings, Events: in.Events,
+		Store: in.Tasks, Settings: in.Settings, Nodes: in.Nodes, Events: in.Events,
 		Deadlines: resources.Deadlines, requestReconcile: in.RequestReconcile,
 	}
-	release, err := bindExecution(cfg, owner, execution{
-		Recovery: in.Recovery, Interceptor: in.Interceptor, Scheduler: s, Goals: in.Agents.DecomposeGoals,
-	})
+	return &PreparedExecution{exec: execution{
+		Recovery: in.Recovery, Interceptor: in.Interceptor, Scheduler: s,
+	}}, nil
+}
+
+func (p *PreparedExecution) Bind(cfg *config.Config, tools agent.ToolAssembler) (Scheduler, func(), error) {
+	s := p.exec.Scheduler
+	cache := s.engine.agents
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	if p.bound {
+		return nil, nil, errors.New("task execution already bound")
+	}
+	cache.assembler = tools
+	cache.tasks = nil
+	release, err := bindExecution(cfg, s.registry, p.exec)
 	if err != nil {
+		cache.assembler = nil
 		return nil, nil, err
 	}
-	return s, release, nil
+	p.bound = true
+	return s, func() {
+		release()
+		cache.mu.Lock()
+		cache.tasks = nil
+		cache.mu.Unlock()
+	}, nil
 }
 
 type binding struct {
@@ -178,19 +214,6 @@ func LookupExecution(cfg *config.Config) (Registry, Scheduler, error) {
 		return nil, nil, errExecutionUnavailable
 	}
 	return b.registry, b.registry.execution.Scheduler, nil
-}
-
-// LookupGoalDecomposer borrows only the first-round model operation.
-func LookupGoalDecomposer(cfg *config.Config) (GoalDecomposer, error) {
-	b, err := lookupBinding(cfg)
-	if err != nil {
-		return nil, err
-	}
-	r := b.registry
-	if r.execution == nil || r.execution.Goals == nil {
-		return nil, errExecutionUnavailable
-	}
-	return r.execution.Goals, nil
 }
 
 // RestoreOnStartup uses the bound application context, including its side

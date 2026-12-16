@@ -2,6 +2,7 @@ package task
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -25,7 +26,9 @@ type scheduler struct {
 	engine           *engine
 	Store            db.TaskStore
 	Settings         db.SettingsStore
+	Nodes            db.ExplorationNodeStore
 	Goals            component.TaskGoals
+	decompose        func(context.Context, dto.TaskInfo) []dto.GoalInput
 	Events           *explorationruntime.Publisher
 	Deadlines        *deadlines
 	requestReconcile func(func())
@@ -33,9 +36,6 @@ type scheduler struct {
 
 func (s *scheduler) Engine() Engine   { return s.engine }
 func (s *scheduler) WorkerCount() int { return settingsruntime.Workers(s.Settings) }
-
-// SetGoals completes startup after the goal component resolves the bound model.
-func (s *scheduler) SetGoals(goals component.TaskGoals) { s.Goals = goals }
 
 // admissionState captures one request under the registry's admission lock.
 type admissionState struct {
@@ -111,7 +111,12 @@ func (s *scheduler) resumeAdmissionMode(t Handle) string {
 	if lifecycle.QueueMode == "bootstrap" {
 		return "bootstrap"
 	}
-	if lifecycle.FirstRunAt == 0 && s.Goals.NeedsInitialization(t.Info().ExplorationID) {
+	if lifecycle.FirstRunAt != 0 {
+		return "resume"
+	}
+	// A failed lookup must not cause a second round of goal creation.
+	goals, err := s.Nodes.ListByKind(t.Info().ExplorationID, db.KindGoal, 1)
+	if err == nil && len(goals) == 0 {
 		return "bootstrap"
 	}
 	return "resume"
@@ -575,7 +580,8 @@ func (s *scheduler) bootstrapTask(t Handle) {
 	}
 	s.Events.Emit(info, dto.ActivityEvent{Worker: "planner", Kind: "round",
 		Summary: "第 0 轮目标拆解"})
-	summaries := s.Goals.Initialize(ctx, info)
+	goals := s.decompose(ctx, info)
+	summaries := s.Goals.Initialize(info, goals)
 	if ctx.Err() != nil || s.Runs.IsDeleting(info.ID) {
 		return
 	}

@@ -1,48 +1,32 @@
 package tasks
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 type taskGoals struct {
-	decompose taskruntime.GoalDecomposer
-	nodes     db.ExplorationNodeStore
-	edges     db.ExplorationEdgeStore
+	nodes db.ExplorationNodeStore
+	edges db.ExplorationEdgeStore
 }
 
-func NewGoals(cfg *config.Config) (component.TaskGoals, error) {
-	decompose, err := taskruntime.LookupGoalDecomposer(cfg)
-	if err != nil {
-		return nil, err
-	}
+func NewGoals() component.TaskGoals {
 	return &taskGoals{
-		decompose: decompose,
-		nodes:     db.NewExplorationNodeStore(),
-		edges:     db.NewExplorationEdgeStore(),
-	}, nil
-}
-
-// NeedsInitialization requires a successful query that found no goals.
-// A failed lookup must not cause a second round of goal creation.
-func (g *taskGoals) NeedsInitialization(explorationID int64) bool {
-	goals, err := g.nodes.ListByKind(explorationID, db.KindGoal, 1)
-	return err == nil && len(goals) == 0
+		nodes: db.NewExplorationNodeStore(),
+		edges: db.NewExplorationEdgeStore(),
+	}
 }
 
 // Initialize returns activity summaries in model order. The agent tool already
 // persisted its results, so only the single original-goal fallback writes here.
-func (g *taskGoals) Initialize(ctx context.Context, info dto.TaskInfo) []string {
+func (g *taskGoals) Initialize(info dto.TaskInfo, goals []dto.GoalInput) []string {
 	var summaries []string
-	for _, goal := range g.decompose(ctx, info) {
+	for _, goal := range goals {
 		if strings.TrimSpace(goal.Text) == "" {
 			continue
 		}

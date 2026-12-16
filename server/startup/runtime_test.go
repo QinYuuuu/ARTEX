@@ -22,6 +22,9 @@ func testAssembly(rt *Setup) *Setup {
 	if rt.settingsStore == nil {
 		rt.settingsStore = &mockdb.MockSettingsStore{}
 	}
+	if rt.nodeStore == nil {
+		rt.nodeStore = &mockdb.MockExplorationNodeStore{}
+	}
 	if rt.registry == nil {
 		rt.registry = taskruntime.NewRegistry()
 	}

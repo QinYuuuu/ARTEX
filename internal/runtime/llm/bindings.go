@@ -24,7 +24,7 @@ func Bind(cfg *config.Config, runtime *Runtime) (func(), error) {
 }
 
 func (e Execution) hasAgentResources() bool {
-	return e.Options != nil && e.Tasks != nil && e.Proxy.Settings != nil
+	return e.Options != nil && e.Proxy.Settings != nil
 }
 
 // BindExecution publishes the application's agent resources with the same owner.

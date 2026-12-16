@@ -40,6 +40,7 @@ type engine struct {
 	appCtx      context.Context
 	chat        ChatTurns
 	drainSide   func(context.Context, string) error
+	agents      *agentCache
 	evictAgents func(string)
 	resources   *loopResources
 	planner     *planner

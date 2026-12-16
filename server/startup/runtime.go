@@ -24,11 +24,12 @@ type Setup struct {
 	finish        func()
 	proxy         trafficruntime.AgentProxy
 	reviews       *llmruntime.ReviewModels
-	agents        *llmruntime.TaskExecution
+	agents        *llmruntime.Execution
 	life          *Resources
 	pg            *db.DB
 	taskStore     db.TaskStore
 	settingsStore db.SettingsStore
+	nodeStore     db.ExplorationNodeStore
 	registry      taskruntime.Registry
 	models        *llmruntime.Runtime
 	dir           string

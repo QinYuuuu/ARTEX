@@ -1,4 +1,4 @@
-package llm
+package chat
 
 import (
 	"context"
@@ -8,26 +8,27 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
-	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
+	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
-// TaskChatExecution borrows the task agent slot populated during model binding.
+// TaskChatExecution runs chat turns on the application scheduler.
 type TaskChatExecution struct {
 	Context   context.Context
-	Models    *TaskExecution
+	Dir       string
+	Events    *explorationruntime.Publisher
 	Scheduler taskruntime.Scheduler
 	Sessions  db.MainSessionStore
 }
 
-var _ chatruntime.Execution = TaskChatExecution{}
+var _ Execution = TaskChatExecution{}
 
 func (e TaskChatExecution) BeginTurn() (context.Context, func(), bool) {
-	return e.Models.Engine.BeginTurn(e.Context)
+	return e.Scheduler.Engine().BeginTurn(e.Context)
 }
 
 func (e TaskChatExecution) MainSegment(taskID string) int {
-	t, ok := e.Models.Engine.LookupExact(taskID)
+	t, ok := e.Scheduler.Engine().LookupExact(taskID)
 	if !ok {
 		return 0
 	}
@@ -35,13 +36,13 @@ func (e TaskChatExecution) MainSegment(taskID string) int {
 	return seg
 }
 
-func (e TaskChatExecution) EmitActivity(taskID string, activity chatruntime.Activity) {
-	t, ok := e.Models.Engine.LookupExact(taskID)
+func (e TaskChatExecution) EmitActivity(taskID string, activity Activity) {
+	t, ok := e.Scheduler.Engine().LookupExact(taskID)
 	if !ok {
 		return
 	}
 	seg := activity.MainSeg
-	e.Models.Events.Emit(t.Info(), dto.ActivityEvent{
+	e.Events.Emit(t.Info(), dto.ActivityEvent{
 		Worker:  activity.Worker,
 		Kind:    activity.Kind,
 		Summary: activity.Summary,
@@ -51,12 +52,17 @@ func (e TaskChatExecution) EmitActivity(taskID string, activity chatruntime.Acti
 	})
 }
 
-func (e TaskChatExecution) MainAgent(taskID string) (chatruntime.Sender, bool) {
-	t, ok := e.Models.Engine.LookupExact(taskID)
-	if !ok || !e.Models.TaskAvailable(t.TaskLLMState(), "mainagent") {
+func (e TaskChatExecution) MainAgent(taskID string) (Sender, bool) {
+	engine := e.Scheduler.Engine()
+	t, ok := engine.LookupExact(taskID)
+	if !ok {
 		return nil, false
 	}
-	return chatMainAgent{models: e.Models, scheduler: e.Scheduler, task: t, main: e.Models.AgentsForTask(t.TaskID()).Main}, true
+	main := engine.MainAgent(t)
+	if main == nil {
+		return nil, false
+	}
+	return chatMainAgent{execution: e, task: t, main: main}, true
 }
 
 type taskChatAgent interface {
@@ -65,8 +71,7 @@ type taskChatAgent interface {
 
 // chatMainAgent runs one detached main-agent turn on the live task handle.
 type chatMainAgent struct {
-	models    *TaskExecution
-	scheduler taskruntime.Scheduler
+	execution TaskChatExecution
 	task      taskruntime.Handle
 	main      taskChatAgent
 }
@@ -75,16 +80,17 @@ func (r chatMainAgent) Run(ctx context.Context, seg int, message string, attachm
 	t := r.task
 	info := t.Info()
 	maTaskID, _ := strconv.ParseInt(info.ID, 10, 64)
-	resume := func() { taskruntime.Revive(r.scheduler, t) } // set_goals 新增目标 → 把任务拉回 running
+	resume := func() { taskruntime.Revive(r.execution.Scheduler, t) } // set_goals 新增目标 → 把任务拉回 running
 	// taskDir = agent 的工作目录(CWD),与 chatUpload 落盘、ensureRunDir 一致。
-	taskDir := filepath.Join(r.models.Dir, "tasks", info.ID)
+	taskDir := filepath.Join(r.execution.Dir, "tasks", info.ID)
 	agentMsg := agent.MessageWithAttachments(message, attachments, taskDir)
-	r.models.Engine.BeginLLMCall(info.ID)
-	defer r.models.Engine.EndLLMCall(info.ID)
+	engine := r.execution.Scheduler.Engine()
+	engine.BeginLLMCall(info.ID)
+	defer engine.EndLLMCall(info.ID)
 	_, err := r.main.Chat(ctx, maTaskID, seg, agent.NewBlackboard(info.ExplorationID), info.Goal, agentMsg,
 		func(rec db.Activity) {
 			rec.MainSeg = &seg
-			r.models.Events.Emit(info, dto.ActivityEvent(rec))
+			r.execution.Events.Emit(info, dto.ActivityEvent(rec))
 		},
 		t.Notify, resume, t.NotifyGoal, t.NotifyHint)
 	return err

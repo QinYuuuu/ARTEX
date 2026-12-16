@@ -1,4 +1,4 @@
-package llm
+package chat
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/lifecycle"
-	chatruntime "github.com/Autumn-27/artex/internal/runtime/chat"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/require"
@@ -38,12 +37,12 @@ func (r *chatResponder) Chat(_ context.Context, id int64, seg int, _ *agent.Blac
 }
 
 func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
-	models, env, _ := agentFixture(t)
+	taskEngine := mockruntime.NewMockEngine(t)
 	var users lifecycle.Group
-	engine := env.engine.EXPECT()
+	engine := taskEngine.EXPECT()
 	engine.BeginTurn(t.Context()).RunAndReturn(users.Begin).Twice()
 	writer := mockcomponent.NewMockActivityWriter(t)
-	models.Events = &explorationruntime.Publisher{Writer: writer}
+	events := &explorationruntime.Publisher{Writer: writer}
 	info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 	task := taskruntime.NewHandle(info, taskruntime.LifecycleSnapshot{}, taskruntime.LLMState{}, nil)
 	engine.LookupExact("active").Return(nil, false).Once()
@@ -51,20 +50,24 @@ func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	engine.LookupExact("7").RunAndReturn(func(string) (taskruntime.Handle, bool) { return current, true })
 	sessions := mockdb.NewMockMainSessionStore(t)
 	scheduler := mockruntime.NewMockTaskScheduler(t)
-	chat := TaskChatExecution{Context: t.Context(), Models: &models, Scheduler: scheduler, Sessions: sessions}
+	scheduler.EXPECT().Engine().Return(taskEngine)
+	chat := TaskChatExecution{Context: t.Context(), Dir: t.TempDir(), Events: events, Scheduler: scheduler, Sessions: sessions}
 	require.Zero(t, chat.MainSegment("active"))
+	engine.MainAgent(task).Return(nil).Once()
 	_, ok := chat.MainAgent("7")
 	require.False(t, ok)
 	sessions.EXPECT().CurrentMainSeg(int64(70)).Return(3, nil).Once()
 	seg := chat.MainSegment("7")
 	require.Equal(t, 3, seg)
 	writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "user", Kind: "text", Summary: "question", MainSeg: &seg}).Return(1, nil).Once()
-	chat.EmitActivity("7", chatruntime.Activity{Worker: "user", Kind: "text", Summary: "question", MainSeg: seg})
+	chat.EmitActivity("7", Activity{Worker: "user", Kind: "text", Summary: "question", MainSeg: seg})
 	task.SetTaskLLMState(taskruntime.LLMState{ProfileIDs: []int64{1}, ActiveID: new(int64(1))})
+	main := &agent.MainAgent{}
+	engine.MainAgent(task).Return(main).Once()
 	sender, ok := chat.MainAgent("7")
 	require.True(t, ok)
 	turn := sender.(chatMainAgent)
-	require.Same(t, models.AgentsForTask("7").Main, turn.main)
+	require.Same(t, main, turn.main)
 	replacement := taskruntime.NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, taskruntime.LifecycleSnapshot{}, taskruntime.LLMState{}, nil)
 	current = replacement
 	active := false
@@ -84,7 +87,7 @@ func TestTaskChatRetainsHandleSegmentAndOperationLifetime(t *testing.T) {
 	require.False(t, active)
 	require.EqualValues(t, 7, responder.id)
 	require.Equal(t, seg, responder.seg)
-	require.Contains(t, responder.message, filepath.Join(models.Dir, "tasks", "7", "uploads/a.txt"))
+	require.Contains(t, responder.message, filepath.Join(chat.Dir, "tasks", "7", "uploads/a.txt"))
 	require.Len(t, task.DrainTriggers(), 2)
 	require.Empty(t, replacement.Wakeups())
 	finish()

@@ -1,8 +1,9 @@
-package llm
+package task
 
 import (
 	"fmt"
 
+	llmclient "github.com/Autumn-27/artex/builder/llm/client"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 )
@@ -11,7 +12,7 @@ import (
 // network failure, or 5xx does not rotate providers; the response must explicitly
 // identify quota, credits, billing balance, or payment exhaustion.
 func isQuotaExhaustedError(err error) bool {
-	return err != nil && IsQuotaExhaustedMessage(err.Error())
+	return err != nil && llmclient.IsQuotaExhaustedMessage(err.Error())
 }
 
 type taskLLMStreamHooks struct {
@@ -28,11 +29,11 @@ func (r *taskRouter) streamHooks() taskLLMStreamHooks {
 		current: r.current,
 		exhaust: func(selection taskLLMSelection, cause error) (db.TaskLLMTransition, error) {
 			taskNum, _ := parseTaskID(r.taskID)
-			transition, err := r.models.taskStore.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskNum, selection.profileID, selection.revision, cause.Error())
+			transition, err := r.store.MarkTaskLLMProfileQuotaExhaustedAtRevision(taskNum, selection.profileID, selection.revision, cause.Error())
 			if err != nil {
 				return transition, err
 			}
-			if pt, getErr := r.models.taskStore.GetTask(taskNum); getErr == nil && pt != nil {
+			if pt, getErr := r.store.GetTask(taskNum); getErr == nil && pt != nil {
 				r.syncTaskLLMState(pt)
 			}
 			return transition, nil

@@ -13,6 +13,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
+	"github.com/Autumn-27/artex/db"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -21,9 +22,9 @@ import (
 // workers runs both pool claims and detached turns through the same
 // execution, retry and settlement path.
 type workers struct {
-	resources  *loopResources
-	control    *workControl
-	RetryRules func() (intent, empty dto.RetryRule)
+	resources *loopResources
+	control   *workControl
+	profiles  db.LLMStore
 }
 
 func (e *workers) Loop(ctx context.Context, t Handle, name string) {
@@ -367,14 +368,14 @@ func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
 // many times a model_error work is re-run and how long to back off between runs.
 func (e *workers) modelErrorRetryPolicy() (retries int, backoff time.Duration) {
 	retries, backoff = modelErrorRetries, modelErrorRetryBackoff
-	if e == nil || e.RetryRules == nil {
+	if e == nil || e.profiles == nil {
 		return retries, backoff
 	}
-	rule, _ := e.RetryRules()
+	rule := e.profiles.LLMRetryPolicy().Intent
 	if rule.Attempts != 0 {
 		retries = max(rule.Attempts, 0)
 	}
-	if d := time.Duration(rule.IntervalMS) * time.Millisecond; d > 0 {
+	if d := rule.Interval(); d > 0 {
 		backoff = d
 	}
 	return retries, backoff
@@ -393,10 +394,10 @@ func (e *workers) modelErrorRetryPolicy() (retries int, backoff time.Duration) {
 // 是整条意图的总量闸，不该跟着换端点而变。语义与 SDK 的 emptyRetries() 同构:
 // 0 = 默认 defaultEmptyTurnNudges;-1(负) = 关闭空转续跑;>0 = 用该值。
 func (e *workers) emptyTurnNudgeLimit() int {
-	if e == nil || e.RetryRules == nil {
+	if e == nil || e.profiles == nil {
 		return defaultEmptyTurnNudges
 	}
-	_, empty := e.RetryRules()
+	empty := e.profiles.LLMRetryPolicy().Empty
 	switch n := empty.Attempts; {
 	case n == 0:
 		return defaultEmptyTurnNudges

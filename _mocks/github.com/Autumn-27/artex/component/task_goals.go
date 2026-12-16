@@ -5,8 +5,6 @@
 package mock_component
 
 import (
-	"context"
-
 	"github.com/Autumn-27/artex/common/dto"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -48,16 +46,16 @@ func (_m *MockTaskGoals) EXPECT() *MockTaskGoals_Expecter {
 }
 
 // Initialize provides a mock function for the type MockTaskGoals
-func (_mock *MockTaskGoals) Initialize(context1 context.Context, taskInfo dto.TaskInfo) []string {
-	ret := _mock.Called(context1, taskInfo)
+func (_mock *MockTaskGoals) Initialize(taskInfo dto.TaskInfo, goalInputs []dto.GoalInput) []string {
+	ret := _mock.Called(taskInfo, goalInputs)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Initialize")
 	}
 
 	var r0 []string
-	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TaskInfo) []string); ok {
-		r0 = returnFunc(context1, taskInfo)
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskInfo, []dto.GoalInput) []string); ok {
+		r0 = returnFunc(taskInfo, goalInputs)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).([]string)
@@ -72,21 +70,21 @@ type MockTaskGoals_Initialize_Call struct {
 }
 
 // Initialize is a helper method to define mock.On call
-//   - context1 context.Context
 //   - taskInfo dto.TaskInfo
-func (_e *MockTaskGoals_Expecter) Initialize(context1 any, taskInfo any) *MockTaskGoals_Initialize_Call {
-	return &MockTaskGoals_Initialize_Call{Call: _e.mock.On("Initialize", context1, taskInfo)}
+//   - goalInputs []dto.GoalInput
+func (_e *MockTaskGoals_Expecter) Initialize(taskInfo any, goalInputs any) *MockTaskGoals_Initialize_Call {
+	return &MockTaskGoals_Initialize_Call{Call: _e.mock.On("Initialize", taskInfo, goalInputs)}
 }
 
-func (_c *MockTaskGoals_Initialize_Call) Run(run func(context1 context.Context, taskInfo dto.TaskInfo)) *MockTaskGoals_Initialize_Call {
+func (_c *MockTaskGoals_Initialize_Call) Run(run func(taskInfo dto.TaskInfo, goalInputs []dto.GoalInput)) *MockTaskGoals_Initialize_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
+		var arg0 dto.TaskInfo
 		if args[0] != nil {
-			arg0 = args[0].(context.Context)
+			arg0 = args[0].(dto.TaskInfo)
 		}
-		var arg1 dto.TaskInfo
+		var arg1 []dto.GoalInput
 		if args[1] != nil {
-			arg1 = args[1].(dto.TaskInfo)
+			arg1 = args[1].([]dto.GoalInput)
 		}
 		run(
 			arg0,
@@ -101,58 +99,7 @@ func (_c *MockTaskGoals_Initialize_Call) Return(strings []string) *MockTaskGoals
 	return _c
 }
 
-func (_c *MockTaskGoals_Initialize_Call) RunAndReturn(run func(context1 context.Context, taskInfo dto.TaskInfo) []string) *MockTaskGoals_Initialize_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// NeedsInitialization provides a mock function for the type MockTaskGoals
-func (_mock *MockTaskGoals) NeedsInitialization(explorationID int64) bool {
-	ret := _mock.Called(explorationID)
-
-	if len(ret) == 0 {
-		panic("no return value specified for NeedsInitialization")
-	}
-
-	var r0 bool
-	if returnFunc, ok := ret.Get(0).(func(int64) bool); ok {
-		r0 = returnFunc(explorationID)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	return r0
-}
-
-// MockTaskGoals_NeedsInitialization_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'NeedsInitialization'
-type MockTaskGoals_NeedsInitialization_Call struct {
-	*mock.Call
-}
-
-// NeedsInitialization is a helper method to define mock.On call
-//   - explorationID int64
-func (_e *MockTaskGoals_Expecter) NeedsInitialization(explorationID any) *MockTaskGoals_NeedsInitialization_Call {
-	return &MockTaskGoals_NeedsInitialization_Call{Call: _e.mock.On("NeedsInitialization", explorationID)}
-}
-
-func (_c *MockTaskGoals_NeedsInitialization_Call) Run(run func(explorationID int64)) *MockTaskGoals_NeedsInitialization_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskGoals_NeedsInitialization_Call) Return(b bool) *MockTaskGoals_NeedsInitialization_Call {
-	_c.Call.Return(b)
-	return _c
-}
-
-func (_c *MockTaskGoals_NeedsInitialization_Call) RunAndReturn(run func(explorationID int64) bool) *MockTaskGoals_NeedsInitialization_Call {
+func (_c *MockTaskGoals_Initialize_Call) RunAndReturn(run func(taskInfo dto.TaskInfo, goalInputs []dto.GoalInput) []string) *MockTaskGoals_Initialize_Call {
 	_c.Call.Return(run)
 	return _c
 }
