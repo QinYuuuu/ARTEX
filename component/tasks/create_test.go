@@ -7,24 +7,10 @@ import (
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
-
-func expectCreation(t *testing.T, registry *mockruntime.MockTaskRegistry, parent string, companies bool, created taskruntime.CreatedTask) *mock.Call {
-	t.Helper()
-	return registry.EXPECT().CommitCreation(companies, mock.Anything).RunAndReturn(func(_ bool, commit func() (dto.TaskInitialState, error)) (taskruntime.CreatedTask, error) {
-		initial, err := commit()
-		if err != nil {
-			return nil, err
-		}
-		require.Equal(t, parent, initial.Info.ParentRef)
-		require.NotEmpty(t, initial.Info.ID)
-		return created, nil
-	}).Once()
-}
 
 func createdTaskForTest(t *testing.T, snapshot taskruntime.TaskSnapshot) *mockruntime.MockCreatedTask {
 	t.Helper()
@@ -51,8 +37,7 @@ func TestCreateReleasesBeforeAdmissionAndReadsFinalSnapshot(t *testing.T) {
 	created.EXPECT().Info().Return(info)
 	var events []string
 	mock.InOrder(
-		expectCreation(t, registry, "", false, created),
-		store.EXPECT().CreateTaskWithOptions(in.Description, in.Goal, db.TaskCreateOptions{}).Return(&db.Task{ID: 7}, nil).Once(),
+		registry.EXPECT().CommitCreation(dto.TaskCreation{Description: in.Description, Goal: in.Goal}).Return(created, nil).Once(),
 		created.EXPECT().BeginOperation().Return(func() { events = append(events, "release") }, true).Once(),
 		nodes.EXPECT().AddIntent(info.ExplorationID, mock.Anything, 8, []int64(nil), "seed").Run(func(int64, map[string]any, int, []int64, string) {
 			events = append(events, "prepare")
@@ -72,8 +57,7 @@ func TestCreateReturnsCommittedTaskWhenDeleting(t *testing.T) {
 	created := mockruntime.NewMockCreatedTask(t)
 	info := dto.TaskInfo{ID: "7"}
 	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().CreateTaskWithOptions("未命名任务", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7}, nil).Once()
-	expectCreation(t, registry, "", false, created)
+	registry.EXPECT().CommitCreation(dto.TaskCreation{Description: "未命名任务"}).Return(created, nil).Once()
 	created.EXPECT().Info().Return(info)
 	created.EXPECT().BeginOperation().Return(nil, false).Once()
 	created.EXPECT().Snapshot().Return(taskruntime.TaskSnapshot{Info: info}).Once()
@@ -105,14 +89,12 @@ func TestSpawnPreservesProfilePrecedenceAndLaunchOrder(t *testing.T) {
 				registry.EXPECT().TaskLLMState("3").Return(taskruntime.LLMState{ProfileID: &profile}, true).Once()
 			}
 			info := dto.TaskInfo{ID: "7", ExplorationID: 70, ParentRef: "3", Description: "未命名任务", Goal: "goal"}
-			want := db.TaskCreateOptions{SourceTaskIDs: []int64{2}, LLMProfileIDs: []int64{profile}, PlanHeartbeatSeconds: 15}
+			want := dto.TaskCreateOptions{SourceTaskIDs: []int64{2}, LLMProfileIDs: []int64{profile}, PlanHeartbeatSeconds: 15}
 			created.EXPECT().Info().Return(info)
 			released := false
-			row := &db.Task{ID: 7}
 			mock.InOrder(
 				registry.EXPECT().Exists("2").Return(true).Once(),
-				expectCreation(t, registry, "3", false, created),
-				tasks.EXPECT().CreateTaskWithOptions(info.Description, info.Goal, want).Return(row, nil).Once(),
+				registry.EXPECT().CommitCreation(dto.TaskCreation{Description: info.Description, Goal: info.Goal, ParentRef: "3", Options: want}).Return(created, nil).Once(),
 				tasks.EXPECT().SetParentRef(int64(7), "3").Return(errors.New("parent write failed")).Once(),
 				created.EXPECT().BeginOperation().Return(func() { released = true }, true).Once(),
 				nodes.EXPECT().AddIntent(info.ExplorationID, mock.Anything, 8, []int64(nil), "seed").Return(1, nil).Once(),
@@ -122,7 +104,6 @@ func TestSpawnPreservesProfilePrecedenceAndLaunchOrder(t *testing.T) {
 			id, err := s.Spawn(t.Context(), spawn)
 			require.NoError(t, err)
 			require.Equal(t, "7", id)
-			require.Empty(t, row.ParentRef)
 		})
 	}
 }
@@ -153,13 +134,13 @@ func TestCreateOptionsPreserveSelectionAndRuleOrder(t *testing.T) {
 			{Enabled: false, Action: "allow", Kind: "domain", Pattern: "example.org"},
 		},
 	}
-	require.Equal(t, db.TaskCreateOptions{
+	require.Equal(t, dto.TaskCreateOptions{
 		Name: "child", CategoryID: new(int64(5)), SourceTaskIDs: []int64{9, 7}, CompanyIDs: []int64{3, 1},
 		LLMProfileIDs: []int64{8, 4}, TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: new(false),
-		InterceptRules: []db.TaskInterceptRuleInput{
+		InterceptRules: []dto.TaskAssetInterceptRuleInput{
 			{Enabled: true, Action: "block", Kind: "domain", Pattern: "example.com", Note: "first"},
 			{Enabled: false, Action: "allow", Kind: "domain", Pattern: "example.org"},
 		},
 	}, createOptions(in))
-	require.Equal(t, db.TaskCreateOptions{}, createOptions(dto.TaskCreate{}))
+	require.Equal(t, dto.TaskCreateOptions{}, createOptions(dto.TaskCreate{}))
 }

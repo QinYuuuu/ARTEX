@@ -7,8 +7,6 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/activity"
 	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
@@ -135,15 +133,15 @@ func (e *engine) Touch(id string) {
 	}
 }
 
-func (e *engine) EmitTaskActivity(id string, activity Activity) (dto.Activity, error) {
+func (e *engine) EmitTaskActivity(id string, activity Activity) (dto.ActivityEvent, error) {
 	task, ok := e.resources.Runs.Index.LookupExact(id)
 	if !ok {
-		return dto.Activity{}, apperrors.New(apperrors.NotFound, "task not found")
+		return dto.ActivityEvent{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
 	return e.resources.emitActivity(task, activity), nil
 }
 
-func (e *loopResources) emitActivity(h taskstate.Handle, a Activity) dto.Activity {
+func (e *loopResources) emitActivity(h taskstate.Handle, a Activity) dto.ActivityEvent {
 	record := dto.ActivityEvent{
 		IsError:  a.IsError,
 		Worker:   a.Worker,
@@ -152,7 +150,7 @@ func (e *loopResources) emitActivity(h taskstate.Handle, a Activity) dto.Activit
 		Detail:   a.Detail,
 		Metadata: a.Metadata,
 	}
-	return activity.FromEvent(e.Events.Emit(h.Info(), record))
+	return e.Events.Emit(h.Info(), record)
 }
 
 func (e *engine) startDeadline(t taskstate.Handle) {
@@ -184,7 +182,7 @@ func (e *engine) run(t taskstate.Handle) {
 	e.startDeadline(t)
 	// Include both open and running intents. A worker may have already claimed
 	// a seed between loop startup and this check.
-	if has, _ := e.resources.Intents.HasActiveIntent(info.ExplorationID); !has {
+	if has, _ := e.resources.Nodes.HasActiveIntent(info.ExplorationID); !has {
 		t.Notify()
 	}
 }
@@ -199,7 +197,7 @@ type loopResources struct {
 	Runs      *runState
 	Deadlines *deadlines
 	Events    *explorationruntime.Publisher
-	Intents   component.TaskIntents
+	Nodes     db.ExplorationNodeStore
 	Resolve   agentResolver
 }
 

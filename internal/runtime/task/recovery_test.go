@@ -1,11 +1,9 @@
-package tasks
+package task
 
 import (
-	"errors"
 	"testing"
 	"time"
 
-	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
 	"github.com/stretchr/testify/require"
@@ -24,20 +22,17 @@ func TestRecoveryReturnsDetachedTaskState(t *testing.T) {
 		LLMProfileID: &profile, ActiveLLMProfileID: &active, LLMProfileIDs: []int64{8, 9},
 		LLMChainRevision: 10, LLMFailoverState: "ready", LLMFailoverReason: "reason",
 	}
-	store := mockdb.NewMockTaskStore(t)
-	store.EXPECT().ListTasks().Return([]*db.Task{row, {ID: 2}}, nil).Once()
-	states, err := (&recovery{tasks: store}).ListTasks()
-	require.NoError(t, err)
-	require.Len(t, states, 2)
-	require.Equal(t, "2", states[1].Info.ID)
-	require.Equal(t, dto.TaskLifecycle{}, states[1].Lifecycle)
-	require.Equal(t, dto.TaskLLMState{}, states[1].LLM)
-	info := states[0].Info
+	initial := initialState(row)
+	empty := initialState(&db.Task{ID: 2})
+	require.Equal(t, "2", empty.Info.ID)
+	require.Equal(t, dto.TaskLifecycle{}, empty.Lifecycle)
+	require.Equal(t, dto.TaskLLMState{}, empty.LLM)
+	info := initial.Info
 	require.Equal(t, dto.TaskInfo{
 		ID: "1", ExplorationID: 2, Description: "description", Goal: "goal", CreatedAt: at.Unix(),
 		ParentRef: "parent", TimeoutSeconds: 300, PlanHeartbeatSeconds: 600, CoverageEnabled: true,
 	}, info)
-	state, model := states[0].Lifecycle, states[0].LLM
+	state, model := initial.Lifecycle, initial.LLM
 	require.Equal(t, "task", state.Name)
 	require.Equal(t, "running", state.Status)
 	require.True(t, state.Paused)
@@ -55,7 +50,7 @@ func TestRecoveryReturnsDetachedTaskState(t *testing.T) {
 		ProfileID: &profile, ActiveID: &active, ProfileIDs: []int64{8, 9},
 		ChainRevision: 10, FailoverState: "ready", FailoverReason: "reason",
 	}, model)
-	// The component's result must not share mutable fields with the row.
+	// The snapshot must not share mutable fields with the row.
 	category, profile, active = 99, 99, 99
 	row.SourceTaskIDs[0], row.CompanyIDs[0], row.LLMProfileIDs[0] = 99, 99, 99
 	require.EqualValues(t, 7, *state.CategoryID)
@@ -64,13 +59,4 @@ func TestRecoveryReturnsDetachedTaskState(t *testing.T) {
 	require.Equal(t, []int64{3}, state.SourceTaskIDs)
 	require.Equal(t, []int64{4}, state.CompanyIDs)
 	require.Equal(t, []int64{8, 9}, model.ProfileIDs)
-}
-
-func TestRecoveryDiscardsPartialRead(t *testing.T) {
-	store := mockdb.NewMockTaskStore(t)
-	failure := errors.New("read failed")
-	store.EXPECT().ListTasks().Return([]*db.Task{{ID: 1}}, failure).Once()
-	states, err := (&recovery{tasks: store}).ListTasks()
-	require.ErrorIs(t, err, failure)
-	require.Nil(t, states)
 }

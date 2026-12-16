@@ -224,22 +224,8 @@ func normalizeHeartbeat(sec int) int {
 	return sec
 }
 
-// TaskCreateOptions contains the task data that must be committed atomically
-// with the task/exploration row.
-type TaskCreateOptions struct {
-	Name                 string // 可选任务名称;空=未命名
-	CategoryID           *int64
-	SourceTaskIDs        []int64
-	CompanyIDs           []int64
-	LLMProfileIDs        []int64
-	TimeoutSeconds       int
-	PlanHeartbeatSeconds int
-	// CoverageEnabled 是「资产覆盖度功能」开关;nil=默认开(true)，让不关心该开关的创建
-	// 路径(编排 spawn、老 API)沿用原行为。仅 web 创建任务时可显式传 false 关闭。
-	CoverageEnabled *bool
-	// InterceptRules 是任务级资产拦截规则,创建时随任务在同一事务内写入 task_intercept_rules。
-	InterceptRules []TaskInterceptRuleInput
-}
+// TaskCreateOptions is shared by the task registry and the atomic insert.
+type TaskCreateOptions = dto.TaskCreateOptions
 
 // CreateTaskWithOptions creates an exploration, task, direct source relations,
 // and the ordered task LLM chain in one transaction. The timeout starts at the

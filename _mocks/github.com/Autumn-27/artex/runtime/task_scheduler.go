@@ -203,16 +203,16 @@ func (_c *MockTaskScheduler_BeginDelete_Call) RunAndReturn(run func(s string) bo
 }
 
 // CommitPause provides a mock function for the type MockTaskScheduler
-func (_mock *MockTaskScheduler) CommitPause(id string, cause task.PauseCause, validate func(task.LifecycleState) error) error {
-	ret := _mock.Called(id, cause, validate)
+func (_mock *MockTaskScheduler) CommitPause(id string, cause task.PauseCause) error {
+	ret := _mock.Called(id, cause)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CommitPause")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(string, task.PauseCause, func(task.LifecycleState) error) error); ok {
-		r0 = returnFunc(id, cause, validate)
+	if returnFunc, ok := ret.Get(0).(func(string, task.PauseCause) error); ok {
+		r0 = returnFunc(id, cause)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -227,12 +227,11 @@ type MockTaskScheduler_CommitPause_Call struct {
 // CommitPause is a helper method to define mock.On call
 //   - id string
 //   - cause task.PauseCause
-//   - validate func(task.LifecycleState) error
-func (_e *MockTaskScheduler_Expecter) CommitPause(id any, cause any, validate any) *MockTaskScheduler_CommitPause_Call {
-	return &MockTaskScheduler_CommitPause_Call{Call: _e.mock.On("CommitPause", id, cause, validate)}
+func (_e *MockTaskScheduler_Expecter) CommitPause(id any, cause any) *MockTaskScheduler_CommitPause_Call {
+	return &MockTaskScheduler_CommitPause_Call{Call: _e.mock.On("CommitPause", id, cause)}
 }
 
-func (_c *MockTaskScheduler_CommitPause_Call) Run(run func(id string, cause task.PauseCause, validate func(task.LifecycleState) error)) *MockTaskScheduler_CommitPause_Call {
+func (_c *MockTaskScheduler_CommitPause_Call) Run(run func(id string, cause task.PauseCause)) *MockTaskScheduler_CommitPause_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
@@ -242,14 +241,9 @@ func (_c *MockTaskScheduler_CommitPause_Call) Run(run func(id string, cause task
 		if args[1] != nil {
 			arg1 = args[1].(task.PauseCause)
 		}
-		var arg2 func(task.LifecycleState) error
-		if args[2] != nil {
-			arg2 = args[2].(func(task.LifecycleState) error)
-		}
 		run(
 			arg0,
 			arg1,
-			arg2,
 		)
 	})
 	return _c
@@ -260,7 +254,7 @@ func (_c *MockTaskScheduler_CommitPause_Call) Return(err error) *MockTaskSchedul
 	return _c
 }
 
-func (_c *MockTaskScheduler_CommitPause_Call) RunAndReturn(run func(id string, cause task.PauseCause, validate func(task.LifecycleState) error) error) *MockTaskScheduler_CommitPause_Call {
+func (_c *MockTaskScheduler_CommitPause_Call) RunAndReturn(run func(id string, cause task.PauseCause) error) *MockTaskScheduler_CommitPause_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -582,8 +576,8 @@ func (_c *MockTaskScheduler_ReconcileNow_Call) RunAndReturn(run func()) *MockTas
 }
 
 // ResumePaused provides a mock function for the type MockTaskScheduler
-func (_mock *MockTaskScheduler) ResumePaused(id string, validate func(task.LifecycleState) error) (bool, error) {
-	ret := _mock.Called(id, validate)
+func (_mock *MockTaskScheduler) ResumePaused(id string) (bool, error) {
+	ret := _mock.Called(id)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ResumePaused")
@@ -591,16 +585,16 @@ func (_mock *MockTaskScheduler) ResumePaused(id string, validate func(task.Lifec
 
 	var r0 bool
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, func(task.LifecycleState) error) (bool, error)); ok {
-		return returnFunc(id, validate)
+	if returnFunc, ok := ret.Get(0).(func(string) (bool, error)); ok {
+		return returnFunc(id)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string, func(task.LifecycleState) error) bool); ok {
-		r0 = returnFunc(id, validate)
+	if returnFunc, ok := ret.Get(0).(func(string) bool); ok {
+		r0 = returnFunc(id)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(string, func(task.LifecycleState) error) error); ok {
-		r1 = returnFunc(id, validate)
+	if returnFunc, ok := ret.Get(1).(func(string) error); ok {
+		r1 = returnFunc(id)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -614,24 +608,18 @@ type MockTaskScheduler_ResumePaused_Call struct {
 
 // ResumePaused is a helper method to define mock.On call
 //   - id string
-//   - validate func(task.LifecycleState) error
-func (_e *MockTaskScheduler_Expecter) ResumePaused(id any, validate any) *MockTaskScheduler_ResumePaused_Call {
-	return &MockTaskScheduler_ResumePaused_Call{Call: _e.mock.On("ResumePaused", id, validate)}
+func (_e *MockTaskScheduler_Expecter) ResumePaused(id any) *MockTaskScheduler_ResumePaused_Call {
+	return &MockTaskScheduler_ResumePaused_Call{Call: _e.mock.On("ResumePaused", id)}
 }
 
-func (_c *MockTaskScheduler_ResumePaused_Call) Run(run func(id string, validate func(task.LifecycleState) error)) *MockTaskScheduler_ResumePaused_Call {
+func (_c *MockTaskScheduler_ResumePaused_Call) Run(run func(id string)) *MockTaskScheduler_ResumePaused_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
 			arg0 = args[0].(string)
 		}
-		var arg1 func(task.LifecycleState) error
-		if args[1] != nil {
-			arg1 = args[1].(func(task.LifecycleState) error)
-		}
 		run(
 			arg0,
-			arg1,
 		)
 	})
 	return _c
@@ -642,7 +630,7 @@ func (_c *MockTaskScheduler_ResumePaused_Call) Return(queued bool, err error) *M
 	return _c
 }
 
-func (_c *MockTaskScheduler_ResumePaused_Call) RunAndReturn(run func(id string, validate func(task.LifecycleState) error) (bool, error)) *MockTaskScheduler_ResumePaused_Call {
+func (_c *MockTaskScheduler_ResumePaused_Call) RunAndReturn(run func(id string) (bool, error)) *MockTaskScheduler_ResumePaused_Call {
 	_c.Call.Return(run)
 	return _c
 }

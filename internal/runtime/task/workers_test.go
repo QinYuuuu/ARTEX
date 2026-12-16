@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
@@ -34,14 +33,14 @@ func testWorkers() *workers {
 
 func TestDetachedClaimFailureReleasesOperation(t *testing.T) {
 	e := testWorkers()
-	intents := mockcomponent.NewMockTaskIntents(t)
-	e.resources.Intents = intents
+	nodes := mockdb.NewMockExplorationNodeStore(t)
+	e.resources.Nodes = nodes
 	e.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) {
 		return nil, &agent.Worker{}
 	}
 	task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})
 	failure := errors.New("claim failed")
-	intents.EXPECT().ClaimPaused(int64(70), int64(10)).Run(func(int64, int64) {
+	nodes.EXPECT().GetNode(int64(70), int64(10)).Run(func(int64, int64) {
 		require.EqualValues(t, 1, e.resources.Runs.InflightCount("7"))
 	}).Return(nil, failure).Once()
 	err := e.RunDetachedIntent(t.Context(), task, 10, "request", "message", "resolved")
@@ -70,12 +69,12 @@ func TestWorkerLoopSurvivesRolledBackDeletion(t *testing.T) {
 			begin:  func() { e.resources.Runs.BeginDelete("7") },
 		}
 		e.resources.Runs.Index.Write(func(w taskstate.Writer) { w.Put(task) })
-		intents := mockcomponent.NewMockTaskIntents(t)
-		e.resources.Intents = intents
+		nodes := mockdb.NewMockExplorationNodeStore(t)
+		e.resources.Nodes = nodes
 		e.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} }
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		intents.EXPECT().ClaimNext(int64(70), "worker").Run(func(int64, string) { cancel() }).Return(nil).Once()
+		nodes.EXPECT().Frontier(int64(70), 20).Run(func(int64, int) { cancel() }).Return(nil, nil).Once()
 		go e.Loop(ctx, task, "worker")
 		synctest.Wait()
 		require.True(t, e.resources.Runs.IsDeleting("7"))

@@ -3,7 +3,6 @@ package startup
 import (
 	"testing"
 
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
@@ -117,7 +116,7 @@ func TestBindingSharesStartupState(t *testing.T) {
 	require.Same(t, models, borrowed)
 	registry, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
-	createTaskForTest(t, registry, dto.TaskInitialState{Info: dto.TaskInfo{ID: "7"}})
+	s.createTaskForTest(t, registry, db.Task{ID: 7})
 	require.NotNil(t, s.agents.OnApplied)
 	s.agents.OnApplied()
 	require.Equal(t, "7", s.registry.ActiveID())

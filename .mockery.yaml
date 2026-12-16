@@ -3,6 +3,11 @@ dir: '{{.ConfigDir}}/_mocks/{{.SrcPackagePath}}'
 packages:
   github.com/Autumn-27/artex/agent:
     interfaces:
+      AgentOptions:
+        config:
+          pkgname: mock_agent
+          structname: MockAgentOptions
+          filename: agent_options.go
       ToolAssembler:
         config:
           dir: "{{.ConfigDir}}/_mocks/{{.SrcPackagePath}}/assembly"
@@ -33,11 +38,6 @@ packages:
           pkgname: mock_component
           structname: MockTaskCategories
           filename: task_categories.go
-      AgentOptions:
-        config:
-          pkgname: mock_component
-          structname: MockAgentOptions
-          filename: agent_options.go
       AgentConfigs:
         config:
           pkgname: mock_component
@@ -178,26 +178,6 @@ packages:
           pkgname: mock_component
           structname: MockTaskArchive
           filename: task_archive.go
-      TaskRecovery:
-        config:
-          pkgname: mock_component
-          structname: MockTaskRecovery
-          filename: task_recovery.go
-      TaskIntents:
-        config:
-          pkgname: mock_component
-          structname: MockTaskIntents
-          filename: task_intents.go
-      ActivityWriter:
-        config:
-          pkgname: mock_component
-          structname: MockActivityWriter
-          filename: activity_writer.go
-      TaskGoals:
-        config:
-          pkgname: mock_component
-          structname: MockTaskGoals
-          filename: task_goals.go
       Tasks:
         config:
           pkgname: mock_component

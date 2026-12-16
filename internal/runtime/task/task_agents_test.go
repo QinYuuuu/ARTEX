@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockagent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
@@ -45,13 +45,13 @@ func (m *testModels) LoadProfileConfig(id int64) (dto.ModelConfig, bool) {
 	return m.profiles[id].cfg, m.ProfileAvailable(id)
 }
 
-func agentFixture(t *testing.T) (*agentCache, *testModels, *mockcomponent.MockAgentOptions) {
+func agentFixture(t *testing.T) (*agentCache, *testModels, *mockagent.MockAgentOptions) {
 	t.Helper()
 	models := &testModels{profiles: map[int64]testProvider{
 		1: {prov: &scriptedLLMProvider{}},
 		2: {prov: &scriptedLLMProvider{}},
 	}}
-	options := mockcomponent.NewMockAgentOptions(t)
+	options := mockagent.NewMockAgentOptions(t)
 	e := testEngine()
 	e.agents = &agentCache{
 		dir: t.TempDir(), options: options, proxy: testProxy{}, control: e.control,

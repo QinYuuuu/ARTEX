@@ -5,8 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	mockagent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent"
 	mockassembly "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/agent/assembly"
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/agent"
@@ -29,7 +29,7 @@ func TestChatUnavailableReasonUsesProfileStore(t *testing.T) {
 }
 
 type agentEnv struct {
-	options *mockcomponent.MockAgentOptions
+	options *mockagent.MockAgentOptions
 	onBuild func()
 	applied int
 }
@@ -77,7 +77,7 @@ func agentFixture(t *testing.T) (Execution, *agentEnv, *agentProfiles) {
 	t.Cleanup(r.Close)
 	r.agents = agentBindings{}
 	env := &agentEnv{
-		options: mockcomponent.NewMockAgentOptions(t),
+		options: mockagent.NewMockAgentOptions(t),
 	}
 	env.options.EXPECT().CurrentWebSearch().Run(func() {
 		if env.onBuild != nil {

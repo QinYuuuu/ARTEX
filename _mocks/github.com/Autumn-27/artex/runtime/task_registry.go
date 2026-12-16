@@ -331,8 +331,8 @@ func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) RunAndReturn(run func(n i
 }
 
 // CommitCreation provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) CommitCreation(withCompanies bool, commit func() (dto.TaskInitialState, error)) (task.CreatedTask, error) {
-	ret := _mock.Called(withCompanies, commit)
+func (_mock *MockTaskRegistry) CommitCreation(in dto.TaskCreation) (task.CreatedTask, error) {
+	ret := _mock.Called(in)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CommitCreation")
@@ -340,18 +340,18 @@ func (_mock *MockTaskRegistry) CommitCreation(withCompanies bool, commit func() 
 
 	var r0 task.CreatedTask
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(bool, func() (dto.TaskInitialState, error)) (task.CreatedTask, error)); ok {
-		return returnFunc(withCompanies, commit)
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreation) (task.CreatedTask, error)); ok {
+		return returnFunc(in)
 	}
-	if returnFunc, ok := ret.Get(0).(func(bool, func() (dto.TaskInitialState, error)) task.CreatedTask); ok {
-		r0 = returnFunc(withCompanies, commit)
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreation) task.CreatedTask); ok {
+		r0 = returnFunc(in)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(task.CreatedTask)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(bool, func() (dto.TaskInitialState, error)) error); ok {
-		r1 = returnFunc(withCompanies, commit)
+	if returnFunc, ok := ret.Get(1).(func(dto.TaskCreation) error); ok {
+		r1 = returnFunc(in)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -364,25 +364,19 @@ type MockTaskRegistry_CommitCreation_Call struct {
 }
 
 // CommitCreation is a helper method to define mock.On call
-//   - withCompanies bool
-//   - commit func() (dto.TaskInitialState, error)
-func (_e *MockTaskRegistry_Expecter) CommitCreation(withCompanies any, commit any) *MockTaskRegistry_CommitCreation_Call {
-	return &MockTaskRegistry_CommitCreation_Call{Call: _e.mock.On("CommitCreation", withCompanies, commit)}
+//   - in dto.TaskCreation
+func (_e *MockTaskRegistry_Expecter) CommitCreation(in any) *MockTaskRegistry_CommitCreation_Call {
+	return &MockTaskRegistry_CommitCreation_Call{Call: _e.mock.On("CommitCreation", in)}
 }
 
-func (_c *MockTaskRegistry_CommitCreation_Call) Run(run func(withCompanies bool, commit func() (dto.TaskInitialState, error))) *MockTaskRegistry_CommitCreation_Call {
+func (_c *MockTaskRegistry_CommitCreation_Call) Run(run func(in dto.TaskCreation)) *MockTaskRegistry_CommitCreation_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 bool
+		var arg0 dto.TaskCreation
 		if args[0] != nil {
-			arg0 = args[0].(bool)
-		}
-		var arg1 func() (dto.TaskInitialState, error)
-		if args[1] != nil {
-			arg1 = args[1].(func() (dto.TaskInitialState, error))
+			arg0 = args[0].(dto.TaskCreation)
 		}
 		run(
 			arg0,
-			arg1,
 		)
 	})
 	return _c
@@ -393,7 +387,7 @@ func (_c *MockTaskRegistry_CommitCreation_Call) Return(createdTask task.CreatedT
 	return _c
 }
 
-func (_c *MockTaskRegistry_CommitCreation_Call) RunAndReturn(run func(withCompanies bool, commit func() (dto.TaskInitialState, error)) (task.CreatedTask, error)) *MockTaskRegistry_CommitCreation_Call {
+func (_c *MockTaskRegistry_CommitCreation_Call) RunAndReturn(run func(in dto.TaskCreation) (task.CreatedTask, error)) *MockTaskRegistry_CommitCreation_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -122,18 +122,8 @@ func (s *service) createAndLaunch(in dto.TaskCreate, parent *string) (taskruntim
 	if parent != nil {
 		ref = *parent
 	}
-	options := createOptions(in)
-	created, err := s.registry.CommitCreation(len(in.CompanyIDs) > 0, func() (dto.TaskInitialState, error) {
-		row, err := s.tasks.CreateTaskWithOptions(in.Description, in.Goal, options)
-		if err != nil {
-			return dto.TaskInitialState{}, err
-		}
-		initial := taskInitialState(row)
-		// Publish the parent before the best-effort reference write below.
-		if ref != "" {
-			initial.Info.ParentRef = ref
-		}
-		return initial, nil
+	created, err := s.registry.CommitCreation(dto.TaskCreation{
+		Description: in.Description, Goal: in.Goal, ParentRef: ref, Options: createOptions(in),
 	})
 	if err != nil {
 		return nil, err
@@ -179,7 +169,7 @@ func normalizeTaskInterceptRules(in []dto.TaskAssetInterceptRuleInput) ([]dto.Ta
 }
 
 // Preserve the original source order and nil lists when building store options.
-func createOptions(in dto.TaskCreate) db.TaskCreateOptions {
+func createOptions(in dto.TaskCreate) dto.TaskCreateOptions {
 	var sources []int64
 	if len(in.SourceTaskIDs) > 0 {
 		sources = make([]int64, 0, len(in.SourceTaskIDs))
@@ -189,11 +179,7 @@ func createOptions(in dto.TaskCreate) db.TaskCreateOptions {
 			}
 		}
 	}
-	var rules []db.TaskInterceptRuleInput
-	for _, rule := range in.InterceptRules {
-		rules = append(rules, db.TaskInterceptRuleInput(rule))
-	}
-	return db.TaskCreateOptions{
+	return dto.TaskCreateOptions{
 		Name:                 in.Name,
 		CategoryID:           in.CategoryID,
 		SourceTaskIDs:        sources,
@@ -202,6 +188,6 @@ func createOptions(in dto.TaskCreate) db.TaskCreateOptions {
 		TimeoutSeconds:       in.TimeoutSeconds,
 		PlanHeartbeatSeconds: in.PlanHeartbeatSeconds,
 		CoverageEnabled:      in.CoverageEnabled,
-		InterceptRules:       rules,
+		InterceptRules:       append([]dto.TaskAssetInterceptRuleInput(nil), in.InterceptRules...),
 	}
 }

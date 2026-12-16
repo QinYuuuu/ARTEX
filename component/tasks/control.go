@@ -52,16 +52,13 @@ func (s *service) PauseByOrchestrator(id string) error {
 }
 
 func (s *service) pause(id string, cause taskruntime.PauseCause) (dto.TaskControlResult, error) {
-	err := s.scheduler.CommitPause(id, cause, func(state taskruntime.LifecycleState) error {
-		switch {
-		case state.Terminal:
-			return errors.New("终态任务不能执行暂停")
-		case state.Paused:
-			return errors.New("任务已经暂停")
-		}
-		return nil
-	})
-	if err != nil {
+	err := s.scheduler.CommitPause(id, cause)
+	switch {
+	case errors.Is(err, taskruntime.ErrTaskTerminal):
+		return dto.TaskControlResult{}, errors.New("终态任务不能执行暂停")
+	case errors.Is(err, taskruntime.ErrTaskAlreadyPaused):
+		return dto.TaskControlResult{}, errors.New("任务已经暂停")
+	case err != nil:
 		return dto.TaskControlResult{}, err
 	}
 	log.Printf("[task] #%s 已暂停", id)
@@ -69,16 +66,13 @@ func (s *service) pause(id string, cause taskruntime.PauseCause) (dto.TaskContro
 }
 
 func (s *service) resume(id string) (dto.TaskControlResult, error) {
-	queued, err := s.scheduler.ResumePaused(id, func(state taskruntime.LifecycleState) error {
-		switch {
-		case state.Terminal:
-			return errors.New("终态任务不能执行继续")
-		case !state.Paused:
-			return errors.New("仅已暂停的任务可以继续")
-		}
-		return nil
-	})
-	if err != nil {
+	queued, err := s.scheduler.ResumePaused(id)
+	switch {
+	case errors.Is(err, taskruntime.ErrTaskTerminal):
+		return dto.TaskControlResult{}, errors.New("终态任务不能执行继续")
+	case errors.Is(err, taskruntime.ErrTaskNotPaused):
+		return dto.TaskControlResult{}, errors.New("仅已暂停的任务可以继续")
+	case err != nil:
 		return dto.TaskControlResult{}, err
 	}
 	status := "running"
@@ -177,8 +171,12 @@ func (s *service) controlIntent(ctx context.Context, id string, iid int64, actio
 		if node.State != "paused" {
 			return out, fmt.Errorf("仅已暂停的意图可以恢复")
 		}
-		if err := transitionPaused(s.nodes, expID, iid, "open"); err != nil {
+		changed, err := s.nodes.CompareAndSetIntentState(expID, iid, "paused", "open")
+		if err != nil {
 			return out, err
+		}
+		if !changed {
+			return out, fmt.Errorf("%w: 意图不再是 paused 状态", db.ErrIntentStateConflict)
 		}
 		s.registry.Notify(id)
 		out.State = "open"

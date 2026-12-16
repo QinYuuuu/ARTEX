@@ -8,7 +8,7 @@ import (
 const (
 	defaultConcurrencyLimit         = settingsruntime.DefaultConcurrencyLimit
 	settingTrafficCapture           = "traffic_capture"
-	settingAgentTrafficBinding      = "agent_traffic_binding"
+	settingAgentTrafficBinding      = settingsruntime.AgentTrafficBindingKey
 	settingWebSearchOn              = "web_search_enabled"
 	settingWebSearchBackend         = "web_search_backend"
 	settingBraveKey                 = "brave_search_api_key"
@@ -21,9 +21,9 @@ const (
 	settingLLMPoolBindFallback      = "llm_pool_bind_fallback"
 	settingConcurrencyOn            = settingsruntime.ConcurrencyEnabledKey
 	settingConcurrencyLimit         = settingsruntime.ConcurrencyLimitKey
-	settingNoaCompaction            = "noa_compaction"
-	settingConstraintsInjectPlanner = "constraints_inject_planner"
-	settingConstraintsInjectWorker  = "constraints_inject_worker"
+	settingNoaCompaction            = settingsruntime.NoaCompactionKey
+	settingConstraintsInjectPlanner = settingsruntime.ConstraintsInjectPlannerKey
+	settingConstraintsInjectWorker  = settingsruntime.ConstraintsInjectWorkerKey
 	settingNotifyEnabled            = "notify_enabled"
 	settingNotifyPublicBaseURL      = "notify_public_base_url"
 	settingNotifyDigestMinutes      = "notify_digest_interval_min"

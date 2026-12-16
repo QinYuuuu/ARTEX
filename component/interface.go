@@ -9,17 +9,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 )
 
-// AgentOptions provides global settings, role limits and per-run prompts.
-type AgentOptions interface {
-	CurrentWebSearch() dto.WebSearchOptions
-	NoaCompactionEnabled() bool
-	FindingTrafficBindingEnabled() bool
-	InjectPlannerConstraints() bool
-	InjectWorkerConstraints() bool
-	RunPrompts(key string) dto.AgentPrompts
-	RoleOptions(key string) dto.AgentRunOptions
-}
-
 // AgentConfigs manages Agent configuration, prompts, triggers and resource visibility.
 // Prepare preserves lookup and permission checks
 // before HTTP body decoding; the returned target contains only value state.
@@ -154,33 +143,6 @@ type Tasks interface {
 	DeleteConstraint(context.Context, string, int64) error
 	UpdateLLM(context.Context, string, dto.TaskLLMPatch) (dto.TaskLLMUpdateResult, error)
 	LLMResolution(context.Context, string) (dto.TaskLLMRoles, error)
-}
-
-// ActivityWriter appends one engine event and returns its committed sequence.
-type ActivityWriter interface {
-	Append(dto.TaskInfo, dto.ActivityEvent) (int64, error)
-}
-
-// TaskRecovery loads committed task values for startup and archive restoration.
-type TaskRecovery interface {
-	ListTasks() ([]dto.TaskInitialState, error)
-}
-
-// TaskIntents owns exploration checks and conditional intent transitions
-// used by the task engine. The engine owns execution and cancellation.
-type TaskIntents interface {
-	ResetRunningIntents(expID int64) (int64, error)
-	HasOpenGoal(expID int64) (bool, error)
-	HasActiveIntent(expID int64) (bool, error)
-	ClaimNext(expID int64, worker string) *dto.WorkerIntent
-	ClaimPaused(expID, id int64) (*dto.WorkerIntent, error)
-	TransitionRunning(expID, id int64, next string) error
-	BlockForQuota(expID, id int64) error
-}
-
-// TaskGoals prepares initial objectives before the task engine starts.
-type TaskGoals interface {
-	Initialize(dto.TaskInfo, []dto.GoalInput) []string
 }
 
 // TaskArchive encodes consistent task data into cold archive snapshots.

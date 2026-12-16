@@ -8,7 +8,7 @@ import (
 	"runtime/debug"
 	"slices"
 
-	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/common/dto"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -32,14 +32,25 @@ type ToolAssembler interface {
 	Resolve(ctx context.Context, agentKey string, tools []actool.CoreTool) []actool.CoreTool
 }
 
+// AgentOptions provides global settings, role limits and per-run prompts.
+type AgentOptions interface {
+	CurrentWebSearch() dto.WebSearchOptions
+	NoaCompactionEnabled() bool
+	FindingTrafficBindingEnabled() bool
+	InjectPlannerConstraints() bool
+	InjectWorkerConstraints() bool
+	RunPrompts(key string) dto.AgentPrompts
+	RoleOptions(key string) dto.AgentRunOptions
+}
+
 // Cached agents receive these dependencies before publication. Configuration
 // values and tool sessions are resolved separately for each invocation.
 type agentConfig struct {
-	options   component.AgentOptions
+	options   AgentOptions
 	assembler ToolAssembler
 }
 
-func (a *agentConfig) SetAgentOptions(options component.AgentOptions) {
+func (a *agentConfig) SetAgentOptions(options AgentOptions) {
 	a.options = options
 }
 

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"testing/synctest"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
@@ -158,8 +157,8 @@ func TestChatStartsModelOnApplicationLifetime(t *testing.T) {
 		chat := s.engine.Chat()
 		sessions := mockdb.NewMockMainSessionStore(t)
 		s.engine.chat.(*taskChat).sessions = sessions
-		writer := mockcomponent.NewMockActivityWriter(t)
-		s.Events.Writer = writer
+		writer := mockdb.NewMockExplorationActivityStore(t)
+		s.Events.Activities = writer
 		info := task.Info()
 		wait := make(chan struct{})
 		responder := &chatResponder{notifyGoals: true, respond: func(ctx context.Context, emit func(db.Activity)) error {
@@ -168,21 +167,21 @@ func TestChatStartsModelOnApplicationLifetime(t *testing.T) {
 			return nil
 		}}
 		useChatAgent(s, responder)
-		var human dto.ActivityEvent
+		var human db.Activity
 		mock.InOrder(
 			sessions.EXPECT().CurrentMainSeg(int64(70)).Return(3, nil).Once(),
-			writer.EXPECT().Append(info, mock.Anything).Run(func(_ dto.TaskInfo, event dto.ActivityEvent) {
+			writer.EXPECT().AppendActivity(info.ExplorationID, mock.Anything).Run(func(_ int64, event db.Activity) {
 				require.True(t, chat.Busy("7"))
 				human = event
 			}).Return(1, nil).Once(),
-			writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "main", Kind: "text", Summary: "reply", MainSeg: new(3)}).Return(2, nil).Once(),
+			writer.EXPECT().AppendActivity(info.ExplorationID, db.Activity{Worker: "main", Kind: "text", Summary: "reply", MainSeg: new(3)}).Return(2, nil).Once(),
 		)
 		in := dto.ChatInput{Message: "question", Seg: new(-1), Attachments: []dto.ChatAttachment{{Name: "a.txt", Path: "uploads/a.txt", Size: 1}}}
 		submission := dto.ChatSubmission{Input: in, AgentMessage: "expanded", Fallback: dto.ChatFallback{Action: dto.ChatAddHint, Text: "unused"}}
 		out, err := chat.BeginTurn("7", submission)
 		require.NoError(t, err)
 		require.Equal(t, dto.ChatResult{Accepted: true, Mode: "llm"}, out)
-		require.Equal(t, dto.ActivityEvent{Worker: "mainagent", Kind: "user", Summary: "question", Detail: human.Detail, MainSeg: new(3)}, human)
+		require.Equal(t, db.Activity{Worker: "mainagent", Kind: "user", Summary: "question", Detail: human.Detail, MainSeg: new(3)}, human)
 		require.JSONEq(t, `{"text":"question","attachments":[{"name":"a.txt","path":"uploads/a.txt","size":1}]}`, human.Detail)
 		// The request can release its input as soon as BeginTurn returns.
 		in.Attachments[0].Path = "changed"
@@ -217,15 +216,15 @@ func TestChatShutdownWaitsForFinalErrorWrite(t *testing.T) {
 		s, task := chatFixture(t)
 		chat := s.engine.Chat()
 		s.engine.chat.(*taskChat).sessions = mockdb.NewMockMainSessionStore(t)
-		writer := mockcomponent.NewMockActivityWriter(t)
-		s.Events.Writer = writer
+		writer := mockdb.NewMockExplorationActivityStore(t)
+		s.Events.Activities = writer
 		info := task.Info()
 		unblock := make(chan struct{})
 		writing := make(chan struct{})
 		mock.InOrder(
-			writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "mainagent", Kind: "user", Summary: "hi", MainSeg: new(0)}).Return(1, nil).Once(),
-			writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "mainagent", Kind: "text", Summary: "（主 Agent 出错：failed）", MainSeg: new(0), IsError: true}).
-				Run(func(dto.TaskInfo, dto.ActivityEvent) { close(writing); <-unblock }).Return(2, nil).Once(),
+			writer.EXPECT().AppendActivity(info.ExplorationID, db.Activity{Worker: "mainagent", Kind: "user", Summary: "hi", MainSeg: new(0)}).Return(1, nil).Once(),
+			writer.EXPECT().AppendActivity(info.ExplorationID, db.Activity{Worker: "mainagent", Kind: "text", Summary: "（主 Agent 出错：failed）", MainSeg: new(0), IsError: true}).
+				Run(func(int64, db.Activity) { close(writing); <-unblock }).Return(2, nil).Once(),
 		)
 		responder := &chatResponder{respond: func(context.Context, func(db.Activity)) error { return errors.New("failed") }}
 		useChatAgent(s, responder)
@@ -258,9 +257,9 @@ func TestChatStopSuppressesCancellationErrorUntilModelReturns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, task := chatFixture(t)
 		chat := s.engine.Chat()
-		writer := mockcomponent.NewMockActivityWriter(t)
-		s.Events.Writer = writer
-		writer.EXPECT().Append(task.Info(), dto.ActivityEvent{Worker: "mainagent", Kind: "user", Summary: "hi", MainSeg: new(2)}).Return(1, nil).Once()
+		writer := mockdb.NewMockExplorationActivityStore(t)
+		s.Events.Activities = writer
+		writer.EXPECT().AppendActivity(task.Info().ExplorationID, db.Activity{Worker: "mainagent", Kind: "user", Summary: "hi", MainSeg: new(2)}).Return(1, nil).Once()
 		unblock := make(chan struct{})
 		responder := &chatResponder{respond: func(ctx context.Context, _ func(db.Activity)) error {
 			<-ctx.Done()
@@ -305,12 +304,12 @@ func TestChatRuleReplyIsSynchronous(t *testing.T) {
 			s.Nodes = nodes
 			assets := mockdb.NewMockAssetStore(t)
 			chat.assets = assets
-			writer := mockcomponent.NewMockActivityWriter(t)
-			s.Events.Writer = writer
+			writer := mockdb.NewMockExplorationActivityStore(t)
+			s.Events.Activities = writer
 			info := task.Info()
 			expID := info.ExplorationID
-			user := writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "mainagent", Kind: "user", Summary: tt.message, MainSeg: new(4)}).Return(1, nil).Once()
-			reply := writer.EXPECT().Append(info, dto.ActivityEvent{Worker: "mainagent", Kind: "text", Summary: tt.reply, MainSeg: new(4)}).Run(func(dto.TaskInfo, dto.ActivityEvent) {
+			user := writer.EXPECT().AppendActivity(info.ExplorationID, db.Activity{Worker: "mainagent", Kind: "user", Summary: tt.message, MainSeg: new(4)}).Return(1, nil).Once()
+			reply := writer.EXPECT().AppendActivity(info.ExplorationID, db.Activity{Worker: "mainagent", Kind: "text", Summary: tt.reply, MainSeg: new(4)}).Run(func(int64, db.Activity) {
 				require.True(t, chat.Busy("7"))
 			}).Return(2, nil).Once()
 			segment := sessions.EXPECT().CurrentMainSeg(expID).Return(4, nil).Once()
@@ -337,9 +336,9 @@ func TestChatRuleReplyIsSynchronous(t *testing.T) {
 func TestChatReleasesTurnWhenTaskDisappearsBeforeRuleReply(t *testing.T) {
 	s, task := chatFixture(t)
 	chat := s.engine.Chat()
-	writer := mockcomponent.NewMockActivityWriter(t)
-	s.Events.Writer = writer
-	writer.EXPECT().Append(task.Info(), dto.ActivityEvent{Worker: "mainagent", Kind: "user", Summary: "hi", MainSeg: new(0)}).Run(func(dto.TaskInfo, dto.ActivityEvent) {
+	writer := mockdb.NewMockExplorationActivityStore(t)
+	s.Events.Activities = writer
+	writer.EXPECT().AppendActivity(task.Info().ExplorationID, db.Activity{Worker: "mainagent", Kind: "user", Summary: "hi", MainSeg: new(0)}).Run(func(int64, db.Activity) {
 		s.Runs.Index.Forget("7", 7)
 	}).Return(1, nil).Once()
 	out, err := chat.BeginTurn("7", dto.ChatSubmission{Input: dto.ChatInput{Message: "hi"}})

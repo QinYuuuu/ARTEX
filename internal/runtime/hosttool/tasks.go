@@ -9,7 +9,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -23,7 +22,7 @@ type TaskActions interface {
 }
 
 type Tasks struct {
-	Options    component.AgentOptions
+	Options    agent.AgentOptions
 	runtime    taskstate.Runtime
 	Actions    TaskActions
 	Activities db.ActivityStore

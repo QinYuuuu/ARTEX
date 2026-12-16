@@ -16,7 +16,6 @@ import (
 
 // execution binds task creation and recovery to the application scheduler.
 type execution struct {
-	Recovery    component.TaskRecovery
 	Interceptor component.Intercept
 	Scheduler   *scheduler
 }
@@ -29,16 +28,14 @@ type ExecutionConfig struct {
 	Context          context.Context
 	Users            lifecycle.Group
 	Tasks            db.TaskStore
-	Recovery         component.TaskRecovery
 	Settings         db.SettingsStore
 	Nodes            db.ExplorationNodeStore
-	Intents          component.TaskIntents
+	Edges            db.ExplorationEdgeStore
 	Interceptor      component.Intercept
 	Events           *explorationruntime.Publisher
 	RequestReconcile func(func())
 	Models           Models
-	Goals            component.TaskGoals
-	Options          component.AgentOptions
+	Options          agent.AgentOptions
 	Proxy            interface{ Snapshot() (string, string) }
 	Recorder         agent.FindingRecorder
 	Profiles         db.LLMStore
@@ -57,8 +54,8 @@ func (p *PreparedExecution) Engine() Engine { return p.exec.Scheduler.engine }
 
 func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution, error) {
 	owner, _ := registry.(*taskRegistry)
-	if owner == nil || in.Tasks == nil || in.Settings == nil || in.Nodes == nil || in.Users == nil || in.Events == nil ||
-		in.RequestReconcile == nil || in.Models == nil || in.Goals == nil || in.Options == nil || in.Proxy == nil {
+	if owner == nil || in.Tasks == nil || in.Settings == nil || in.Nodes == nil || in.Edges == nil ||
+		in.Users == nil || in.Events == nil || in.RequestReconcile == nil || in.Models == nil || in.Options == nil || in.Proxy == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}
 	runs := newRuns()
@@ -67,7 +64,7 @@ func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution
 	// One execution binding shares its operation barriers, timers and live work.
 	resources := &loopResources{
 		Runs: runs, Deadlines: &deadlines{Runs: runs, Store: in.Tasks},
-		Events: in.Events, Intents: in.Intents,
+		Events: in.Events, Nodes: in.Nodes,
 	}
 	control := &workControl{}
 	e := &engine{
@@ -84,14 +81,14 @@ func PrepareExecution(registry Registry, in ExecutionConfig) (*PreparedExecution
 	e.evictAgents = e.agents.evict
 	resources.Resolve = e.agents.resolve
 	s := &scheduler{
-		Goals: in.Goals, decompose: e.agents.decomposeGoals,
-		Runs: runs, engine: e,
-		Store: in.Tasks, Settings: in.Settings, Nodes: in.Nodes, Events: in.Events,
+		decompose: e.agents.decomposeGoals,
+		Runs:      runs, engine: e,
+		Store: in.Tasks, Settings: in.Settings, Nodes: in.Nodes, Edges: in.Edges, Events: in.Events,
 		Deadlines: resources.Deadlines, requestReconcile: in.RequestReconcile,
 	}
 	e.chat = newTaskChat(s)
 	return &PreparedExecution{owner: owner, exec: execution{
-		Recovery: in.Recovery, Interceptor: in.Interceptor, Scheduler: s,
+		Interceptor: in.Interceptor, Scheduler: s,
 	}}, nil
 }
 
@@ -142,11 +139,11 @@ func Bind(cfg *config.Config, registry Registry, source Engine) (func(), error) 
 // bindExecution uses the same registry sources as Bind and publishes the
 // lifecycle and its read side as one binding.
 func bindExecution(cfg *config.Config, registry *taskRegistry, exec execution) (func(), error) {
-	if exec.Recovery == nil || exec.Scheduler == nil || exec.Scheduler.engine == nil {
+	if exec.Scheduler == nil || exec.Scheduler.Store == nil || exec.Scheduler.engine == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}
 	e := exec.Scheduler.engine
-	if e.appCtx == nil || e.resources == nil || e.resources.Intents == nil || e.resources.Runs == nil ||
+	if e.appCtx == nil || e.resources == nil || e.resources.Nodes == nil || e.resources.Runs == nil ||
 		e.evictAgents == nil || e.chat == nil {
 		return nil, errors.New("task execution resources are incomplete")
 	}

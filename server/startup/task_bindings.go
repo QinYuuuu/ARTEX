@@ -2,34 +2,31 @@ package startup
 
 import (
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/activity"
-	"github.com/Autumn-27/artex/component/agentoptions"
 	"github.com/Autumn-27/artex/component/agenttool"
-	"github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/db"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
+	settingsruntime "github.com/Autumn-27/artex/internal/runtime/settings"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
 
 func (b *runtimeBindings) bindTasks(s *Setup, policy component.Intercept, runner hosttool.CustomRunner, releases *runtimeReleases) error {
 	cfg, ctx := s.runtimeConfig, b.ctx
-	events := &explorationruntime.Publisher{}
-	if s.pg != nil {
-		events.Writer = activity.NewWriter()
+	events := &explorationruntime.Publisher{
+		Activities:   db.NewExplorationActivityStoreWithDB(s.pg),
+		Explorations: db.NewExplorationStoreWithDB(s.pg),
 	}
-	options, err := agentoptions.New(cfg)
+	options, err := settingsruntime.NewAgentOptions(cfg)
 	if err != nil {
 		return err
 	}
 	jobs := b.jobs
 	pending, err := taskruntime.PrepareExecution(s.registry, taskruntime.ExecutionConfig{
 		Context: ctx, Users: s.life.userGroup(),
-		Tasks: s.taskStore, Settings: s.settingsStore, Nodes: s.nodeStore, Profiles: db.NewLLMStoreWithDB(s.pg),
-		Recovery: tasks.NewRecovery(), Intents: tasks.NewIntents(), Goals: tasks.NewGoals(), Interceptor: policy,
-		Events: events,
+		Tasks: s.taskStore, Settings: s.settingsStore, Nodes: s.nodeStore, Edges: s.edgeStore,
+		Profiles: db.NewLLMStoreWithDB(s.pg), Interceptor: policy, Events: events,
 		Models: s.models, Options: options, Dir: s.dir, Proxy: runner.Proxy, Recorder: b.evidence,
 		RequestReconcile: func(reconcile func()) { jobs.Reconcile(ctx, reconcile) },
 	})

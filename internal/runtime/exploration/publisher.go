@@ -7,16 +7,16 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 )
 
 // Publisher owns the live stream and heartbeat for all producers in one runtime.
 type Publisher struct {
 	Broadcaster
-	Writer  component.ActivityWriter
-	lastAct sync.Map // task ID -> Unix seconds
-	dropCnt sync.Map // task ID -> *atomic.Int64
+	Activities   db.ExplorationActivityStore
+	Explorations db.ExplorationStore
+	lastAct      sync.Map // task ID -> Unix seconds
+	dropCnt      sync.Map // task ID -> *atomic.Int64
 }
 
 func (p *Publisher) Touch(id string) { p.lastAct.Store(id, time.Now().Unix()) }
@@ -42,7 +42,7 @@ func (p *Publisher) AgentEmitter(info dto.TaskInfo) func(db.Activity) {
 // Emit publishes only committed events. A dropped write still counts
 // as activity for the task heartbeat.
 func (p *Publisher) Emit(t dto.TaskInfo, event dto.ActivityEvent) dto.ActivityEvent {
-	id, err := p.Writer.Append(t, event)
+	id, err := p.appendActivity(t, event)
 	if err != nil {
 		v, _ := p.dropCnt.LoadOrStore(t.ID, new(atomic.Int64))
 		n := v.(*atomic.Int64).Add(1)

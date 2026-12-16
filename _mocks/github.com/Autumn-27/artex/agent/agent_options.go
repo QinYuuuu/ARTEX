@@ -2,7 +2,7 @@
 // github.com/vektra/mockery
 // template: testify
 
-package mock_component
+package mock_agent
 
 import (
 	"github.com/Autumn-27/artex/common/dto"

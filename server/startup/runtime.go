@@ -30,6 +30,7 @@ type Setup struct {
 	taskStore     db.TaskStore
 	settingsStore db.SettingsStore
 	nodeStore     db.ExplorationNodeStore
+	edgeStore     db.ExplorationEdgeStore
 	registry      taskruntime.Registry
 	models        *llmruntime.Runtime
 	dir           string

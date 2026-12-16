@@ -53,7 +53,7 @@ func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[
 // ToolSet exposes the PG-backed dual graph (asset + exploration) to an LLM agent.
 // One ToolSet is created per planner/worker run; per-run signals live here.
 type ToolSet struct {
-	options         component.AgentOptions
+	options         AgentOptions
 	findingRecorder FindingRecorder
 	assets          db.AssetStore
 	companies       db.CompanyStore
@@ -165,7 +165,7 @@ func NewToolSet(ts *Blackboard, worker string) *ToolSet {
 	return tools
 }
 
-func (t *ToolSet) SetAgentOptions(options component.AgentOptions) {
+func (t *ToolSet) SetAgentOptions(options AgentOptions) {
 	t.options = options
 }
 

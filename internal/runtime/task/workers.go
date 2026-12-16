@@ -78,7 +78,7 @@ func (e *workers) Loop(ctx context.Context, t taskstate.Handle, name string) {
 // runIntent. Returns false when nothing was claimable. The pool worker loop is its
 // only caller.
 func (e *workers) runWorkerStep(ctx context.Context, t taskstate.Handle, name string, worker *agent.Worker) bool {
-	intent := e.resources.Intents.ClaimNext(t.Info().ExplorationID, name)
+	intent := e.resources.claimNext(t.Info().ExplorationID, name)
 	if intent == nil {
 		return false
 	}
@@ -104,7 +104,7 @@ func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string
 	emit := resources.Events.AgentEmitter(info)
 	ectx := resources.clockCtx(resources.Runs.ExecContext(ctx, info.ID), t, false) // cancellable by Pause; 带任务 deadline
 	if ectx.Err() != nil || resources.Runs.IsDeleting(info.ID) {
-		if err := resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, "open"); err != nil {
+		if err := resources.transitionRunning(info.ExplorationID, intent.ID, "open"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 领取后回退失败: %v", name, info.ID, intent.ID, err)
 		}
 		return true
@@ -179,7 +179,7 @@ func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string
 	var controlErr error
 	defer func() { completeWork(controlErr) }()
 	if action == "pause" {
-		controlErr = resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, "paused")
+		controlErr = resources.transitionRunning(info.ExplorationID, intent.ID, "paused")
 		if controlErr != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 暂停状态落库失败: %v", name, info.ID, intent.ID, controlErr)
 			return true
@@ -192,7 +192,7 @@ func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string
 		// Park the stopped run in paused before handing cleanup to the API. If the
 		// request disconnects after cancellation, the intent remains recoverable and
 		// a later cancel can finish cleanup instead of leaving a phantom running row.
-		controlErr = resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, "paused")
+		controlErr = resources.transitionRunning(info.ExplorationID, intent.ID, "paused")
 		if controlErr != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 取消栅栏落库失败: %v", name, info.ID, intent.ID, controlErr)
 			return true
@@ -205,7 +205,7 @@ func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string
 	// so it is re-claimed on resume — the worker will resume the prior LLM
 	// conversation from its transcript instead of restarting from scratch.
 	if ectx.Err() != nil && taskExecutionPaused(context.Cause(ectx)) {
-		if err := resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, "open"); err != nil {
+		if err := resources.transitionRunning(info.ExplorationID, intent.ID, "open"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 任务暂停回退失败: %v", name, info.ID, intent.ID, err)
 		}
 		return true
@@ -213,7 +213,7 @@ func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string
 	// 任务超时收尾的硬兜底 cancel(非 pause、非 kill)取消了本 run → 归为 exhausted(已收尾),
 	// 不要误标 blocked。此时 worker 通常已在 settlement 阶段把结果写回。
 	if ectx.Err() != nil && resources.Deadlines.IsSettling(info.ID) {
-		if err := resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, "exhausted"); err != nil {
+		if err := resources.transitionRunning(info.ExplorationID, intent.ID, "exhausted"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 超时收尾状态落库失败: %v", name, info.ID, intent.ID, err)
 		}
 		log.Printf("[worker %s] task %s 意图 #%d 因任务超时收尾结束(exhausted)，写回 %s", name, info.ID, intent.ID, wrote)
@@ -223,7 +223,7 @@ func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string
 	// 任务已判完成(done via 常规路径)→ 上面 CancelExec 取消了本 run。意图结果已无意义,
 	// 标 stopped(不是 blocked),别污染已完成任务的意图状态。
 	if ectx.Err() != nil && dto.IsTaskTerminal(resources.Runs.Index.LifecycleStatus(info.ID)) {
-		if err := resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, "stopped"); err != nil {
+		if err := resources.transitionRunning(info.ExplorationID, intent.ID, "stopped"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 终态停止落库失败: %v", name, info.ID, intent.ID, err)
 		}
 		log.Printf("[worker %s] task %s 意图 #%d 因任务已完成而取消(stopped)", name, info.ID, intent.ID)
@@ -232,7 +232,7 @@ func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string
 	}
 	// killed by the planner: mark stopped (don't write back results, don't auto-reclaim).
 	if killed {
-		if err := resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, "stopped"); err != nil {
+		if err := resources.transitionRunning(info.ExplorationID, intent.ID, "stopped"); err != nil {
 			log.Printf("[worker %s] task %s 意图 #%d planner 停止落库失败: %v", name, info.ID, intent.ID, err)
 		}
 		log.Printf("[worker %s] task %s 意图 #%d 被终止(stopped)", name, info.ID, intent.ID)
@@ -257,9 +257,9 @@ func (e *workers) runIntent(ctx context.Context, t taskstate.Handle, name string
 		log.Printf("[worker %s] intent %d 运行超时(exhausted)，收尾后写回 %s", name, intent.ID, wrote)
 	}
 	if state == "blocked" && apperrors.IsTaskChainExhausted(err) {
-		_ = resources.Intents.BlockForQuota(info.ExplorationID, intent.ID)
+		_ = resources.blockForQuota(info.ExplorationID, intent.ID)
 	} else {
-		if stateErr := resources.Intents.TransitionRunning(info.ExplorationID, intent.ID, state); stateErr != nil {
+		if stateErr := resources.transitionRunning(info.ExplorationID, intent.ID, state); stateErr != nil {
 			log.Printf("[worker %s] task %s 意图 #%d 终态 %s 落库失败: %v", name, info.ID, intent.ID, state, stateErr)
 		}
 	}
@@ -315,7 +315,7 @@ func (e *workers) RunDetachedIntent(ctx context.Context, t taskstate.Handle, int
 	if worker == nil {
 		return fmt.Errorf("worker 尚未就绪")
 	}
-	intent, err := resources.Intents.ClaimPaused(info.ExplorationID, intentID)
+	intent, err := resources.claimPaused(info.ExplorationID, intentID)
 	if err != nil {
 		return err
 	}

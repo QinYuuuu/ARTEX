@@ -12,7 +12,6 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
@@ -27,7 +26,7 @@ type scheduler struct {
 	Store            db.TaskStore
 	Settings         db.SettingsStore
 	Nodes            db.ExplorationNodeStore
-	Goals            component.TaskGoals
+	Edges            db.ExplorationEdgeStore
 	decompose        func(context.Context, dto.TaskInfo) []dto.GoalInput
 	Events           *explorationruntime.Publisher
 	Deadlines        *deadlines
@@ -153,13 +152,13 @@ func (s *scheduler) runningTaskCount(excludeID string) int {
 
 // Admit captures the exact task before waiting for the admission lock.
 func (s *scheduler) Admit(id, mode string) (bool, error) {
-	return s.admit(s.Runs.Index.Exact(id), mode, nil)
+	return s.admit(s.Runs.Index.Exact(id), mode, false)
 }
 
 // CommitPause keeps validation, the temporary execution barrier and publication
 // under one admission lock. A failed write undoes only a newly installed pause.
-func (s *scheduler) CommitPause(id string, cause PauseCause, validate func(LifecycleState) error) error {
-	if s.engine == nil || s.Store == nil || validate == nil || s.engine.chat == nil {
+func (s *scheduler) CommitPause(id string, cause PauseCause) error {
+	if s.engine == nil || s.Store == nil || s.engine.chat == nil {
 		return errExecutionUnavailable
 	}
 	if s.Runs.Index.Exact(id) == nil {
@@ -176,8 +175,11 @@ func (s *scheduler) CommitPause(id string, cause PauseCause, validate func(Lifec
 	}
 	defer release()
 	state := current.LifecycleState()
-	if err := validate(state); err != nil {
-		return err
+	if state.Terminal {
+		return ErrTaskTerminal
+	}
+	if state.Paused {
+		return ErrTaskAlreadyPaused
 	}
 	wasEnginePaused := s.engine.IsPaused(id)
 	s.engine.Pause(id, cause)
@@ -198,14 +200,11 @@ func (s *scheduler) CommitPause(id string, cause PauseCause, validate func(Lifec
 // ResumePaused is the task-control resume path. The paused precondition is
 // checked under the same scheduler lock as admission so a concurrent pause,
 // dequeue or FIFO promotion cannot leave database and runtime state divergent.
-func (s *scheduler) ResumePaused(id string, validate func(LifecycleState) error) (queued bool, err error) {
-	if validate == nil {
-		return false, errExecutionUnavailable
-	}
-	return s.admit(s.Runs.Index.Exact(id), "resume", validate)
+func (s *scheduler) ResumePaused(id string) (queued bool, err error) {
+	return s.admit(s.Runs.Index.Exact(id), "resume", true)
 }
 
-func (s *scheduler) admit(t taskstate.Handle, mode string, validate func(LifecycleState) error) (queued bool, err error) {
+func (s *scheduler) admit(t taskstate.Handle, mode string, requirePaused bool) (queued bool, err error) {
 	if t == nil {
 		return false, errors.New("task not found")
 	}
@@ -214,12 +213,12 @@ func (s *scheduler) admit(t taskstate.Handle, mode string, validate func(Lifecyc
 		mode = "resume"
 	}
 	s.Runs.Index.WithAdmission(func() {
-		queued, err = s.admitLocked(t, id, mode, validate)
+		queued, err = s.admitLocked(t, id, mode, requirePaused)
 	})
 	return queued, err
 }
 
-func (s *scheduler) admitLocked(t taskstate.Handle, id, mode string, validate func(LifecycleState) error) (bool, error) {
+func (s *scheduler) admitLocked(t taskstate.Handle, id, mode string, requirePaused bool) (bool, error) {
 	// A deletion may have completed while waiting for admission. Even if the ID
 	// is back in the registry after restore, the captured handle is stale.
 	if s.Runs.Index.Exact(id) != t || s.Runs.IsDeleting(id) {
@@ -231,9 +230,12 @@ func (s *scheduler) admitLocked(t taskstate.Handle, id, mode string, validate fu
 	}
 	defer release()
 	lifecycle := t.SnapshotLifecycle()
-	if validate != nil {
-		if err := validate(taskstate.ControlState(lifecycle)); err != nil {
-			return false, err
+	if requirePaused {
+		if dto.IsTaskTerminal(lifecycle.Status) {
+			return false, ErrTaskTerminal
+		}
+		if !lifecycle.Paused {
+			return false, ErrTaskNotPaused
 		}
 		mode = s.resumeAdmissionMode(t)
 	}
@@ -396,7 +398,7 @@ func (s *scheduler) revive(task taskstate.Handle) {
 	if task == nil {
 		return
 	}
-	if _, err := s.admit(task, "resume", nil); err != nil {
+	if _, err := s.admit(task, "resume", false); err != nil {
 		log.Printf("[revive] task %s 恢复失败: %v", task.TaskID(), err)
 	}
 }
@@ -576,7 +578,7 @@ func (s *scheduler) bootstrapTask(t taskstate.Handle) {
 	s.Events.Emit(info, dto.ActivityEvent{Worker: "planner", Kind: "round",
 		Summary: "第 0 轮目标拆解"})
 	goals := s.decompose(ctx, info)
-	summaries := s.Goals.Initialize(info, goals)
+	summaries := s.initializeGoals(info, goals)
 	if ctx.Err() != nil || s.Runs.IsDeleting(info.ID) {
 		return
 	}

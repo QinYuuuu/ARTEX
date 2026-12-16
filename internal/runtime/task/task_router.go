@@ -3,6 +3,7 @@ package task
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/Autumn-27/artex/common/dto"
@@ -19,7 +20,7 @@ type taskRouter struct {
 	store            db.TaskStore
 	profiles         db.LLMStore
 	registry         *taskstate.Index
-	emit             func(taskstate.Handle, Activity) dto.Activity
+	emit             func(taskstate.Handle, Activity) dto.ActivityEvent
 	taskID, agentKey string
 }
 
@@ -175,8 +176,8 @@ func (r *taskRouter) CompactionWindow() int {
 // automatic failover. The task handle copies the IDs when accepting a revision.
 func ModelState(row *db.Task) LLMState {
 	return LLMState{
-		ProfileID: row.LLMProfileID, ActiveID: row.ActiveLLMProfileID,
-		ProfileIDs: row.LLMProfileIDs, ChainRevision: row.LLMChainRevision,
+		ProfileID: cloneID(row.LLMProfileID), ActiveID: cloneID(row.ActiveLLMProfileID),
+		ProfileIDs: slices.Clone(row.LLMProfileIDs), ChainRevision: row.LLMChainRevision,
 		FailoverState: row.LLMFailoverState, FailoverReason: row.LLMFailoverReason,
 	}
 }

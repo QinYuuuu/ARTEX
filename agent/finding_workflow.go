@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -13,7 +12,7 @@ const findingIDGuidance = "\n\n**漏洞编号约定**：finding_id 是独立漏�
 
 // Read the live policy at assembly and again at use time. Missing settings
 // disable binding even when a cached agent is reused.
-func findingTrafficBindingEnabled(options component.AgentOptions) bool {
+func findingTrafficBindingEnabled(options AgentOptions) bool {
 	return options != nil && options.FindingTrafficBindingEnabled()
 }
 

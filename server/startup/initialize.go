@@ -33,8 +33,8 @@ func (life *Resources) Initialize(ctx context.Context, cfg *config.Config) (*Set
 	s := &Setup{
 		life: life, pg: pg,
 		taskStore: db.NewTaskStoreWithDB(pg), settingsStore: db.NewSettingsStoreWithDB(pg),
-		nodeStore: db.NewExplorationNodeStoreWithDB(pg),
-		models:    llmruntime.Get(), registry: taskruntime.Get(),
+		nodeStore: db.NewExplorationNodeStoreWithDB(pg), edgeStore: db.NewExplorationEdgeStoreWithDB(pg),
+		models: llmruntime.Get(), registry: taskruntime.Get(),
 		ctx: ctx, finish: finish,
 	}
 	if err := s.initRuntimeResources(cfg); err != nil {

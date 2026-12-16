@@ -48,17 +48,16 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 
 ### 待迁移的反向依赖
 
-当前有 5 个 Runtime 包直接导入组件包。下表记录现有调用，供逐项迁移时核对。
+当前有 4 个 Runtime 包直接导入组件包。
 
 | Runtime 包 | 当前依赖 |
 | --- | --- |
-| [task](internal/runtime/task/) | 任务恢复、意图、目标、Agent 选项、拦截和活动转换 |
-| [llm](internal/runtime/llm/) | Agent 选项和拦截 |
+| [task](internal/runtime/task/) | 为每个新建或恢复的任务绑定拦截策略 |
+| [llm](internal/runtime/llm/) | 为聊天 Agent 绑定拦截策略 |
 | [guard](internal/runtime/guard/) | 拦截规则判定 |
-| [exploration](internal/runtime/exploration/publisher.go) | 活动写入 |
-| [hosttool](internal/runtime/hosttool/) | Agent 选项、Skill、同步、流量查询和证据处理 |
+| [hosttool](internal/runtime/hosttool/) | Skill、同步、流量查询和证据处理 |
 
-还需检查跨包回调，尤其是[独立会话](internal/runtime/conversation/execution.go)、[Skill 同步](internal/runtime/skillsync/source.go)、[更新执行](internal/runtime/update/runtime.go)、[规则加载](internal/runtime/intercept/state.go)及[任务提交](internal/runtime/task/registry_lifecycle.go)。检查范围包括经 Agent 或启动装配间接调用组件的路径。
+[注册表](internal/runtime/task/registry_lifecycle.go) 的任务元数据、分类变更、分类分配和企业删除仍在锁内调用组件传入的提交函数。后续迁移时需保留锁顺序、提交失败处理和内存发布顺序。还需检查[独立会话](internal/runtime/conversation/execution.go)、[Skill 同步](internal/runtime/skillsync/source.go)、[更新执行](internal/runtime/update/runtime.go)、[拦截规则加载](internal/runtime/intercept/state.go)和经 [Agent 工具装配](component/agenttool/provider.go)间接调用组件的路径。
 
 ## 当前架构
 
@@ -77,16 +76,17 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 - **生命周期**　`InitDB`、`MigrateDB` 完成建表和初始化数据后才发布共享连接。`GetDB` 只读。[中断复测恢复](server/startup/recovery.go) 在 PostgreSQL 迁移后、SQLite 初始化前执行。重复构造组件不得重置状态或启动后台任务。退出时先停止接收请求，更新维护任务在 HTTP 请求排空后停止。[Lifetime](server/server.go) 取消资源使用者、等待后台任务停止，再[等待使用者退出并逆序释放绑定](server/startup/lifetime.go)，最后由入口关闭数据库。
 - **流量索引**　启用流量记录时，[SQLite](builder/store/database/sqlite/) 通过 Bun 执行[版本化迁移](builder/store/database/sqlite/migrations/)，成功后发布连接池。四张表各有一个 Store，跨表写入、导入和删除共用 SQLite 事务。[文件 Store](builder/store/file/traffic/) 管理 Blob、旧版正文、归档文件和删除暂存日志。[记录器](internal/runtime/traffic/recorder.go) 持有写锁，协调录制、删除、归档、证据读取和后台回收。启动时先恢复删除暂存，再发布记录器并启动监听。退出时先停止监听，等待使用者和回收任务结束后由入口关闭共享索引。
 - **流量代理与查询**　[代理适配器](builder/trafficproxy/) 管理监听、上游代理和透传状态，通过同步回调交给记录器写入。[管理接口](api/handler/traffic/) 和 [Agent 流量工具](internal/runtime/hosttool/traffic.go) 共用[流量组件](component/traffic/)查询索引、组装报文和读取正文。工具注册和运行使用同一份定义，运行时按当前采集开关决定是否启用。
+- **Agent 选项**　[Agent](agent/assembly.go) 定义读取接口，[设置运行模块](internal/runtime/settings/agent_options.go) 从应用的配置快照和 Store 读取设置、角色限制和提示词。[启动装配](server/startup/task_bindings.go) 将同一实例交给任务引擎、模型执行和宿主工具。管理端与执行端共用[开关默认值](internal/runtime/settings/agent_flags.go)和[搜索配置解析](internal/runtime/settings/web_search.go)。
 - **Agent 工具**　[Agent](agent/assembly.go) 定义装配接口并消费工具。[agenttool](component/agenttool/) 负责装配、权限过滤、配置覆盖和调用统计。[宿主工具装配](component/agenttool/provider.go) 负责创建流量和 Skill 组件，[hosttool](internal/runtime/hosttool/) 通过组件接口使用业务能力。[mcp](internal/runtime/mcp/) 管理每次运行的连接，Agent 在运行结束时关闭会话。
 - **工具管理**　[工具组件](component/tool/) 从 [hosttool](internal/runtime/hosttool/) 读取重置所需的默认定义。管理端和 Agent 在创建、更新工具时共用 [自定义工具校验](builder/tool/)。两端通过 `hosttool.NewCustomRunner` 获取应用的工作目录和流量代理，每次 HTTP 调用按需读取代理快照。[builder/tool](builder/tool/) 负责模板渲染、脚本参数编码和 HTTP 请求，[builder/python](builder/python/) 负责解释器解析与脚本执行。
 - **Skill 写入**　管理端和 Agent 共用 [Skill 组件](component/skill/) 的创建、托管限制与文件写入逻辑。各入口保留原有的默认模板和错误提示。[文件适配器](builder/file/skills/) 负责相对路径校验、目录创建与 `SKILL.md` 编解码。
-- **任务状态**　[任务组件](component/tasks/recovery.go) 在创建和恢复时将数据库记录转换为 [TaskInitialState](common/dto/task_initial_state.go)。[任务运行模块](internal/runtime/task/registry_lifecycle.go) 用它构造独立的[运行句柄](internal/runtime/internal/taskstate/handle.go)和审计状态。创建、恢复和运行快照共用 `dto.TaskLifecycle`。排队时间保留 Unix 纳秒，其他生命周期时间使用 Unix 秒，零表示未设置。[注册表](internal/runtime/task/registry.go) 通过共享索引管理任务成员和选中项。恢复时先读取记录，再持锁补入缺失的句柄，保留已有句柄和当前选择。单次请求固定首次选择，执行时从句柄读取 `ExplorationID`。
-- **创建与控制**　[任务组件](component/tasks/create.go) 负责创建参数转换、写入和启动准备。关联企业时，[注册表](internal/runtime/task/registry_lifecycle.go) 持有企业关联锁直到任务句柄与选中项一同发布。[暂停与恢复](component/tasks/control.go) 的业务校验和结果组装由组件负责，调度器在准入锁内调用校验，暂停提交失败时只撤销本次新增的暂停。
+- **任务状态**　[任务运行模块](internal/runtime/task/recovery.go) 在创建和恢复时将已提交记录转换为 [TaskInitialState](common/dto/task_initial_state.go)。[注册表](internal/runtime/task/registry_lifecycle.go) 用它构造独立的[运行句柄](internal/runtime/internal/taskstate/handle.go)和审计状态。创建、恢复和运行快照共用 `dto.TaskLifecycle`。排队时间保留 Unix 纳秒，其他生命周期时间使用 Unix 秒，零表示未设置。[注册表](internal/runtime/task/registry.go) 通过共享索引管理任务成员和选中项。恢复时先读取记录，再持锁补入缺失的句柄，保留已有句柄和当前选择。单次请求固定首次选择，执行时从句柄读取 `ExplorationID`。
+- **创建与控制**　[任务组件](component/tasks/create.go) 校验并提交 `dto.TaskCreation`，由[注册表](internal/runtime/task/registry_lifecycle.go) 调用 Store 写入。关联企业时，企业关联锁覆盖写入和任务句柄、选中项的发布。组件随后补写父任务引用并准备启动。[暂停与继续](component/tasks/control.go) 由组件解析操作和组装结果，调度器在准入锁内检查终态和暂停状态，返回冲突原因。暂停提交失败时只撤销本次新增的暂停。
 - **任务准入**　组件通过 `LookupExecution` 获取同一应用的注册表和 [Scheduler](internal/runtime/task/interface.go)。调度器按精确任务 ID 处理 `Admit`、`CommitPause` 和 `ResumePaused`，使用注册表的准入锁串行化准入、暂停、删除和归档屏障操作。目标写入前，调度器固定任务句柄。新增或编辑提交后先通知该句柄，再请求重新准入，删除目标只发送通知。组件通过 `Reconcile` 异步请求补位，启动和定时任务通过 `ReconcileNow` 同步执行。启用并发限制时，[调度器](internal/runtime/task/scheduler.go) 将模型不可用且没有在途模型调用的运行中任务放回队列，在内部按 FIFO 选取候选任务。补位前复核排队、暂停和终态，成功提交后才启动任务并扣减可用名额。
 - **任务恢复**　[模型组件](component/llm/profiles.go) 删除配置后，先使缓存失效并重置健康状态，再调用[任务注册表](internal/runtime/task/registry_lifecycle.go) 刷新模型链，最后重新应用激活配置。注册表依据最新内存版本检查模型可用性，仅为未终止且模型可用的任务重新开放因额度耗尽而阻塞的意图，保留暂停状态。
-- **启动与归档恢复**　[启动恢复](internal/runtime/task/engine_lifecycle.go) 仅对新加载的任务调用[意图组件](component/tasks/intents.go)，将残留的运行中意图重置为待领取。恢复暂停状态和超时计时后，为所有已准入且未终态的任务启动循环，暂停的循环保持空闲。[归档恢复](internal/runtime/task/archive.go) 只为指定任务恢复暂停和超时状态。
-- **任务启动**　[调度器](internal/runtime/task/scheduler.go) 在恢复时按需查询已有目标，查询失败时避免重复拆解。[第 0 轮](internal/runtime/task/goals.go) 沿用任务的取消上下文和模型链执行拆解。[目标组件](component/tasks/goals.go) 整理拆解结果，仅在没有有效结果时补写非空的原始目标。
-- **执行存储**　[意图组件](component/tasks/intents.go) 封装领取和条件状态更新。[活动组件](component/activity/writer.go) 处理写入重试和失败诊断，提交成功后由活动发布器广播。[工作循环](internal/runtime/task/workers.go) 通过 `db.LLMStore` 读取当前全局重试配置。任务组件通过 [db.TaskStore](db/tasks.go) 创建和加载任务，运行模块通过同一 Store 接口提交暂停、准入、排队、规划和超时收尾的状态。Store 接口统一定义在 db 包。
+- **启动与归档恢复**　[启动恢复](internal/runtime/task/engine_lifecycle.go) 仅对新加载的任务调用 `db.ExplorationNodeStore.ResetRunningIntents`，将残留的运行中意图重置为待领取。恢复暂停状态和超时计时后，为所有已准入且未终态的任务启动循环，暂停的循环保持空闲。[归档恢复](internal/runtime/task/archive.go) 只为指定任务恢复暂停和超时状态。
+- **任务启动**　[调度器](internal/runtime/task/scheduler.go) 在恢复时按需查询已有目标，查询失败时避免重复拆解。[第 0 轮](internal/runtime/task/goals.go) 沿用任务的取消上下文和模型链执行拆解，按模型顺序整理结果。仅在没有有效结果时补写非空的原始目标。
+- **执行存储**　[任务运行模块](internal/runtime/task/intents.go) 按队列顺序领取意图并执行条件状态更新。独立续跑从暂停直接转为运行，普通恢复重新开放领取。[活动发布器](internal/runtime/exploration/writer.go) 负责写入重试和失败诊断，提交成功后才广播。[任务组件](component/tasks/llm.go) 将手动切换模型的事件转换为响应。[工作循环](internal/runtime/task/workers.go) 通过 `db.LLMStore` 读取当前全局重试配置。创建、加载任务和提交生命周期状态共用启动时绑定的 [db.TaskStore](db/tasks.go)。
 - **写入与恢复**　跨 Store 事务由 `db` 协调，复用当前事务执行器并保持锁顺序。[生命周期写入](internal/runtime/task/writes.go) 提交后，在句柄锁内一次更新本次写入涉及的字段，保留元数据和继承范围。首次运行时间、截止时间和完成时间均取自 PostgreSQL 同一次写入的 `RETURNING` 结果。文件单独暂存，失败时逆序恢复，提交后清理。
 - **删除与归档**　共用[准入屏障](internal/runtime/task/scheduler.go)，等待[任务和主对话](internal/runtime/task/engine_lifecycle.go)及[旁路提问](internal/runtime/siderequest/maintenance.go)结束的总时限为 10 秒，支持取消。提交前失败恢复屏障。[任务组件](component/tasks/delete.go) 协调文件、流量和数据库写入。删除提交后先移除句柄和引用，再停止执行并清缓存。提交后清理失败时返回告警，继续完成运行状态清理。[归档](internal/runtime/task/archive.go) 顺序相反。归档中断需手动重试，恢复和删除中断后自动重新排队。
 

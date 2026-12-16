@@ -7,7 +7,6 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/Autumn-27/norma/transcript"
@@ -27,7 +26,7 @@ type agentCache struct {
 	profiles  db.LLMStore
 	dir       string
 	proxy     interface{ Snapshot() (string, string) }
-	options   component.AgentOptions
+	options   agent.AgentOptions
 	assembler agent.ToolAssembler
 	recorder  agent.FindingRecorder
 }
@@ -101,7 +100,7 @@ func (e *agentCache) forTask(id string) *taskAgents {
 }
 
 type taskAgent interface {
-	SetAgentOptions(component.AgentOptions)
+	SetAgentOptions(agent.AgentOptions)
 	SetToolAssembler(agent.ToolAssembler)
 	SetFindingRecorder(agent.FindingRecorder)
 	SetCompactionWindowResolver(func() int)

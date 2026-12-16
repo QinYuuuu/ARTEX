@@ -3,6 +3,7 @@ package agenttool
 import (
 	"context"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/skill"
 	"github.com/Autumn-27/artex/component/traffic"
@@ -18,7 +19,7 @@ type Resources struct {
 	Context  context.Context
 	Registry taskruntime.Registry
 	Engine   taskruntime.Engine
-	Options  component.AgentOptions
+	Options  agent.AgentOptions
 	Evidence component.FindingEvidence
 	Sync     component.SkillSync
 	Runner   hosttool.CustomRunner

@@ -107,9 +107,9 @@ func (e *planner) Loop(ctx context.Context, t taskstate.Handle) {
 		// met→CancelExec 杀掉用户经主 agent 直投的意图。是否结束改由 frontier 决定：
 		// 还有 open/running 意图 → 保持 running、静默等待；意图已全部跑干 → 落 done。
 		// 整段纯 Go、不触发任何 LLM 调用，也不打规划轮 marker。
-		if open, err := resources.Intents.HasOpenGoal(info.ExplorationID); err == nil && !open {
+		if open, err := resources.Nodes.HasOpenGoal(info.ExplorationID); err == nil && !open {
 			t.DrainTriggers() // 丢弃累积的 done/finding 触发，避免 goalless 长会话里无界增长
-			if active, err := resources.Intents.HasActiveIntent(info.ExplorationID); err == nil && !active {
+			if active, err := resources.Nodes.HasActiveIntent(info.ExplorationID); err == nil && !active {
 				// frontier 抽干且无在跑意图 → 收尾。用 Guarded 版做 CAS，避免踩到并发的
 				// pause/delete/超时收尾的状态转换。
 				if won, err := setStatusGuarded(resources.Runs.Index, e.Store, info.ID, "done"); err != nil {

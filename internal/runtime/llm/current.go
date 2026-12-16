@@ -56,7 +56,7 @@ type Execution struct {
 	*Runtime
 	Dir         string
 	Proxy       trafficruntime.AgentProxy
-	Options     component.AgentOptions
+	Options     agent.AgentOptions
 	Assembler   agent.ToolAssembler
 	Interceptor component.Intercept
 	OnApplied   func()

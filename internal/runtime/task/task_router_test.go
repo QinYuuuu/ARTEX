@@ -44,11 +44,11 @@ func TestCompletePublishesCommittedStateBeforeAuditAndResolvesNextProfile(t *tes
 	var activity Activity
 	replacement := newTestHandle(dto.TaskInfo{ID: "7"})
 	router := e.router("7", "worker")
-	router.emit = func(h taskstate.Handle, a Activity) dto.Activity {
+	router.emit = func(h taskstate.Handle, a Activity) dto.ActivityEvent {
 		require.Same(t, original, h)
 		require.Equal(t, updated, replacement.TaskLLMState())
 		activity = a
-		return dto.Activity{}
+		return dto.ActivityEvent{}
 	}
 	mock.InOrder(
 		tasks.EXPECT().GetTask(int64(7)).Return(old, nil).Once(),
@@ -124,10 +124,10 @@ func TestTaskRouterExhaustedActivityAndMissingProfile(t *testing.T) {
 	e.profiles = profiles
 	var activity Activity
 	router := e.router("7", "worker")
-	router.emit = func(h taskstate.Handle, a Activity) dto.Activity {
+	router.emit = func(h taskstate.Handle, a Activity) dto.ActivityEvent {
 		require.Same(t, handle, h)
 		activity = a
-		return dto.Activity{}
+		return dto.ActivityEvent{}
 	}
 	router.emitTaskLLMTransition(handle, db.TaskLLMTransition{PreviousProfileID: 9, ChainExhausted: true}, errors.New("quota"))
 	require.True(t, activity.IsError)

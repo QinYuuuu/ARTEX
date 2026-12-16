@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"time"
+
+	"github.com/Autumn-27/artex/common/dto"
 )
 
 // AssetInterceptRule is one row of asset_intercept_rules — a global asset
@@ -79,13 +81,7 @@ func (s *assetInterceptStore) Toggle(ctx context.Context, id int64, enabled bool
 
 // TaskInterceptRuleInput is one task-level rule supplied at task creation.
 // Action: 'block'=拦截 'allow'=允许(白名单)；空视为 'block'。
-type TaskInterceptRuleInput struct {
-	Enabled bool   `json:"enabled"`
-	Action  string `json:"action"`
-	Kind    string `json:"kind"`
-	Pattern string `json:"pattern"`
-	Note    string `json:"note"`
-}
+type TaskInterceptRuleInput = dto.TaskAssetInterceptRuleInput
 
 const taskInterceptRuleCols = `id, enabled, action, kind, pattern, note, created_at, updated_at`
 

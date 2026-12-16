@@ -9,7 +9,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
@@ -23,39 +22,42 @@ import (
 func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	r := &taskRegistry{}
 	r.state().Write(func(w taskstate.Writer) { w.Put(fixtureHandle("1")); w.SetActive("1") })
-	in := dto.TaskCreate{Description: "description", Goal: "goal", CompanyIDs: []int64{8}}
+	store := mockdb.NewMockTaskStore(t)
+	r.execution = &execution{Scheduler: &scheduler{Store: store}}
+	in := dto.TaskCreation{Description: "description", Goal: "goal", ParentRef: "1", Options: dto.TaskCreateOptions{CompanyIDs: []int64{8}}}
 	failure := errors.New("insert failed")
 	insertErr := failure
-	commit := func() (dto.TaskInitialState, error) {
+	row := &db.Task{ID: 7, Description: in.Description, Goal: in.Goal}
+	store.EXPECT().CreateTaskWithOptions(in.Description, in.Goal, in.Options).RunAndReturn(func(string, string, db.TaskCreateOptions) (*db.Task, error) {
 		requireLockHeld(t, r.state().LockCompanyChange)
+		requireMembershipUnlocked(t, r.state())
 		require.Equal(t, "1", r.ActiveID())
 		require.False(t, r.Exists("7"))
-		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", Description: in.Description, Goal: in.Goal, ParentRef: "1"}}, insertErr
-	}
-	r.execution = &execution{}
-	_, err := r.CommitCreation(true, commit)
+		return row, insertErr
+	}).Twice()
+	_, err := r.CommitCreation(in)
 	require.ErrorIs(t, err, failure)
 	require.False(t, r.Exists("7"))
 	r.state().LockCompanyChange()()
 	insertErr = nil
-	created, err := r.CommitCreation(true, commit)
+	created, err := r.CommitCreation(in)
 	require.NoError(t, err)
 	require.Equal(t, "7", r.ActiveID())
 	require.True(t, r.Exists("7"))
 	require.Equal(t, "7", created.Info().ID)
 	require.Equal(t, "1", created.Info().ParentRef)
+	require.Empty(t, row.ParentRef)
 	require.Equal(t, in.Description, created.Info().Description)
 	r.state().LockCompanyChange()()
 }
 
 func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
 	restored := taskstate.NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
-	s, _, _ := admissionFixture(t)
+	s, store, _ := admissionFixture(t)
 	r := &taskRegistry{data: s.Runs.Index}
 	r.execution = &execution{Scheduler: s}
-	created, err := r.CommitCreation(false, func() (dto.TaskInitialState, error) {
-		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}}, nil
-	})
+	store.EXPECT().CreateTaskWithOptions("", "", db.TaskCreateOptions{}).Return(&db.Task{ID: 7, ExplorationID: 70}, nil).Once()
+	created, err := r.CommitCreation(dto.TaskCreation{})
 	require.NoError(t, err)
 	require.True(t, s.BeginDelete("7"))
 	_, ok := created.BeginOperation()
@@ -105,15 +107,15 @@ func TestDeleteDrainAndStop(t *testing.T) {
 }
 
 func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
-	recovery := mockcomponent.NewMockTaskRecovery(t)
-	registry := &taskRegistry{execution: &execution{Recovery: recovery}}
+	store := mockdb.NewMockTaskStore(t)
+	registry := &taskRegistry{execution: &execution{Scheduler: &scheduler{Store: store}}}
 	first := taskstate.NewHandle(dto.TaskInfo{ID: "1"}, LifecycleSnapshot{Name: "live"}, LLMState{}, nil)
 	first.NotifyGoal([]string{"pending goal"})
 	wakeups := first.Wakeups()
 	registry.state().Write(func(w taskstate.Writer) { w.Put(first); w.SetActive("1") })
-	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
-		{Info: dto.TaskInfo{ID: "1"}, Lifecycle: dto.TaskLifecycle{Name: "stale persisted value"}},
-		{Info: dto.TaskInfo{ID: "2", CreatedAt: 100}, Lifecycle: dto.TaskLifecycle{Name: "newer"}},
+	store.EXPECT().ListTasks().Return([]*db.Task{
+		{ID: 1, Name: "stale persisted value"},
+		{ID: 2, CreatedAt: time.Unix(100, 0), Name: "newer"},
 	}, nil).Twice()
 	loaded := registry.loadExisting()
 	require.Len(t, loaded, 1)
@@ -128,8 +130,8 @@ func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
 }
 
 func TestTaskRestoreIsolatesExecution(t *testing.T) {
-	recovery := mockcomponent.NewMockTaskRecovery(t)
-	registry := &taskRegistry{execution: &execution{Recovery: recovery}}
+	store := mockdb.NewMockTaskStore(t)
+	registry := &taskRegistry{execution: &execution{Scheduler: &scheduler{Store: store}}}
 	initial := dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}, Lifecycle: dto.TaskLifecycle{Status: "running", Paused: true}}
 	old := registry.newHandle(initial)
 	old.NotifyHint([]string{"old hint"})
@@ -137,7 +139,7 @@ func TestTaskRestoreIsolatesExecution(t *testing.T) {
 	registry.state().Write(func(w taskstate.Writer) { w.Put(old); w.SetActive("7") })
 	registry.Forget("7", 7)
 
-	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{initial}, nil).Once()
+	store.EXPECT().ListTasks().Return([]*db.Task{{ID: 7, ExplorationID: 70, CreatedAt: time.Unix(0, 0), Status: "running", Paused: true}}, nil).Once()
 	loaded := registry.loadExisting()
 	require.Len(t, loaded, 1)
 	current := loaded[0]
@@ -167,18 +169,18 @@ func TestTaskRestoreIsolatesExecution(t *testing.T) {
 }
 
 func TestLoadExistingPublishesOnlyAfterSuccessfulRead(t *testing.T) {
-	recovery := mockcomponent.NewMockTaskRecovery(t)
-	registry := &taskRegistry{execution: &execution{Recovery: recovery}}
-	rows := []dto.TaskInitialState{
-		{Info: dto.TaskInfo{ID: "1", CreatedAt: 100}},
-		{Info: dto.TaskInfo{ID: "2", CreatedAt: 200}},
+	store := mockdb.NewMockTaskStore(t)
+	registry := &taskRegistry{execution: &execution{Scheduler: &scheduler{Store: store}}}
+	rows := []*db.Task{
+		{ID: 1, CreatedAt: time.Unix(100, 0)},
+		{ID: 2, CreatedAt: time.Unix(200, 0)},
 	}
-	recovery.EXPECT().ListTasks().Return(rows, errors.New("read failed")).Once()
+	store.EXPECT().ListTasks().Return(rows, errors.New("read failed")).Once()
 	require.Empty(t, registry.loadExisting())
 	require.Empty(t, registry.state().Ordered())
 	require.Empty(t, registry.ActiveID())
 
-	recovery.EXPECT().ListTasks().Run(func() {
+	store.EXPECT().ListTasks().Run(func() {
 		requireMembershipUnlocked(t, registry.state())
 	}).Return(rows, nil).Once()
 	require.Len(t, registry.loadExisting(), 2)
@@ -188,28 +190,26 @@ func TestLoadExistingPublishesOnlyAfterSuccessfulRead(t *testing.T) {
 func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 	app, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	recovery := mockcomponent.NewMockTaskRecovery(t)
-	intents := mockcomponent.NewMockTaskIntents(t)
-	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
-		{Info: dto.TaskInfo{ID: "1", ExplorationID: 10, TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
-		{Info: dto.TaskInfo{ID: "2", ExplorationID: 20, TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running", Paused: true}},
-		{Info: dto.TaskInfo{ID: "3", ExplorationID: 30, TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running", Queued: true}},
-		{Info: dto.TaskInfo{ID: "4", ExplorationID: 40}, Lifecycle: dto.TaskLifecycle{Status: "timeout"}},
-		{Info: dto.TaskInfo{ID: "5", ExplorationID: 50}, Lifecycle: dto.TaskLifecycle{Status: "done"}},
+	s, store, _ := admissionFixture(t)
+	nodes := s.Nodes.(*mockdb.MockExplorationNodeStore)
+	store.EXPECT().ListTasks().Return([]*db.Task{
+		{ID: 1, ExplorationID: 10, TimeoutSeconds: 60, Status: "running"},
+		{ID: 2, ExplorationID: 20, TimeoutSeconds: 60, Status: "running", Paused: true},
+		{ID: 3, ExplorationID: 30, TimeoutSeconds: 60, Status: "running", Queued: true},
+		{ID: 4, ExplorationID: 40, Status: "timeout"},
+		{ID: 5, ExplorationID: 50, Status: "done"},
 	}, nil).Once()
 	var events []string
 	for id, exp := range []int64{10, 20, 30, 40} {
-		intents.EXPECT().ResetRunningIntents(exp).Run(func(int64) {
+		nodes.EXPECT().ResetRunningIntents(exp).Run(func(int64) {
 			events = append(events, "reset "+strconv.Itoa(id+1))
 		}).Return(1, nil).Once()
 	}
-	s, _, _ := admissionFixture(t)
 	r := &taskRegistry{data: s.Runs.Index}
-	r.execution = &execution{Recovery: recovery, Scheduler: s}
+	r.execution = &execution{Scheduler: s}
 	s.engine.appCtx = app
-	s.engine.resources.Intents = intents
 	for _, exp := range []int64{70, 20, 10} {
-		intents.EXPECT().HasActiveIntent(exp).Run(func(int64) {
+		nodes.EXPECT().HasActiveIntent(exp).Run(func(int64) {
 			require.True(t, s.engine.IsPaused("2"))
 			for _, id := range []string{"1", "2", "3"} {
 				require.True(t, s.Deadlines.Started(id))
@@ -228,15 +228,14 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 }
 
 func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
-	recovery := mockcomponent.NewMockTaskRecovery(t)
-	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
-		{Info: dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Paused: true, Status: "done"}},
-		{Info: dto.TaskInfo{ID: "8", TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Paused: true, Status: "running"}},
+	s, store, _ := admissionFixture(t)
+	store.EXPECT().ListTasks().Return([]*db.Task{
+		{ID: 7, TimeoutSeconds: 60, Paused: true, Status: "done"},
+		{ID: 8, TimeoutSeconds: 60, Paused: true, Status: "running"},
 	}, nil).Twice()
-	recovery.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
-	s, _, _ := admissionFixture(t)
+	store.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
 	r := &taskRegistry{data: s.Runs.Index}
-	r.execution = &execution{Recovery: recovery, Scheduler: s}
+	r.execution = &execution{Scheduler: s}
 	archive := archiveWorker{registry: r, scheduler: s}
 	archive.LoadRestoredTask(7)
 	require.True(t, s.engine.IsPaused("7"))
@@ -287,14 +286,12 @@ func controlFixture(t *testing.T, task *controlHandle) (*scheduler, *engine, *in
 	return s, s.engine, &reconciled, store
 }
 
-func allowControl(LifecycleState) error { return nil }
-
 func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running", Queued: true}}
 	s, engine, reconciled, store := controlFixture(t, task)
 	ctx := engine.resources.Runs.ExecContext(t.Context(), "7")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
-	err := s.CommitPause("7", PauseByUser, allowControl)
+	err := s.CommitPause("7", PauseByUser)
 	require.NoError(t, err)
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByUser)
 	require.True(t, engine.IsPaused("7"))
@@ -308,7 +305,7 @@ func TestPauseTaskCompensatesWhenCommitFails(t *testing.T) {
 	s, engine, reconciled, store := controlFixture(t, task)
 	failure := errors.New("pause failed")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", failure).Once()
-	err := s.CommitPause("7", PauseByUser, allowControl)
+	err := s.CommitPause("7", PauseByUser)
 	require.ErrorIs(t, err, failure)
 	require.False(t, task.LifecycleState().Paused)
 	require.False(t, engine.IsPaused("7"))
@@ -320,28 +317,60 @@ func TestPauseTaskKeepsExistingEnginePause(t *testing.T) {
 	s, engine, _, store := controlFixture(t, task)
 	engine.Pause("7", PauseByUser)
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
-	err := s.CommitPause("7", PauseByUser, allowControl)
+	err := s.CommitPause("7", PauseByUser)
 	require.Error(t, err)
 	require.True(t, engine.IsPaused("7"), "an already paused engine must not be resumed by compensation")
 }
 
+// Observe the actual state reads, including the lifecycle snapshot used for resume.
+type observedControlHandle struct {
+	taskstate.Handle
+	onRead func()
+}
+
+func (h observedControlHandle) LifecycleState() LifecycleState {
+	h.onRead()
+	return h.Handle.LifecycleState()
+}
+
+func (h observedControlHandle) SnapshotLifecycle() LifecycleSnapshot {
+	h.onRead()
+	return h.Handle.SnapshotLifecycle()
+}
+
 func TestControlValidationUnderAdmissionLock(t *testing.T) {
-	h := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "done", Paused: true})
-	s, _, _ := admissionFixture(t, h)
-	r := &taskRegistry{data: s.Runs.Index}
-	engine := s.engine
-	rejected := errors.New("rejected")
-	validate := func(state LifecycleState) error {
-		require.Equal(t, LifecycleState{Status: "done", Terminal: true, Paused: true}, state)
-		requireLockHeld(t, r.state().LockAdmission)
-		require.EqualValues(t, 1, s.Runs.InflightCount("7"))
-		return rejected
+	for _, tc := range []struct {
+		name   string
+		state  LifecycleSnapshot
+		resume bool
+		want   error
+	}{
+		{"pause terminal", LifecycleSnapshot{Status: "done", Paused: true}, false, ErrTaskTerminal},
+		{"resume terminal", LifecycleSnapshot{Status: "done"}, true, ErrTaskTerminal},
+		{"already paused", LifecycleSnapshot{Paused: true}, false, ErrTaskAlreadyPaused},
+		{"not paused", LifecycleSnapshot{}, true, ErrTaskNotPaused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &observedControlHandle{Handle: admissionTask(dto.TaskInfo{ID: "7"}, tc.state)}
+			s, _, _ := admissionFixture(t, h)
+			reads := 0
+			h.onRead = func() {
+				reads++
+				requireLockHeld(t, s.Runs.Index.LockAdmission)
+				require.EqualValues(t, 1, s.Runs.InflightCount("7"))
+			}
+			var err error
+			if tc.resume {
+				_, err = s.ResumePaused("7")
+			} else {
+				err = s.CommitPause("7", PauseByUser)
+			}
+			require.ErrorIs(t, err, tc.want)
+			require.Equal(t, 1, reads)
+			require.False(t, s.engine.IsPaused("7"))
+			require.Zero(t, s.Runs.InflightCount("7"))
+		})
 	}
-	require.ErrorIs(t, s.CommitPause("7", PauseByUser, validate), rejected)
-	_, err := s.ResumePaused("7", validate)
-	require.ErrorIs(t, err, rejected)
-	require.False(t, engine.IsPaused("7"))
-	require.Zero(t, s.Runs.InflightCount("7"))
 }
 
 func TestWorkerGatePreservesConflictOrder(t *testing.T) {
@@ -378,9 +407,9 @@ func TestLLMStatePublicationAndActivity(t *testing.T) {
 	require.Equal(t, []int64{4}, state.ProfileIDs)
 	require.Equal(t, &profile, state.ActiveID)
 
-	writer := mockcomponent.NewMockActivityWriter(t)
-	engine.resources.Events.Writer = writer
-	writer.EXPECT().Append(task.Info(), dto.ActivityEvent{Kind: "llm_switch"}).Return(1, nil).Once()
+	writer := mockdb.NewMockExplorationActivityStore(t)
+	engine.resources.Events.Activities = writer
+	writer.EXPECT().AppendActivity(task.Info().ExplorationID, db.Activity{Kind: "llm_switch"}).Return(1, nil).Once()
 	out, err := engine.EmitTaskActivity("7", Activity{Kind: "llm_switch"})
 	require.NoError(t, err)
 	require.Equal(t, "llm_switch", out.Kind)
@@ -391,14 +420,14 @@ func TestLLMStatePublicationAndActivity(t *testing.T) {
 func TestExecutionBindingRequiresControlResources(t *testing.T) {
 	control := func() execution {
 		s, _, _ := admissionFixture(t)
-		return execution{Recovery: mockcomponent.NewMockTaskRecovery(t), Scheduler: s}
+		return execution{Scheduler: s}
 	}
 	for _, tc := range []struct {
 		name string
 		edit func(*execution)
 	}{
-		{"recovery", func(e *execution) { e.Recovery = nil }},
-		{"intents", func(e *execution) { e.Scheduler.engine.resources.Intents = nil }},
+		{"tasks", func(e *execution) { e.Scheduler.Store = nil }},
+		{"nodes", func(e *execution) { e.Scheduler.engine.resources.Nodes = nil }},
 		{"engine", func(e *execution) { e.Scheduler.engine = nil }},
 		{"scheduler", func(e *execution) { e.Scheduler = nil }},
 		{"chat", func(e *execution) { e.Scheduler.engine.chat = nil }},
@@ -474,13 +503,13 @@ func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {
 	}}
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
 	ctx := engine.resources.Runs.ExecContext(t.Context(), "7")
-	err := s.CommitPause("7", PauseByOrchestrator, allowControl)
+	err := s.CommitPause("7", PauseByOrchestrator)
 	require.Error(t, err)
 	require.Empty(t, causes)
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByOrchestrator)
 	ctx = engine.resources.Runs.ExecContext(t.Context(), "7")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
-	err = s.CommitPause("7", PauseByOrchestrator, allowControl)
+	err = s.CommitPause("7", PauseByOrchestrator)
 	require.NoError(t, err)
 	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByOrchestrator)
 	require.Equal(t, []error{apperrors.AbortChatPausedWithTask}, causes)

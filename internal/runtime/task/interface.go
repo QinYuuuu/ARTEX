@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/norma/llm"
@@ -28,7 +29,7 @@ type Registry interface {
 
 	// CommitCreation holds the company lock through insertion and publication
 	// when the new task has company associations.
-	CommitCreation(withCompanies bool, commit func() (dto.TaskInitialState, error)) (CreatedTask, error)
+	CommitCreation(in dto.TaskCreation) (CreatedTask, error)
 
 	TaskLLMState(string) (LLMState, bool)
 	CommitTaskLLMState(string, LLMState) bool
@@ -78,7 +79,7 @@ type Engine interface {
 	NotifyCancelled(string, int64, string, string)
 
 	// Component calls use exact task IDs.
-	EmitTaskActivity(string, Activity) (dto.Activity, error)
+	EmitTaskActivity(string, Activity) (dto.ActivityEvent, error)
 	// Touch updates the clock without writing or broadcasting another audit row.
 	Touch(string)
 }
@@ -89,13 +90,20 @@ type ArchiveSignal interface {
 	Wake() <-chan struct{}
 }
 
+// Control conflicts reflect the lifecycle observed under the admission lock.
+var (
+	ErrTaskTerminal      = errors.New("task is terminal")
+	ErrTaskAlreadyPaused = errors.New("task is already paused")
+	ErrTaskNotPaused     = errors.New("task is not paused")
+)
+
 // Scheduler coordinates task admission, deletion barriers and queue reconciliation.
 type Scheduler interface {
 	// Admit requires an exact task ID.
 	Admit(id, mode string) (queued bool, err error)
 	// Pause and resume validate the current handle under the admission lock.
-	CommitPause(id string, cause PauseCause, validate func(LifecycleState) error) error
-	ResumePaused(id string, validate func(LifecycleState) error) (queued bool, err error)
+	CommitPause(id string, cause PauseCause) error
+	ResumePaused(id string) (queued bool, err error)
 	BeginDelete(string) bool
 	AbortDelete(string)
 

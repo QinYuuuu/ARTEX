@@ -5,8 +5,6 @@ import (
 	"sync"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
@@ -75,9 +73,8 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	r.state().Write(func(w taskstate.Writer) { w.Put(fixtureHandle("7")); w.SetActive("7") })
 	startIdleTask(t, s.Runs, r.state().Exact("7"))
 	store.EXPECT().GetTask(int64(7)).Return(&db.Task{}, nil).Once()
-	recovery := mockcomponent.NewMockTaskRecovery(t)
-	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
-		{Info: dto.TaskInfo{ID: "7", TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
+	store.EXPECT().ListTasks().Return([]*db.Task{
+		{ID: 7, TimeoutSeconds: 60, Status: "running"},
 	}, nil).Once()
 	s.engine.appCtx = app
 	s.engine.chat = drainChat{
@@ -88,7 +85,7 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 		require.False(t, s.engine.Started(id))
 		step("evict")(id)
 	}
-	release, err = bindExecution(cfg, r, execution{Recovery: recovery, Scheduler: s})
+	release, err = bindExecution(cfg, r, execution{Scheduler: s})
 	require.NoError(t, err)
 	t.Cleanup(release)
 	worker, signal, err := LookupArchiveWorker(cfg)

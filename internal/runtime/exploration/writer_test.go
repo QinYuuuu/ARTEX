@@ -1,4 +1,4 @@
-package activity
+package exploration
 
 import (
 	"errors"
@@ -17,14 +17,14 @@ import (
 func TestAppendRetriesSameEventUntilCommitted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		events := mockdb.NewMockExplorationActivityStore(t)
-		w := writer{events: events, explorations: mockdb.NewMockExplorationStore(t)}
+		w := Publisher{Activities: events, Explorations: mockdb.NewMockExplorationStore(t)}
 		info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 		node, tokens, seg := int64(10), 15, 0
 		event := dto.ActivityEvent{NodeID: &node, Worker: "planner", Kind: "result", Detail: "detail", MainSeg: &seg, OutputTokens: &tokens}
 		events.EXPECT().AppendActivity(info.ExplorationID, db.Activity(event)).Return(0, errors.New("retry")).Twice()
 		events.EXPECT().AppendActivity(info.ExplorationID, db.Activity(event)).Return(42, nil).Once()
 		start := time.Now()
-		id, err := w.Append(info, event)
+		id, err := w.appendActivity(info, event)
 		require.NoError(t, err)
 		require.EqualValues(t, 42, id)
 		require.Equal(t, 75*time.Millisecond, time.Since(start))
@@ -47,14 +47,14 @@ func TestAppendDiagnosesOnlyFinalParentViolation(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				events := mockdb.NewMockExplorationActivityStore(t)
 				explorations := mockdb.NewMockExplorationStore(t)
-				w := writer{events: events, explorations: explorations}
+				w := Publisher{Activities: events, Explorations: explorations}
 				info := dto.TaskInfo{ID: "7", ExplorationID: 70}
 				event := dto.ActivityEvent{Kind: "text", Summary: "a\nb"}
 				appendCall := events.EXPECT().AppendActivity(info.ExplorationID, db.Activity(event)).Return(0, tc.cause).Times(3)
 				if tc.probe {
 					explorations.EXPECT().ExplorationDiag(info.ExplorationID).Return(false, 0, 71, nil).Once().NotBefore(appendCall)
 				}
-				id, err := w.Append(info, event)
+				id, err := w.appendActivity(info, event)
 				require.Zero(t, id)
 				require.ErrorIs(t, err, tc.cause)
 				require.ErrorContains(t, err, tc.want)

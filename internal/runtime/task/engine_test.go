@@ -7,12 +7,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
@@ -37,18 +37,18 @@ func TestEngineActivityUsesCapturedTaskAndExploration(t *testing.T) {
 	control := testEngine()
 	registry := &taskRegistry{data: control.resources.Runs.Index}
 	registry.state().Write(func(w taskstate.Writer) { w.Put(task); w.Put(other); w.SetActive("7") })
-	store := mockcomponent.NewMockActivityWriter(t)
-	store.EXPECT().Append(task.Info(), dto.ActivityEvent{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
-	control.resources.Events.Writer = store
+	store := mockdb.NewMockExplorationActivityStore(t)
+	store.EXPECT().AppendActivity(task.Info().ExplorationID, db.Activity{Kind: "text", Summary: "event"}).Return(int64(42), nil).Once()
+	control.resources.Events.Activities = store
 	events, unsubscribe := control.resources.Events.Subscribe("7")
 	defer unsubscribe()
 	captured := registry.state().Resolve("active")
 	require.True(t, registry.SelectActive("8"))
 
 	result := control.resources.emitActivity(captured, Activity{Kind: "text", Summary: "event"})
-	require.EqualValues(t, 42, result.Seq)
+	require.EqualValues(t, 42, result.ID)
 	require.Len(t, events, 1)
-	require.Equal(t, result.Seq, (<-events).ID)
+	require.Equal(t, result.ID, (<-events).ID)
 	require.NotZero(t, control.resources.Events.LastActivity("7"))
 	require.Zero(t, control.resources.Events.LastActivity("8"))
 }
@@ -145,18 +145,19 @@ func TestRunnerConcurrentStartsUseOnePoolAndOnePlanner(t *testing.T) {
 		task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70, TimeoutSeconds: 60})
 		runner := runnerFixture(t, task)
 		runner.settings.(*mockdb.MockSettingsStore).EXPECT().GetSetting("workers").Return("2", true, nil)
-		intents := mockcomponent.NewMockTaskIntents(t)
-		runner.resources.Intents = intents
+		nodes := mockdb.NewMockExplorationNodeStore(t)
+		runner.resources.Nodes = nodes
 		runner.resources.Resolve = func(taskstate.Handle) (*agent.Planner, *agent.Worker) {
 			return &agent.Planner{}, &agent.Worker{}
 		}
-		intents.EXPECT().HasActiveIntent(int64(70)).Return(false, nil).Once()
+		nodes.EXPECT().HasActiveIntent(int64(70)).Return(false, nil).Once()
+		// Each of the two workers polls immediately and once after the idle delay.
+		nodes.EXPECT().Frontier(int64(70), 20).Return([]*db.Node{{ID: 9}}, nil).Times(4)
 		for _, name := range []string{"work#1", "work#2"} {
-			// The first poll is immediate, the second follows the idle delay.
-			intents.EXPECT().ClaimNext(int64(70), name).Return(nil).Twice()
+			nodes.EXPECT().ClaimIntent(int64(70), int64(9), name).Return(false, nil).Twice()
 		}
-		intents.EXPECT().HasOpenGoal(int64(70)).Return(false, nil).Once()
-		intents.EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
+		nodes.EXPECT().HasOpenGoal(int64(70)).Return(false, nil).Once()
+		nodes.EXPECT().HasActiveIntent(int64(70)).Return(true, nil).Once()
 		var wg sync.WaitGroup
 		for range 16 {
 			wg.Go(func() { runner.RunTask(task.TaskID()) })

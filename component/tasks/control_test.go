@@ -13,7 +13,6 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
-	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,7 +21,7 @@ func TestControlBatchDedupesAndLimits(t *testing.T) {
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	registry.EXPECT().Exists("7").Return(true).Once()
 	registry.EXPECT().Exists("8").Return(false).Once()
-	scheduler.EXPECT().CommitPause("7", taskruntime.PauseByUser, mock.Anything).Return(nil).Once()
+	scheduler.EXPECT().CommitPause("7", taskruntime.PauseByUser).Return(nil).Once()
 	s := &service{registry: registry, scheduler: scheduler}
 
 	out, err := s.ControlBatch(t.Context(), dto.TaskControlBatchInput{
@@ -289,18 +288,18 @@ func TestSendWorkerMessagePreparesReferencesBeforeStarting(t *testing.T) {
 func TestTaskControlValidationAndResults(t *testing.T) {
 	for _, tc := range []struct {
 		name, action string
-		state        taskruntime.LifecycleState
+		conflict     error
 		queued       bool
 		want         dto.TaskControlResult
 		failure      string
 	}{
-		{name: "pause terminal", action: "pause", state: taskruntime.LifecycleState{Terminal: true, Paused: true}, failure: "终态任务不能执行暂停"},
-		{name: "already paused", action: "pause", state: taskruntime.LifecycleState{Paused: true}, failure: "任务已经暂停"},
-		{name: "pause queued", action: "pause", state: taskruntime.LifecycleState{Queued: true}, want: dto.TaskControlResult{ID: "7", Status: "paused", Paused: true}},
-		{name: "resume terminal", action: "resume", state: taskruntime.LifecycleState{Terminal: true}, failure: "终态任务不能执行继续"},
-		{name: "already running", action: "resume", failure: "仅已暂停的任务可以继续"},
-		{name: "resume queued", action: "resume", state: taskruntime.LifecycleState{Paused: true}, queued: true, want: dto.TaskControlResult{ID: "7", Status: "queued", Queued: true}},
-		{name: "resume running", action: "resume", state: taskruntime.LifecycleState{Paused: true}, want: dto.TaskControlResult{ID: "7", Status: "running"}},
+		{name: "pause terminal", action: "pause", conflict: taskruntime.ErrTaskTerminal, failure: "终态任务不能执行暂停"},
+		{name: "already paused", action: "pause", conflict: taskruntime.ErrTaskAlreadyPaused, failure: "任务已经暂停"},
+		{name: "pause queued", action: "pause", want: dto.TaskControlResult{ID: "7", Status: "paused", Paused: true}},
+		{name: "resume terminal", action: "resume", conflict: taskruntime.ErrTaskTerminal, failure: "终态任务不能执行继续"},
+		{name: "already running", action: "resume", conflict: taskruntime.ErrTaskNotPaused, failure: "仅已暂停的任务可以继续"},
+		{name: "resume queued", action: "resume", queued: true, want: dto.TaskControlResult{ID: "7", Status: "queued", Queued: true}},
+		{name: "resume running", action: "resume", want: dto.TaskControlResult{ID: "7", Status: "running"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := mockruntime.NewMockTaskRegistry(t)
@@ -308,13 +307,9 @@ func TestTaskControlValidationAndResults(t *testing.T) {
 			registry.EXPECT().Exists("7").Return(true).Once()
 			s := &service{registry: registry, scheduler: scheduler}
 			if tc.action == "pause" {
-				scheduler.EXPECT().CommitPause("7", taskruntime.PauseByUser, mock.Anything).RunAndReturn(func(_ string, _ taskruntime.PauseCause, validate func(taskruntime.LifecycleState) error) error {
-					return validate(tc.state)
-				}).Once()
+				scheduler.EXPECT().CommitPause("7", taskruntime.PauseByUser).Return(tc.conflict).Once()
 			} else {
-				scheduler.EXPECT().ResumePaused("7", mock.Anything).RunAndReturn(func(_ string, validate func(taskruntime.LifecycleState) error) (bool, error) {
-					return tc.queued, validate(tc.state)
-				}).Once()
+				scheduler.EXPECT().ResumePaused("7").Return(tc.queued, tc.conflict).Once()
 			}
 			out, err := s.Control(t.Context(), "7", tc.action)
 			if tc.failure != "" {
@@ -330,7 +325,18 @@ func TestTaskControlValidationAndResults(t *testing.T) {
 func TestOrchestratorPausePreservesCauseAndFailure(t *testing.T) {
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	failure := errors.New("pause failed")
-	scheduler.EXPECT().CommitPause("7", taskruntime.PauseByOrchestrator, mock.Anything).Return(failure).Once()
+	scheduler.EXPECT().CommitPause("7", taskruntime.PauseByOrchestrator).Return(failure).Once()
 	s := &service{scheduler: scheduler}
 	require.ErrorIs(t, s.PauseByOrchestrator("7"), failure)
+}
+
+func TestResumeIntentDoesNotNotifyAfterLostClaim(t *testing.T) {
+	registry := mockruntime.NewMockTaskRegistry(t)
+	store := mockdb.NewMockExplorationNodeStore(t)
+	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
+	store.EXPECT().GetNode(int64(70), int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "paused"}, nil).Once()
+	store.EXPECT().CompareAndSetIntentState(int64(70), int64(9), "paused", "open").Return(false, nil).Once()
+	s := &service{registry: registry, nodes: store}
+	_, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{Action: "resume"})
+	require.Equal(t, apperrors.New(apperrors.Conflict, db.ErrIntentStateConflict.Error()+": 意图不再是 paused 状态"), err)
 }
