@@ -47,6 +47,72 @@ func (_m *MockAgentConfigs) EXPECT() *MockAgentConfigs_Expecter {
 	return &MockAgentConfigs_Expecter{mock: &_m.Mock}
 }
 
+// AgentVisibility provides a mock function for the type MockAgentConfigs
+func (_mock *MockAgentConfigs) AgentVisibility(context1 context.Context, n int64) (dto.AgentVisibility, error) {
+	ret := _mock.Called(context1, n)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AgentVisibility")
+	}
+
+	var r0 dto.AgentVisibility
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) (dto.AgentVisibility, error)); ok {
+		return returnFunc(context1, n)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) dto.AgentVisibility); ok {
+		r0 = returnFunc(context1, n)
+	} else {
+		r0 = ret.Get(0).(dto.AgentVisibility)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
+		r1 = returnFunc(context1, n)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAgentConfigs_AgentVisibility_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AgentVisibility'
+type MockAgentConfigs_AgentVisibility_Call struct {
+	*mock.Call
+}
+
+// AgentVisibility is a helper method to define mock.On call
+//   - context1 context.Context
+//   - n int64
+func (_e *MockAgentConfigs_Expecter) AgentVisibility(context1 any, n any) *MockAgentConfigs_AgentVisibility_Call {
+	return &MockAgentConfigs_AgentVisibility_Call{Call: _e.mock.On("AgentVisibility", context1, n)}
+}
+
+func (_c *MockAgentConfigs_AgentVisibility_Call) Run(run func(context1 context.Context, n int64)) *MockAgentConfigs_AgentVisibility_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAgentConfigs_AgentVisibility_Call) Return(agentVisibility dto.AgentVisibility, err error) *MockAgentConfigs_AgentVisibility_Call {
+	_c.Call.Return(agentVisibility, err)
+	return _c
+}
+
+func (_c *MockAgentConfigs_AgentVisibility_Call) RunAndReturn(run func(context1 context.Context, n int64) (dto.AgentVisibility, error)) *MockAgentConfigs_AgentVisibility_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Create provides a mock function for the type MockAgentConfigs
 func (_mock *MockAgentConfigs) Create(context1 context.Context, agentCreate dto.AgentCreate) (dto.Agent, error) {
 	ret := _mock.Called(context1, agentCreate)
@@ -495,6 +561,74 @@ func (_c *MockAgentConfigs_ListTriggers_Call) RunAndReturn(run func(context1 con
 	return _c
 }
 
+// MCPVisibility provides a mock function for the type MockAgentConfigs
+func (_mock *MockAgentConfigs) MCPVisibility(context1 context.Context, n int64) ([]string, error) {
+	ret := _mock.Called(context1, n)
+
+	if len(ret) == 0 {
+		panic("no return value specified for MCPVisibility")
+	}
+
+	var r0 []string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) ([]string, error)); ok {
+		return returnFunc(context1, n)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) []string); ok {
+		r0 = returnFunc(context1, n)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]string)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
+		r1 = returnFunc(context1, n)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAgentConfigs_MCPVisibility_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'MCPVisibility'
+type MockAgentConfigs_MCPVisibility_Call struct {
+	*mock.Call
+}
+
+// MCPVisibility is a helper method to define mock.On call
+//   - context1 context.Context
+//   - n int64
+func (_e *MockAgentConfigs_Expecter) MCPVisibility(context1 any, n any) *MockAgentConfigs_MCPVisibility_Call {
+	return &MockAgentConfigs_MCPVisibility_Call{Call: _e.mock.On("MCPVisibility", context1, n)}
+}
+
+func (_c *MockAgentConfigs_MCPVisibility_Call) Run(run func(context1 context.Context, n int64)) *MockAgentConfigs_MCPVisibility_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAgentConfigs_MCPVisibility_Call) Return(strings []string, err error) *MockAgentConfigs_MCPVisibility_Call {
+	_c.Call.Return(strings, err)
+	return _c
+}
+
+func (_c *MockAgentConfigs_MCPVisibility_Call) RunAndReturn(run func(context1 context.Context, n int64) ([]string, error)) *MockAgentConfigs_MCPVisibility_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Prepare provides a mock function for the type MockAgentConfigs
 func (_mock *MockAgentConfigs) Prepare(context1 context.Context, s string, s1 string) (dto.AgentTarget, error) {
 	ret := _mock.Called(context1, s, s1)
@@ -563,6 +697,72 @@ func (_c *MockAgentConfigs_Prepare_Call) Return(agentTarget dto.AgentTarget, err
 }
 
 func (_c *MockAgentConfigs_Prepare_Call) RunAndReturn(run func(context1 context.Context, s string, s1 string) (dto.AgentTarget, error)) *MockAgentConfigs_Prepare_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// PrepareAgentVisibility provides a mock function for the type MockAgentConfigs
+func (_mock *MockAgentConfigs) PrepareAgentVisibility(context1 context.Context, s string) (int64, error) {
+	ret := _mock.Called(context1, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PrepareAgentVisibility")
+	}
+
+	var r0 int64
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (int64, error)); ok {
+		return returnFunc(context1, s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) int64); ok {
+		r0 = returnFunc(context1, s)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(context1, s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAgentConfigs_PrepareAgentVisibility_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PrepareAgentVisibility'
+type MockAgentConfigs_PrepareAgentVisibility_Call struct {
+	*mock.Call
+}
+
+// PrepareAgentVisibility is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+func (_e *MockAgentConfigs_Expecter) PrepareAgentVisibility(context1 any, s any) *MockAgentConfigs_PrepareAgentVisibility_Call {
+	return &MockAgentConfigs_PrepareAgentVisibility_Call{Call: _e.mock.On("PrepareAgentVisibility", context1, s)}
+}
+
+func (_c *MockAgentConfigs_PrepareAgentVisibility_Call) Run(run func(context1 context.Context, s string)) *MockAgentConfigs_PrepareAgentVisibility_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAgentConfigs_PrepareAgentVisibility_Call) Return(n int64, err error) *MockAgentConfigs_PrepareAgentVisibility_Call {
+	_c.Call.Return(n, err)
+	return _c
+}
+
+func (_c *MockAgentConfigs_PrepareAgentVisibility_Call) RunAndReturn(run func(context1 context.Context, s string) (int64, error)) *MockAgentConfigs_PrepareAgentVisibility_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1272,6 +1472,251 @@ func (_c *MockAgentConfigs_SaveWrapup_Call) Return(err error) *MockAgentConfigs_
 }
 
 func (_c *MockAgentConfigs_SaveWrapup_Call) RunAndReturn(run func(context1 context.Context, agentTarget dto.AgentTarget, agentWrapupInput dto.AgentWrapupInput) error) *MockAgentConfigs_SaveWrapup_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetAgentVisibility provides a mock function for the type MockAgentConfigs
+func (_mock *MockAgentConfigs) SetAgentVisibility(context1 context.Context, n int64, agentVisibility dto.AgentVisibility) error {
+	ret := _mock.Called(context1, n, agentVisibility)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetAgentVisibility")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, dto.AgentVisibility) error); ok {
+		r0 = returnFunc(context1, n, agentVisibility)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockAgentConfigs_SetAgentVisibility_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetAgentVisibility'
+type MockAgentConfigs_SetAgentVisibility_Call struct {
+	*mock.Call
+}
+
+// SetAgentVisibility is a helper method to define mock.On call
+//   - context1 context.Context
+//   - n int64
+//   - agentVisibility dto.AgentVisibility
+func (_e *MockAgentConfigs_Expecter) SetAgentVisibility(context1 any, n any, agentVisibility any) *MockAgentConfigs_SetAgentVisibility_Call {
+	return &MockAgentConfigs_SetAgentVisibility_Call{Call: _e.mock.On("SetAgentVisibility", context1, n, agentVisibility)}
+}
+
+func (_c *MockAgentConfigs_SetAgentVisibility_Call) Run(run func(context1 context.Context, n int64, agentVisibility dto.AgentVisibility)) *MockAgentConfigs_SetAgentVisibility_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 dto.AgentVisibility
+		if args[2] != nil {
+			arg2 = args[2].(dto.AgentVisibility)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAgentConfigs_SetAgentVisibility_Call) Return(err error) *MockAgentConfigs_SetAgentVisibility_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockAgentConfigs_SetAgentVisibility_Call) RunAndReturn(run func(context1 context.Context, n int64, agentVisibility dto.AgentVisibility) error) *MockAgentConfigs_SetAgentVisibility_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetMCPVisibility provides a mock function for the type MockAgentConfigs
+func (_mock *MockAgentConfigs) SetMCPVisibility(context1 context.Context, mCPVisibilityChange dto.MCPVisibilityChange) error {
+	ret := _mock.Called(context1, mCPVisibilityChange)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetMCPVisibility")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.MCPVisibilityChange) error); ok {
+		r0 = returnFunc(context1, mCPVisibilityChange)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockAgentConfigs_SetMCPVisibility_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetMCPVisibility'
+type MockAgentConfigs_SetMCPVisibility_Call struct {
+	*mock.Call
+}
+
+// SetMCPVisibility is a helper method to define mock.On call
+//   - context1 context.Context
+//   - mCPVisibilityChange dto.MCPVisibilityChange
+func (_e *MockAgentConfigs_Expecter) SetMCPVisibility(context1 any, mCPVisibilityChange any) *MockAgentConfigs_SetMCPVisibility_Call {
+	return &MockAgentConfigs_SetMCPVisibility_Call{Call: _e.mock.On("SetMCPVisibility", context1, mCPVisibilityChange)}
+}
+
+func (_c *MockAgentConfigs_SetMCPVisibility_Call) Run(run func(context1 context.Context, mCPVisibilityChange dto.MCPVisibilityChange)) *MockAgentConfigs_SetMCPVisibility_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.MCPVisibilityChange
+		if args[1] != nil {
+			arg1 = args[1].(dto.MCPVisibilityChange)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAgentConfigs_SetMCPVisibility_Call) Return(err error) *MockAgentConfigs_SetMCPVisibility_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockAgentConfigs_SetMCPVisibility_Call) RunAndReturn(run func(context1 context.Context, mCPVisibilityChange dto.MCPVisibilityChange) error) *MockAgentConfigs_SetMCPVisibility_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetSkillVisibility provides a mock function for the type MockAgentConfigs
+func (_mock *MockAgentConfigs) SetSkillVisibility(context1 context.Context, skillVisibilityChange dto.SkillVisibilityChange) error {
+	ret := _mock.Called(context1, skillVisibilityChange)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetSkillVisibility")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SkillVisibilityChange) error); ok {
+		r0 = returnFunc(context1, skillVisibilityChange)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockAgentConfigs_SetSkillVisibility_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetSkillVisibility'
+type MockAgentConfigs_SetSkillVisibility_Call struct {
+	*mock.Call
+}
+
+// SetSkillVisibility is a helper method to define mock.On call
+//   - context1 context.Context
+//   - skillVisibilityChange dto.SkillVisibilityChange
+func (_e *MockAgentConfigs_Expecter) SetSkillVisibility(context1 any, skillVisibilityChange any) *MockAgentConfigs_SetSkillVisibility_Call {
+	return &MockAgentConfigs_SetSkillVisibility_Call{Call: _e.mock.On("SetSkillVisibility", context1, skillVisibilityChange)}
+}
+
+func (_c *MockAgentConfigs_SetSkillVisibility_Call) Run(run func(context1 context.Context, skillVisibilityChange dto.SkillVisibilityChange)) *MockAgentConfigs_SetSkillVisibility_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 dto.SkillVisibilityChange
+		if args[1] != nil {
+			arg1 = args[1].(dto.SkillVisibilityChange)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAgentConfigs_SetSkillVisibility_Call) Return(err error) *MockAgentConfigs_SetSkillVisibility_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockAgentConfigs_SetSkillVisibility_Call) RunAndReturn(run func(context1 context.Context, skillVisibilityChange dto.SkillVisibilityChange) error) *MockAgentConfigs_SetSkillVisibility_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SkillVisibility provides a mock function for the type MockAgentConfigs
+func (_mock *MockAgentConfigs) SkillVisibility(context1 context.Context, s string) ([]string, error) {
+	ret := _mock.Called(context1, s)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SkillVisibility")
+	}
+
+	var r0 []string
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]string, error)); ok {
+		return returnFunc(context1, s)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []string); ok {
+		r0 = returnFunc(context1, s)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]string)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(context1, s)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockAgentConfigs_SkillVisibility_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SkillVisibility'
+type MockAgentConfigs_SkillVisibility_Call struct {
+	*mock.Call
+}
+
+// SkillVisibility is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+func (_e *MockAgentConfigs_Expecter) SkillVisibility(context1 any, s any) *MockAgentConfigs_SkillVisibility_Call {
+	return &MockAgentConfigs_SkillVisibility_Call{Call: _e.mock.On("SkillVisibility", context1, s)}
+}
+
+func (_c *MockAgentConfigs_SkillVisibility_Call) Run(run func(context1 context.Context, s string)) *MockAgentConfigs_SkillVisibility_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAgentConfigs_SkillVisibility_Call) Return(strings []string, err error) *MockAgentConfigs_SkillVisibility_Call {
+	_c.Call.Return(strings, err)
+	return _c
+}
+
+func (_c *MockAgentConfigs_SkillVisibility_Call) RunAndReturn(run func(context1 context.Context, s string) ([]string, error)) *MockAgentConfigs_SkillVisibility_Call {
 	_c.Call.Return(run)
 	return _c
 }

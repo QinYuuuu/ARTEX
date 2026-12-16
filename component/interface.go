@@ -20,7 +20,7 @@ type AgentOptions interface {
 	RoleOptions(key string) dto.AgentRunOptions
 }
 
-// AgentConfigs manages Agent configuration, prompts and triggers.
+// AgentConfigs manages Agent configuration, prompts, triggers and resource visibility.
 // Prepare preserves lookup and permission checks
 // before HTTP body decoding; the returned target contains only value state.
 type AgentConfigs interface {
@@ -45,19 +45,15 @@ type AgentConfigs interface {
 	CreateTrigger(context.Context, dto.AgentTarget, dto.AgentTriggerInput) (dto.AgentTrigger, error)
 	UpdateTrigger(context.Context, int64, dto.AgentTriggerInput) error
 	DeleteTrigger(context.Context, int64) error
-}
 
-// Visibility owns Agent-resource visibility. PrepareAgent preserves the Agent
-// lookup before decoding a bulk update body.
-type Visibility interface {
-	Ready(context.Context) error
-	PrepareAgent(context.Context, string) (int64, error)
-	Agent(context.Context, int64) (dto.AgentVisibility, error)
-	SetAgent(context.Context, int64, dto.AgentVisibility) error
-	MCP(context.Context, int64) ([]string, error)
-	SetMCP(context.Context, dto.MCPVisibilityChange) error
-	Skill(context.Context, string) ([]string, error)
-	SetSkill(context.Context, dto.SkillVisibilityChange) error
+	// Resolve the Agent before decoding a bulk visibility update.
+	PrepareAgentVisibility(context.Context, string) (int64, error)
+	AgentVisibility(context.Context, int64) (dto.AgentVisibility, error)
+	SetAgentVisibility(context.Context, int64, dto.AgentVisibility) error
+	MCPVisibility(context.Context, int64) ([]string, error)
+	SetMCPVisibility(context.Context, dto.MCPVisibilityChange) error
+	SkillVisibility(context.Context, string) ([]string, error)
+	SetSkillVisibility(context.Context, dto.SkillVisibilityChange) error
 }
 
 // Workspace manages shared workspace files using transport-independent values.
