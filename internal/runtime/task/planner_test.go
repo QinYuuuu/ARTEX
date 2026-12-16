@@ -19,7 +19,7 @@ func TestPlannerCancellationDuringDebounce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		task := newTestHandle(dto.TaskInfo{ID: "7"})
-		planner := &planner{loopResources: &loopResources{Resolve: func(Handle) (*agent.Planner, *agent.Worker) {
+		planner := &planner{resources: &loopResources{Resolve: func(Handle) (*agent.Planner, *agent.Worker) {
 			t.Error("resolved agents after cancellation")
 			return nil, nil
 		}}}
@@ -53,7 +53,7 @@ func TestPlannerRoundsArePerTaskAndResetOnRemoval(t *testing.T) {
 }
 
 func TestFinalRoundUnavailablePreservesTriggersAndRound(t *testing.T) {
-	planner := &planner{loopResources: &loopResources{Resolve: func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }}}
+	planner := &planner{resources: &loopResources{Resolve: func(Handle) (*agent.Planner, *agent.Worker) { return nil, nil }}}
 	task := newTestHandle(dto.TaskInfo{ID: "7"})
 	task.NotifyDone(42)
 	met, ready := planner.finalRound(t.Context(), task)
@@ -72,8 +72,8 @@ func TestPlannerCompletesOnlyAfterLastIntentAndGuardedCommit(t *testing.T) {
 		runs.Registry.write(func(w registryWriter) { w.Put(task) })
 		intents := mockcomponent.NewMockTaskIntents(t)
 		writer := mockcomponent.NewMockActivityWriter(t)
-		planner := &planner{loopResources: &loopResources{
-			runState: runs, Deadlines: &deadlines{Runs: runs}, Intents: intents,
+		planner := &planner{resources: &loopResources{
+			Runs: runs, Deadlines: &deadlines{Runs: runs}, Intents: intents,
 			Events:  &explorationruntime.Publisher{Writer: writer},
 			Resolve: func(Handle) (*agent.Planner, *agent.Worker) { return &agent.Planner{}, nil },
 		}}

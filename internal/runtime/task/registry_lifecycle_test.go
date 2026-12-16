@@ -11,34 +11,12 @@ import (
 
 	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/config"
 	"github.com/stretchr/testify/require"
 )
-
-type lifecycleAdmission struct {
-	Scheduler
-	admit func(Handle, string) (bool, error)
-	begin func(string) bool
-	abort func(string)
-}
-
-func (a lifecycleAdmission) AdmitHandle(t Handle, mode string) (bool, error) { return a.admit(t, mode) }
-func (a lifecycleAdmission) BeginDelete(id string) bool                      { return a.begin(id) }
-func (a lifecycleAdmission) AbortDelete(id string)                           { a.abort(id) }
-
-type lifecycleRunner struct {
-	begin    func(string) (func(), bool)
-	run      func(context.Context, Handle)
-	stop     func(string)
-	deadline func(context.Context, Handle)
-}
-
-func (r lifecycleRunner) BeginOperation(id string) (func(), bool)     { return r.begin(id) }
-func (r lifecycleRunner) Run(ctx context.Context, h Handle)           { r.run(ctx, h) }
-func (r lifecycleRunner) StopTask(id string)                          { r.stop(id) }
-func (r lifecycleRunner) StartDeadline(ctx context.Context, h Handle) { r.deadline(ctx, h) }
 
 func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 	r := &taskRegistry{}
@@ -71,43 +49,29 @@ func TestCreationPublishesOnlyAfterCommit(t *testing.T) {
 }
 
 func TestCreatedTaskStaysBoundToOriginalInstance(t *testing.T) {
-	var original Handle
 	restored := NewHandle(dto.TaskInfo{ID: "7", ExplorationID: 71}, LifecycleSnapshot{}, LLMState{}, nil)
-	r := &taskRegistry{}
-	deleting := true
-	releases := 0
-	r.execution = &execution{
-		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{begin: func(id string) (func(), bool) {
-			require.Equal(t, "7", id)
-			if deleting {
-				return nil, false
-			}
-			return func() { releases++ }, true
-		}}},
-		Scheduler: lifecycleAdmission{admit: func(task Handle, mode string) (bool, error) {
-			require.Same(t, original, task)
-			require.Equal(t, "bootstrap", mode)
-			return false, errors.New("stale task")
-		}},
-	}
+	s, _, _ := admissionFixture(t)
+	r := s.registry
+	r.execution = &execution{Engine: s.engine, Scheduler: s}
 	created, err := r.CommitCreation(false, func() (dto.TaskInitialState, error) {
 		return dto.TaskInitialState{Info: dto.TaskInfo{ID: "7", ExplorationID: 70}}, nil
 	})
 	require.NoError(t, err)
-	original = r.Resolve("7")
+	require.True(t, s.BeginDelete("7"))
 	_, ok := created.BeginOperation()
 	require.False(t, ok)
-	deleting = false
+	s.Runs.AbortDelete("7", false)
 	release, ok := created.BeginOperation()
 	require.True(t, ok)
 	release()
 	r.write(func(w registryWriter) { w.Put(restored) })
 	_, ok = created.BeginOperation()
 	require.False(t, ok)
-	require.Equal(t, 2, releases)
+	require.Zero(t, s.Runs.InflightCount("7"))
 	require.EqualValues(t, 70, created.Snapshot().Info.ExplorationID)
 	_, err = created.Admit("bootstrap")
-	require.EqualError(t, err, "stale task")
+	require.ErrorContains(t, err, "being deleted")
+	require.Empty(t, restored.Wakeups())
 }
 
 func TestDeleteDrainAndStop(t *testing.T) {
@@ -117,9 +81,12 @@ func TestDeleteDrainAndStop(t *testing.T) {
 	defer cancel()
 	wantDeadline, _ := ctx.Deadline()
 	var events []string
+	e := testEngine()
+	e.resources.Runs.Registry = r
+	startIdleTask(t, e.resources.Runs, r.exact("7"))
 	r.execution = &execution{
 		Drain: drain{
-			Runs: newRuns(),
+			Runs: e.resources.Runs,
 			Chat: drainChat{
 				cancel: func(id string, cause error) {
 					require.Equal(t, "7", id)
@@ -135,17 +102,19 @@ func TestDeleteDrainAndStop(t *testing.T) {
 				return nil
 			},
 		},
-		Engine: &controlEngine{lifecycleRunner: lifecycleRunner{stop: func(id string) {
-			events = append(events, "stop")
+		Engine: e,
+		EvictAgents: func(id string) {
 			require.False(t, r.Exists(id))
 			require.Equal(t, "8", r.ActiveID())
-		}}},
-		EvictAgents: func(string) { events = append(events, "evict") },
+			require.False(t, e.Started(id))
+			events = append(events, "evict")
+		},
 	}
 	require.NoError(t, r.DrainTask(ctx, "7", "busy"))
 	r.Forget("7", 7)
+	require.True(t, e.Started("7"))
 	r.StopExecution("7")
-	require.Equal(t, []string{"cancel", "wait", "side", "stop", "evict"}, events)
+	require.Equal(t, []string{"cancel", "wait", "side", "evict"}, events)
 }
 
 func TestTaskRestoreKeepsExistingHandlesAndSelection(t *testing.T) {
@@ -230,22 +199,15 @@ func TestLoadExistingPublishesOnlyAfterSuccessfulRead(t *testing.T) {
 	require.Equal(t, "2", registry.ActiveID())
 }
 
-type recoveryEngine struct {
-	controlEngine
-	pause func(string, PauseCause)
-}
-
-func (e recoveryEngine) Pause(id string, cause PauseCause) { e.pause(id, cause) }
-
 func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 	app, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	recovery := mockcomponent.NewMockTaskRecovery(t)
 	intents := mockcomponent.NewMockTaskIntents(t)
 	recovery.EXPECT().ListTasks().Return([]dto.TaskInitialState{
-		{Info: dto.TaskInfo{ID: "1", ExplorationID: 10}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
-		{Info: dto.TaskInfo{ID: "2", ExplorationID: 20}, Lifecycle: dto.TaskLifecycle{Status: "running", Paused: true}},
-		{Info: dto.TaskInfo{ID: "3", ExplorationID: 30}, Lifecycle: dto.TaskLifecycle{Status: "running", Queued: true}},
+		{Info: dto.TaskInfo{ID: "1", ExplorationID: 10, TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running"}},
+		{Info: dto.TaskInfo{ID: "2", ExplorationID: 20, TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running", Paused: true}},
+		{Info: dto.TaskInfo{ID: "3", ExplorationID: 30, TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Status: "running", Queued: true}},
 		{Info: dto.TaskInfo{ID: "4", ExplorationID: 40}, Lifecycle: dto.TaskLifecycle{Status: "timeout"}},
 		{Info: dto.TaskInfo{ID: "5", ExplorationID: 50}, Lifecycle: dto.TaskLifecycle{Status: "done"}},
 	}, nil).Once()
@@ -255,29 +217,26 @@ func TestStartupRestoresBarriersBeforeStartingAdmittedTasks(t *testing.T) {
 			events = append(events, "reset "+strconv.Itoa(id+1))
 		}).Return(1, nil).Once()
 	}
-	r := &taskRegistry{execution: &execution{
-		Context: app, Recovery: recovery, Intents: intents,
-		Engine: &recoveryEngine{pause: func(id string, cause PauseCause) {
-			require.Equal(t, PauseOnReload, cause)
-			events = append(events, "pause "+id)
-		}, controlEngine: controlEngine{lifecycleRunner: lifecycleRunner{
-			deadline: func(ctx context.Context, h Handle) {
-				require.Same(t, app, ctx)
-				events = append(events, "clock "+h.TaskID())
-			},
-			run: func(ctx context.Context, h Handle) {
-				require.Same(t, app, ctx)
-				events = append(events, "run "+h.TaskID())
-			},
-		}}},
-	}}
+	s, _, _ := admissionFixture(t)
+	r := s.registry
+	r.execution = &execution{Context: app, Recovery: recovery, Intents: intents, Engine: s.engine}
+	s.engine.resources.Intents = intents
+	for _, exp := range []int64{70, 20, 10} {
+		intents.EXPECT().HasActiveIntent(exp).Run(func(int64) {
+			require.True(t, s.engine.IsPaused("2"))
+			for _, id := range []string{"1", "2", "3"} {
+				require.True(t, s.Deadlines.Started(id))
+			}
+			events = append(events, "run "+strconv.Itoa(int(exp)))
+		}).Return(true, nil).Once()
+	}
 	existing := NewHandle(fixtureHandle("5").Info(), LifecycleSnapshot{Status: "running"}, LLMState{}, nil)
 	r.write(func(w registryWriter) { w.Put(existing); w.SetActive("5") })
 	r.restoreOnStartup()
-	require.Equal(t, []string{
-		"reset 1", "clock 1", "reset 2", "pause 2", "clock 2", "reset 3", "clock 3", "reset 4",
-		"run 5", "run 2", "run 1",
-	}, events)
+	require.Equal(t, []string{"reset 1", "reset 2", "reset 3", "reset 4", "run 70", "run 20", "run 10"}, events)
+	require.False(t, s.engine.Started("3"))
+	require.False(t, s.engine.Started("4"))
+	require.False(t, s.Deadlines.Started("4"))
 	require.Same(t, existing, r.exact("5"))
 }
 
@@ -288,32 +247,24 @@ func TestRestoreTaskAppliesBarrierOnlyToRequestedHandle(t *testing.T) {
 		{Info: dto.TaskInfo{ID: "8", TimeoutSeconds: 60}, Lifecycle: dto.TaskLifecycle{Paused: true, Status: "running"}},
 	}, nil).Twice()
 	recovery.EXPECT().ListTasks().Return(nil, errors.New("read failed")).Once()
-	var paused []string
-	var deadlines []Handle
-	r := &taskRegistry{execution: &execution{
-		Context: t.Context(), Recovery: recovery,
-		Engine: &recoveryEngine{pause: func(id string, cause PauseCause) {
-			require.Equal(t, PauseOnReload, cause)
-			paused = append(paused, id)
-		}, controlEngine: controlEngine{lifecycleRunner: lifecycleRunner{deadline: func(ctx context.Context, h Handle) {
-			require.Same(t, t.Context(), ctx)
-			deadlines = append(deadlines, h)
-		}}}},
-	}}
+	s, _, _ := admissionFixture(t)
+	r := s.registry
+	r.execution = &execution{Context: t.Context(), Recovery: recovery, Engine: s.engine}
 	archive := archiveWorker{registry: r}
 	archive.LoadRestoredTask(7)
-	require.Equal(t, []string{"7"}, paused)
-	require.Empty(t, deadlines)
+	require.True(t, s.engine.IsPaused("7"))
+	require.False(t, s.engine.IsPaused("8"))
+	require.False(t, s.Deadlines.Started("7"))
+	require.False(t, s.Deadlines.Started("8"))
 	before := r.exact("8")
 	require.NotNil(t, before)
 	archive.LoadRestoredTask(8)
 	require.Same(t, before, r.exact("8"))
-	require.Equal(t, []string{"7", "8"}, paused)
-	require.Len(t, deadlines, 1)
-	require.Same(t, before, deadlines[0])
+	require.True(t, s.engine.IsPaused("8"))
+	require.True(t, s.Deadlines.Started("8"))
 	archive.LoadRestoredTask(9)
-	require.Len(t, deadlines, 1)
-	require.Len(t, paused, 2)
+	require.False(t, s.Deadlines.Started("9"))
+	require.False(t, s.engine.IsPaused("9"))
 }
 
 func TestRestoreOnStartupRequiresExecutionBinding(t *testing.T) {
@@ -340,101 +291,60 @@ func (h *controlHandle) NotifyCancelled(iid int64, summary, reason string) {
 	h.cancelled = append(h.cancelled, summary+"/"+reason)
 }
 
-type controlEngine struct {
-	lifecycleRunner
-	queryEngine
-	deleting, paused, settling bool
-	pauses                     []PauseCause
-	resumes                    int
-	worked                     string
-	detached                   string
-	cancelledSide              bool
-	activity                   dto.Activity
-}
-
-func (e *controlEngine) IsDeleting(string) bool { return e.deleting }
-func (e *controlEngine) IsPaused(string) bool   { return e.paused }
-func (e *controlEngine) Settling(string) bool   { return e.settling }
-func (e *controlEngine) Pause(_ string, cause PauseCause) {
-	e.pauses = append(e.pauses, cause)
-}
-func (e *controlEngine) Resume(Handle) { e.resumes++ }
-func (e *controlEngine) ControlWork(_ context.Context, _ int64, action string) error {
-	e.worked = action
-	return nil
-}
-func (e *controlEngine) RunDetachedIntent(_ context.Context, _ Handle, _ int64, _, _, agentMessage string) error {
-	e.detached = agentMessage
-	return nil
-}
-func (e *controlEngine) CancelWorkerSide(string, int64, int64) { e.cancelledSide = true }
-func (e *controlEngine) EmitActivity(Handle, Activity) dto.Activity {
-	return e.activity
-}
-func (e *controlEngine) Touch(Handle) {}
-
-type controlScheduler struct {
-	Scheduler
-	reconciled int
-}
-
-func (s *controlScheduler) Reconcile() { s.reconciled++ }
-
-func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *controlEngine, *controlScheduler, *mockdb.MockTaskStore) {
+func controlRegistry(t *testing.T, task *controlHandle) (*taskRegistry, *engine, *int, *mockdb.MockTaskStore) {
 	t.Helper()
-	engine := &controlEngine{lifecycleRunner: lifecycleRunner{begin: func(string) (func(), bool) { return func() {}, true }}}
-	scheduler := &controlScheduler{}
-	store := mockdb.NewMockTaskStore(t)
-	registry := &taskRegistry{execution: &execution{
-		Engine:    engine,
-		Scheduler: scheduler,
-		Drain:     drain{Chat: drainChat{}},
-	}}
-	registry.write(func(w registryWriter) { w.Put(task); w.SetActive(task.TaskID()) })
-	return registry, engine, scheduler, store
+	s, store, _ := admissionFixture(t, task)
+	reconciled := 0
+	s.requestReconcile = func(func()) { reconciled++ }
+	registry := s.registry
+	registry.execution = &execution{Engine: s.engine, Scheduler: s, Drain: drain{Chat: drainChat{}, Runs: s.Runs}}
+	registry.SelectActive(task.TaskID())
+	return registry, s.engine, &reconciled, store
 }
 
 func allowControl(LifecycleState) error { return nil }
 
 func TestPauseTaskCommitsThenPublishesAndReconciles(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running", Queued: true}}
-	registry, engine, scheduler, store := controlRegistry(t, task)
+	registry, engine, reconciled, store := controlRegistry(t, task)
+	ctx := engine.resources.Runs.ExecContext(t.Context(), "7")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
 	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
 	require.NoError(t, err)
-	require.Equal(t, []PauseCause{PauseByUser}, engine.pauses)
+	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByUser)
+	require.True(t, engine.IsPaused("7"))
 	store.AssertNumberOfCalls(t, "ApplyTaskPause", 1)
 	require.Equal(t, LifecycleState{Status: "running", Paused: true}, task.LifecycleState())
-	require.Equal(t, 1, scheduler.reconciled)
+	require.Equal(t, 1, *reconciled)
 }
 
 func TestPauseTaskCompensatesWhenCommitFails(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
-	registry, engine, scheduler, store := controlRegistry(t, task)
+	registry, engine, reconciled, store := controlRegistry(t, task)
 	failure := errors.New("pause failed")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", failure).Once()
 	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
 	require.ErrorIs(t, err, failure)
 	require.False(t, task.LifecycleState().Paused)
-	require.Equal(t, 1, engine.resumes)
-	require.Zero(t, scheduler.reconciled)
+	require.False(t, engine.IsPaused("7"))
+	require.Zero(t, *reconciled)
 }
 
 func TestPauseTaskKeepsExistingEnginePause(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
 	registry, engine, _, store := controlRegistry(t, task)
-	engine.paused = true
+	engine.Pause("7", PauseByUser)
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
 	err := registry.CommitPause("7", PauseByUser, allowControl, store.ApplyTaskPause)
 	require.Error(t, err)
-	require.Zero(t, engine.resumes, "an already paused engine must not be resumed by compensation")
+	require.True(t, engine.IsPaused("7"), "an already paused engine must not be resumed by compensation")
 }
 
 func TestControlValidationUnderAdmissionLock(t *testing.T) {
 	h := admissionTask(dto.TaskInfo{ID: "7"}, LifecycleSnapshot{Status: "done", Paused: true})
 	s, store, _ := admissionFixture(t, h)
-	r := s.Runs.Registry
-	engine := s.engine.(*controlEngine)
+	r := s.registry
+	engine := s.engine
 	r.execution = &execution{Engine: engine, Scheduler: s, Drain: drain{Chat: drainChat{}}}
 	rejected := errors.New("rejected")
 	validate := func(state LifecycleState) error {
@@ -446,22 +356,22 @@ func TestControlValidationUnderAdmissionLock(t *testing.T) {
 	require.ErrorIs(t, r.CommitPause("7", PauseByUser, validate, store.ApplyTaskPause), rejected)
 	_, err := s.ResumePaused("7", validate)
 	require.ErrorIs(t, err, rejected)
-	require.Empty(t, engine.pauses)
+	require.False(t, engine.IsPaused("7"))
 	require.Zero(t, s.Runs.InflightCount("7"))
 }
 
 func TestWorkerGatePreservesConflictOrder(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Queued: true}}
 	registry, engine, _, _ := controlRegistry(t, task)
-	engine.deleting = true
+	require.True(t, registry.BeginDelete("7"))
 	err := registry.WorkerGate("7")
 	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除，无法向 Worker 发送消息"), err)
 
-	engine.deleting = false
+	engine.resources.Runs.AbortDelete("7", false)
 	err = registry.WorkerGate("7")
 	require.Equal(t, apperrors.New(apperrors.Conflict, "排队中的任务无法向 Worker 发送消息"), err)
 
-	engine.paused = true
+	engine.Pause("7", PauseByUser)
 	err = registry.WorkerGate("7")
 	require.Equal(t, apperrors.New(apperrors.Conflict, "任务已暂停，请先恢复任务再向 Worker 发送消息"), err)
 }
@@ -469,7 +379,7 @@ func TestWorkerGatePreservesConflictOrder(t *testing.T) {
 func TestWorkerGateRejectsSettling(t *testing.T) {
 	task := &controlHandle{fixtureHandle: "7"}
 	registry, engine, _, _ := controlRegistry(t, task)
-	engine.settling = true
+	engine.resources.Deadlines.markSettling("7")
 	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在收尾，无法向 Worker 发送消息"), registry.WorkerGate("7"))
 }
 
@@ -483,7 +393,9 @@ func TestLLMStatePublicationAndActivity(t *testing.T) {
 	require.Equal(t, []int64{4}, state.ProfileIDs)
 	require.Equal(t, &profile, state.ActiveID)
 
-	engine.activity = dto.Activity{Kind: "llm_switch"}
+	writer := mockcomponent.NewMockActivityWriter(t)
+	engine.resources.Events.Writer = writer
+	writer.EXPECT().Append(task.Info(), dto.ActivityEvent{Kind: "llm_switch"}).Return(1, nil).Once()
 	out, err := registry.EmitActivity("7", Activity{Kind: "llm_switch"})
 	require.NoError(t, err)
 	require.Equal(t, "llm_switch", out.Kind)
@@ -498,7 +410,7 @@ func TestExecutionBindingRequiresControlResources(t *testing.T) {
 			Recovery:    mockcomponent.NewMockTaskRecovery(t),
 			Intents:     mockcomponent.NewMockTaskIntents(t),
 			Scheduler:   &scheduler{},
-			Engine:      &controlEngine{},
+			Engine:      testEngine(),
 			EvictAgents: func(string) {},
 			Drain: drain{
 				Chat: drainChat{}, Runs: newRuns(),
@@ -546,7 +458,7 @@ func TestLLMRecoveryUsesLiveNonterminalTask(t *testing.T) {
 
 func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {
 	h := &controlHandle{fixtureHandle: "7", state: LifecycleSnapshot{Status: "running"}}
-	r, engine, scheduler, store := controlRegistry(t, h)
+	r, engine, reconciled, store := controlRegistry(t, h)
 	var causes []error
 	r.execution.Drain.Chat = drainChat{cancel: func(id string, cause error) {
 		require.Equal(t, "7", id)
@@ -554,15 +466,18 @@ func TestOrchestratorPauseCancelsChatOnlyAfterCommit(t *testing.T) {
 		causes = append(causes, cause)
 	}}
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", errors.New("pause failed")).Once()
+	ctx := engine.resources.Runs.ExecContext(t.Context(), "7")
 	err := r.CommitPause("7", PauseByOrchestrator, allowControl, store.ApplyTaskPause)
 	require.Error(t, err)
 	require.Empty(t, causes)
+	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByOrchestrator)
+	ctx = engine.resources.Runs.ExecContext(t.Context(), "7")
 	store.EXPECT().ApplyTaskPause(int64(7)).Return("", nil).Once()
 	err = r.CommitPause("7", PauseByOrchestrator, allowControl, store.ApplyTaskPause)
 	require.NoError(t, err)
-	require.Equal(t, []PauseCause{PauseByOrchestrator, PauseByOrchestrator}, engine.pauses)
+	require.ErrorIs(t, context.Cause(ctx), agent.AbortPausedByOrchestrator)
 	require.Equal(t, []error{apperrors.AbortChatPausedWithTask}, causes)
-	require.Equal(t, 1, scheduler.reconciled)
+	require.Equal(t, 1, *reconciled)
 }
 
 type drainChat struct {

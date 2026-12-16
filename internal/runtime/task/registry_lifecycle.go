@@ -283,7 +283,7 @@ func (r *taskRegistry) GoalAdditionTarget(id string) (explorationID int64, publi
 	scheduler := r.execution.Scheduler
 	return task.Info().ExplorationID, func(text string) {
 		task.NotifyGoal([]string{text})
-		Revive(scheduler, task)
+		revive(scheduler.AdmitHandle, task)
 	}, true
 }
 
@@ -297,7 +297,7 @@ func (r *taskRegistry) GoalEditTarget(id string) (explorationID int64, publish f
 	scheduler := r.execution.Scheduler
 	return task.Info().ExplorationID, func(oldText, newText string) {
 		task.NotifyGoalEdited(oldText, newText)
-		Revive(scheduler, task)
+		revive(scheduler.AdmitHandle, task)
 	}, true
 }
 

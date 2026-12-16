@@ -22,7 +22,7 @@ type taskRegistry struct {
 	once       sync.Once
 	data       *registryState
 	execution  *execution
-	readEngine Engine // Only set for bindings without execution resources.
+	readEngine *engine // Only set for bindings without execution resources.
 }
 
 type registryState struct {
@@ -273,7 +273,7 @@ func (r *taskRegistry) TaskQueued(id string) (queued, exists bool) {
 }
 
 // Query-only bindings may observe an engine without granting execution access.
-func (r *taskRegistry) queryEngine() Engine {
+func (r *taskRegistry) queryEngine() *engine {
 	if r.execution != nil {
 		return r.execution.Engine
 	}
@@ -303,7 +303,7 @@ func (r *taskRegistry) Ordered() []Handle {
 	return tasks
 }
 
-func resolvedStatus(task Handle, engine Engine) string {
+func resolvedStatus(task Handle, engine *engine) string {
 	state := task.LifecycleState()
 	chainExhausted := task.TaskLLMState().FailoverState == "chain_exhausted"
 	id := task.TaskID()
@@ -327,7 +327,7 @@ func resolvedStatus(task Handle, engine Engine) string {
 }
 
 // snapshot also serves task creation, which already has the new handle.
-func snapshot(task Handle, engine Engine) TaskSnapshot {
+func snapshot(task Handle, engine *engine) TaskSnapshot {
 	status := resolvedStatus(task, engine)
 	out := task.Snapshot()
 	out.Status = status
@@ -430,7 +430,7 @@ type EngineState struct {
 
 type observation struct {
 	task   Handle
-	engine Engine
+	engine *engine
 }
 
 func (r *taskRegistry) Ready() bool {

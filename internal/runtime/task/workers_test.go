@@ -26,24 +26,24 @@ func newTestHandle(info dto.TaskInfo) Handle {
 func testWorkers() *workers {
 	runs := newRuns()
 	runs.Registry = &taskRegistry{}
-	return &workers{loopResources: &loopResources{runState: runs, Deadlines: &deadlines{Runs: runs}}, workControl: &workControl{}}
+	return &workers{resources: &loopResources{Runs: runs, Deadlines: &deadlines{Runs: runs}}, control: &workControl{}}
 }
 
 func TestDetachedClaimFailureReleasesOperation(t *testing.T) {
 	e := testWorkers()
 	intents := mockcomponent.NewMockTaskIntents(t)
-	e.Intents = intents
-	e.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
+	e.resources.Intents = intents
+	e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) {
 		return nil, &agent.Worker{}
 	}
 	task := newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70})
 	failure := errors.New("claim failed")
 	intents.EXPECT().ClaimPaused(int64(70), int64(10)).Run(func(int64, int64) {
-		require.EqualValues(t, 1, e.runState.InflightCount("7"))
+		require.EqualValues(t, 1, e.resources.Runs.InflightCount("7"))
 	}).Return(nil, failure).Once()
 	err := e.RunDetachedIntent(t.Context(), task, 10, "request", "message", "resolved")
 	require.ErrorIs(t, err, failure)
-	require.Zero(t, e.runState.InflightCount("7"))
+	require.Zero(t, e.resources.Runs.InflightCount("7"))
 	require.Empty(t, task.Wakeups())
 }
 
@@ -64,24 +64,24 @@ func TestWorkerLoopSurvivesRolledBackDeletion(t *testing.T) {
 		e := testWorkers()
 		task := &deletingOnRead{
 			Handle: newTestHandle(dto.TaskInfo{ID: "7", ExplorationID: 70}),
-			begin:  func() { e.runState.BeginDelete("7") },
+			begin:  func() { e.resources.Runs.BeginDelete("7") },
 		}
-		e.runState.Registry.write(func(w registryWriter) { w.Put(task) })
+		e.resources.Runs.Registry.write(func(w registryWriter) { w.Put(task) })
 		intents := mockcomponent.NewMockTaskIntents(t)
-		e.Intents = intents
-		e.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} }
+		e.resources.Intents = intents
+		e.resources.Resolve = func(Handle) (*agent.Planner, *agent.Worker) { return nil, &agent.Worker{} }
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		intents.EXPECT().ClaimNext(int64(70), "worker").Run(func(int64, string) { cancel() }).Return(nil).Once()
 		go e.Loop(ctx, task, "worker")
 		synctest.Wait()
-		require.True(t, e.runState.IsDeleting("7"))
-		require.Zero(t, e.runState.InflightCount("7"))
-		e.runState.AbortDelete("7", false)
+		require.True(t, e.resources.Runs.IsDeleting("7"))
+		require.Zero(t, e.resources.Runs.InflightCount("7"))
+		e.resources.Runs.AbortDelete("7", false)
 		time.Sleep(time.Second)
 		synctest.Wait()
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
-		require.Zero(t, e.runState.InflightCount("7"))
+		require.Zero(t, e.resources.Runs.InflightCount("7"))
 	})
 }
 
