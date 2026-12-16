@@ -322,14 +322,6 @@ func TestTaskControlValidationAndResults(t *testing.T) {
 	}
 }
 
-func TestOrchestratorPausePreservesCauseAndFailure(t *testing.T) {
-	scheduler := mockruntime.NewMockTaskScheduler(t)
-	failure := errors.New("pause failed")
-	scheduler.EXPECT().CommitPause("7", taskruntime.PauseByOrchestrator).Return(failure).Once()
-	s := &service{scheduler: scheduler}
-	require.ErrorIs(t, s.PauseByOrchestrator("7"), failure)
-}
-
 func TestResumeIntentDoesNotNotifyAfterLostClaim(t *testing.T) {
 	registry := mockruntime.NewMockTaskRegistry(t)
 	store := mockdb.NewMockExplorationNodeStore(t)

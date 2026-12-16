@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Autumn-27/artex/builder/assetscope"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
 )
 

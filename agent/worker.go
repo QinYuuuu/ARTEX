@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/builder/assetscope"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/db"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
 	"github.com/Autumn-27/norma/agentcore"

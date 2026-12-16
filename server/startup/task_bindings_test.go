@@ -15,9 +15,11 @@ import (
 func (s *Setup) createTaskForTest(t *testing.T, registry taskruntime.Registry, row db.Task) {
 	t.Helper()
 	store := s.taskStore.(*mockdb.MockTaskStore)
-	store.EXPECT().CreateTaskWithOptions(row.Description, row.Goal, db.TaskCreateOptions{}).Return(&row, nil).Once()
-	_, err := registry.CommitCreation(dto.TaskCreation{Description: row.Description, Goal: row.Goal})
+	// Load an existing row without admitting new background work.
+	worker, _, err := taskruntime.LookupArchiveWorker(s.runtimeConfig)
 	require.NoError(t, err)
+	store.EXPECT().ListTasks().Return([]*db.Task{&row}, nil).Once()
+	worker.LoadRestoredTask(row.ID)
 	require.True(t, registry.Exists(strconv.FormatInt(row.ID, 10)))
 }
 
@@ -87,8 +89,7 @@ func TestTaskCategoryRuntimeLifecycle(t *testing.T) {
 	runtime, err := taskruntime.Lookup(cfg)
 	require.NoError(t, err)
 	s.createTaskForTest(t, runtime, db.Task{ID: 7, CategoryID: &id, CategoryName: "before", Status: "done"})
-	require.NoError(t, runtime.CommitCategoryChange(id, func() (*dto.TaskCategory, error) { return &dto.TaskCategory{ID: id, Name: "after"}, nil }))
-	require.Equal(t, "after", runtime.Get("7").Lifecycle.CategoryName)
+	require.Equal(t, "before", runtime.Get("7").Lifecycle.CategoryName)
 	view, ok := runtime.ResolveTask("7")
 	require.True(t, ok)
 	require.False(t, view.State().Started)

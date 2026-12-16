@@ -5,6 +5,8 @@
 package mock_runtime
 
 import (
+	"context"
+
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/internal/runtime/task"
 	mock "github.com/stretchr/testify/mock"
@@ -90,6 +92,151 @@ func (_c *MockTaskRegistry_ActiveID_Call) RunAndReturn(run func() string) *MockT
 	return _c
 }
 
+// AssignCategories provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) AssignCategories(ctx context.Context, ids []string, categoryID *int64) ([]string, *dto.TaskCategory, error) {
+	ret := _mock.Called(ctx, ids, categoryID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AssignCategories")
+	}
+
+	var r0 []string
+	var r1 *dto.TaskCategory
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []string, *int64) ([]string, *dto.TaskCategory, error)); ok {
+		return returnFunc(ctx, ids, categoryID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, []string, *int64) []string); ok {
+		r0 = returnFunc(ctx, ids, categoryID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]string)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, []string, *int64) *dto.TaskCategory); ok {
+		r1 = returnFunc(ctx, ids, categoryID)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(*dto.TaskCategory)
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(context.Context, []string, *int64) error); ok {
+		r2 = returnFunc(ctx, ids, categoryID)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// MockTaskRegistry_AssignCategories_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AssignCategories'
+type MockTaskRegistry_AssignCategories_Call struct {
+	*mock.Call
+}
+
+// AssignCategories is a helper method to define mock.On call
+//   - ctx context.Context
+//   - ids []string
+//   - categoryID *int64
+func (_e *MockTaskRegistry_Expecter) AssignCategories(ctx any, ids any, categoryID any) *MockTaskRegistry_AssignCategories_Call {
+	return &MockTaskRegistry_AssignCategories_Call{Call: _e.mock.On("AssignCategories", ctx, ids, categoryID)}
+}
+
+func (_c *MockTaskRegistry_AssignCategories_Call) Run(run func(ctx context.Context, ids []string, categoryID *int64)) *MockTaskRegistry_AssignCategories_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 []string
+		if args[1] != nil {
+			arg1 = args[1].([]string)
+		}
+		var arg2 *int64
+		if args[2] != nil {
+			arg2 = args[2].(*int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_AssignCategories_Call) Return(strings []string, taskCategory *dto.TaskCategory, err error) *MockTaskRegistry_AssignCategories_Call {
+	_c.Call.Return(strings, taskCategory, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_AssignCategories_Call) RunAndReturn(run func(ctx context.Context, ids []string, categoryID *int64) ([]string, *dto.TaskCategory, error)) *MockTaskRegistry_AssignCategories_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// AssignCategory provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) AssignCategory(ctx context.Context, id string, categoryID *int64) error {
+	ret := _mock.Called(ctx, id, categoryID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AssignCategory")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, *int64) error); ok {
+		r0 = returnFunc(ctx, id, categoryID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockTaskRegistry_AssignCategory_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AssignCategory'
+type MockTaskRegistry_AssignCategory_Call struct {
+	*mock.Call
+}
+
+// AssignCategory is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id string
+//   - categoryID *int64
+func (_e *MockTaskRegistry_Expecter) AssignCategory(ctx any, id any, categoryID any) *MockTaskRegistry_AssignCategory_Call {
+	return &MockTaskRegistry_AssignCategory_Call{Call: _e.mock.On("AssignCategory", ctx, id, categoryID)}
+}
+
+func (_c *MockTaskRegistry_AssignCategory_Call) Run(run func(ctx context.Context, id string, categoryID *int64)) *MockTaskRegistry_AssignCategory_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 *int64
+		if args[2] != nil {
+			arg2 = args[2].(*int64)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_AssignCategory_Call) Return(err error) *MockTaskRegistry_AssignCategory_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_AssignCategory_Call) RunAndReturn(run func(ctx context.Context, id string, categoryID *int64) error) *MockTaskRegistry_AssignCategory_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // AuditSnapshot provides a mock function for the type MockTaskRegistry
 func (_mock *MockTaskRegistry) AuditSnapshot(s string) (dto.TaskAudit, bool) {
 	ret := _mock.Called(s)
@@ -150,123 +297,9 @@ func (_c *MockTaskRegistry_AuditSnapshot_Call) RunAndReturn(run func(s string) (
 	return _c
 }
 
-// CommitCategoryAssignment provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) CommitCategoryAssignment(n *int64, fn func() ([]string, string, error)) error {
-	ret := _mock.Called(n, fn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CommitCategoryAssignment")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(*int64, func() ([]string, string, error)) error); ok {
-		r0 = returnFunc(n, fn)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockTaskRegistry_CommitCategoryAssignment_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CommitCategoryAssignment'
-type MockTaskRegistry_CommitCategoryAssignment_Call struct {
-	*mock.Call
-}
-
-// CommitCategoryAssignment is a helper method to define mock.On call
-//   - n *int64
-//   - fn func() ([]string, string, error)
-func (_e *MockTaskRegistry_Expecter) CommitCategoryAssignment(n any, fn any) *MockTaskRegistry_CommitCategoryAssignment_Call {
-	return &MockTaskRegistry_CommitCategoryAssignment_Call{Call: _e.mock.On("CommitCategoryAssignment", n, fn)}
-}
-
-func (_c *MockTaskRegistry_CommitCategoryAssignment_Call) Run(run func(n *int64, fn func() ([]string, string, error))) *MockTaskRegistry_CommitCategoryAssignment_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 *int64
-		if args[0] != nil {
-			arg0 = args[0].(*int64)
-		}
-		var arg1 func() ([]string, string, error)
-		if args[1] != nil {
-			arg1 = args[1].(func() ([]string, string, error))
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_CommitCategoryAssignment_Call) Return(err error) *MockTaskRegistry_CommitCategoryAssignment_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockTaskRegistry_CommitCategoryAssignment_Call) RunAndReturn(run func(n *int64, fn func() ([]string, string, error)) error) *MockTaskRegistry_CommitCategoryAssignment_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// CommitCategoryChange provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) CommitCategoryChange(id int64, commit func() (*dto.TaskCategory, error)) error {
-	ret := _mock.Called(id, commit)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CommitCategoryChange")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(int64, func() (*dto.TaskCategory, error)) error); ok {
-		r0 = returnFunc(id, commit)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockTaskRegistry_CommitCategoryChange_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CommitCategoryChange'
-type MockTaskRegistry_CommitCategoryChange_Call struct {
-	*mock.Call
-}
-
-// CommitCategoryChange is a helper method to define mock.On call
-//   - id int64
-//   - commit func() (*dto.TaskCategory, error)
-func (_e *MockTaskRegistry_Expecter) CommitCategoryChange(id any, commit any) *MockTaskRegistry_CommitCategoryChange_Call {
-	return &MockTaskRegistry_CommitCategoryChange_Call{Call: _e.mock.On("CommitCategoryChange", id, commit)}
-}
-
-func (_c *MockTaskRegistry_CommitCategoryChange_Call) Run(run func(id int64, commit func() (*dto.TaskCategory, error))) *MockTaskRegistry_CommitCategoryChange_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 int64
-		if args[0] != nil {
-			arg0 = args[0].(int64)
-		}
-		var arg1 func() (*dto.TaskCategory, error)
-		if args[1] != nil {
-			arg1 = args[1].(func() (*dto.TaskCategory, error))
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_CommitCategoryChange_Call) Return(err error) *MockTaskRegistry_CommitCategoryChange_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockTaskRegistry_CommitCategoryChange_Call) RunAndReturn(run func(id int64, commit func() (*dto.TaskCategory, error)) error) *MockTaskRegistry_CommitCategoryChange_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // CommitCompanyDeletion provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) CommitCompanyDeletion(n int64, fn func() (int64, error)) (int64, error) {
-	ret := _mock.Called(n, fn)
+func (_mock *MockTaskRegistry) CommitCompanyDeletion(id int64, deleteAssets bool) (int64, error) {
+	ret := _mock.Called(id, deleteAssets)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CommitCompanyDeletion")
@@ -274,16 +307,16 @@ func (_mock *MockTaskRegistry) CommitCompanyDeletion(n int64, fn func() (int64, 
 
 	var r0 int64
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(int64, func() (int64, error)) (int64, error)); ok {
-		return returnFunc(n, fn)
+	if returnFunc, ok := ret.Get(0).(func(int64, bool) (int64, error)); ok {
+		return returnFunc(id, deleteAssets)
 	}
-	if returnFunc, ok := ret.Get(0).(func(int64, func() (int64, error)) int64); ok {
-		r0 = returnFunc(n, fn)
+	if returnFunc, ok := ret.Get(0).(func(int64, bool) int64); ok {
+		r0 = returnFunc(id, deleteAssets)
 	} else {
 		r0 = ret.Get(0).(int64)
 	}
-	if returnFunc, ok := ret.Get(1).(func(int64, func() (int64, error)) error); ok {
-		r1 = returnFunc(n, fn)
+	if returnFunc, ok := ret.Get(1).(func(int64, bool) error); ok {
+		r1 = returnFunc(id, deleteAssets)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -296,21 +329,21 @@ type MockTaskRegistry_CommitCompanyDeletion_Call struct {
 }
 
 // CommitCompanyDeletion is a helper method to define mock.On call
-//   - n int64
-//   - fn func() (int64, error)
-func (_e *MockTaskRegistry_Expecter) CommitCompanyDeletion(n any, fn any) *MockTaskRegistry_CommitCompanyDeletion_Call {
-	return &MockTaskRegistry_CommitCompanyDeletion_Call{Call: _e.mock.On("CommitCompanyDeletion", n, fn)}
+//   - id int64
+//   - deleteAssets bool
+func (_e *MockTaskRegistry_Expecter) CommitCompanyDeletion(id any, deleteAssets any) *MockTaskRegistry_CommitCompanyDeletion_Call {
+	return &MockTaskRegistry_CommitCompanyDeletion_Call{Call: _e.mock.On("CommitCompanyDeletion", id, deleteAssets)}
 }
 
-func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) Run(run func(n int64, fn func() (int64, error))) *MockTaskRegistry_CommitCompanyDeletion_Call {
+func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) Run(run func(id int64, deleteAssets bool)) *MockTaskRegistry_CommitCompanyDeletion_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 int64
 		if args[0] != nil {
 			arg0 = args[0].(int64)
 		}
-		var arg1 func() (int64, error)
+		var arg1 bool
 		if args[1] != nil {
-			arg1 = args[1].(func() (int64, error))
+			arg1 = args[1].(bool)
 		}
 		run(
 			arg0,
@@ -320,81 +353,19 @@ func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) Run(run func(n int64, fn 
 	return _c
 }
 
-func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) Return(n1 int64, err error) *MockTaskRegistry_CommitCompanyDeletion_Call {
-	_c.Call.Return(n1, err)
+func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) Return(n int64, err error) *MockTaskRegistry_CommitCompanyDeletion_Call {
+	_c.Call.Return(n, err)
 	return _c
 }
 
-func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) RunAndReturn(run func(n int64, fn func() (int64, error)) (int64, error)) *MockTaskRegistry_CommitCompanyDeletion_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// CommitCreation provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) CommitCreation(in dto.TaskCreation) (task.CreatedTask, error) {
-	ret := _mock.Called(in)
-
-	if len(ret) == 0 {
-		panic("no return value specified for CommitCreation")
-	}
-
-	var r0 task.CreatedTask
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreation) (task.CreatedTask, error)); ok {
-		return returnFunc(in)
-	}
-	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreation) task.CreatedTask); ok {
-		r0 = returnFunc(in)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(task.CreatedTask)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(dto.TaskCreation) error); ok {
-		r1 = returnFunc(in)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockTaskRegistry_CommitCreation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CommitCreation'
-type MockTaskRegistry_CommitCreation_Call struct {
-	*mock.Call
-}
-
-// CommitCreation is a helper method to define mock.On call
-//   - in dto.TaskCreation
-func (_e *MockTaskRegistry_Expecter) CommitCreation(in any) *MockTaskRegistry_CommitCreation_Call {
-	return &MockTaskRegistry_CommitCreation_Call{Call: _e.mock.On("CommitCreation", in)}
-}
-
-func (_c *MockTaskRegistry_CommitCreation_Call) Run(run func(in dto.TaskCreation)) *MockTaskRegistry_CommitCreation_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 dto.TaskCreation
-		if args[0] != nil {
-			arg0 = args[0].(dto.TaskCreation)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTaskRegistry_CommitCreation_Call) Return(createdTask task.CreatedTask, err error) *MockTaskRegistry_CommitCreation_Call {
-	_c.Call.Return(createdTask, err)
-	return _c
-}
-
-func (_c *MockTaskRegistry_CommitCreation_Call) RunAndReturn(run func(in dto.TaskCreation) (task.CreatedTask, error)) *MockTaskRegistry_CommitCreation_Call {
+func (_c *MockTaskRegistry_CommitCompanyDeletion_Call) RunAndReturn(run func(id int64, deleteAssets bool) (int64, error)) *MockTaskRegistry_CommitCompanyDeletion_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // CommitMetadata provides a mock function for the type MockTaskRegistry
-func (_mock *MockTaskRegistry) CommitMetadata(s string, fn func() (*dto.TaskMetadata, error)) (bool, error) {
-	ret := _mock.Called(s, fn)
+func (_mock *MockTaskRegistry) CommitMetadata(id string, patch dto.TaskMetadataPatch) (bool, error) {
+	ret := _mock.Called(id, patch)
 
 	if len(ret) == 0 {
 		panic("no return value specified for CommitMetadata")
@@ -402,16 +373,16 @@ func (_mock *MockTaskRegistry) CommitMetadata(s string, fn func() (*dto.TaskMeta
 
 	var r0 bool
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(string, func() (*dto.TaskMetadata, error)) (bool, error)); ok {
-		return returnFunc(s, fn)
+	if returnFunc, ok := ret.Get(0).(func(string, dto.TaskMetadataPatch) (bool, error)); ok {
+		return returnFunc(id, patch)
 	}
-	if returnFunc, ok := ret.Get(0).(func(string, func() (*dto.TaskMetadata, error)) bool); ok {
-		r0 = returnFunc(s, fn)
+	if returnFunc, ok := ret.Get(0).(func(string, dto.TaskMetadataPatch) bool); ok {
+		r0 = returnFunc(id, patch)
 	} else {
 		r0 = ret.Get(0).(bool)
 	}
-	if returnFunc, ok := ret.Get(1).(func(string, func() (*dto.TaskMetadata, error)) error); ok {
-		r1 = returnFunc(s, fn)
+	if returnFunc, ok := ret.Get(1).(func(string, dto.TaskMetadataPatch) error); ok {
+		r1 = returnFunc(id, patch)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -424,21 +395,21 @@ type MockTaskRegistry_CommitMetadata_Call struct {
 }
 
 // CommitMetadata is a helper method to define mock.On call
-//   - s string
-//   - fn func() (*dto.TaskMetadata, error)
-func (_e *MockTaskRegistry_Expecter) CommitMetadata(s any, fn any) *MockTaskRegistry_CommitMetadata_Call {
-	return &MockTaskRegistry_CommitMetadata_Call{Call: _e.mock.On("CommitMetadata", s, fn)}
+//   - id string
+//   - patch dto.TaskMetadataPatch
+func (_e *MockTaskRegistry_Expecter) CommitMetadata(id any, patch any) *MockTaskRegistry_CommitMetadata_Call {
+	return &MockTaskRegistry_CommitMetadata_Call{Call: _e.mock.On("CommitMetadata", id, patch)}
 }
 
-func (_c *MockTaskRegistry_CommitMetadata_Call) Run(run func(s string, fn func() (*dto.TaskMetadata, error))) *MockTaskRegistry_CommitMetadata_Call {
+func (_c *MockTaskRegistry_CommitMetadata_Call) Run(run func(id string, patch dto.TaskMetadataPatch)) *MockTaskRegistry_CommitMetadata_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 string
 		if args[0] != nil {
 			arg0 = args[0].(string)
 		}
-		var arg1 func() (*dto.TaskMetadata, error)
+		var arg1 dto.TaskMetadataPatch
 		if args[1] != nil {
-			arg1 = args[1].(func() (*dto.TaskMetadata, error))
+			arg1 = args[1].(dto.TaskMetadataPatch)
 		}
 		run(
 			arg0,
@@ -453,7 +424,7 @@ func (_c *MockTaskRegistry_CommitMetadata_Call) Return(published bool, err error
 	return _c
 }
 
-func (_c *MockTaskRegistry_CommitMetadata_Call) RunAndReturn(run func(s string, fn func() (*dto.TaskMetadata, error)) (bool, error)) *MockTaskRegistry_CommitMetadata_Call {
+func (_c *MockTaskRegistry_CommitMetadata_Call) RunAndReturn(run func(id string, patch dto.TaskMetadataPatch) (bool, error)) *MockTaskRegistry_CommitMetadata_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -511,6 +482,132 @@ func (_c *MockTaskRegistry_CommitTaskLLMState_Call) Return(b bool) *MockTaskRegi
 }
 
 func (_c *MockTaskRegistry_CommitTaskLLMState_Call) RunAndReturn(run func(s string, lLMState task.LLMState) bool) *MockTaskRegistry_CommitTaskLLMState_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CreateAndLaunch provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) CreateAndLaunch(taskCreation dto.TaskCreation) (task.TaskSnapshot, error) {
+	ret := _mock.Called(taskCreation)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateAndLaunch")
+	}
+
+	var r0 task.TaskSnapshot
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreation) (task.TaskSnapshot, error)); ok {
+		return returnFunc(taskCreation)
+	}
+	if returnFunc, ok := ret.Get(0).(func(dto.TaskCreation) task.TaskSnapshot); ok {
+		r0 = returnFunc(taskCreation)
+	} else {
+		r0 = ret.Get(0).(task.TaskSnapshot)
+	}
+	if returnFunc, ok := ret.Get(1).(func(dto.TaskCreation) error); ok {
+		r1 = returnFunc(taskCreation)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_CreateAndLaunch_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateAndLaunch'
+type MockTaskRegistry_CreateAndLaunch_Call struct {
+	*mock.Call
+}
+
+// CreateAndLaunch is a helper method to define mock.On call
+//   - taskCreation dto.TaskCreation
+func (_e *MockTaskRegistry_Expecter) CreateAndLaunch(taskCreation any) *MockTaskRegistry_CreateAndLaunch_Call {
+	return &MockTaskRegistry_CreateAndLaunch_Call{Call: _e.mock.On("CreateAndLaunch", taskCreation)}
+}
+
+func (_c *MockTaskRegistry_CreateAndLaunch_Call) Run(run func(taskCreation dto.TaskCreation)) *MockTaskRegistry_CreateAndLaunch_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 dto.TaskCreation
+		if args[0] != nil {
+			arg0 = args[0].(dto.TaskCreation)
+		}
+		run(
+			arg0,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_CreateAndLaunch_Call) Return(taskSnapshot task.TaskSnapshot, err error) *MockTaskRegistry_CreateAndLaunch_Call {
+	_c.Call.Return(taskSnapshot, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_CreateAndLaunch_Call) RunAndReturn(run func(taskCreation dto.TaskCreation) (task.TaskSnapshot, error)) *MockTaskRegistry_CreateAndLaunch_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteCategory provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) DeleteCategory(ctx context.Context, id int64) (bool, error) {
+	ret := _mock.Called(ctx, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteCategory")
+	}
+
+	var r0 bool
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) (bool, error)); ok {
+		return returnFunc(ctx, id)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64) bool); ok {
+		r0 = returnFunc(ctx, id)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64) error); ok {
+		r1 = returnFunc(ctx, id)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_DeleteCategory_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteCategory'
+type MockTaskRegistry_DeleteCategory_Call struct {
+	*mock.Call
+}
+
+// DeleteCategory is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id int64
+func (_e *MockTaskRegistry_Expecter) DeleteCategory(ctx any, id any) *MockTaskRegistry_DeleteCategory_Call {
+	return &MockTaskRegistry_DeleteCategory_Call{Call: _e.mock.On("DeleteCategory", ctx, id)}
+}
+
+func (_c *MockTaskRegistry_DeleteCategory_Call) Run(run func(ctx context.Context, id int64)) *MockTaskRegistry_DeleteCategory_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_DeleteCategory_Call) Return(b bool, err error) *MockTaskRegistry_DeleteCategory_Call {
+	_c.Call.Return(b, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_DeleteCategory_Call) RunAndReturn(run func(ctx context.Context, id int64) (bool, error)) *MockTaskRegistry_DeleteCategory_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -986,6 +1083,80 @@ func (_c *MockTaskRegistry_Ready_Call) Return(b bool) *MockTaskRegistry_Ready_Ca
 }
 
 func (_c *MockTaskRegistry_Ready_Call) RunAndReturn(run func() bool) *MockTaskRegistry_Ready_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RenameCategory provides a mock function for the type MockTaskRegistry
+func (_mock *MockTaskRegistry) RenameCategory(ctx context.Context, id int64, name string) (*dto.TaskCategory, error) {
+	ret := _mock.Called(ctx, id, name)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RenameCategory")
+	}
+
+	var r0 *dto.TaskCategory
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, string) (*dto.TaskCategory, error)); ok {
+		return returnFunc(ctx, id, name)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, int64, string) *dto.TaskCategory); ok {
+		r0 = returnFunc(ctx, id, name)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*dto.TaskCategory)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, int64, string) error); ok {
+		r1 = returnFunc(ctx, id, name)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTaskRegistry_RenameCategory_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RenameCategory'
+type MockTaskRegistry_RenameCategory_Call struct {
+	*mock.Call
+}
+
+// RenameCategory is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id int64
+//   - name string
+func (_e *MockTaskRegistry_Expecter) RenameCategory(ctx any, id any, name any) *MockTaskRegistry_RenameCategory_Call {
+	return &MockTaskRegistry_RenameCategory_Call{Call: _e.mock.On("RenameCategory", ctx, id, name)}
+}
+
+func (_c *MockTaskRegistry_RenameCategory_Call) Run(run func(ctx context.Context, id int64, name string)) *MockTaskRegistry_RenameCategory_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 int64
+		if args[1] != nil {
+			arg1 = args[1].(int64)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTaskRegistry_RenameCategory_Call) Return(taskCategory *dto.TaskCategory, err error) *MockTaskRegistry_RenameCategory_Call {
+	_c.Call.Return(taskCategory, err)
+	return _c
+}
+
+func (_c *MockTaskRegistry_RenameCategory_Call) RunAndReturn(run func(ctx context.Context, id int64, name string) (*dto.TaskCategory, error)) *MockTaskRegistry_RenameCategory_Call {
 	_c.Call.Return(run)
 	return _c
 }

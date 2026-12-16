@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/builder/assetscope"
 	"github.com/Autumn-27/artex/builder/mcpclient"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/component/assetscope"
 )
 
 // Run preserves per-item writes and partial success; this is not a batch transaction.

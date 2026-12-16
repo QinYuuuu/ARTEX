@@ -1,4 +1,4 @@
-package asset
+package assetgate
 
 import (
 	"fmt"

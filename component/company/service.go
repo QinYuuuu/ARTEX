@@ -6,10 +6,10 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/Autumn-27/artex/builder/assetscope"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/assetscope"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
@@ -147,9 +147,7 @@ func (s *service) Delete(ctx context.Context, id int64, deleteAssets bool) (int6
 	if err := s.Ready(ctx); err != nil {
 		return 0, err
 	}
-	n, err := s.registry.CommitCompanyDeletion(id, func() (int64, error) {
-		return s.store.DeleteCompanyWithAssets(id, deleteAssets)
-	})
+	n, err := s.registry.CommitCompanyDeletion(id, deleteAssets)
 	return n, classify(err)
 }
 

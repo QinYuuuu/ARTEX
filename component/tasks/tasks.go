@@ -35,7 +35,6 @@ type service struct {
 	edges       db.ExplorationEdgeStore
 	anchors     db.ExplorationAnchorStore
 	constraints db.TaskConstraintStore
-	categories  db.TaskCategoryStore
 	agents      db.AgentStore
 	providers   llmruntime.ModelRuntime
 	mentions    component.ChatMentions
@@ -80,7 +79,6 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		edges:       db.NewExplorationEdgeStore(),
 		anchors:     db.NewExplorationAnchorStore(),
 		constraints: db.NewTaskConstraintStore(),
-		categories:  db.NewTaskCategoryStore(),
 		agents:      db.NewAgentStore(),
 		providers:   providers,
 		mentions:    mentions,
@@ -173,17 +171,7 @@ func (s *service) UpdateMetadata(ctx context.Context, id string, patch dto.TaskM
 		}
 		patch.Name = &name
 	}
-	numeric, err := strconv.ParseInt(id, 10, 64)
-	if err != nil || numeric <= 0 {
-		return nil, apperrors.New(apperrors.NotFound, "task not found")
-	}
-	published, err := s.registry.CommitMetadata(id, func() (*dto.TaskMetadata, error) {
-		row, err := s.tasks.UpdateTask(numeric, db.TaskPatch{Name: patch.Name, Pinned: patch.Pinned})
-		if err != nil || row == nil {
-			return nil, err
-		}
-		return &dto.TaskMetadata{Name: row.Name, PinnedAt: dto.TaskUnixSeconds(row.PinnedAt)}, nil
-	})
+	published, err := s.registry.CommitMetadata(id, patch)
 	if err != nil {
 		return nil, err
 	}

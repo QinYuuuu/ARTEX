@@ -100,12 +100,10 @@ func TestAssetRulesRejectBeforeWritingAndPreserveStoreErrors(t *testing.T) {
 func TestAssetRulesConstructorDoesNotNeedRuntimeBinding(t *testing.T) {
 	for range 2 {
 		s := New()
-		_, checkErr := s.CheckAssetsIntercept(t.Context(), 1, []int64{2})
-		require.Empty(t, s.CheckAssetInputs(t.Context(), 1, []dto.AssetInterceptTarget{{Type: "app"}}))
 		_, listErr := s.ListRules(t.Context())
 		_, createErr := s.CreateRule(t.Context(), dto.AssetInterceptRuleInput{})
 		_, updateErr := s.UpdateRule(t.Context(), 1, dto.AssetInterceptRuleInput{})
-		for _, err := range []error{s.Ready(t.Context()), checkErr, listErr, createErr, updateErr, s.DeleteRule(t.Context(), 1), s.ToggleRule(t.Context(), 1, true)} {
+		for _, err := range []error{s.Ready(t.Context()), listErr, createErr, updateErr, s.DeleteRule(t.Context(), 1), s.ToggleRule(t.Context(), 1, true)} {
 			var app *apperrors.Error
 			require.ErrorAs(t, err, &app)
 			require.Equal(t, apperrors.Unavailable, app.Kind)

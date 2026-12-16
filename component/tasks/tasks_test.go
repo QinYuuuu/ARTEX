@@ -6,7 +6,6 @@ import (
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"strings"
 	"testing"
-	"time"
 
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
@@ -120,18 +119,7 @@ func TestMetadataValidation(t *testing.T) {
 	}
 }
 
-func expectMetadataCommit(t *testing.T, registry *mockruntime.MockTaskRegistry, want *dto.TaskMetadata) *mock.Call {
-	t.Helper()
-	return registry.EXPECT().CommitMetadata("7", mock.Anything).RunAndReturn(
-		func(_ string, commit func() (*dto.TaskMetadata, error)) (bool, error) {
-			metadata, err := commit()
-			require.Equal(t, want, metadata)
-			return metadata != nil, err
-		}).Once()
-}
-
-func TestMetadataPublishesStoreValuesBeforeSnapshot(t *testing.T) {
-	pinnedAt := time.Unix(100, 987654321)
+func TestMetadataSubmitsNormalizedPatchBeforeSnapshot(t *testing.T) {
 	rawName := "  新名称  "
 	trimmedName := "新名称"
 	pin, unpin := true, false
@@ -139,47 +127,41 @@ func TestMetadataPublishesStoreValuesBeforeSnapshot(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		patch    dto.TaskMetadataPatch
-		want     db.TaskPatch
-		row      db.Task
+		want     dto.TaskMetadataPatch
 		metadata dto.TaskMetadata
 	}{
 		{
 			name:     "rename and pin",
 			patch:    dto.TaskMetadataPatch{Name: &rawName, Pinned: &pin},
-			want:     db.TaskPatch{Name: &trimmedName, Pinned: &pin},
-			row:      db.Task{Name: "新名称", PinnedAt: &pinnedAt},
+			want:     dto.TaskMetadataPatch{Name: &trimmedName, Pinned: &pin},
 			metadata: dto.TaskMetadata{Name: "新名称", PinnedAt: 100},
 		},
 		{
 			name:     "rename while pinned",
 			patch:    dto.TaskMetadataPatch{Name: &longName},
-			want:     db.TaskPatch{Name: &longName},
-			row:      db.Task{Name: longName, PinnedAt: &pinnedAt},
+			want:     dto.TaskMetadataPatch{Name: &longName},
 			metadata: dto.TaskMetadata{Name: longName, PinnedAt: 100},
 		},
 		{
 			name:     "unpin",
 			patch:    dto.TaskMetadataPatch{Pinned: &unpin},
-			want:     db.TaskPatch{Pinned: &unpin},
-			row:      db.Task{Name: "unchanged"},
+			want:     dto.TaskMetadataPatch{Pinned: &unpin},
 			metadata: dto.TaskMetadata{Name: "unchanged"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := mockdb.NewMockTaskStore(t)
 			registry := mockruntime.NewMockTaskRegistry(t)
-			after := &taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}, Lifecycle: taskruntime.LifecycleSnapshot{Name: tc.row.Name, PinnedAt: tc.metadata.PinnedAt}, Status: "running"}
+			after := &taskruntime.TaskSnapshot{Info: dto.TaskInfo{ID: "7"}, Lifecycle: taskruntime.LifecycleSnapshot{Name: tc.metadata.Name, PinnedAt: tc.metadata.PinnedAt}, Status: "running"}
 			mock.InOrder(
 				registry.EXPECT().Exists("7").Return(true).Once(),
-				expectMetadataCommit(t, registry, &tc.metadata),
-				store.EXPECT().UpdateTask(int64(7), tc.want).Return(&tc.row, nil).Once(),
+				registry.EXPECT().CommitMetadata("7", tc.want).Return(true, nil).Once(),
 				registry.EXPECT().Get("7").Return(after).Once(),
 			)
-			s := &service{tasks: store, registry: registry}
+			s := &service{registry: registry}
 			out, err := s.UpdateMetadata(t.Context(), "7", tc.patch)
 			require.NoError(t, err)
-			require.Equal(t, tc.row.Name, out.Name)
-			require.Equal(t, tc.row.PinnedAt != nil, out.Pinned)
+			require.Equal(t, tc.metadata.Name, out.Name)
+			require.Equal(t, tc.metadata.PinnedAt != 0, out.Pinned)
 			require.Equal(t, "running", out.Status)
 		})
 	}
@@ -194,17 +176,10 @@ func TestMetadataMissingAndStorageFailure(t *testing.T) {
 
 	pinned := false
 	patch := dto.TaskMetadataPatch{Pinned: &pinned}
-	for _, id := range []string{"bad", "0", "-1"} {
-		s := &service{registry: registryWithTask(t, id)}
-		_, err := s.UpdateMetadata(t.Context(), id, patch)
-		require.EqualError(t, err, "task not found")
-	}
 	for _, failure := range []error{nil, errors.New("commit failed")} {
-		store := mockdb.NewMockTaskStore(t)
 		registry := registryWithTask(t, "7")
-		expectMetadataCommit(t, registry, nil)
-		store.EXPECT().UpdateTask(int64(7), db.TaskPatch{Pinned: patch.Pinned}).Return(nil, failure).Once()
-		s := &service{registry: registry, tasks: store}
+		registry.EXPECT().CommitMetadata("7", patch).Return(false, failure).Once()
+		s := &service{registry: registry}
 		out, err := s.UpdateMetadata(t.Context(), "7", patch)
 		require.Nil(t, out)
 		if failure == nil {

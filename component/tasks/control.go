@@ -33,7 +33,8 @@ func (s *service) Control(ctx context.Context, id, action string) (dto.TaskContr
 	var err error
 	switch action {
 	case "pause":
-		out, err = s.pause(id, taskruntime.PauseByUser)
+		err = taskruntime.Pause(s.scheduler, id, taskruntime.PauseByUser)
+		out = dto.TaskControlResult{ID: id, Paused: true, Status: "paused"}
 	case "resume":
 		out, err = s.resume(id)
 	default:
@@ -43,26 +44,6 @@ func (s *service) Control(ctx context.Context, id, action string) (dto.TaskContr
 		return dto.TaskControlResult{}, apperrors.New(apperrors.Conflict, err.Error())
 	}
 	return out, nil
-}
-
-// PauseByOrchestrator preserves the tool-specific execution cancellation cause.
-func (s *service) PauseByOrchestrator(id string) error {
-	_, err := s.pause(id, taskruntime.PauseByOrchestrator)
-	return err
-}
-
-func (s *service) pause(id string, cause taskruntime.PauseCause) (dto.TaskControlResult, error) {
-	err := s.scheduler.CommitPause(id, cause)
-	switch {
-	case errors.Is(err, taskruntime.ErrTaskTerminal):
-		return dto.TaskControlResult{}, errors.New("终态任务不能执行暂停")
-	case errors.Is(err, taskruntime.ErrTaskAlreadyPaused):
-		return dto.TaskControlResult{}, errors.New("任务已经暂停")
-	case err != nil:
-		return dto.TaskControlResult{}, err
-	}
-	log.Printf("[task] #%s 已暂停", id)
-	return dto.TaskControlResult{ID: id, Paused: true, Status: "paused"}, nil
 }
 
 func (s *service) resume(id string) (dto.TaskControlResult, error) {

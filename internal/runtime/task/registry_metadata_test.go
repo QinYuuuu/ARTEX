@@ -1,12 +1,15 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/runtime/internal/taskstate"
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +28,8 @@ func (h *metadataHandle) SetMetadata(metadata dto.TaskMetadata) {
 }
 
 func TestMetadataPublicationOrder(t *testing.T) {
-	var r taskRegistry
+	store := mockdb.NewMockTaskStore(t)
+	r := &taskRegistry{execution: &execution{Scheduler: &scheduler{Store: store}}}
 	before := dto.TaskMetadata{Name: "before"}
 	after := dto.TaskMetadata{Name: "after", PinnedAt: 100}
 	task := &metadataHandle{fixtureHandle: "7", metadata: before}
@@ -43,12 +47,14 @@ func TestMetadataPublicationOrder(t *testing.T) {
 		checkLocks()
 		require.True(t, committed)
 	}
-	published, err := r.CommitMetadata("7", func() (*dto.TaskMetadata, error) {
+	pinnedAt := time.Unix(100, 987654321)
+	patch := dto.TaskMetadataPatch{Name: new("after"), Pinned: new(true)}
+	store.EXPECT().UpdateTask(int64(7), db.TaskPatch{Name: patch.Name, Pinned: patch.Pinned}).Run(func(int64, db.TaskPatch) {
 		checkLocks()
 		require.Equal(t, before, task.metadata)
 		committed = true
-		return &after, nil
-	})
+	}).Return(&db.Task{Name: "after", PinnedAt: &pinnedAt}, nil).Once()
+	published, err := r.CommitMetadata("7", patch)
 	require.NoError(t, err)
 	require.True(t, published)
 	require.Equal(t, after, task.metadata)
@@ -57,10 +63,10 @@ func TestMetadataPublicationOrder(t *testing.T) {
 
 func TestMetadataSkipsFailedOrMissingTasks(t *testing.T) {
 	failure := errors.New("write failed")
-	after := &dto.TaskMetadata{Name: "after"}
+	after := &db.Task{Name: "after"}
 	for _, tc := range []struct {
 		name, id string
-		row      *dto.TaskMetadata
+		row      *db.Task
 		err      error
 		remove   bool
 	}{
@@ -69,18 +75,23 @@ func TestMetadataSkipsFailedOrMissingTasks(t *testing.T) {
 		{"removed during commit", "7", after, nil, true},
 		{"no active fallback", "active", after, nil, false},
 		{"exact id", "007", after, nil, false},
+		{"zero id", "0", nil, nil, false},
+		{"negative id", "-1", nil, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var r taskRegistry
+			store := mockdb.NewMockTaskStore(t)
+			r := &taskRegistry{execution: &execution{Scheduler: &scheduler{Store: store}}}
 			before := dto.TaskMetadata{Name: "before", PinnedAt: 100}
 			task := &metadataHandle{fixtureHandle: "7", metadata: before}
 			r.state().Write(func(tasks taskstate.Writer) { tasks.Put(task); tasks.SetActive("7") })
-			published, err := r.CommitMetadata(tc.id, func() (*dto.TaskMetadata, error) {
-				if tc.remove {
-					r.state().Write(func(tasks taskstate.Writer) { tasks.Delete("7") })
-				}
-				return tc.row, tc.err
-			})
+			if tc.id == "7" {
+				store.EXPECT().UpdateTask(int64(7), db.TaskPatch{}).Run(func(int64, db.TaskPatch) {
+					if tc.remove {
+						r.state().Write(func(tasks taskstate.Writer) { tasks.Delete("7") })
+					}
+				}).Return(tc.row, tc.err).Once()
+			}
+			published, err := r.CommitMetadata(tc.id, dto.TaskMetadataPatch{})
 			require.ErrorIs(t, err, tc.err)
 			require.False(t, published)
 			require.Equal(t, before, task.metadata)
@@ -115,12 +126,25 @@ func TestCategoryCommitBeforePublication(t *testing.T) {
 			task := &categoryHandle{fixtureHandle: "7", id: &id, name: "before"}
 			other := &categoryHandle{fixtureHandle: "8", id: &otherID, name: "other"}
 			empty := &categoryHandle{fixtureHandle: "9"}
-			r := &taskRegistry{}
+			store := mockdb.NewMockTaskCategoryStore(t)
+			r := &taskRegistry{execution: &execution{categories: store}}
 			r.state().Write(func(tasks taskstate.Writer) { tasks.Put(task); tasks.Put(other); tasks.Put(empty) })
-			err := r.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
-				require.Equal(t, "before", task.name)
-				return tc.category, tc.failure
-			})
+			var err error
+			if tc.category == nil {
+				store.EXPECT().Delete(t.Context(), id).Run(func(context.Context, int64) {
+					require.Equal(t, "before", task.name)
+				}).Return(true, tc.failure).Once()
+				_, err = r.DeleteCategory(t.Context(), id)
+			} else {
+				store.EXPECT().Rename(t.Context(), id, "after").Run(func(context.Context, int64, string) {
+					require.Equal(t, "before", task.name)
+				}).Return(&db.TaskCategory{ID: id, Name: "after"}, tc.failure).Once()
+				var got *dto.TaskCategory
+				got, err = r.RenameCategory(t.Context(), id, "after")
+				if err == nil {
+					require.Equal(t, tc.category, got)
+				}
+			}
 			if tc.failure != nil {
 				require.ErrorIs(t, err, tc.failure)
 				require.Equal(t, "before", task.name)
@@ -145,7 +169,8 @@ func TestCategoryCommitBeforePublication(t *testing.T) {
 // Classification uses the same ordering lock as metadata writes. The task can
 // change categories while the rename is waiting; publication must use its new ID.
 func TestCategoryChangeWaitsForStatePublication(t *testing.T) {
-	r := &taskRegistry{}
+	store := mockdb.NewMockTaskCategoryStore(t)
+	r := &taskRegistry{execution: &execution{categories: store}}
 	id, nextID := int64(3), int64(4)
 	task := &categoryHandle{fixtureHandle: "task", id: &id, name: "before"}
 	r.state().Write(func(tasks taskstate.Writer) { tasks.Put(task) })
@@ -154,12 +179,13 @@ func TestCategoryChangeWaitsForStatePublication(t *testing.T) {
 	release := func() { once.Do(unlock) }
 	t.Cleanup(release)
 	started, committed, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	store.EXPECT().Rename(t.Context(), id, "renamed").Run(func(context.Context, int64, string) {
+		close(committed)
+	}).Return(&db.TaskCategory{ID: id, Name: "renamed"}, nil).Once()
 	go func() {
 		close(started)
-		done <- r.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
-			close(committed)
-			return &dto.TaskCategory{ID: id, Name: "renamed"}, nil
-		})
+		_, err := r.RenameCategory(t.Context(), id, "renamed")
+		done <- err
 	}()
 	<-started
 	select {
@@ -177,29 +203,30 @@ func TestCategoryChangeWaitsForStatePublication(t *testing.T) {
 func TestCategoryRenameOrderedWithAssignment(t *testing.T) {
 	id, nextID := int64(3), int64(4)
 	task := &categoryHandle{fixtureHandle: "7", id: &id, name: "before"}
-	r := &taskRegistry{}
+	store := mockdb.NewMockTaskCategoryStore(t)
+	r := &taskRegistry{execution: &execution{categories: store}}
 	r.state().Write(func(tasks taskstate.Writer) { tasks.Put(task) })
 	entered, finish := make(chan struct{}), make(chan struct{})
 	renamed := make(chan error, 1)
+	store.EXPECT().Rename(t.Context(), id, "renamed").Run(func(context.Context, int64, string) {
+		close(entered)
+		<-finish
+	}).Return(&db.TaskCategory{ID: id, Name: "renamed"}, nil).Once()
 	go func() {
-		renamed <- r.CommitCategoryChange(id, func() (*dto.TaskCategory, error) {
-			close(entered)
-			<-finish
-			return &dto.TaskCategory{ID: id, Name: "renamed"}, nil
-		})
+		_, err := r.RenameCategory(t.Context(), id, "renamed")
+		renamed <- err
 	}()
 	<-entered
 	// Reassignment must observe the completed rename before doing its own write.
 	// It uses the same owner and lock even though the HTTP components are separate.
 	observed := make(chan string, 1)
 	started, assigned := make(chan struct{}), make(chan error, 1)
+	store.EXPECT().SetTask(t.Context(), int64(7), &nextID).Run(func(context.Context, int64, *int64) {
+		observed <- task.name
+	}).Return(&db.TaskCategory{ID: nextID, Name: "next"}, nil).Once()
 	go func() {
 		close(started)
-		err := r.CommitCategoryAssignment(&nextID, func() ([]string, string, error) {
-			observed <- task.name
-			return []string{"7"}, "next", nil
-		})
-		assigned <- err
+		assigned <- r.AssignCategory(t.Context(), "7", &nextID)
 	}()
 	<-started
 	close(finish)
@@ -217,20 +244,33 @@ func TestCategoryAssignmentPublishesCommittedTasks(t *testing.T) {
 			first := &categoryHandle{fixtureHandle: "7", id: &previous, name: "before"}
 			second := &categoryHandle{fixtureHandle: "8", id: &previous, name: "before"}
 			unchanged := &categoryHandle{fixtureHandle: "9", id: &previous, name: "before"}
-			r := &taskRegistry{}
+			store := mockdb.NewMockTaskCategoryStore(t)
+			r := &taskRegistry{execution: &execution{categories: store}}
 			r.state().Write(func(tasks taskstate.Writer) { tasks.Put(first); tasks.Put(second); tasks.Put(unchanged) })
 			target, name := &next, "next"
 			if mode == "clear" {
 				target, name = nil, ""
 			}
-			failure := errors.New("commit failed")
-			err := r.CommitCategoryAssignment(target, func() ([]string, string, error) {
+			var failure error
+			if mode == "failure" {
+				failure = errors.New("commit failed")
+			}
+			var row *db.TaskCategory
+			if target != nil {
+				row = &db.TaskCategory{ID: next, Name: name, TaskCount: 2}
+			}
+			store.EXPECT().SetTasks(t.Context(), []int64{7, 8, 9, 10}, target).Run(func(context.Context, []int64, *int64) {
 				require.Equal(t, "before", first.name)
-				if mode == "failure" {
-					return []string{"7", "8"}, name, failure
+			}).Return([]int64{7, 8, 10}, row, failure).Once()
+			keys, category, err := r.AssignCategories(t.Context(), []string{"7", "8", "9", "10"}, target)
+			if err == nil {
+				require.Equal(t, []string{"7", "8", "10"}, keys)
+				if target == nil {
+					require.Nil(t, category)
+				} else {
+					require.Equal(t, &dto.TaskCategory{ID: next, Name: name, TaskCount: 2}, category)
 				}
-				return []string{"7", "8", "not-loaded"}, name, nil
-			})
+			}
 			if mode == "failure" {
 				require.ErrorIs(t, err, failure)
 				for _, task := range []*categoryHandle{first, second} {
@@ -264,20 +304,22 @@ type companyHandle struct {
 func (h *companyHandle) UpdateCompanyIDs(update func([]int64) []int64) { h.ids = update(h.ids) }
 
 func TestCompanyDeletionPublishesOnlyAfterCommit(t *testing.T) {
-	r := &taskRegistry{}
+	store := mockdb.NewMockCompanyStore(t)
+	r := &taskRegistry{execution: &execution{companies: store}}
 	linked := &companyHandle{fixtureHandle: "linked", ids: []int64{7, 8, 7}}
 	empty := &companyHandle{fixtureHandle: "empty"}
 	r.state().Write(func(tasks taskstate.Writer) { tasks.Put(linked); tasks.Put(empty) })
 	failure := errors.New("commit failed")
-	n, err := r.CommitCompanyDeletion(7, func() (int64, error) { return 3, failure })
+	store.EXPECT().DeleteCompanyWithAssets(int64(7), true).Return(3, failure).Once()
+	n, err := r.CommitCompanyDeletion(7, true)
 	require.ErrorIs(t, err, failure)
 	require.Zero(t, n)
 	require.Equal(t, []int64{7, 8, 7}, linked.ids)
 	require.Nil(t, empty.ids)
-	n, err = r.CommitCompanyDeletion(7, func() (int64, error) {
+	store.EXPECT().DeleteCompanyWithAssets(int64(7), false).Run(func(int64, bool) {
 		require.Equal(t, []int64{7, 8, 7}, linked.ids)
-		return 3, nil
-	})
+	}).Return(3, nil).Once()
+	n, err = r.CommitCompanyDeletion(7, false)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, n)
 	require.Equal(t, []int64{8}, linked.ids)
@@ -285,18 +327,17 @@ func TestCompanyDeletionPublishesOnlyAfterCommit(t *testing.T) {
 }
 
 func TestCompanyDeletionWaitsForTaskCreationPublication(t *testing.T) {
-	r := &taskRegistry{}
+	store := mockdb.NewMockCompanyStore(t)
+	r := &taskRegistry{execution: &execution{companies: store}}
 	unlock := r.state().LockCompanyChange()
 	var once sync.Once
 	release := func() { once.Do(unlock) }
 	t.Cleanup(release)
 	started, committed, finished := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	store.EXPECT().DeleteCompanyWithAssets(int64(7), false).Run(func(int64, bool) { close(committed) }).Return(0, nil).Once()
 	go func() {
 		close(started)
-		_, err := r.CommitCompanyDeletion(7, func() (int64, error) {
-			close(committed)
-			return 0, nil
-		})
+		_, err := r.CommitCompanyDeletion(7, false)
 		finished <- err
 	}()
 	<-started
@@ -314,29 +355,28 @@ func TestCompanyDeletionWaitsForTaskCreationPublication(t *testing.T) {
 
 func TestCompanyDeletionsPublishInCommitOrder(t *testing.T) {
 	task := &companyHandle{fixtureHandle: "1", ids: []int64{7, 8}}
-	registry := &taskRegistry{}
+	store := mockdb.NewMockCompanyStore(t)
+	registry := &taskRegistry{execution: &execution{companies: store}}
 	registry.state().Write(func(tasks taskstate.Writer) { tasks.Put(task) })
 	entered, finish, starting := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var finishOnce sync.Once
 	unblock := func() { finishOnce.Do(func() { close(finish) }) }
 	t.Cleanup(unblock)
 	first, second := make(chan error, 1), make(chan error, 1)
+	store.EXPECT().DeleteCompanyWithAssets(int64(7), false).Run(func(int64, bool) {
+		close(entered)
+		<-finish
+	}).Return(0, nil).Once()
 	go func() {
-		_, err := registry.CommitCompanyDeletion(7, func() (int64, error) {
-			close(entered)
-			<-finish
-			return 0, nil
-		})
+		_, err := registry.CommitCompanyDeletion(7, false)
 		first <- err
 	}()
 	<-entered
 	observed := make(chan []int64, 1)
+	store.EXPECT().DeleteCompanyWithAssets(int64(8), false).Run(func(int64, bool) { observed <- task.ids }).Return(0, nil).Once()
 	go func() {
 		close(starting)
-		_, err := registry.CommitCompanyDeletion(8, func() (int64, error) {
-			observed <- task.ids
-			return 0, nil
-		})
+		_, err := registry.CommitCompanyDeletion(8, false)
 		second <- err
 	}()
 	<-starting
@@ -350,4 +390,33 @@ func TestCompanyDeletionsPublishInCommitOrder(t *testing.T) {
 	require.NoError(t, <-second)
 	require.Equal(t, []int64{8}, <-observed)
 	require.Empty(t, task.ids)
+}
+
+func TestMissingCategoryDeletionLeavesAssignmentsIntact(t *testing.T) {
+	store := mockdb.NewMockTaskCategoryStore(t)
+	r := &taskRegistry{execution: &execution{categories: store}}
+	id := int64(3)
+	task := &categoryHandle{fixtureHandle: "7", id: &id, name: "before"}
+	r.state().Write(func(w taskstate.Writer) { w.Put(task) })
+	store.EXPECT().Delete(t.Context(), id).Return(false, nil).Once()
+	deleted, err := r.DeleteCategory(t.Context(), id)
+	require.NoError(t, err)
+	require.False(t, deleted)
+	require.Equal(t, &id, task.id)
+	require.Equal(t, "before", task.name)
+}
+
+func TestRegistryWithoutExecutionRejectsWrites(t *testing.T) {
+	r := NewRegistry()
+	_, err := r.CommitMetadata("7", dto.TaskMetadataPatch{})
+	require.ErrorIs(t, err, errExecutionUnavailable)
+	_, err = r.RenameCategory(t.Context(), 1, "new")
+	require.ErrorIs(t, err, errExecutionUnavailable)
+	_, err = r.DeleteCategory(t.Context(), 1)
+	require.ErrorIs(t, err, errExecutionUnavailable)
+	require.ErrorIs(t, r.AssignCategory(t.Context(), "7", nil), errExecutionUnavailable)
+	_, _, err = r.AssignCategories(t.Context(), []string{"7"}, nil)
+	require.ErrorIs(t, err, errExecutionUnavailable)
+	_, err = r.CommitCompanyDeletion(1, false)
+	require.ErrorIs(t, err, errExecutionUnavailable)
 }

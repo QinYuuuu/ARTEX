@@ -1,8 +1,8 @@
 package startup
 
 import (
-	"github.com/Autumn-27/artex/component/agenttool"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/agenttool"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/Autumn-27/artex/internal/runtime/hosttool"
@@ -39,7 +39,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, policy intercept.Policy, runner ho
 		Interceptor: policy, OnApplied: s.registry.NotifyActive,
 	}
 	if s.pg != nil {
-		models.Assembler, err = agenttool.New(cfg, agenttool.Resources{
+		models.Assembler, err = agenttool.New(cfg, hosttool.Resources{
 			Context: ctx, Evidence: evidence, Sync: b.skills, Runner: runner,
 			Options: options, Registry: s.registry, Engine: pending.Engine(),
 		})

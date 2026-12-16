@@ -1894,57 +1894,6 @@ func (_c *MockTasks_ListScope_Call) RunAndReturn(run func(context1 context.Conte
 	return _c
 }
 
-// PauseByOrchestrator provides a mock function for the type MockTasks
-func (_mock *MockTasks) PauseByOrchestrator(s string) error {
-	ret := _mock.Called(s)
-
-	if len(ret) == 0 {
-		panic("no return value specified for PauseByOrchestrator")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(string) error); ok {
-		r0 = returnFunc(s)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockTasks_PauseByOrchestrator_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PauseByOrchestrator'
-type MockTasks_PauseByOrchestrator_Call struct {
-	*mock.Call
-}
-
-// PauseByOrchestrator is a helper method to define mock.On call
-//   - s string
-func (_e *MockTasks_Expecter) PauseByOrchestrator(s any) *MockTasks_PauseByOrchestrator_Call {
-	return &MockTasks_PauseByOrchestrator_Call{Call: _e.mock.On("PauseByOrchestrator", s)}
-}
-
-func (_c *MockTasks_PauseByOrchestrator_Call) Run(run func(s string)) *MockTasks_PauseByOrchestrator_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTasks_PauseByOrchestrator_Call) Return(err error) *MockTasks_PauseByOrchestrator_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockTasks_PauseByOrchestrator_Call) RunAndReturn(run func(s string) error) *MockTasks_PauseByOrchestrator_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // PrepareAssets provides a mock function for the type MockTasks
 func (_mock *MockTasks) PrepareAssets(context1 context.Context, s string) error {
 	ret := _mock.Called(context1, s)
@@ -2619,72 +2568,6 @@ func (_c *MockTasks_SetActive_Call) Return(err error) *MockTasks_SetActive_Call 
 }
 
 func (_c *MockTasks_SetActive_Call) RunAndReturn(run func(context1 context.Context, s string) error) *MockTasks_SetActive_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// Spawn provides a mock function for the type MockTasks
-func (_mock *MockTasks) Spawn(context1 context.Context, taskSpawn dto.TaskSpawn) (string, error) {
-	ret := _mock.Called(context1, taskSpawn)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Spawn")
-	}
-
-	var r0 string
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TaskSpawn) (string, error)); ok {
-		return returnFunc(context1, taskSpawn)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.TaskSpawn) string); ok {
-		r0 = returnFunc(context1, taskSpawn)
-	} else {
-		r0 = ret.Get(0).(string)
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.TaskSpawn) error); ok {
-		r1 = returnFunc(context1, taskSpawn)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockTasks_Spawn_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Spawn'
-type MockTasks_Spawn_Call struct {
-	*mock.Call
-}
-
-// Spawn is a helper method to define mock.On call
-//   - context1 context.Context
-//   - taskSpawn dto.TaskSpawn
-func (_e *MockTasks_Expecter) Spawn(context1 any, taskSpawn any) *MockTasks_Spawn_Call {
-	return &MockTasks_Spawn_Call{Call: _e.mock.On("Spawn", context1, taskSpawn)}
-}
-
-func (_c *MockTasks_Spawn_Call) Run(run func(context1 context.Context, taskSpawn dto.TaskSpawn)) *MockTasks_Spawn_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 dto.TaskSpawn
-		if args[1] != nil {
-			arg1 = args[1].(dto.TaskSpawn)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTasks_Spawn_Call) Return(s string, err error) *MockTasks_Spawn_Call {
-	_c.Call.Return(s, err)
-	return _c
-}
-
-func (_c *MockTasks_Spawn_Call) RunAndReturn(run func(context1 context.Context, taskSpawn dto.TaskSpawn) (string, error)) *MockTasks_Spawn_Call {
 	_c.Call.Return(run)
 	return _c
 }

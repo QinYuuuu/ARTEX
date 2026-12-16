@@ -1,4 +1,4 @@
-package agenttool
+package hosttool
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/internal/runtime/exploration"
-	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	"github.com/Autumn-27/artex/internal/runtime/skillsync"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
@@ -22,31 +21,33 @@ type Resources struct {
 	Options  agent.AgentOptions
 	Evidence exploration.Evidence
 	Sync     skillsync.Git
-	Runner   hosttool.CustomRunner
+	Runner   CustomRunner
 }
 
-func newHostProvider(cfg *config.Config, r Resources) (*hosttool.Provider, error) {
+// NewProvider binds the application resources before the scheduler is published.
+func NewProvider(cfg *config.Config, r Resources) (*Provider, error) {
 	records := db.NewFindingStore()
-	tasks := hosttool.Tasks{
-		Actions: taskToolActions{cfg: cfg}, Options: r.Options,
+	tasks := Tasks{
+		lookup:     func() (taskBinding, error) { return lookupTasks(cfg) },
+		Options:    r.Options,
 		Activities: db.NewActivityStore(), Profiles: db.NewLLMStore(),
 	}
 	if err := tasks.Bind(r.Engine); err != nil {
 		return nil, err
 	}
-	return &hosttool.Provider{
-		Traffic: hosttool.Traffic{Queries: r.Runner.Proxy.Recorder},
-		Tasks:   tasks,
-		Findings: hosttool.Findings{
+	return &Provider{
+		traffic: Traffic{Queries: r.Runner.Proxy.Recorder},
+		tasks:   tasks,
+		findings: Findings{
 			Registry: r.Registry, Records: records, Bindings: db.NewFindingTrafficBindingStore(),
 			Options: r.Options, Evidence: r.Evidence,
 		},
-		Retests: hosttool.Retests{
+		retests: Retests{
 			Registry: r.Registry, Records: records, Store: db.NewFindingRetestStore(),
 			Constraints: db.NewTaskConstraintStore(),
 		},
-		Skills:   hosttool.Skills{Context: r.Context, Sync: r.Sync, Files: skillfiles.New(cfg)},
-		Platform: hosttool.Platform{Catalog: db.NewToolStore(), MCP: db.NewMCPStore(), Assets: db.NewAssetStore()},
-		Runner:   r.Runner,
+		skills:   Skills{Context: r.Context, Sync: r.Sync, Files: skillfiles.New(cfg)},
+		platform: Platform{Catalog: db.NewToolStore(), MCP: db.NewMCPStore(), Assets: db.NewAssetStore()},
+		runner:   r.Runner,
 	}, nil
 }

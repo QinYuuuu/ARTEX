@@ -10,6 +10,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/runtime/hosttool"
 	mcpruntime "github.com/Autumn-27/artex/internal/runtime/mcp"
 	"github.com/Autumn-27/artex/internal/runtime/skillsync"
 	"github.com/Autumn-27/norma/skill"
@@ -32,8 +33,8 @@ type toolAssembler struct {
 }
 
 // New borrows the application's live resources. Each run owns its MCP session.
-func New(cfg *config.Config, resources Resources) (agent.ToolAssembler, error) {
-	provider, err := newHostProvider(cfg, resources)
+func New(cfg *config.Config, resources hosttool.Resources) (agent.ToolAssembler, error) {
+	provider, err := hosttool.NewProvider(cfg, resources)
 	if err != nil {
 		return nil, err
 	}
