@@ -44,7 +44,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, side *sideruntime.State, policy co
 		Interceptor: policy, OnApplied: s.registry.NotifyActive,
 	}
 	if s.pg != nil {
-		models.Assembler, err = agenttool.New(cfg, hosttool.Resources{
+		models.Assembler, err = agenttool.New(cfg, agenttool.Resources{
 			Context: ctx, Evidence: b.evidence, Sync: b.skills, Runner: runner,
 			Options: options, Registry: s.registry, Engine: pending.Engine(),
 		})

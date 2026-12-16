@@ -549,6 +549,7 @@ type Exploration interface {
 // Callbacks run under the evidence lock and must not acquire it again.
 // No transaction or persistent record escapes this interface.
 type FindingEvidence interface {
+	CheckTrafficAccess(task dto.ExplorationTask, owner *int64, write bool) error
 	Record(context.Context, dto.RecordFindingInput, []dto.TrafficRef) (*dto.RecordedFinding, error)
 	Bind(context.Context, int64, []dto.TrafficRef) (*dto.FindingTraffic, error)
 	WithBinding(context.Context, int64, int64, func(dto.FindingTrafficBinding) error) error

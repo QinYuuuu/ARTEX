@@ -83,3 +83,18 @@ func TestConfiguredDirectoryAndSnapshotAreIndependent(t *testing.T) {
 	require.NoError(t, local.Remove("demo"))
 	require.NoError(t, snapshot.Stat("demo"))
 }
+
+func TestWriteFileCreatesParentsOnlyForValidPaths(t *testing.T) {
+	root := t.TempDir()
+	files := New(&config.Config{SkillDir: root})
+	require.NoError(t, files.Create("demo", []byte("original")))
+	require.Error(t, files.WriteFile("demo", "unexpected/../file", nil))
+	require.NoDirExists(t, filepath.Join(root, "demo", "unexpected"))
+	require.NoFileExists(t, filepath.Join(root, "demo", "file"))
+	require.NoError(t, files.WriteFile("demo", "./docs/中文.md", []byte("one")))
+	require.NoError(t, files.WriteFile("demo", "docs/中文.md", []byte("two")))
+	data, err := os.ReadFile(filepath.Join(root, "demo", "docs", "中文.md"))
+	require.NoError(t, err)
+	require.Equal(t, "two", string(data))
+	require.Error(t, files.WriteFile("demo", "SKILL.md/file", nil))
+}

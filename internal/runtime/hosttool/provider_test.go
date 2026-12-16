@@ -12,7 +12,7 @@ import (
 func TestProviderReloadsCustomToolsAndKeepsBuiltinsOnError(t *testing.T) {
 	t.Parallel()
 	store := mockdb.NewMockToolStore(t)
-	p := &Provider{platform: Platform{Catalog: store}}
+	p := &Provider{Platform: Platform{Catalog: store}}
 	store.EXPECT().ListCustomTools().Return([]*db.Tool{
 		{Key: "fixture", Enabled: true, Deferred: true, Agents: []string{"demo"}},
 	}, nil).Once()

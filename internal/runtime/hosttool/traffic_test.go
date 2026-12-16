@@ -15,12 +15,12 @@ func TestTrafficToolsShareDefaultsAndRespectCaptureSwitch(t *testing.T) {
 	catalog := mockdb.NewMockToolStore(t)
 	catalog.EXPECT().ListCustomTools().Return(nil, nil).Times(3)
 	svc := mockcomponent.NewMockTraffic(t)
-	p := &Provider{platform: Platform{Catalog: catalog}, traffic: Traffic{Service: svc}}
+	p := &Provider{Platform: Platform{Catalog: catalog}, Traffic: Traffic{Service: svc}}
 	state := mockruntime.NewMockSettingsState(t)
 	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{}).Once()
 	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{TrafficCapture: true}).Once()
 	state.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{}).Once()
-	p.runner.Proxy.Settings = state
+	p.Runner.Proxy.Settings = state
 	disabled, _ := p.Tools()
 	enabled, _ := p.Tools()
 	defaults := TrafficDefaults()

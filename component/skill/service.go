@@ -52,20 +52,25 @@ func (s *service) CheckWrite(context.Context) error {
 
 func (s *service) CheckName(_ context.Context, name string) error {
 	if !ValidName(name) {
-		return apperrors.New(apperrors.Invalid, "invalid skill name")
+		return apperrors.ErrSkillName
 	}
 	return nil
 }
 
 func (s *service) CheckFile(ctx context.Context, name, file string) error {
+	_, err := s.checkedPath(ctx, name, file)
+	return err
+}
+
+func (s *service) checkedPath(ctx context.Context, name, file string) (string, error) {
 	if err := s.CheckName(ctx, name); err != nil {
-		return err
+		return "", err
 	}
-	_, msg := RelativePath(file)
+	clean, msg := skillfiles.RelativePath(file)
 	if msg != "" {
-		return apperrors.New(apperrors.Invalid, msg)
+		return "", apperrors.New(apperrors.Invalid, msg)
 	}
-	return nil
+	return clean, nil
 }
 
 func (s *service) ready() error {
@@ -176,44 +181,19 @@ func (s *service) Create(ctx context.Context, body dto.SkillCreate) (string, err
 		return "", err
 	}
 	if !ValidName(body.Name) {
-		return "", apperrors.New(apperrors.Invalid, "skill name must be 1-64 lowercase alphanumeric/hyphen characters, not starting/ending/doubling hyphens")
+		return "", apperrors.ErrSkillCreateName
 	}
 	if strings.TrimSpace(body.Description) == "" {
-		return "", apperrors.New(apperrors.Invalid, "description is required")
+		return "", apperrors.ErrSkillDescription
 	}
 	skillPath := body.Name
 	if err := s.files.Stat(skillPath); err == nil {
-		return "", apperrors.New(apperrors.Conflict, "skill already exists")
+		return "", apperrors.ErrSkillExists
 	}
-	// Build a spec-compliant SKILL.md (agentskills.io format):
-	//   YAML frontmatter: name (required), description (required),
-	//                     license, compatibility (optional)
-	//   Markdown body:    step-by-step instructions
-	var sb strings.Builder
-	sb.WriteString("---\n")
-	fmt.Fprintf(&sb, "name: %s\n", body.Name)
-	fmt.Fprintf(&sb, "description: %s\n", body.Description)
-	if body.License != "" {
-		fmt.Fprintf(&sb, "license: %s\n", body.License)
+	if strings.TrimSpace(body.Instructions) == "" {
+		body.Instructions = fmt.Sprintf("## %s\n\n<!-- Describe step-by-step instructions in Markdown. -->\n\n1. \n2. \n3. \n", body.Name)
 	}
-	if body.Compatibility != "" {
-		fmt.Fprintf(&sb, "compatibility: %s\n", body.Compatibility)
-	}
-	// mcps: MCP servers this skill unlocks on load (skill-gated deferred tools).
-	if mcps := cleanStrs(body.MCPs); len(mcps) > 0 {
-		fmt.Fprintf(&sb, "mcps: %s\n", strings.Join(mcps, ", "))
-	}
-	sb.WriteString("---\n")
-	if strings.TrimSpace(body.Instructions) != "" {
-		sb.WriteString(body.Instructions)
-	} else {
-		// scaffold a minimal Markdown body so the file is immediately useful
-		fmt.Fprintf(&sb, "## %s\n\n", body.Name)
-		sb.WriteString("<!-- Describe step-by-step instructions in Markdown. -->\n\n")
-		sb.WriteString("1. \n2. \n3. \n")
-	}
-
-	if err := s.files.Create(skillPath, []byte(sb.String())); err != nil {
+	if err := s.files.Create(skillPath, skillfiles.Encode(body)); err != nil {
 		return "", err
 	}
 	return body.Name, nil
@@ -231,7 +211,7 @@ func (s *service) UpdateMeta(ctx context.Context, name string, body dto.SkillMet
 	if err != nil {
 		return apperrors.New(apperrors.NotFound, "skill not found")
 	}
-	updated, err := rewriteSkillFrontmatter(raw, body.MCPs, body.Description, body.License, body.Compatibility)
+	updated, err := skillfiles.RewriteFrontmatter(raw, body.MCPs, body.Description, body.License, body.Compatibility)
 	if err != nil {
 		return apperrors.New(apperrors.Invalid, err.Error())
 	}
@@ -274,10 +254,10 @@ func (s *service) ListFiles(ctx context.Context, name string) ([]string, error) 
 }
 
 func (s *service) ReadFile(ctx context.Context, name, file string) (dto.SkillFile, error) {
-	if err := s.CheckFile(ctx, name, file); err != nil {
+	file, err := s.checkedPath(ctx, name, file)
+	if err != nil {
 		return dto.SkillFile{}, err
 	}
-	file, _ = RelativePath(file)
 	data, err := s.files.WithDirectory(s.runtime.Root()).Read(filepath.Join(name, file))
 	if os.IsNotExist(err) {
 		return dto.SkillFile{}, apperrors.New(apperrors.NotFound, "file not found")
@@ -292,29 +272,23 @@ func (s *service) WriteFile(ctx context.Context, name, file, content string) err
 	if err := s.CheckWrite(ctx); err != nil {
 		return err
 	}
-	if err := s.CheckFile(ctx, name, file); err != nil {
+	if err := s.CheckName(ctx, name); err != nil {
 		return err
 	}
-	file, _ = RelativePath(file)
-	dir := name
-	if err := s.files.Stat(dir); os.IsNotExist(err) {
+	if err := s.files.Stat(name); os.IsNotExist(err) {
 		return apperrors.New(apperrors.NotFound, "skill not found")
 	}
-	fullPath := filepath.Join(dir, file)
-	if err := s.files.Mkdir(filepath.Dir(fullPath)); err != nil {
-		return err
-	}
-	return s.files.Write(fullPath, []byte(content))
+	return s.files.WriteFile(name, file, []byte(content))
 }
 
 func (s *service) CreateDir(ctx context.Context, name, dir string) (string, error) {
 	if err := s.CheckWrite(ctx); err != nil {
 		return "", err
 	}
-	if err := s.CheckFile(ctx, name, dir); err != nil {
+	dir, err := s.checkedPath(ctx, name, dir)
+	if err != nil {
 		return "", err
 	}
-	dir, _ = RelativePath(dir)
 	root := name
 	if err := s.files.Stat(root); os.IsNotExist(err) {
 		return "", apperrors.New(apperrors.NotFound, "skill not found")
@@ -329,10 +303,10 @@ func (s *service) DeletePath(ctx context.Context, name, file string) (string, er
 	if err := s.CheckWrite(ctx); err != nil {
 		return "", err
 	}
-	if err := s.CheckFile(ctx, name, file); err != nil {
+	file, err := s.checkedPath(ctx, name, file)
+	if err != nil {
 		return "", err
 	}
-	file, _ = RelativePath(file)
 	fullPath := filepath.Join(name, file)
 	if err := s.files.Stat(fullPath); os.IsNotExist(err) {
 		return "", apperrors.New(apperrors.NotFound, "not found")
@@ -382,7 +356,7 @@ func (s *service) Upload(ctx context.Context, in dto.SkillUpload) (dto.SkillInst
 	if err != nil {
 		return dto.SkillInstalled{}, apperrors.New(apperrors.Invalid, "读取 SKILL.md 失败："+err.Error())
 	}
-	name := skillNameFromFrontmatter(md)
+	name := skillfiles.NameFromFrontmatter(md)
 	if name == "" && prefix != "" {
 		name = path.Base(strings.TrimSuffix(prefix, "/"))
 	}
@@ -410,7 +384,7 @@ func (s *service) Upload(ctx context.Context, in dto.SkillUpload) (dto.SkillInst
 		if rel == "" {
 			continue
 		}
-		if _, msg := RelativePath(rel); msg != "" {
+		if _, msg := skillfiles.RelativePath(rel); msg != "" {
 			return dto.SkillInstalled{}, apperrors.New(apperrors.Invalid, "压缩包含非法路径 "+entry.Name+"："+msg)
 		}
 	}

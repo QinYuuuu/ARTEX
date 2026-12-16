@@ -1,4 +1,4 @@
-// Package tool validates custom tool definitions shared by the API and host tools.
+// Package tool validates custom tools, renders parameters and executes HTTP requests.
 package tool
 
 import (
