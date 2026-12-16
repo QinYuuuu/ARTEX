@@ -16,7 +16,7 @@ import (
 type TaskChatExecution struct {
 	Context   context.Context
 	Models    *TaskExecution
-	Admission taskruntime.Admission
+	Scheduler taskruntime.Scheduler
 	Sessions  db.MainSessionStore
 }
 
@@ -56,7 +56,7 @@ func (e TaskChatExecution) MainAgent(taskID string) (chatruntime.Sender, bool) {
 	if !ok || !e.Models.TaskAvailable(t.TaskLLMState(), "mainagent") {
 		return nil, false
 	}
-	return chatMainAgent{models: e.Models, admission: e.Admission, task: t, main: e.Models.AgentsForTask(t.TaskID()).Main}, true
+	return chatMainAgent{models: e.Models, scheduler: e.Scheduler, task: t, main: e.Models.AgentsForTask(t.TaskID()).Main}, true
 }
 
 type taskChatAgent interface {
@@ -66,7 +66,7 @@ type taskChatAgent interface {
 // chatMainAgent runs one detached main-agent turn on the live task handle.
 type chatMainAgent struct {
 	models    *TaskExecution
-	admission taskruntime.Admission
+	scheduler taskruntime.Scheduler
 	task      taskruntime.Handle
 	main      taskChatAgent
 }
@@ -75,7 +75,7 @@ func (r chatMainAgent) Run(ctx context.Context, seg int, message string, attachm
 	t := r.task
 	info := t.Info()
 	maTaskID, _ := strconv.ParseInt(info.ID, 10, 64)
-	resume := func() { taskruntime.Revive(r.admission, t) } // set_goals 新增目标 → 把任务拉回 running
+	resume := func() { taskruntime.Revive(r.scheduler, t) } // set_goals 新增目标 → 把任务拉回 running
 	// taskDir = agent 的工作目录(CWD),与 chatUpload 落盘、ensureRunDir 一致。
 	taskDir := filepath.Join(r.models.Dir, "tasks", info.ID)
 	agentMsg := agent.MessageWithAttachments(message, attachments, taskDir)

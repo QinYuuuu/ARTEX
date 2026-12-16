@@ -280,10 +280,10 @@ func (r *taskRegistry) GoalAdditionTarget(id string) (explorationID int64, publi
 	if task == nil || r.execution == nil {
 		return 0, nil, false
 	}
-	admission := r.execution.Scheduler
+	scheduler := r.execution.Scheduler
 	return task.Info().ExplorationID, func(text string) {
 		task.NotifyGoal([]string{text})
-		Revive(admission, task)
+		Revive(scheduler, task)
 	}, true
 }
 
@@ -294,10 +294,10 @@ func (r *taskRegistry) GoalEditTarget(id string) (explorationID int64, publish f
 	if task == nil || r.execution == nil {
 		return 0, nil, false
 	}
-	admission := r.execution.Scheduler
+	scheduler := r.execution.Scheduler
 	return task.Info().ExplorationID, func(oldText, newText string) {
 		task.NotifyGoalEdited(oldText, newText)
-		Revive(admission, task)
+		Revive(scheduler, task)
 	}, true
 }
 

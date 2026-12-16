@@ -170,7 +170,7 @@ func TestChatRuntimeBindingLifecycle(t *testing.T) {
 	require.IsType(t, llmruntime.TaskChatExecution{}, execution)
 	chat := execution.(llmruntime.TaskChatExecution)
 	require.Same(t, s.models, chat.Models.Runtime)
-	require.Same(t, s.scheduler, chat.Admission)
+	require.Same(t, s.scheduler, chat.Scheduler)
 	require.Same(t, s.scheduler.Engine(), chat.Models.Engine)
 	require.Nil(t, db.GetDB())
 	require.NotEmpty(t, s.life.bindings)

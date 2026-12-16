@@ -25,7 +25,7 @@ type execution struct {
 	Recovery    component.TaskRecovery
 	Intents     component.TaskIntents
 	Interceptor component.Intercept
-	Scheduler   RuntimeScheduler
+	Scheduler   Scheduler
 	Engine      Engine
 	Drain       drain
 	EvictAgents func(string)
@@ -55,7 +55,7 @@ type ExecutionConfig struct {
 
 // BindExecution publishes a single scheduler and engine for this application.
 // Agent resolution is deferred until the model runtime is ready.
-func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (RuntimeScheduler, func(), error) {
+func BindExecution(cfg *config.Config, registry Registry, in ExecutionConfig) (Scheduler, func(), error) {
 	if in.Tasks == nil || in.Users == nil || in.Events == nil || in.Settings == nil || in.RequestReconcile == nil ||
 		in.Agents == nil || in.Models == nil || in.Side == nil {
 		return nil, nil, errors.New("task execution resources are incomplete")
