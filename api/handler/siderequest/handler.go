@@ -12,12 +12,14 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/chatmentions"
 	siderequestcomponent "github.com/Autumn-27/artex/component/siderequest"
 	"github.com/Autumn-27/artex/config"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
 )
 
 type Handler struct {
+	mentions       component.ChatMentions
 	requests       component.SideRequest
 	applicationCtx context.Context
 }
@@ -33,7 +35,11 @@ func New(cfg *config.Config) (*Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create side request handler: %w", err)
 	}
-	return &Handler{requests: requests, applicationCtx: applicationCtx}, nil
+	mentions, err := chatmentions.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{mentions: mentions, requests: requests, applicationCtx: applicationCtx}, nil
 }
 
 func (h *Handler) Conversation(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +94,12 @@ func (h *Handler) questions(w http.ResponseWriter, r *http.Request, kind string)
 			writeError(w, apperrors.New(apperrors.Invalid, "bad json"))
 			return
 		}
-		out, err := h.requests.Submit(r.Context(), prepared, dto.SideRequestInput{Question: in.Question, ClientID: in.ClientID})
+		// Resolve references only after the submission passes the locked reuse check.
+		ctx := r.Context()
+		input := dto.SideRequestInput{Question: in.Question, ClientID: in.ClientID}
+		out, err := h.requests.Submit(ctx, prepared, input, func(question string) (string, error) {
+			return h.mentions.Compose(ctx, question)
+		})
 		if err != nil {
 			writeError(w, err)
 			return

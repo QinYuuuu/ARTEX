@@ -102,7 +102,8 @@ type Tasks interface {
 	ControlIntent(context.Context, string, int64, dto.IntentControlInput) (dto.IntentControlResult, error)
 	RerunIntent(context.Context, string, string) (dto.IntentRerunResult, error)
 	RerunBlocked(context.Context, string) (dto.IntentRerunResult, error)
-	SendWorkerMessage(context.Context, string, int64, dto.WorkerMessageInput) (dto.WorkerMessageResult, error)
+	PrepareWorkerMessage(context.Context, string, int64, dto.WorkerMessageInput) (dto.WorkerMessageInput, error)
+	SendWorkerMessage(context.Context, string, int64, dto.WorkerMessageInput, string) (dto.WorkerMessageResult, error)
 	Coverage(context.Context, string) (dto.TaskCoverage, error)
 	CoverageGraph(context.Context, string) (dto.TaskCoverageGraph, error)
 	AssetRefs(context.Context, string, int64) (dto.TaskAssetRefs, error)
@@ -163,7 +164,7 @@ type Settings interface {
 // Chat exposes task chat and attachment use cases without HTTP or runtime handles.
 type Chat interface {
 	Prepare(context.Context, string) (string, error)
-	Send(context.Context, string, dto.ChatInput) (dto.ChatResult, error)
+	Send(context.Context, string, dto.ChatInput, string) (dto.ChatResult, error)
 	Status(context.Context, string) (bool, error)
 	Stop(context.Context, string) (string, error)
 	PrepareUpload(context.Context, string, string) (dto.ChatUploadTarget, error)
@@ -190,7 +191,7 @@ type Conversation interface {
 	DeleteBatch(context.Context, []int64) ([]dto.ConversationDeleteItem, error)
 	Messages(context.Context, dto.Conversation, dto.ConversationMessageQuery) (dto.ConversationMessages, error)
 	Detail(context.Context, dto.Conversation, int64) (string, error)
-	Send(context.Context, dto.Conversation, dto.ChatInput) error
+	Send(context.Context, dto.Conversation, dto.ChatInput, string) error
 	Stop(context.Context, dto.Conversation) (string, error)
 }
 
@@ -231,7 +232,8 @@ type LLM interface {
 type SideRequest interface {
 	Prepare(context.Context, dto.SideRequestParentRef, bool) (dto.SideRequestContext, error)
 	History(context.Context, dto.SideRequestContext, int64) (dto.SideRequestHistory, error)
-	Submit(context.Context, dto.SideRequestContext, dto.SideRequestInput) (dto.SideRequestSubmission, error)
+	// Submit requests the expanded question synchronously only for new, admitted requests.
+	Submit(context.Context, dto.SideRequestContext, dto.SideRequestInput, func(string) (string, error)) (dto.SideRequestSubmission, error)
 	Clear(context.Context, dto.SideQuestionParent) error
 	Request(context.Context, string) (*dto.SideRequest, error)
 	Cancel(context.Context, string) error

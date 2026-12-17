@@ -11,7 +11,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
@@ -20,7 +19,6 @@ type service struct {
 	files    chatfile.Store
 	registry taskruntime.Registry
 	chat     taskruntime.Chat
-	mentions component.ChatMentions
 	workDir  string
 }
 
@@ -32,15 +30,10 @@ func New(cfg *config.Config, workDir string) (component.Chat, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create chat component: %w", err)
 	}
-	mentions, err := chatmentions.New(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create chat component: %w", err)
-	}
 	return &service{
 		files:    chatfile.New(),
 		registry: registry,
 		chat:     scheduler.Engine().Chat(),
-		mentions: mentions,
 		workDir:  workDir,
 	}, nil
 }
@@ -118,15 +111,10 @@ func (s *service) Prepare(_ context.Context, key string) (string, error) {
 	return id, nil
 }
 
-// Send prepares the original transcript and expanded model input together.
-// Only the runtime decides whether a model is available for this turn.
-func (s *service) Send(ctx context.Context, taskID string, in dto.ChatInput) (dto.ChatResult, error) {
-	message, err := s.mentions.Compose(ctx, in.Message)
-	if err != nil {
-		return dto.ChatResult{}, err
-	}
+// Send derives fallback commands from the original message only.
+func (s *service) Send(_ context.Context, taskID string, in dto.ChatInput, agentMessage string) (dto.ChatResult, error) {
 	return s.chat.BeginTurn(taskID, dto.ChatSubmission{
-		Input: in, AgentMessage: message, Fallback: fallbackCommand(in.Message),
+		Input: in, AgentMessage: agentMessage, Fallback: fallbackCommand(in.Message),
 	})
 }
 

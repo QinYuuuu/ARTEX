@@ -92,14 +92,47 @@ func TestSendWorkerMessageProtocol(t *testing.T) {
 	require.Equal(t, 400, w.Code)
 
 	c.EXPECT().CheckExists(mock.Anything, "7").Return(nil).Once()
-	c.EXPECT().SendWorkerMessage(mock.Anything, "7", int64(9), dto.WorkerMessageInput{Message: "hi", RequestID: "r"}).Return(dto.WorkerMessageResult{ID: 9, State: "running", Accepted: true, RequestID: "r"}, nil).Once()
+	mentions := mockcomponent.NewMockChatMentions(t)
+	h.mentions = mentions
+	raw := dto.WorkerMessageInput{Message: " hi ", RequestID: "r"}
+	prepared := dto.WorkerMessageInput{Message: "hi", RequestID: "r"}
+	mock.InOrder(
+		c.EXPECT().PrepareWorkerMessage(mock.Anything, "7", int64(9), raw).Return(prepared, nil).Once(),
+		mentions.EXPECT().Compose(mock.Anything, "hi").Return("expanded", nil).Once(),
+		c.EXPECT().SendWorkerMessage(mock.Anything, "7", int64(9), prepared, "expanded").Return(dto.WorkerMessageResult{ID: 9, State: "running", Accepted: true, RequestID: "r"}, nil).Once(),
+	)
 	w = httptest.NewRecorder()
-	r = httptest.NewRequest(http.MethodPost, "/api/tasks/7/intents/9/messages", strings.NewReader(`{"message":"hi","request_id":"r"}`))
+	r = httptest.NewRequest(http.MethodPost, "/api/tasks/7/intents/9/messages", strings.NewReader(`{"message":" hi ","request_id":"r","agent_message":"untrusted"}`))
 	r.SetPathValue("id", "7")
 	r.SetPathValue("iid", "9")
 	h.SendWorkerMessage(w, r)
 	require.Equal(t, 200, w.Code)
 	require.JSONEq(t, `{"id":9,"state":"running","accepted":true,"request_id":"r"}`, w.Body.String())
+}
+
+func TestWorkerMessageStopsBeforeSubmission(t *testing.T) {
+	for _, rejected := range []bool{true, false} {
+		c := mockcomponent.NewMockTasks(t)
+		mentions := mockcomponent.NewMockChatMentions(t)
+		h := &Handler{tasks: c, mentions: mentions}
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"message":"@[资产#42]","request_id":"r"}`))
+		r.SetPathValue("id", "7")
+		r.SetPathValue("iid", "9")
+		c.EXPECT().CheckExists(r.Context(), "7").Return(nil).Once()
+		in := dto.WorkerMessageInput{Message: "@[资产#42]", RequestID: "r"}
+		prepare := c.EXPECT().PrepareWorkerMessage(r.Context(), "7", int64(9), in)
+		want := http.StatusBadRequest
+		if rejected {
+			prepare.Return(dto.WorkerMessageInput{}, apperrors.New(apperrors.Conflict, "worker running")).Once()
+			want = http.StatusConflict
+		} else {
+			prepare.Return(in, nil).Once()
+			mentions.EXPECT().Compose(r.Context(), in.Message).Return("", apperrors.New(apperrors.Invalid, "引用不存在")).Once()
+		}
+		w := httptest.NewRecorder()
+		h.SendWorkerMessage(w, r)
+		require.Equal(t, want, w.Code)
+	}
 }
 
 func TestRerunProtocol(t *testing.T) {

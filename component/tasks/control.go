@@ -318,65 +318,58 @@ func restoreRerunIntent(store db.ExplorationNodeStore, expID int64, before *db.N
 	return store.SetIntentState(expID, before.ID, before.State)
 }
 
-// SendWorkerMessage validates the human message, checks the task lifecycle and
-// intent state, then starts the detached intent.
-func (s *service) SendWorkerMessage(ctx context.Context, id string, iid int64, in dto.WorkerMessageInput) (dto.WorkerMessageResult, error) {
+// PrepareWorkerMessage checks the task and intent before references are resolved.
+func (s *service) PrepareWorkerMessage(ctx context.Context, id string, iid int64, in dto.WorkerMessageInput) (dto.WorkerMessageInput, error) {
 	if err := s.CheckExists(ctx, id); err != nil {
-		return dto.WorkerMessageResult{}, err
+		return dto.WorkerMessageInput{}, err
 	}
 	message := strings.TrimSpace(in.Message)
 	if message == "" {
-		return dto.WorkerMessageResult{}, apperrors.New(apperrors.Invalid, "消息不能为空")
+		return dto.WorkerMessageInput{}, apperrors.New(apperrors.Invalid, "消息不能为空")
 	}
 	if utf8.RuneCountInString(message) > maxWorkerMessage {
-		return dto.WorkerMessageResult{}, apperrors.New(apperrors.Invalid, "消息不能超过 4000 个字符")
+		return dto.WorkerMessageInput{}, apperrors.New(apperrors.Invalid, "消息不能超过 4000 个字符")
 	}
 	requestID := strings.TrimSpace(in.RequestID)
 	if !requestid.Valid(requestID) {
-		return dto.WorkerMessageResult{}, apperrors.New(apperrors.Invalid, "request_id 必须是 1-128 位字母、数字、-、_、. 或 :")
+		return dto.WorkerMessageInput{}, apperrors.New(apperrors.Invalid, "request_id 必须是 1-128 位字母、数字、-、_、. 或 :")
 	}
 	if err := s.engine.WorkerGate(id); err != nil {
-		return dto.WorkerMessageResult{}, err
+		return dto.WorkerMessageInput{}, err
 	}
 	expID, ok := s.registry.ExplorationID(id)
 	if !ok {
-		return dto.WorkerMessageResult{}, apperrors.New(apperrors.NotFound, "task not found")
+		return dto.WorkerMessageInput{}, apperrors.New(apperrors.NotFound, "task not found")
 	}
 	if err := s.requireNodes(); err != nil {
-		return dto.WorkerMessageResult{}, err
+		return dto.WorkerMessageInput{}, err
 	}
 	node, err := s.nodes.GetNode(expID, iid)
 	if err != nil {
-		return dto.WorkerMessageResult{}, err
+		return dto.WorkerMessageInput{}, err
 	}
 	if node == nil {
 		if inherited, sourceErr := s.nodes.GetNodeWithSources(expID, iid); sourceErr == nil && inherited != nil && inherited.Inherited {
-			return dto.WorkerMessageResult{}, apperrors.New(apperrors.Conflict, "继承意图为只读，不能发送 Worker 消息")
+			return dto.WorkerMessageInput{}, apperrors.New(apperrors.Conflict, "继承意图为只读，不能发送 Worker 消息")
 		}
-		return dto.WorkerMessageResult{}, apperrors.New(apperrors.NotFound, "intent not found")
+		return dto.WorkerMessageInput{}, apperrors.New(apperrors.NotFound, "intent not found")
 	}
 	if node.Kind != db.KindIntent {
-		return dto.WorkerMessageResult{}, apperrors.New(apperrors.Conflict, "node is not an intent")
+		return dto.WorkerMessageInput{}, apperrors.New(apperrors.Conflict, "node is not an intent")
 	}
 	if node.State != "paused" {
-		return dto.WorkerMessageResult{}, apperrors.New(apperrors.Conflict, "仅已暂停的 Worker 可以发送消息，请先暂停")
+		return dto.WorkerMessageInput{}, apperrors.New(apperrors.Conflict, "仅已暂停的 Worker 可以发送消息，请先暂停")
 	}
-	agentMessage := message
-	if s.mentions != nil {
-		agentMessage, err = s.mentions.Compose(ctx, message)
-		if err != nil {
-			var app *apperrors.Error
-			if errors.As(err, &app) && app.Kind == apperrors.Invalid {
-				return dto.WorkerMessageResult{}, app
-			}
-			return dto.WorkerMessageResult{}, err
-		}
-	}
-	if err := s.engine.RunDetachedIntent(ctx, id, iid, requestID, message, agentMessage); err != nil {
+	return dto.WorkerMessageInput{Message: message, RequestID: requestID}, nil
+}
+
+// SendWorkerMessage submits the validated text and the expanded model input together.
+func (s *service) SendWorkerMessage(ctx context.Context, id string, iid int64, in dto.WorkerMessageInput, agentMessage string) (dto.WorkerMessageResult, error) {
+	if err := s.engine.RunDetachedIntent(ctx, id, iid, in.RequestID, in.Message, agentMessage); err != nil {
 		if errors.Is(err, db.ErrIntentStateConflict) {
 			return dto.WorkerMessageResult{}, apperrors.New(apperrors.Conflict, err.Error())
 		}
 		return dto.WorkerMessageResult{}, err
 	}
-	return dto.WorkerMessageResult{ID: iid, State: "running", Accepted: true, RequestID: requestID}, nil
+	return dto.WorkerMessageResult{ID: iid, State: "running", Accepted: true, RequestID: in.RequestID}, nil
 }

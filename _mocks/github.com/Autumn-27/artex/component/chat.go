@@ -304,8 +304,8 @@ func (_c *MockChat_SaveUpload_Call) RunAndReturn(run func(context1 context.Conte
 }
 
 // Send provides a mock function for the type MockChat
-func (_mock *MockChat) Send(context1 context.Context, s string, chatInput dto.ChatInput) (dto.ChatResult, error) {
-	ret := _mock.Called(context1, s, chatInput)
+func (_mock *MockChat) Send(context1 context.Context, s string, chatInput dto.ChatInput, s1 string) (dto.ChatResult, error) {
+	ret := _mock.Called(context1, s, chatInput, s1)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Send")
@@ -313,16 +313,16 @@ func (_mock *MockChat) Send(context1 context.Context, s string, chatInput dto.Ch
 
 	var r0 dto.ChatResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, dto.ChatInput) (dto.ChatResult, error)); ok {
-		return returnFunc(context1, s, chatInput)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, dto.ChatInput, string) (dto.ChatResult, error)); ok {
+		return returnFunc(context1, s, chatInput, s1)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, dto.ChatInput) dto.ChatResult); ok {
-		r0 = returnFunc(context1, s, chatInput)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, dto.ChatInput, string) dto.ChatResult); ok {
+		r0 = returnFunc(context1, s, chatInput, s1)
 	} else {
 		r0 = ret.Get(0).(dto.ChatResult)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, dto.ChatInput) error); ok {
-		r1 = returnFunc(context1, s, chatInput)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, dto.ChatInput, string) error); ok {
+		r1 = returnFunc(context1, s, chatInput, s1)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -338,11 +338,12 @@ type MockChat_Send_Call struct {
 //   - context1 context.Context
 //   - s string
 //   - chatInput dto.ChatInput
-func (_e *MockChat_Expecter) Send(context1 any, s any, chatInput any) *MockChat_Send_Call {
-	return &MockChat_Send_Call{Call: _e.mock.On("Send", context1, s, chatInput)}
+//   - s1 string
+func (_e *MockChat_Expecter) Send(context1 any, s any, chatInput any, s1 any) *MockChat_Send_Call {
+	return &MockChat_Send_Call{Call: _e.mock.On("Send", context1, s, chatInput, s1)}
 }
 
-func (_c *MockChat_Send_Call) Run(run func(context1 context.Context, s string, chatInput dto.ChatInput)) *MockChat_Send_Call {
+func (_c *MockChat_Send_Call) Run(run func(context1 context.Context, s string, chatInput dto.ChatInput, s1 string)) *MockChat_Send_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -356,10 +357,15 @@ func (_c *MockChat_Send_Call) Run(run func(context1 context.Context, s string, c
 		if args[2] != nil {
 			arg2 = args[2].(dto.ChatInput)
 		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -370,7 +376,7 @@ func (_c *MockChat_Send_Call) Return(chatResult dto.ChatResult, err error) *Mock
 	return _c
 }
 
-func (_c *MockChat_Send_Call) RunAndReturn(run func(context1 context.Context, s string, chatInput dto.ChatInput) (dto.ChatResult, error)) *MockChat_Send_Call {
+func (_c *MockChat_Send_Call) RunAndReturn(run func(context1 context.Context, s string, chatInput dto.ChatInput, s1 string) (dto.ChatResult, error)) *MockChat_Send_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -2,29 +2,45 @@
 package conversation
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Autumn-27/artex/api/httpbase"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/chatmentions"
 	conversationcomponent "github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/config"
+	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 )
 
 const maxRequestBytes = 64 << 10
 
-type Handler struct{ conversations component.Conversation }
+type Handler struct {
+	mentions       component.ChatMentions
+	conversations  component.Conversation
+	applicationCtx context.Context
+}
 
 func New(cfg *config.Config) (*Handler, error) {
 	service, err := conversationcomponent.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Handler{conversations: service}, nil
+	mentions, err := chatmentions.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	applicationCtx, err := convruntime.LookupContext(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{mentions: mentions, conversations: service, applicationCtx: applicationCtx}, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -228,7 +244,17 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in, false) {
 		return
 	}
-	if err := h.conversations.Send(r.Context(), c, dto.ChatInput{Message: in.Message, Attachments: in.Attachments}); err != nil {
+	var agentMessage string
+	if msg := strings.TrimSpace(in.Message); msg != "" {
+		// Reference preparation uses the same application lifetime as the conversation turn.
+		var err error
+		agentMessage, err = h.mentions.Compose(h.applicationCtx, msg)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	if err := h.conversations.Send(r.Context(), c, dto.ChatInput{Message: in.Message, Attachments: in.Attachments}, agentMessage); err != nil {
 		writeError(w, err)
 		return
 	}

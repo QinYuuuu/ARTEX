@@ -13,18 +13,10 @@ import (
 )
 
 // Send validates and records one human turn, then runs it in the background.
-// Reference preparation, model precheck, admission and persistence keep their
-// existing order; the turn itself is detached from the HTTP request.
-func (s *service) Send(ctx context.Context, c dto.Conversation, in dto.ChatInput) error {
+func (s *service) Send(_ context.Context, c dto.Conversation, in dto.ChatInput, agentMessage string) error {
 	msg := strings.TrimSpace(in.Message)
 	if msg == "" && len(in.Attachments) == 0 {
 		return apperrors.New(apperrors.Invalid, "消息不能为空")
-	}
-	// Reference preparation keeps the existing application context; request
-	// cancellation must not change the lifetime of a detached conversation turn.
-	agentMessage, err := s.mentions.Compose(s.ctx, msg)
-	if err != nil {
-		return err
 	}
 	// The precheck and the detached turn both resolve through the same agent cache.
 	reserved, err := s.turns.Reserve(c)

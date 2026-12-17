@@ -374,8 +374,8 @@ func (_c *MockSideRequest_Request_Call) RunAndReturn(run func(context1 context.C
 }
 
 // Submit provides a mock function for the type MockSideRequest
-func (_mock *MockSideRequest) Submit(context1 context.Context, sideRequestContext dto.SideRequestContext, sideRequestInput dto.SideRequestInput) (dto.SideRequestSubmission, error) {
-	ret := _mock.Called(context1, sideRequestContext, sideRequestInput)
+func (_mock *MockSideRequest) Submit(context1 context.Context, sideRequestContext dto.SideRequestContext, sideRequestInput dto.SideRequestInput, fn func(string) (string, error)) (dto.SideRequestSubmission, error) {
+	ret := _mock.Called(context1, sideRequestContext, sideRequestInput, fn)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Submit")
@@ -383,16 +383,16 @@ func (_mock *MockSideRequest) Submit(context1 context.Context, sideRequestContex
 
 	var r0 dto.SideRequestSubmission
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequestContext, dto.SideRequestInput) (dto.SideRequestSubmission, error)); ok {
-		return returnFunc(context1, sideRequestContext, sideRequestInput)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequestContext, dto.SideRequestInput, func(string) (string, error)) (dto.SideRequestSubmission, error)); ok {
+		return returnFunc(context1, sideRequestContext, sideRequestInput, fn)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequestContext, dto.SideRequestInput) dto.SideRequestSubmission); ok {
-		r0 = returnFunc(context1, sideRequestContext, sideRequestInput)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.SideRequestContext, dto.SideRequestInput, func(string) (string, error)) dto.SideRequestSubmission); ok {
+		r0 = returnFunc(context1, sideRequestContext, sideRequestInput, fn)
 	} else {
 		r0 = ret.Get(0).(dto.SideRequestSubmission)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.SideRequestContext, dto.SideRequestInput) error); ok {
-		r1 = returnFunc(context1, sideRequestContext, sideRequestInput)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, dto.SideRequestContext, dto.SideRequestInput, func(string) (string, error)) error); ok {
+		r1 = returnFunc(context1, sideRequestContext, sideRequestInput, fn)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -408,11 +408,12 @@ type MockSideRequest_Submit_Call struct {
 //   - context1 context.Context
 //   - sideRequestContext dto.SideRequestContext
 //   - sideRequestInput dto.SideRequestInput
-func (_e *MockSideRequest_Expecter) Submit(context1 any, sideRequestContext any, sideRequestInput any) *MockSideRequest_Submit_Call {
-	return &MockSideRequest_Submit_Call{Call: _e.mock.On("Submit", context1, sideRequestContext, sideRequestInput)}
+//   - fn func(string) (string, error)
+func (_e *MockSideRequest_Expecter) Submit(context1 any, sideRequestContext any, sideRequestInput any, fn any) *MockSideRequest_Submit_Call {
+	return &MockSideRequest_Submit_Call{Call: _e.mock.On("Submit", context1, sideRequestContext, sideRequestInput, fn)}
 }
 
-func (_c *MockSideRequest_Submit_Call) Run(run func(context1 context.Context, sideRequestContext dto.SideRequestContext, sideRequestInput dto.SideRequestInput)) *MockSideRequest_Submit_Call {
+func (_c *MockSideRequest_Submit_Call) Run(run func(context1 context.Context, sideRequestContext dto.SideRequestContext, sideRequestInput dto.SideRequestInput, fn func(string) (string, error))) *MockSideRequest_Submit_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -426,10 +427,15 @@ func (_c *MockSideRequest_Submit_Call) Run(run func(context1 context.Context, si
 		if args[2] != nil {
 			arg2 = args[2].(dto.SideRequestInput)
 		}
+		var arg3 func(string) (string, error)
+		if args[3] != nil {
+			arg3 = args[3].(func(string) (string, error))
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -440,7 +446,7 @@ func (_c *MockSideRequest_Submit_Call) Return(sideRequestSubmission dto.SideRequ
 	return _c
 }
 
-func (_c *MockSideRequest_Submit_Call) RunAndReturn(run func(context1 context.Context, sideRequestContext dto.SideRequestContext, sideRequestInput dto.SideRequestInput) (dto.SideRequestSubmission, error)) *MockSideRequest_Submit_Call {
+func (_c *MockSideRequest_Submit_Call) RunAndReturn(run func(context1 context.Context, sideRequestContext dto.SideRequestContext, sideRequestInput dto.SideRequestInput, fn func(string) (string, error)) (dto.SideRequestSubmission, error)) *MockSideRequest_Submit_Call {
 	_c.Call.Return(run)
 	return _c
 }

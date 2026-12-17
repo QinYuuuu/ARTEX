@@ -10,20 +10,28 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
+	"github.com/Autumn-27/artex/component/chatmentions"
 	taskcomponent "github.com/Autumn-27/artex/component/tasks"
 	"github.com/Autumn-27/artex/config"
 )
 
 const maxMetadataRequestSize = 16 << 10
 
-type Handler struct{ tasks component.Tasks }
+type Handler struct {
+	mentions component.ChatMentions
+	tasks    component.Tasks
+}
 
 func New(cfg *config.Config) (*Handler, error) {
 	tasks, err := taskcomponent.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Handler{tasks: tasks}, nil
+	mentions, err := chatmentions.New(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Handler{mentions: mentions, tasks: tasks}, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

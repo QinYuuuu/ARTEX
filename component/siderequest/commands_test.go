@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
@@ -56,7 +55,7 @@ func TestSubmitValidationAndIdempotency(t *testing.T) {
 			}
 
 			s.store = store
-			out, err := s.Submit(t.Context(), dto.SideRequestContext{Parent: parent}, dto.SideRequestInput{Question: tc.question, ClientID: tc.clientID})
+			out, err := s.Submit(t.Context(), dto.SideRequestContext{Parent: parent}, dto.SideRequestInput{Question: tc.question, ClientID: tc.clientID}, nil)
 			if tc.message != "" || tc.invalid {
 				message := tc.message
 				if tc.invalid {
@@ -84,8 +83,7 @@ func TestSubmitPreparesBeforeMentionsAndHandsOffValues(t *testing.T) {
 			store := mockdb.NewMockSideRequestStore(t)
 			runs := mockruntime.NewMockSideRuntime(t)
 			res := mockruntime.NewMockSideAdmission(t)
-			mentions := mockcomponent.NewMockChatMentions(t)
-			s := &service{store: store, runs: runs, mentions: mentions}
+			s := &service{store: store, runs: runs}
 			failure := errors.New("failed")
 			errAt := func(step string) error {
 				if step == stage {
@@ -98,14 +96,20 @@ func TestSubmitPreparesBeforeMentionsAndHandsOffValues(t *testing.T) {
 				store.EXPECT().Existing(ctx, parent.Key(), "id").Return(nil, nil).Once(),
 				res.EXPECT().Prepare(snap).Return(errAt("prepare")).Once(),
 			}
-			if stage != "prepare" {
-				calls = append(calls, mentions.EXPECT().Compose(ctx, "question").Return("expanded", errAt("mentions")).Once())
-			}
 			if stage == "begin" || stage == "accepted" {
 				calls = append(calls, res.EXPECT().Begin(ctx, in, "expanded").Return(row, errAt("begin")).Once())
 			}
 			mock.InOrder(append(calls, res.EXPECT().Abort().Once())...)
-			out, err := s.Submit(ctx, dto.SideRequestContext{Parent: parent, Snapshot: &snap}, dto.SideRequestInput{Question: " question \n", ClientID: "id"})
+			expanded := false
+			out, err := s.Submit(ctx, dto.SideRequestContext{Parent: parent, Snapshot: &snap}, dto.SideRequestInput{Question: " question \n", ClientID: "id"}, func(question string) (string, error) {
+				require.Equal(t, in.Question, question)
+				require.False(t, expanded)
+				res.AssertNumberOfCalls(t, "Prepare", 1)
+				res.AssertNumberOfCalls(t, "Begin", 0)
+				expanded = true
+				return "expanded", errAt("mentions")
+			})
+			require.Equal(t, stage != "prepare", expanded)
 			if stage == "accepted" {
 				require.NoError(t, err)
 				require.Equal(t, dto.SideRequestSubmission{Request: row}, out)

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
@@ -284,19 +283,14 @@ func TestMessagesPaginationAndValues(t *testing.T) {
 func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
 	turns := mockruntime.NewMockConversationRuntime(t)
-	mentions := mockcomponent.NewMockChatMentions(t)
 	var events []string
 	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
 	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
 	request, cancel := context.WithCancel(t.Context())
 	cancel()
-	mentions.EXPECT().Compose(t.Context(), "hello\nworld").Run(func(ctx context.Context, _ string) {
-		require.NoError(t, ctx.Err(), "reference preparation must retain the application context")
-		events = append(events, "mentions")
-	}).Return("expanded", nil).Once()
 	turns.EXPECT().Reserve(c).Run(func(dto.Conversation) { events = append(events, "model") }).Return(true, nil).Once()
 	turns.EXPECT().StartUser(c, dto.ConversationTurn{Message: "expanded", Attachments: atts}, "hello\nworld").Run(func(dto.Conversation, dto.ConversationTurn, string) { events = append(events, "submit") }).Once()
-	s := &service{store: m, mentions: mentions, ctx: t.Context(), turns: turns}
+	s := &service{store: m, turns: turns}
 	m.On("AppendConvActivity", int64(7), mock.MatchedBy(func(a db.Activity) bool {
 		require.Equal(t, "hello", a.Summary)
 		require.Equal(t, "user", a.Kind)
@@ -309,9 +303,9 @@ func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 	m.On("RenameConversation", int64(7), "hello").Run(func(mock.Arguments) { events = append(events, "title") }).Return(errors.New("write failed")).Once()
 	m.On("TouchConversation", int64(7)).Run(func(mock.Arguments) { events = append(events, "touch") }).Return(nil)
 
-	require.NoError(t, s.Send(request, c, dto.ChatInput{Message: " hello\nworld ", Attachments: atts}))
+	require.NoError(t, s.Send(request, c, dto.ChatInput{Message: " hello\nworld ", Attachments: atts}, "expanded"))
 
-	require.Equal(t, []string{"mentions", "model", "append", "title", "touch", "submit"}, events)
+	require.Equal(t, []string{"model", "append", "title", "touch", "submit"}, events)
 }
 
 func TestRejectedSendHasNoWrites(t *testing.T) {
@@ -321,23 +315,12 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 		events []string
 	}{
 		{"empty", apperrors.New(apperrors.Invalid, "消息不能为空"), nil},
-		{"mention", apperrors.New(apperrors.Invalid, "bad mention"), []string{"mentions"}},
-		{"model", apperrors.New(apperrors.Unavailable, "model unavailable"), []string{"mentions", "model"}},
-		{"busy", apperrors.New(apperrors.Conflict, "该会话正在处理上一条消息，请稍候"), []string{"mentions", "model"}},
+		{"model", apperrors.New(apperrors.Unavailable, "model unavailable"), []string{"model"}},
+		{"busy", apperrors.New(apperrors.Conflict, "该会话正在处理上一条消息，请稍候"), []string{"model"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := mocks.NewMockConversationStore(t)
-			mentions := mockcomponent.NewMockChatMentions(t)
 			var events []string
-			if tc.name != "empty" {
-				var composeErr error
-				if tc.name == "mention" {
-					composeErr = tc.want
-				}
-				mentions.EXPECT().Compose(t.Context(), "hello").Run(func(context.Context, string) {
-					events = append(events, "mentions")
-				}).Return("expanded", composeErr).Once()
-			}
 			turns := mockruntime.NewMockConversationRuntime(t)
 			if tc.name == "model" || tc.name == "busy" {
 				var modelErr error
@@ -346,12 +329,12 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 				}
 				turns.EXPECT().Reserve(dto.Conversation{ID: 7}).Run(func(dto.Conversation) { events = append(events, "model") }).Return(false, modelErr).Once()
 			}
-			s := &service{store: m, mentions: mentions, ctx: t.Context(), turns: turns}
+			s := &service{store: m, turns: turns}
 			msg := "hello"
 			if tc.name == "empty" {
 				msg = " "
 			}
-			err := s.Send(t.Context(), dto.Conversation{ID: 7}, dto.ChatInput{Message: msg})
+			err := s.Send(t.Context(), dto.Conversation{ID: 7}, dto.ChatInput{Message: msg}, msg)
 			require.Equal(t, tc.want, err)
 			require.Equal(t, tc.events, events)
 		})
@@ -361,13 +344,11 @@ func TestRejectedSendHasNoWrites(t *testing.T) {
 func TestSendAttachmentsOnly(t *testing.T) {
 	store := mocks.NewMockConversationStore(t)
 	turns := mockruntime.NewMockConversationRuntime(t)
-	mentions := mockcomponent.NewMockChatMentions(t)
 	c := dto.Conversation{ID: 7, AgentKey: "auto", Title: "新对话"}
 	atts := []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 1}}
-	mentions.EXPECT().Compose(t.Context(), "").Return("", nil).Once()
 	turns.EXPECT().Reserve(c).Return(true, nil).Once()
 	turns.EXPECT().StartUser(c, dto.ConversationTurn{Attachments: atts}, "").Once()
-	s := &service{store: store, mentions: mentions, ctx: t.Context(), turns: turns}
+	s := &service{store: store, turns: turns}
 	store.EXPECT().AppendConvActivity(c.ID, mock.MatchedBy(func(a db.Activity) bool {
 		require.Empty(t, a.Summary)
 		require.JSONEq(t, `{"text":"","attachments":[{"name":"x","path":"uploads/x","size":1}]}`, a.Detail)
@@ -375,7 +356,7 @@ func TestSendAttachmentsOnly(t *testing.T) {
 	})).Return(int64(1), nil).Once()
 	store.EXPECT().RenameConversation(c.ID, "附件消息").Return(nil).Once()
 	store.EXPECT().TouchConversation(c.ID).Return(nil)
-	require.NoError(t, s.Send(t.Context(), c, dto.ChatInput{Message: " \n", Attachments: atts}))
+	require.NoError(t, s.Send(t.Context(), c, dto.ChatInput{Message: " \n", Attachments: atts}, ""))
 }
 
 func TestListEmptyAndRuntimeSnapshot(t *testing.T) {

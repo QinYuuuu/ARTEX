@@ -23,7 +23,12 @@ func (h *Handler) Send(w http.ResponseWriter, r *http.Request) {
 		writeError(w, apperrors.New(apperrors.Invalid, err.Error()))
 		return
 	}
-	out, err := h.chat.Send(r.Context(), task, dto.ChatInput{Message: in.Message, Attachments: in.Attachments, Seg: in.Seg})
+	agentMessage, err := h.mentions.Compose(r.Context(), in.Message)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	out, err := h.chat.Send(r.Context(), task, dto.ChatInput{Message: in.Message, Attachments: in.Attachments, Seg: in.Seg}, agentMessage)
 	if err != nil {
 		writeError(w, err)
 		return

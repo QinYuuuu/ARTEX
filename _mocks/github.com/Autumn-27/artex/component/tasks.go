@@ -2017,6 +2017,84 @@ func (_c *MockTasks_PrepareDelete_Call) RunAndReturn(run func(context1 context.C
 	return _c
 }
 
+// PrepareWorkerMessage provides a mock function for the type MockTasks
+func (_mock *MockTasks) PrepareWorkerMessage(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput) (dto.WorkerMessageInput, error) {
+	ret := _mock.Called(context1, s, n, workerMessageInput)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PrepareWorkerMessage")
+	}
+
+	var r0 dto.WorkerMessageInput
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, dto.WorkerMessageInput) (dto.WorkerMessageInput, error)); ok {
+		return returnFunc(context1, s, n, workerMessageInput)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, dto.WorkerMessageInput) dto.WorkerMessageInput); ok {
+		r0 = returnFunc(context1, s, n, workerMessageInput)
+	} else {
+		r0 = ret.Get(0).(dto.WorkerMessageInput)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, int64, dto.WorkerMessageInput) error); ok {
+		r1 = returnFunc(context1, s, n, workerMessageInput)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockTasks_PrepareWorkerMessage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PrepareWorkerMessage'
+type MockTasks_PrepareWorkerMessage_Call struct {
+	*mock.Call
+}
+
+// PrepareWorkerMessage is a helper method to define mock.On call
+//   - context1 context.Context
+//   - s string
+//   - n int64
+//   - workerMessageInput dto.WorkerMessageInput
+func (_e *MockTasks_Expecter) PrepareWorkerMessage(context1 any, s any, n any, workerMessageInput any) *MockTasks_PrepareWorkerMessage_Call {
+	return &MockTasks_PrepareWorkerMessage_Call{Call: _e.mock.On("PrepareWorkerMessage", context1, s, n, workerMessageInput)}
+}
+
+func (_c *MockTasks_PrepareWorkerMessage_Call) Run(run func(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput)) *MockTasks_PrepareWorkerMessage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 int64
+		if args[2] != nil {
+			arg2 = args[2].(int64)
+		}
+		var arg3 dto.WorkerMessageInput
+		if args[3] != nil {
+			arg3 = args[3].(dto.WorkerMessageInput)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockTasks_PrepareWorkerMessage_Call) Return(workerMessageInput1 dto.WorkerMessageInput, err error) *MockTasks_PrepareWorkerMessage_Call {
+	_c.Call.Return(workerMessageInput1, err)
+	return _c
+}
+
+func (_c *MockTasks_PrepareWorkerMessage_Call) RunAndReturn(run func(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput) (dto.WorkerMessageInput, error)) *MockTasks_PrepareWorkerMessage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Report provides a mock function for the type MockTasks
 func (_mock *MockTasks) Report(context1 context.Context, s string) (string, error) {
 	ret := _mock.Called(context1, s)
@@ -2222,8 +2300,8 @@ func (_c *MockTasks_RerunIntent_Call) RunAndReturn(run func(context1 context.Con
 }
 
 // SendWorkerMessage provides a mock function for the type MockTasks
-func (_mock *MockTasks) SendWorkerMessage(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput) (dto.WorkerMessageResult, error) {
-	ret := _mock.Called(context1, s, n, workerMessageInput)
+func (_mock *MockTasks) SendWorkerMessage(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput, s1 string) (dto.WorkerMessageResult, error) {
+	ret := _mock.Called(context1, s, n, workerMessageInput, s1)
 
 	if len(ret) == 0 {
 		panic("no return value specified for SendWorkerMessage")
@@ -2231,16 +2309,16 @@ func (_mock *MockTasks) SendWorkerMessage(context1 context.Context, s string, n 
 
 	var r0 dto.WorkerMessageResult
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, dto.WorkerMessageInput) (dto.WorkerMessageResult, error)); ok {
-		return returnFunc(context1, s, n, workerMessageInput)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, dto.WorkerMessageInput, string) (dto.WorkerMessageResult, error)); ok {
+		return returnFunc(context1, s, n, workerMessageInput, s1)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, dto.WorkerMessageInput) dto.WorkerMessageResult); ok {
-		r0 = returnFunc(context1, s, n, workerMessageInput)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, int64, dto.WorkerMessageInput, string) dto.WorkerMessageResult); ok {
+		r0 = returnFunc(context1, s, n, workerMessageInput, s1)
 	} else {
 		r0 = ret.Get(0).(dto.WorkerMessageResult)
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, int64, dto.WorkerMessageInput) error); ok {
-		r1 = returnFunc(context1, s, n, workerMessageInput)
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, int64, dto.WorkerMessageInput, string) error); ok {
+		r1 = returnFunc(context1, s, n, workerMessageInput, s1)
 	} else {
 		r1 = ret.Error(1)
 	}
@@ -2257,11 +2335,12 @@ type MockTasks_SendWorkerMessage_Call struct {
 //   - s string
 //   - n int64
 //   - workerMessageInput dto.WorkerMessageInput
-func (_e *MockTasks_Expecter) SendWorkerMessage(context1 any, s any, n any, workerMessageInput any) *MockTasks_SendWorkerMessage_Call {
-	return &MockTasks_SendWorkerMessage_Call{Call: _e.mock.On("SendWorkerMessage", context1, s, n, workerMessageInput)}
+//   - s1 string
+func (_e *MockTasks_Expecter) SendWorkerMessage(context1 any, s any, n any, workerMessageInput any, s1 any) *MockTasks_SendWorkerMessage_Call {
+	return &MockTasks_SendWorkerMessage_Call{Call: _e.mock.On("SendWorkerMessage", context1, s, n, workerMessageInput, s1)}
 }
 
-func (_c *MockTasks_SendWorkerMessage_Call) Run(run func(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput)) *MockTasks_SendWorkerMessage_Call {
+func (_c *MockTasks_SendWorkerMessage_Call) Run(run func(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput, s1 string)) *MockTasks_SendWorkerMessage_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -2279,11 +2358,16 @@ func (_c *MockTasks_SendWorkerMessage_Call) Run(run func(context1 context.Contex
 		if args[3] != nil {
 			arg3 = args[3].(dto.WorkerMessageInput)
 		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
 			arg3,
+			arg4,
 		)
 	})
 	return _c
@@ -2294,7 +2378,7 @@ func (_c *MockTasks_SendWorkerMessage_Call) Return(workerMessageResult dto.Worke
 	return _c
 }
 
-func (_c *MockTasks_SendWorkerMessage_Call) RunAndReturn(run func(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput) (dto.WorkerMessageResult, error)) *MockTasks_SendWorkerMessage_Call {
+func (_c *MockTasks_SendWorkerMessage_Call) RunAndReturn(run func(context1 context.Context, s string, n int64, workerMessageInput dto.WorkerMessageInput, s1 string) (dto.WorkerMessageResult, error)) *MockTasks_SendWorkerMessage_Call {
 	_c.Call.Return(run)
 	return _c
 }
