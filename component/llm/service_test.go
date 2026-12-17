@@ -40,6 +40,20 @@ func fixture(t *testing.T) (*service, *mockdb.MockLLMStore, *mockclient.MockClie
 	return s, store, client, &events
 }
 
+func TestProfileHasAPIKeyReadsCurrentProfileForEachBinding(t *testing.T) {
+	store := mockdb.NewMockLLMStore(t)
+	id := int64(9)
+	mock.InOrder(
+		store.EXPECT().ProfileByID(id).Return(nil, nil).Once(),
+		store.EXPECT().ProfileByID(id).Return(&db.LLMProfile{APIKey: " key "}, nil).Once(),
+		store.EXPECT().ProfileByID(id).Return(&db.LLMProfile{APIKey: " \n "}, nil).Once(),
+	)
+	require.False(t, ProfileHasAPIKey(nil, id))
+	require.False(t, ProfileHasAPIKey(store, id))
+	require.True(t, ProfileHasAPIKey(store, id))
+	require.False(t, ProfileHasAPIKey(store, id))
+}
+
 func TestSaveProfileDefaultsAndNormalization(t *testing.T) {
 	no := false
 	for _, tc := range []struct {

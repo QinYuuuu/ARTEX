@@ -17,9 +17,9 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/skillsync"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	skillsyncruntime "github.com/Autumn-27/artex/internal/runtime/skillsync"
 	local "github.com/Autumn-27/artex/internal/skill"
 )
 
@@ -30,13 +30,13 @@ func ValidName(name string) bool { return local.ValidName(name) }
 type service struct {
 	files      skillfiles.Store
 	store      db.SkillStore
-	runtime    component.SkillSource
+	runtime    skillsyncruntime.Operations
 	statistics db.StatisticsStore
 	archives   db.TaskArchiveStore
 }
 
 func New(cfg *config.Config) (component.Skill, error) {
-	runtime, err := skillsync.NewSource(cfg)
+	runtime, err := skillsyncruntime.LookupOperations(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create skill component: %w", err)
 	}
@@ -44,7 +44,9 @@ func New(cfg *config.Config) (component.Skill, error) {
 		statistics: db.NewStatisticsStore(), archives: db.NewTaskArchiveStore()}, nil
 }
 
-func (s *service) managed() bool { status, _ := s.runtime.Status(); return status.Managed }
+func (s *service) managed() bool {
+	return s.runtime.Available() && s.runtime.Status().Managed
+}
 
 func (s *service) editor() local.Editor {
 	return local.Editor{Files: s.files, Managed: s.managed()}
@@ -83,19 +85,18 @@ func (s *service) ready() error {
 }
 
 func (s *service) GitStatus(context.Context) (dto.SkillSyncStatus, error) {
-	status, ok := s.runtime.Status()
-	if !ok {
+	if !s.runtime.Available() {
 		return dto.SkillSyncStatus{}, apperrors.New(apperrors.Unavailable, "Skill Git 同步未初始化")
 	}
-	return status, nil
+	return s.runtime.Status(), nil
 }
 
 func (s *service) GitSync(ctx context.Context) (dto.SkillSyncStatus, error) {
 	if _, err := s.GitStatus(ctx); err != nil {
 		return dto.SkillSyncStatus{}, err
 	}
-	// The binding starts work using the owner's lifetime context.
-	if err := s.runtime.Start(); err != nil {
+	// Manual sync admission remains independent of request cancellation.
+	if err := s.runtime.Start(context.Background()); err != nil {
 		kind := apperrors.Invalid
 		if errors.Is(err, apperrors.ErrSkillSyncBusy) {
 			kind = apperrors.Conflict

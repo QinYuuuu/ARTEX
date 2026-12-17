@@ -4,11 +4,21 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 )
+
+// ProfileHasAPIKey checks the saved key without constructing a provider or testing connectivity.
+func ProfileHasAPIKey(store db.LLMStore, id int64) bool {
+	if store == nil {
+		return false
+	}
+	profile, err := store.ProfileByID(id)
+	return err == nil && profile != nil && strings.TrimSpace(profile.APIKey) != ""
+}
 
 func llmProfileDTO(p *db.LLMProfile) dto.LLMProfile {
 	return dto.LLMProfile{

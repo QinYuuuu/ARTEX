@@ -8,7 +8,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component/activity"
-	"github.com/Autumn-27/artex/component/internal/llmprofile"
+	"github.com/Autumn-27/artex/component/llm"
 	"github.com/Autumn-27/artex/db"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
@@ -21,7 +21,7 @@ func (s *service) validateProfiles(ids []int64) error {
 			return apperrors.New(apperrors.Invalid, "LLM 配置 id 无效或重复")
 		}
 		seen[id] = true
-		if !llmprofile.Ready(s.profiles, id) {
+		if !llm.ProfileHasAPIKey(s.profiles, id) {
 			return apperrors.New(apperrors.Invalid, fmt.Sprintf("LLM 配置 #%d 不存在或未设置 API Key", id))
 		}
 	}

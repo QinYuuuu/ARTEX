@@ -63,7 +63,7 @@ const (
 
 func uploadZip(t *testing.T, files *mockfiles.MockStore, filename string, data []byte) (dto.SkillInstalled, error) {
 	t.Helper()
-	s := &service{files: files, runtime: runtimeFor("", dto.SkillSyncStatus{})}
+	s := &service{files: files, runtime: skillRuntime(t, false)}
 	return s.Upload(t.Context(), dto.SkillUpload{Filename: filename, Data: data})
 }
 
