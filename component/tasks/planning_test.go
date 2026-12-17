@@ -13,24 +13,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPrepareGoalMessages(t *testing.T) {
+func TestGoalWritesRejectDeletion(t *testing.T) {
 	registry := registryWithTask(t, "7")
 	engine := mockruntime.NewMockEngine(t)
 	engine.EXPECT().BeginOperation("7").Return(nil, false).Times(3)
 	s := &service{registry: registry, engine: engine}
-	for action, want := range map[string]string{
-		"add": "任务正在删除,无法新增目标", "edit": "任务正在删除,无法修改目标", "delete": "任务正在删除,无法删除目标",
-	} {
-		_, err := s.PrepareGoal(t.Context(), "7", action)
-		require.EqualError(t, err, want)
-		var app *apperrors.Error
-		require.ErrorAs(t, err, &app)
-		require.Equal(t, apperrors.Conflict, app.Kind)
-	}
+	_, err := s.AddGoal(t.Context(), "7", dto.GoalInput{})
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除,无法新增目标"), err)
+	_, err = s.EditGoal(t.Context(), "7", 42, dto.GoalInput{})
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除,无法修改目标"), err)
+	err = s.DeleteGoal(t.Context(), "7", 42)
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除,无法删除目标"), err)
 }
 
 func TestGoalValidation(t *testing.T) {
-	s := &service{}
+	s := &service{registry: registryWithTask(t, "7"), engine: admittingEngine(t, 2)}
 	_, err := s.AddGoal(t.Context(), "7", dto.GoalInput{Text: "  "})
 	require.EqualError(t, err, "目标内容不能为空")
 	_, err = s.EditGoal(t.Context(), "7", 1, dto.GoalInput{Text: "  "})
@@ -88,7 +85,7 @@ func TestDeleteGoalOnlyNotifiesAfterSuccess(t *testing.T) {
 	store := mockdb.NewMockExplorationNodeStore(t)
 	var events []string
 	notify := func(text string) { events = append(events, "notify "+text) }
-	s := &service{scheduler: scheduler, nodes: store}
+	s := &service{registry: registryWithTask(t, "7"), engine: admittingEngine(t, 2), scheduler: scheduler, nodes: store}
 	scheduler.EXPECT().GoalDeletionTarget("7").Return(70, notify, true).Times(2)
 	node := &db.Node{Kind: db.KindGoal, Payload: []byte(`{"text":"original"}`)}
 	store.EXPECT().GetNode(int64(70), int64(42)).Return(node, nil).Times(2)
@@ -107,7 +104,7 @@ func TestDeleteGoalOnlyNotifiesAfterSuccess(t *testing.T) {
 
 func TestDeleteGoalRejectsMissingTaskOrInvalidNode(t *testing.T) {
 	scheduler := mockruntime.NewMockTaskScheduler(t)
-	s := &service{scheduler: scheduler}
+	s := &service{registry: registryWithTask(t, "7"), engine: admittingEngine(t, 5), scheduler: scheduler}
 	scheduler.EXPECT().GoalDeletionTarget("7").Return(0, nil, false).Once()
 	require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), s.DeleteGoal(t.Context(), "7", 42))
 
@@ -131,7 +128,7 @@ func TestDeleteGoalRejectsMissingTaskOrInvalidNode(t *testing.T) {
 func TestEditGoalPublishesBeforeReadback(t *testing.T) {
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
-	s := &service{scheduler: scheduler, nodes: store}
+	s := &service{registry: registryWithTask(t, "7"), engine: admittingEngine(t, 3), scheduler: scheduler, nodes: store}
 	var events []string
 	publish := func(oldText, newText string) {
 		require.Equal(t, "original", oldText)
@@ -178,7 +175,7 @@ func TestEditGoalPublishesBeforeReadback(t *testing.T) {
 func TestEditGoalRejectsMissingTaskAndNonGoal(t *testing.T) {
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
-	s := &service{scheduler: scheduler, nodes: store}
+	s := &service{registry: registryWithTask(t, "7"), engine: admittingEngine(t, 2), scheduler: scheduler, nodes: store}
 	in := dto.GoalInput{Text: "change"}
 	scheduler.EXPECT().GoalEditTarget("7").Return(0, nil, false).Once()
 	_, err := s.EditGoal(t.Context(), "7", 42, in)
@@ -192,8 +189,13 @@ func TestEditGoalRejectsMissingTaskAndNonGoal(t *testing.T) {
 func TestAddGoalLinksBeforePublishingAndReadingBack(t *testing.T) {
 	scheduler := mockruntime.NewMockTaskScheduler(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
-	s := &service{scheduler: scheduler, nodes: store}
 	var events []string
+	engine := mockruntime.NewMockEngine(t)
+	engine.EXPECT().BeginOperation("7").RunAndReturn(func(string) (func(), bool) {
+		events = append(events, "begin")
+		return func() { events = append(events, "release") }, true
+	}).Once()
+	s := &service{registry: registryWithTask(t, "7"), engine: engine, scheduler: scheduler, nodes: store}
 	scheduler.EXPECT().GoalAdditionTarget("7").Return(70, func(text string) {
 		require.Equal(t, "goal", text)
 		events = append(events, "publish")
@@ -221,7 +223,7 @@ func TestAddGoalLinksBeforePublishingAndReadingBack(t *testing.T) {
 
 	got, err := s.AddGoal(t.Context(), "7", dto.GoalInput{Text: " goal ", VulnClass: " authz "})
 	require.NoError(t, err)
-	require.Equal(t, []string{"insert", "origin", "link", "publish", "readback"}, events)
+	require.Equal(t, []string{"begin", "insert", "origin", "link", "publish", "readback", "release"}, events)
 	require.Equal(t, "42", got.ID)
 	require.Equal(t, "stored", got.Text)
 	require.Equal(t, "authz", got.VulnClass)
@@ -230,7 +232,7 @@ func TestAddGoalLinksBeforePublishingAndReadingBack(t *testing.T) {
 
 func TestAddGoalFailureBoundaries(t *testing.T) {
 	scheduler := mockruntime.NewMockTaskScheduler(t)
-	s := &service{scheduler: scheduler}
+	s := &service{registry: registryWithTask(t, "7"), engine: admittingEngine(t, 4), scheduler: scheduler}
 	in := dto.GoalInput{Text: " goal ", VulnClass: " "}
 	scheduler.EXPECT().GoalAdditionTarget("7").Return(0, nil, false).Once()
 	_, err := s.AddGoal(t.Context(), "7", in)

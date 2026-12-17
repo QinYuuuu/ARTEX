@@ -36,7 +36,7 @@ func TestTaskArchiveRestoreRecoveryWithMocks(t *testing.T) {
 			} else {
 				tasks.EXPECT().GetTask(int64(42)).Return(&db.Task{ID: 42}, nil).Once()
 			}
-			require.ErrorIs(t, RecoverRestoreStages(dataDir, archives, tasks), lookupErr)
+			require.ErrorIs(t, New(dataDir).RecoverRestoreStages(archives, tasks), lookupErr)
 			content, err := os.ReadFile(filepath.Join(dataDir, "tasks", "42", "evidence.txt"))
 			require.NoError(t, err)
 			require.Equal(t, "evidence", string(content))

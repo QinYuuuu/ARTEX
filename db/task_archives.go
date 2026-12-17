@@ -40,7 +40,7 @@ var (
 )
 
 // TaskArchiveData contains rows, ownership and accounting from one transaction.
-// Archive encoding and manifest assembly remain component responsibilities.
+// The archive runtime encodes this snapshot and assembles its manifest.
 type TaskArchiveData struct {
 	TaskID                 int64
 	ExplorationID          int64

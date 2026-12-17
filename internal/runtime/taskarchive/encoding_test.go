@@ -25,7 +25,7 @@ func TestWriteTaskArchiveLLMRecords(t *testing.T) {
 	}
 	close(records)
 	var output bytes.Buffer
-	require.NoError(t, (&service{}).writeArchiveLLMRecords(t.Context(), &output, records))
+	require.NoError(t, writeArchiveLLMRecords(t.Context(), &output, records))
 	decoder := json.NewDecoder(&output)
 	for _, expected := range want {
 		var row dto.TaskArchiveLLMRecord
@@ -55,7 +55,7 @@ func TestWriteTaskArchiveLLMRecordsFailures(t *testing.T) {
 			records := make(chan dto.TaskArchiveLLMRecord, 1)
 			records <- dto.TaskArchiveLLMRecord{ID: 1}
 			close(records)
-			require.ErrorIs(t, (&service{}).writeArchiveLLMRecords(t.Context(), writer, records), want)
+			require.ErrorIs(t, writeArchiveLLMRecords(t.Context(), writer, records), want)
 		})
 	}
 }
@@ -64,10 +64,10 @@ func TestWriteTaskArchiveLLMRecordsCancellationAndEmpty(t *testing.T) {
 	records := make(chan dto.TaskArchiveLLMRecord)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	require.ErrorIs(t, (&service{}).writeArchiveLLMRecords(ctx, io.Discard, records), context.Canceled)
+	require.ErrorIs(t, writeArchiveLLMRecords(ctx, io.Discard, records), context.Canceled)
 	close(records)
 	var output bytes.Buffer
-	require.NoError(t, (&service{}).writeArchiveLLMRecords(t.Context(), &output, records))
+	require.NoError(t, writeArchiveLLMRecords(t.Context(), &output, records))
 	require.Empty(t, output.Bytes())
-	require.Error(t, (&service{}).writeArchiveLLMRecords(t.Context(), nil, records))
+	require.Error(t, writeArchiveLLMRecords(t.Context(), nil, records))
 }

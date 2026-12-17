@@ -3,7 +3,6 @@ package component
 
 import (
 	"context"
-	"io"
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
@@ -114,7 +113,6 @@ type Tasks interface {
 	UpdateCategoryBatch(context.Context, dto.TaskCategoryBatchInput) (dto.TaskCategoryBatchResult, error)
 	Control(context.Context, string, string) (dto.TaskControlResult, error)
 	ControlBatch(context.Context, dto.TaskControlBatchInput) (dto.TaskControlBatchResult, error)
-	PrepareControlIntent(context.Context, string) (func(), error)
 	ControlIntent(context.Context, string, int64, dto.IntentControlInput) (dto.IntentControlResult, error)
 	RerunIntent(context.Context, string, string) (dto.IntentRerunResult, error)
 	RerunBlocked(context.Context, string) (dto.IntentRerunResult, error)
@@ -129,30 +127,16 @@ type Tasks interface {
 	ListScope(context.Context, string) ([]dto.TaskScope, error)
 	AddScope(context.Context, string, dto.TaskScopeAddInput) (dto.TaskScope, error)
 	DeleteScope(context.Context, string, int64) error
-	PrepareGoal(context.Context, string, string) (func(), error)
 	ListGoals(context.Context, string) ([]dto.Goal, error)
 	AddGoal(context.Context, string, dto.GoalInput) (dto.Goal, error)
 	EditGoal(context.Context, string, int64, dto.GoalInput) (dto.Goal, error)
 	DeleteGoal(context.Context, string, int64) error
-	PrepareConstraint(context.Context, string, string) (func(), error)
 	ListConstraints(context.Context, string) ([]dto.Constraint, error)
 	AddConstraint(context.Context, string, dto.ConstraintInput) (dto.Constraint, error)
 	EditConstraint(context.Context, string, int64, dto.ConstraintInput) (dto.Constraint, error)
 	DeleteConstraint(context.Context, string, int64) error
 	UpdateLLM(context.Context, string, dto.TaskLLMPatch) (dto.TaskLLMUpdateResult, error)
 	LLMResolution(context.Context, string) (dto.TaskLLMRoles, error)
-}
-
-// TaskArchive encodes consistent task data into cold archive snapshots.
-type TaskArchive interface {
-	SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*dto.TaskArchiveSnapshot, error)
-}
-
-// TaskArchiveWorker owns archive, restore and deletion use cases. Its caller
-// owns scheduling and passes the application context to each invocation.
-type TaskArchiveWorker interface {
-	Recover() bool
-	RunOne(context.Context) error
 }
 
 // TaskArchives manages archive queries and queues work for the existing worker.
@@ -500,8 +484,6 @@ type FindingEvidence interface {
 	Bind(context.Context, int64, []dto.TrafficRef) (*dto.FindingTraffic, error)
 	WithBinding(context.Context, int64, int64, func(dto.FindingTrafficBinding) error) error
 	Preview(dto.TrafficEvidenceSnapshot, string, int64, int64) (dto.FindingEvidencePreview, error)
-	CopySnapshots(context.Context, []dto.TrafficEvidenceSnapshot, string) error
-	WithInstalledSnapshots(context.Context, []dto.TrafficEvidenceSnapshot, string, func() error) error
 	Collect(context.Context, time.Time) error
 }
 

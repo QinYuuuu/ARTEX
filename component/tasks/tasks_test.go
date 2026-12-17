@@ -189,3 +189,40 @@ func TestMetadataMissingAndStorageFailure(t *testing.T) {
 		}
 	}
 }
+
+// Each write must release its own registration before the next write starts,
+// including returns after validation and store errors.
+func admittingEngine(t *testing.T, calls int) *mockruntime.MockEngine {
+	t.Helper()
+	engine := mockruntime.NewMockEngine(t)
+	active := false
+	engine.EXPECT().BeginOperation("7").RunAndReturn(func(string) (func(), bool) {
+		require.False(t, active)
+		active = true
+		return func() {
+			require.True(t, active)
+			active = false
+		}, true
+	}).Times(calls)
+	t.Cleanup(func() { require.False(t, active) })
+	return engine
+}
+
+func TestMissingTaskRejectsWritesBeforeAdmission(t *testing.T) {
+	registry := mockruntime.NewMockTaskRegistry(t)
+	registry.EXPECT().Exists("7").Return(false).Times(7)
+	s := &service{registry: registry, engine: mockruntime.NewMockEngine(t)}
+	want := apperrors.New(apperrors.NotFound, "task not found")
+	_, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{})
+	require.Equal(t, want, err)
+	_, err = s.AddGoal(t.Context(), "7", dto.GoalInput{})
+	require.Equal(t, want, err)
+	_, err = s.EditGoal(t.Context(), "7", 9, dto.GoalInput{})
+	require.Equal(t, want, err)
+	require.Equal(t, want, s.DeleteGoal(t.Context(), "7", 9))
+	_, err = s.AddConstraint(t.Context(), "7", dto.ConstraintInput{})
+	require.Equal(t, want, err)
+	_, err = s.EditConstraint(t.Context(), "7", 9, dto.ConstraintInput{})
+	require.Equal(t, want, err)
+	require.Equal(t, want, s.DeleteConstraint(t.Context(), "7", 9))
+}

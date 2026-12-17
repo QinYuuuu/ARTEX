@@ -13,12 +13,6 @@ const maxWorkerMessageRequestSize = 64 << 10
 
 func (h *Handler) ControlIntent(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	release, err := h.tasks.PrepareControlIntent(r.Context(), id)
-	if err != nil {
-		respond(w, nil, err)
-		return
-	}
-	defer release()
 	iid, err := strconv.ParseInt(r.PathValue("iid"), 10, 64)
 	if err != nil || iid <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad intent id"})

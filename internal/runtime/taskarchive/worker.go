@@ -1,8 +1,8 @@
+// Package taskarchive executes jobs from the durable task archive queue.
 package taskarchive
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -13,10 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/builder/file/finding"
 	archivefiles "github.com/Autumn-27/artex/builder/file/taskarchive"
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/exploration"
 	"github.com/Autumn-27/artex/config"
 	pgdb "github.com/Autumn-27/artex/db"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
@@ -24,22 +23,29 @@ import (
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
-type worker struct {
-	dir          string
-	store        pgdb.TaskArchiveStore
-	tasks        pgdb.TaskStore
-	snapshots    component.TaskArchive
-	evidence     component.FindingEvidence
-	runtime      taskruntime.ArchiveLifecycle
-	side         sideruntime.Runtime
-	notifyWorker func()
-	traffic      trafficruntime.Recorder
-	activity     pgdb.ExplorationActivityStore
+// Worker is owned by one application's serial archive poller.
+type Worker interface {
+	Recover() bool
+	Wake() <-chan struct{}
+	RunOne(context.Context) error
 }
 
-// NewWorker constructs a stateless archive processor; the lifecycle owner
-// explicitly recovers and schedules it, using the application context.
-func NewWorker(cfg *config.Config, dir string) (component.TaskArchiveWorker, error) {
+type worker struct {
+	store    pgdb.TaskArchiveStore
+	tasks    pgdb.TaskStore
+	files    archivefiles.Store
+	metadata pgdb.EvidenceStore
+	bodies   finding.Store
+	runtime  taskruntime.ArchiveLifecycle
+	side     sideruntime.Runtime
+	signal   taskruntime.ArchiveSignal
+	traffic  trafficruntime.Recorder
+	activity pgdb.ExplorationActivityStore
+}
+
+// NewWorker borrows the same task binding and notification signal as the
+// management component. The scheduler calls Recover before the first claim.
+func NewWorker(cfg *config.Config, dir string) (Worker, error) {
 	runtime, signal, err := taskruntime.LookupArchiveWorker(cfg)
 	if err != nil {
 		return nil, err
@@ -48,28 +54,43 @@ func NewWorker(cfg *config.Config, dir string) (component.TaskArchiveWorker, err
 	if err != nil {
 		return nil, err
 	}
-	evidence, err := exploration.NewFindingEvidence(cfg, dir)
-	if err != nil {
-		return nil, err
-	}
 	side, err := sideruntime.Lookup(cfg)
 	if err != nil {
 		return nil, err
 	}
 	return &worker{
-		side: side,
-		dir:  dir, store: pgdb.NewTaskArchiveStore(), tasks: pgdb.NewTaskStore(),
-		snapshots: New(), evidence: evidence, runtime: runtime, notifyWorker: signal.NotifyWorker,
-		traffic: source.Recorder, activity: pgdb.NewExplorationActivityStore(),
+		store: pgdb.NewTaskArchiveStore(), tasks: pgdb.NewTaskStore(),
+		files: archivefiles.New(dir), metadata: pgdb.NewEvidenceStore(),
+		bodies:  finding.New(filepath.Join(dir, "evidence")),
+		runtime: runtime, side: side, signal: signal, traffic: source.Recorder,
+		activity: pgdb.NewExplorationActivityStore(),
 	}, nil
 }
 
+func (w *worker) Wake() <-chan struct{} { return w.signal.Wake() }
+
+// Recover resets interrupted jobs best-effort. All journals must be checked
+// even after an error, and a failed file recovery disables polling.
 func (w *worker) Recover() bool {
-	return recoverTaskArchives(w.store.RecoverTaskArchiveJobs,
-		func() error { return archivefiles.RecoverStages(w.dir, w.store) },
-		func() error { return archivefiles.RecoverRestoreStages(w.dir, w.store, w.tasks) },
-		func() error { return archivefiles.RecoverDeletePackages(w.dir, w.store) },
-	)
+	if err := w.store.RecoverTaskArchiveJobs(); err != nil {
+		slog.Warn("recover archive jobs", "error", err)
+	}
+	ready := true
+	check := func(step string, err error) {
+		if err != nil {
+			slog.Error("recover archive files", "step", step, "error", err)
+			ready = false
+		}
+	}
+	check("staging", w.files.RecoverStages(w.store))
+	check("restore", w.files.RecoverRestoreStages(w.store, w.tasks))
+	check("deletes", w.files.RecoverDeletePackages(w.store))
+	if !ready {
+		slog.Error("archive worker disabled: startup recovery incomplete")
+		return false
+	}
+	w.signal.NotifyWorker()
+	return true
 }
 
 func (w *worker) RunOne(ctx context.Context) error {
@@ -84,7 +105,7 @@ func (w *worker) RunOne(ctx context.Context) error {
 	case pgdb.Restoring:
 		runErr = w.restoreTaskArchive(ctx, job)
 	case pgdb.Deleting:
-		runErr = w.deleteTaskArchive(ctx, job)
+		runErr = w.deleteTaskArchive(job)
 	default:
 		runErr = fmt.Errorf("unknown claimed archive state %q", job.State)
 	}
@@ -95,7 +116,7 @@ func (w *worker) RunOne(ctx context.Context) error {
 		return fmt.Errorf("archive job %d (%s): %w", job.ID, job.State, runErr)
 	}
 	// Drain another queued item without waiting for the periodic poll.
-	w.notifyWorker()
+	w.signal.NotifyWorker()
 	return nil
 }
 
@@ -127,7 +148,7 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 		return pgdb.ErrTaskArchiveNotFound
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "stage_files", 10)
-	fileStage, err := archivefiles.StageFiles(w.dir, job.ID, taskID, task.ExplorationID)
+	payload, fileStage, err := w.files.StageFiles(job.ID, taskID, task.ExplorationID)
 	if err != nil {
 		return err
 	}
@@ -136,16 +157,12 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 			runErr = errors.Join(runErr, fileStage.Rollback())
 		}
 	}()
-	streamPath := filepath.Join(fileStage.PayloadDir(), filepath.FromSlash(dto.TaskArchiveLLMRecordsPath))
-	if err := os.MkdirAll(filepath.Dir(streamPath), 0o700); err != nil {
-		return err
-	}
-	streamFile, err := os.OpenFile(streamPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	streamFile, err := w.files.CreateRecords(payload)
 	if err != nil {
 		return err
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "snapshot_database", 20)
-	snapshot, snapshotErr := w.snapshots.SnapshotTaskArchiveWithLLMRecords(job.TaskID, streamFile)
+	snapshot, snapshotErr := w.snapshotTaskArchive(ctx, job.TaskID, streamFile)
 	var syncErr error
 	if snapshotErr == nil {
 		syncErr = streamFile.Sync()
@@ -159,29 +176,27 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 	}
 	if w.traffic != nil && len(snapshot.Hosts) > 0 {
 		_ = w.store.UpdateTaskArchiveProgress(job.ID, "snapshot_traffic", 38)
-		trafficCount, err := w.traffic.ExportHosts(snapshot.Hosts, filepath.Join(fileStage.PayloadDir(), "traffic"))
+		trafficCount, err := w.traffic.ExportHosts(snapshot.Hosts, filepath.Join(payload, "traffic"))
 		if err != nil {
 			return err
 		}
 		snapshot.DataCounts.Traffic = trafficCount
 	}
-	archivePath := archivefiles.Path(w.dir, job.ID, taskID)
 	evidenceSnapshots, err := pgdb.ArchiveEvidenceSnapshots(snapshot)
 	if err != nil {
 		return err
 	}
-	if err = w.evidence.CopySnapshots(ctx, evidenceSnapshots, filepath.Join(fileStage.PayloadDir(), "evidence")); err != nil {
+	if err = w.copySnapshots(ctx, evidenceSnapshots, filepath.Join(payload, "evidence")); err != nil {
 		return err
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "compress", 50)
-	originalSize, compressedSize, checksum, err := archivefiles.WritePackage(archivePath, fileStage.PayloadDir(), snapshot)
+	pkg, err := w.files.WritePackage(job.ID, payload, snapshot)
 	if err != nil {
 		return err
 	}
-	removePackage := true
 	defer func() {
-		if removePackage {
-			_ = os.Remove(archivePath)
+		if !committed {
+			_ = w.files.RemovePackage(pkg.Path)
 		}
 	}()
 	var trafficStage trafficruntime.DeleteStage
@@ -198,11 +213,10 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 		}()
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "compact_database", 78)
-	if err := w.store.CompleteTaskArchive(job.ID, snapshot, archivePath, checksum, originalSize, compressedSize); err != nil {
+	if err := w.store.CompleteTaskArchive(job.ID, snapshot, pkg.Path, pkg.SHA256, pkg.OriginalSize, pkg.CompressedSize); err != nil {
 		return err
 	}
 	committed = true
-	removePackage = false
 	if trafficStage != nil {
 		if err := trafficStage.Commit(); err != nil {
 			warning := "归档已完成，但独占流量热存储清理失败（归档包仍可恢复）：" + err.Error()
@@ -219,8 +233,8 @@ func (w *worker) archiveTask(ctx context.Context, job *pgdb.TaskArchive) (runErr
 	return nil
 }
 
-func (w *worker) restoreTaskArchive(ctx context.Context, job *pgdb.TaskArchive) (runErr error) {
-	if err := archivefiles.ValidatePath(w.dir, job.ArchivePath); err != nil {
+func (w *worker) restoreTaskArchive(ctx context.Context, job *pgdb.TaskArchive) error {
+	if err := w.files.ValidatePath(job.ArchivePath); err != nil {
 		return err
 	}
 	// A prior attempt may have committed PostgreSQL and files, then failed only
@@ -228,60 +242,34 @@ func (w *worker) restoreTaskArchive(ctx context.Context, job *pgdb.TaskArchive) 
 	if restored, err := w.store.IsTaskArchiveRestored(job.ID); err != nil {
 		return err
 	} else if restored {
-		if err := os.Remove(job.ArchivePath); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		if err := w.store.CompleteTaskArchiveRestore(job.ID); err != nil {
-			return err
-		}
-		w.runtime.LoadRestoredTask(job.TaskID)
-		return nil
+		return w.finishRestore(job)
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "verify_package", 10)
-	restoreParent := filepath.Join(archivefiles.Root(w.dir), ".restore")
-	if err := os.MkdirAll(restoreParent, 0o700); err != nil {
-		return err
-	}
-	extracted, err := os.MkdirTemp(restoreParent, fmt.Sprintf("%d-", job.ID))
+	extracted, snapshot, cleanup, err := w.files.Extract(job.ID, job.ArchivePath, job.SHA256)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(extracted) }()
-	if err := archivefiles.ExtractPackage(job.ArchivePath, job.SHA256, extracted); err != nil {
-		return err
-	}
-	manifestRaw, err := os.ReadFile(filepath.Join(extracted, "manifest.json"))
-	if err != nil {
-		return err
-	}
-	var snapshot dto.TaskArchiveSnapshot
-	if err := json.Unmarshal(manifestRaw, &snapshot); err != nil {
-		return err
-	}
+	defer cleanup()
 	if snapshot.TaskID != job.TaskID {
 		return pgdb.ErrTaskArchiveFormatMismatch
 	}
 	if err := snapshot.ValidateFormat(); err != nil {
 		return err
 	}
-	evidenceSnapshots, err := pgdb.ArchiveEvidenceSnapshots(&snapshot)
+	evidenceSnapshots, err := pgdb.ArchiveEvidenceSnapshots(snapshot)
 	if err != nil {
 		return err
 	}
-	return w.evidence.WithInstalledSnapshots(ctx, evidenceSnapshots, filepath.Join(extracted, "evidence"), func() error {
-		return w.restoreTaskArchivePayload(ctx, job, &snapshot, extracted)
+	return w.withInstalledSnapshots(ctx, evidenceSnapshots, filepath.Join(extracted, "evidence"), func() error {
+		return w.restoreTaskArchivePayload(job, snapshot, extracted)
 	})
 }
 
-func (w *worker) restoreTaskArchivePayload(ctx context.Context, job *pgdb.TaskArchive, snapshot *dto.TaskArchiveSnapshot, extracted string) (runErr error) {
+func (w *worker) restoreTaskArchivePayload(job *pgdb.TaskArchive, snapshot *dto.TaskArchiveSnapshot, extracted string) (runErr error) {
 	var err error
 	var llmRecordsFile *os.File
-	relative := snapshot.StreamedTables.LLMRecords
-	if err := snapshot.ValidateFormat(); err != nil {
-		return err
-	}
-	if relative != nil {
-		llmRecordsFile, err = os.Open(filepath.Join(extracted, filepath.FromSlash(*relative)))
+	if snapshot.StreamedTables.LLMRecords != nil {
+		llmRecordsFile, err = w.files.OpenRecords(extracted)
 		if err != nil {
 			return err
 		}
@@ -298,7 +286,7 @@ func (w *worker) restoreTaskArchivePayload(ctx context.Context, job *pgdb.TaskAr
 		}
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "restore_files", 55)
-	files, err := archivefiles.InstallFiles(w.dir, extracted, strconv.FormatInt(job.TaskID, 10), job.ID)
+	files, err := w.files.InstallFiles(extracted, strconv.FormatInt(job.TaskID, 10), job.ID)
 	if err != nil {
 		return err
 	}
@@ -314,11 +302,15 @@ func (w *worker) restoreTaskArchivePayload(ctx context.Context, job *pgdb.TaskAr
 		warnings, err = w.store.RestoreTaskArchiveWithLLMRecords(
 			job.ID, snapshot, job.RemainingTimeoutSeconds, llmRecordsFile,
 		)
-		closeErr := llmRecordsFile.Close()
-		llmRecordsFile = nil
-		err = errors.Join(err, closeErr)
 	} else {
 		warnings, err = w.store.RestoreTaskArchive(job.ID, snapshot, job.RemainingTimeoutSeconds)
+	}
+	// A stream close error cannot undo a committed restore. Leave the
+	// installed files in place for the cleanup-only retry.
+	databaseRestored = err == nil
+	if llmRecordsFile != nil {
+		err = errors.Join(err, llmRecordsFile.Close())
+		llmRecordsFile = nil
 	}
 	if err != nil {
 		return err
@@ -333,12 +325,15 @@ func (w *worker) restoreTaskArchivePayload(ctx context.Context, job *pgdb.TaskAr
 			log.Printf("[task-archive] persist restore warnings for task %d: %v", job.TaskID, err)
 		}
 	}
-	databaseRestored = true
 	if err := files.Commit(); err != nil {
 		return err
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "consume_package", 95)
-	if err := os.Remove(job.ArchivePath); err != nil && !os.IsNotExist(err) {
+	return w.finishRestore(job)
+}
+
+func (w *worker) finishRestore(job *pgdb.TaskArchive) error {
+	if err := w.files.RemovePackage(job.ArchivePath); err != nil {
 		return err
 	}
 	if err := w.store.CompleteTaskArchiveRestore(job.ID); err != nil {
@@ -348,51 +343,26 @@ func (w *worker) restoreTaskArchivePayload(ctx context.Context, job *pgdb.TaskAr
 	return nil
 }
 
-func (w *worker) deleteTaskArchive(ctx context.Context, job *pgdb.TaskArchive) error {
-	if err := archivefiles.ValidatePath(w.dir, job.ArchivePath); err != nil {
+func (w *worker) deleteTaskArchive(job *pgdb.TaskArchive) error {
+	if err := w.files.ValidatePath(job.ArchivePath); err != nil {
 		return err
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "stage_package_delete", 35)
-	staged, moved, err := archivefiles.StagePackageDelete(job.ArchivePath, job.ID)
+	staged, err := w.files.StageDelete(job.ArchivePath, job.ID)
 	if err != nil {
 		return err
 	}
 	_ = w.store.UpdateTaskArchiveProgress(job.ID, "delete_metadata", 70)
 	if err := w.store.DeleteTaskArchiveStub(job.ID); err != nil {
-		if moved {
-			_ = os.Rename(staged, job.ArchivePath)
+		if staged != nil {
+			_ = staged.Rollback()
 		}
 		return err
 	}
-	if moved {
-		if err := os.Remove(staged); err != nil && !os.IsNotExist(err) {
+	if staged != nil {
+		if err := staged.Commit(); err != nil {
 			log.Printf("[task-archive] archived task %d metadata deleted; stale package cleanup failed: %v", job.TaskID, err)
 		}
 	}
 	return nil
-}
-
-// recoverTaskArchives preserves the existing best-effort job reset. All file
-// recovery steps run even if an earlier one fails; any file failure disables
-// the worker. File operations retain their domain-specific implementations.
-func recoverTaskArchives(jobs, staging, restore, deletes func() error) bool {
-	if err := jobs(); err != nil {
-		slog.Warn("recover archive jobs", "error", err)
-	}
-	ready := true
-	for _, step := range []struct {
-		name string
-		run  func() error
-	}{
-		{"staging", staging}, {"restore", restore}, {"deletes", deletes},
-	} {
-		if err := step.run(); err != nil {
-			slog.Error("recover archive files", "step", step.name, "error", err)
-			ready = false
-		}
-	}
-	if !ready {
-		slog.Error("archive worker disabled: startup recovery incomplete")
-	}
-	return ready
 }

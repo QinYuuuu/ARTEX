@@ -12,8 +12,8 @@ import (
 
 // readTaskArchive joins the database producer and file consumer before returning.
 // Database atomicity stays in the Store; file failures cancel its pending reads.
-func (s *service) readTaskArchive(taskID int64, writer io.Writer) (*db.TaskArchiveData, error) {
-	ctx, cancel := context.WithCancel(context.Background())
+func (w *worker) readTaskArchive(parent context.Context, taskID int64, writer io.Writer) (*db.TaskArchiveData, error) {
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	records := make(chan dto.TaskArchiveLLMRecord, 32)
 	var data *db.TaskArchiveData
@@ -21,9 +21,9 @@ func (s *service) readTaskArchive(taskID int64, writer io.Writer) (*db.TaskArchi
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		data, readErr = s.store.ReadTaskArchive(ctx, taskID, records)
+		data, readErr = w.store.ReadTaskArchive(ctx, taskID, records)
 	}()
-	writeErr := s.writeArchiveLLMRecords(ctx, writer, records)
+	writeErr := writeArchiveLLMRecords(ctx, writer, records)
 	if writeErr != nil {
 		cancel()
 	}
@@ -37,7 +37,7 @@ func (s *service) readTaskArchive(taskID int64, writer io.Writer) (*db.TaskArchi
 	return data, nil
 }
 
-func (s *service) writeArchiveLLMRecords(ctx context.Context, writer io.Writer, records <-chan dto.TaskArchiveLLMRecord) error {
+func writeArchiveLLMRecords(ctx context.Context, writer io.Writer, records <-chan dto.TaskArchiveLLMRecord) error {
 	if writer == nil {
 		return errors.New("nil LLM record archive writer")
 	}

@@ -31,10 +31,10 @@ func TestSnapshotTaskArchiveWithLLMRecords(t *testing.T) {
 		}
 		return data, nil
 	}).Once()
-	service := &service{store: store}
+	w := &worker{store: store}
 	before := time.Now()
 	var output bytes.Buffer
-	snapshot, err := service.SnapshotTaskArchiveWithLLMRecords(42, &output)
+	snapshot, err := w.snapshotTaskArchive(t.Context(), 42, &output)
 	require.NoError(t, err)
 	require.Equal(t, dto.TaskArchiveFormatVersion, snapshot.FormatVersion)
 	require.False(t, snapshot.CreatedAt.Before(before))
@@ -76,10 +76,10 @@ func TestSnapshotStreamFailureCancelsAndWaitsForProducer(t *testing.T) {
 			}
 		}
 	}).Once()
-	service := &service{store: store}
+	w := &worker{store: store}
 	writer := mockio.NewMockWriter(t)
 	writer.EXPECT().Write(mock.Anything).Return(0, failure).Once()
-	snapshot, err := service.SnapshotTaskArchiveWithLLMRecords(42, writer)
+	snapshot, err := w.snapshotTaskArchive(t.Context(), 42, writer)
 	require.ErrorIs(t, err, failure)
 	require.Nil(t, snapshot)
 	select {
@@ -97,15 +97,15 @@ func TestSnapshotStoreFailure(t *testing.T) {
 		close(records)
 		return nil, failure
 	}).Once()
-	service := &service{store: store}
-	snapshot, err := service.SnapshotTaskArchiveWithLLMRecords(42, io.Discard)
+	w := &worker{store: store}
+	snapshot, err := w.snapshotTaskArchive(t.Context(), 42, io.Discard)
 	require.Nil(t, snapshot)
 	require.ErrorIs(t, err, failure)
 }
 
 func TestSnapshotRejectsNilWriter(t *testing.T) {
-	service := &service{store: mockdb.NewMockTaskArchiveStore(t)}
-	snapshot, err := service.SnapshotTaskArchiveWithLLMRecords(42, nil)
+	w := &worker{store: mockdb.NewMockTaskArchiveStore(t)}
+	snapshot, err := w.snapshotTaskArchive(t.Context(), 42, nil)
 	require.Nil(t, snapshot)
 	require.Error(t, err)
 }
@@ -122,7 +122,7 @@ func TestArchiveStatisticsFormat(t *testing.T) {
 		FindingStatistics: db.TaskArchiveFindingStatistics{Counts: []db.TaskArchiveCount{{Name: "high", Count: 1}, {Name: "unknown", Count: 1}},
 			Summary: db.FindingStats{Total: 2, Pending: 1, High: 1, VulnClasses: []string{"class"}}},
 	}
-	stats := (&service{}).archiveStatistics(data)
+	stats := archiveStatistics(data)
 	raw, err := json.Marshal(stats)
 	require.NoError(t, err)
 	require.JSONEq(t, `{
@@ -146,7 +146,7 @@ func TestArchiveStatisticsFormat(t *testing.T) {
 
 func TestArchiveStatisticsEmptyCollections(t *testing.T) {
 	data := &db.TaskArchiveData{}
-	stats := (&service{}).archiveStatistics(data)
+	stats := archiveStatistics(data)
 	raw, err := json.Marshal(stats)
 	require.NoError(t, err)
 	require.JSONEq(t, `{
@@ -154,4 +154,30 @@ func TestArchiveStatisticsEmptyCollections(t *testing.T) {
   "token_profiles":[],"token_daily":[],"skills":{},"skill_stats":[],"missing_skill_stats":[],"tools":{},"findings":{},
   "finding_stats":{"total":0,"pending":0,"critical":0,"high":0,"medium":0,"low":0,"vulnclasses":[]}
  }`, string(raw))
+}
+
+func TestSnapshotApplicationCancellationJoinsReader(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := mockdb.NewMockTaskArchiveStore(t)
+	stopped := make(chan struct{})
+	store.EXPECT().ReadTaskArchive(mock.Anything, int64(42), mock.Anything).RunAndReturn(func(reader context.Context, _ int64, records chan<- dto.TaskArchiveLLMRecord) (*db.TaskArchiveData, error) {
+		defer close(stopped)
+		defer close(records)
+		cancel()
+		select {
+		case <-reader.Done():
+			return nil, reader.Err()
+		case <-time.After(3 * time.Second):
+			return nil, errors.New("application cancellation did not reach the reader")
+		}
+	}).Once()
+	w := &worker{store: store}
+	_, err := w.snapshotTaskArchive(ctx, 42, io.Discard)
+	require.ErrorIs(t, err, context.Canceled)
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("snapshot returned before producer cleanup")
+	}
 }

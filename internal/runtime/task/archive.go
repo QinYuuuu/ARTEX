@@ -22,14 +22,14 @@ func (s *archiveSignal) NotifyWorker() {
 
 func (s *archiveSignal) Wake() <-chan struct{} { return s.wake }
 
-// LookupArchives pairs the live task registry with the worker for this binding.
+// LookupArchives pairs the live task registry with the notifier for this binding.
 // Applications sharing task membership still have independent workers.
-func LookupArchives(cfg *config.Config) (Registry, ArchiveSignal, error) {
+func LookupArchives(cfg *config.Config) (registry Registry, notify func(), err error) {
 	b, err := lookupBinding(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
-	return b.registry, &b.archives, nil
+	return b.registry, b.archives.NotifyWorker, nil
 }
 
 // archiveWorker is available only from a binding with execution resources.
