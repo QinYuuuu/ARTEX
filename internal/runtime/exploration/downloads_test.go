@@ -2,27 +2,52 @@ package exploration
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestDownloadSeekCloseAndCancellation(t *testing.T) {
+func TestDownloadClosesFileWithoutRemovingEvidence(t *testing.T) {
 	d := &downloads{files: map[uint64]*download{}}
-	path := filepath.Join(t.TempDir(), "export")
+	path := filepath.Join(t.TempDir(), "evidence")
 	require.NoError(t, os.WriteFile(path, []byte("abcdef"), 0600))
-	open := func(ctx context.Context, counter *atomic.Int32) uint64 {
-		file, err := os.Open(path)
-		require.NoError(t, err)
-		return d.Open(ctx, file, func() { counter.Add(1) })
-	}
-	var cleaned atomic.Int32
-	id := open(t.Context(), &cleaned)
+	file, err := os.Open(path)
+	require.NoError(t, err)
+	id := d.Open(t.Context(), file)
+	d.Close(id)
+	d.Close(id)
+	_, err = file.Stat()
+	require.ErrorIs(t, err, os.ErrClosed)
+	require.FileExists(t, path)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	file, err = os.Open(path)
+	require.NoError(t, err)
+	id = d.Open(ctx, file)
+	defer d.Close(id)
+	cancel()
+	require.Eventually(t, func() bool {
+		_, err := file.Stat()
+		return errors.Is(err, os.ErrClosed)
+	}, time.Second, time.Millisecond)
+	require.FileExists(t, path)
+}
+
+func TestExportSeekAndClose(t *testing.T) {
+	d := &downloads{files: map[uint64]*download{}}
+	id, dir, err := d.BeginExport()
+	require.NoError(t, err)
+	defer d.Close(id)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export"), []byte("abcdef"), 0600))
+	size, err := d.OpenExport(t.Context(), id, "export")
+	require.NoError(t, err)
+	require.EqualValues(t, 6, size)
 	b, err := d.Read(t.Context(), id, 2)
 	require.NoError(t, err)
 	require.Equal(t, "ab", string(b))
@@ -34,14 +59,39 @@ func TestDownloadSeekCloseAndCancellation(t *testing.T) {
 	require.Equal(t, "ef", string(b))
 	d.Close(id)
 	d.Close(id)
-	require.EqualValues(t, 1, cleaned.Load())
+	require.NoDirExists(t, dir)
 	_, err = d.Read(t.Context(), id, 1)
 	require.ErrorIs(t, err, io.EOF)
-	var canceled atomic.Int32
-	ctx, cancel := context.WithCancel(t.Context())
-	id = open(ctx, &canceled)
-	cancel()
-	require.Eventually(t, func() bool { return canceled.Load() == 1 }, time.Second, time.Millisecond)
+}
+
+func TestExportCloseBeforeOpenRemovesPartialFiles(t *testing.T) {
+	d := &downloads{files: map[uint64]*download{}}
+	id, dir, err := d.BeginExport()
+	require.NoError(t, err)
+	defer d.Close(id)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "evidence"), 0700))
+	_, err = d.OpenExport(t.Context(), id, "missing")
+	require.ErrorIs(t, err, os.ErrNotExist)
 	d.Close(id)
-	require.EqualValues(t, 1, canceled.Load())
+	require.NoDirExists(t, dir)
+	_, err = d.OpenExport(t.Context(), id, "missing")
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+}
+
+func TestExportCancellationRemovesDirectory(t *testing.T) {
+	d := &downloads{files: map[uint64]*download{}}
+	id, dir, err := d.BeginExport()
+	require.NoError(t, err)
+	defer d.Close(id)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "export"), nil, 0600))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err = d.OpenExport(ctx, id, "export")
+	require.NoError(t, err)
+	cancel()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(dir)
+		return errors.Is(err, os.ErrNotExist)
+	}, time.Second, time.Millisecond)
+	require.Nil(t, d.lookup(id))
 }

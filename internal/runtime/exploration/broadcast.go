@@ -6,13 +6,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// Stream is the live activity fan-out. Subscribers receive rows appended by the
-// publisher, and Publish re-fans an already-committed row without persisting it.
-type Stream interface {
-	Subscribe(string) (<-chan db.Activity, func())
-	Publish(string, db.Activity)
-}
-
 // Broadcaster fans out committed rows by task. Its zero value is ready to use.
 type Broadcaster struct {
 	mu   sync.Mutex
