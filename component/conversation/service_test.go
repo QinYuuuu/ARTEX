@@ -281,20 +281,6 @@ func TestMessagesPaginationAndValues(t *testing.T) {
 	require.Empty(t, out.Items)
 }
 
-func TestRunNewCreatesRecordsAndRunsSynchronously(t *testing.T) {
-	store := mocks.NewMockConversationStore(t)
-	row := &db.Conversation{ID: 7, AgentKey: "custom", Title: "title"}
-	title := strings.Repeat("会", 61)
-	store.EXPECT().CreateConversation("custom", strings.Repeat("会", 60)+"…", (*int64)(nil)).Return(row, nil).Once()
-	store.EXPECT().AppendConvActivity(int64(7), mock.MatchedBy(func(a db.Activity) bool {
-		return a.Worker == "custom" && a.Kind == "user" && a.Summary == "body" && a.Detail == "body"
-	})).Return(int64(1), nil).Once()
-	turns := mockruntime.NewMockConversationRuntime(t)
-	turns.EXPECT().RunTurn(conversation(row), dto.ConversationTurn{Message: "body"}).Once()
-	s := &service{store: store, turns: turns}
-	require.NoError(t, s.RunNew("custom", title, "body"))
-}
-
 func TestSendPersistsBeforeStartAndKeepsBestEffortWrites(t *testing.T) {
 	m := mocks.NewMockConversationStore(t)
 	turns := mockruntime.NewMockConversationRuntime(t)

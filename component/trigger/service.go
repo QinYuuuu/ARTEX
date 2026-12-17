@@ -1,15 +1,12 @@
-// Package trigger owns trigger condition evaluation, merge rules, message
-// assembly and the business run for one fired event. The per-agent queues,
-// run counts, behavior snapshots and their lock live in internal/runtime/trigger.
+// Package trigger evaluates conditions, advances watermarks and submits events
+// with the agent's current scheduling policy.
 package trigger
 
 import (
 	"fmt"
-	"log"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
@@ -19,7 +16,6 @@ import (
 type service struct {
 	store   db.TriggerStore
 	agents  db.AgentStore
-	run     component.Conversation
 	runtime triggerruntime.Queue
 	models  llmruntime.ModelRuntime
 }
@@ -36,14 +32,9 @@ func New(cfg *config.Config) (component.Trigger, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create trigger component: %w", err)
 	}
-	run, err := conversation.New(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create trigger component: %w", err)
-	}
 	return &service{
 		store:   db.NewTriggerStore(),
 		agents:  db.NewAgentStore(),
-		run:     run,
 		runtime: queue,
 		models:  models,
 	}, nil
@@ -55,7 +46,7 @@ func (s *service) Fire(in dto.TriggerFire) {
 	if s.runtime == nil || s.store == nil || (s.models != nil && !s.models.ChatReady()) {
 		return
 	}
-	s.dispatch(s.runtime.Submit(in, s.behavior(in.AgentKey)))
+	s.runtime.Submit(in, s.behavior(in.AgentKey))
 }
 
 // behavior loads and validates an agent's trigger policy, falling back to the
@@ -78,36 +69,4 @@ func (s *service) behavior(agentKey string) dto.TriggerBehavior {
 	}
 	b.MaxParallel = a.TriggerMaxParallel
 	return b
-}
-
-// dispatch selects one run outside the queue lock. Restore the remaining
-// events before starting the run so even a fast completion sees them in order.
-func (s *service) dispatch(batch dto.TriggerBatch, finish func()) {
-	for len(batch.Events) > 0 {
-		run, rest := coalesce(batch.Events, batch.Behavior)
-		if len(batch.Events) == 1 {
-			go s.runOne(run, finish)
-			return
-		}
-		next, release := s.runtime.Restore(run.AgentKey, rest)
-		go s.runOne(run, finish)
-		batch, finish = next, release
-	}
-}
-
-func (s *service) runOne(run dto.TriggerFire, finish func()) {
-	defer finish()
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("[trigger] run for %s panicked: %v", run.AgentKey, r)
-		}
-		s.dispatch(s.runtime.Complete(run.AgentKey))
-	}()
-	if s.run == nil {
-		log.Printf("[trigger] run for %s unavailable: conversation component is not initialized", run.AgentKey)
-		return
-	}
-	if err := s.run.RunNew(run.AgentKey, run.Title, run.Message); err != nil {
-		log.Printf("[trigger] create conversation for %s failed: %v", run.AgentKey, err)
-	}
 }

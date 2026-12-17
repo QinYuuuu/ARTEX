@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
 	interceptruntime "github.com/Autumn-27/artex/internal/runtime/intercept"
+	"github.com/Autumn-27/artex/internal/textpreview"
 )
 
 // Runtime owns model admission, execution and cleanup for one application.
@@ -19,7 +21,7 @@ type Runtime interface {
 	Reserve(dto.Conversation) (bool, error)
 	StartUser(dto.Conversation, dto.ConversationTurn, string)
 	StartTurn(dto.Conversation, dto.ConversationTurn)
-	RunTurn(dto.Conversation, dto.ConversationTurn)
+	RunNew(agentKey, title, message string) error
 }
 
 // Reserve checks the same model cache used by the worker before the component
@@ -40,7 +42,25 @@ func (s *binding) StartTurn(c dto.Conversation, in dto.ConversationTurn) {
 	s.launch(c, in, nil, false)
 }
 
-func (s *binding) RunTurn(c dto.Conversation, in dto.ConversationTurn) {
+// RunNew keeps the trigger slot occupied through conversation creation, the
+// best-effort user record, synchronous model execution and final persistence.
+func (s *binding) RunNew(agentKey, title, message string) error {
+	if s.store == nil {
+		return apperrors.New(apperrors.Unavailable, "管理后台数据源(PostgreSQL)未连接")
+	}
+	c, err := s.store.CreateConversation(agentKey, textpreview.FirstLine(title, 60), nil)
+	if err != nil {
+		return err
+	}
+	ua := db.Activity{Worker: agentKey, Kind: "user", Summary: textpreview.FirstLine(message, 200), Detail: message}
+	if _, err := s.store.AppendConvActivity(c.ID, ua); err != nil {
+		log.Printf("[conv %d] append user msg failed: %v", c.ID, err)
+	}
+	s.runTurn(dto.Conversation(*c), dto.ConversationTurn{Message: message})
+	return nil
+}
+
+func (s *binding) runTurn(c dto.Conversation, in dto.ConversationTurn) {
 	s.markBusy(c.ID)
 	s.launch(c, in, nil, true)
 }

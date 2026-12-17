@@ -3,7 +3,9 @@ package conversation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
@@ -79,7 +81,7 @@ func TestRunTurnExecutesRetestAndWritesResults(t *testing.T) {
 		return nil
 	}}
 	s := &binding{agents: agents, store: store, retests: retests, State: &State{}, execution: &testExecution{runner: runner}, ctx: t.Context()}
-	s.RunTurn(c, dto.ConversationTurn{Message: "do it"})
+	s.runTurn(c, dto.ConversationTurn{Message: "do it"})
 	require.True(t, emitted)
 	require.True(t, s.idle(), "a synchronous turn releases its busy marker")
 }
@@ -95,7 +97,7 @@ func TestRetestTurnSealsFailedWhenModelUnavailable(t *testing.T) {
 	s := &binding{store: store, retests: retests, State: &State{}, execution: &testExecution{
 		resolve: func(dto.Conversation) error { return errors.New("no model") },
 	}, ctx: t.Context()}
-	s.RunTurn(c, dto.ConversationTurn{Message: "do it"})
+	s.runTurn(c, dto.ConversationTurn{Message: "do it"})
 	require.True(t, s.idle())
 }
 
@@ -137,5 +139,48 @@ func TestStartUserOwnsTurnThroughFinalWrite(t *testing.T) {
 	close(proceed)
 	users.Wait()
 	require.Equal(t, 2, checks)
+	require.True(t, s.idle())
+}
+
+func TestRunNewPersistsOnceAndWaitsForFinalWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := mocks.NewMockConversationStore(t)
+		agents := mocks.NewMockAgentStore(t)
+		row := &db.Conversation{ID: 7, AgentKey: "custom", Title: strings.Repeat("会", 60) + "…"}
+		message := "首行\r\n第二行"
+		finalWrite := make(chan struct{})
+		mock.InOrder(
+			store.EXPECT().CreateConversation(row.AgentKey, row.Title, (*int64)(nil)).Return(row, nil).Once(),
+			store.EXPECT().AppendConvActivity(row.ID, db.Activity{
+				Worker: row.AgentKey, Kind: "user", Summary: "首行", Detail: message,
+			}).Return(int64(0), errors.New("best-effort write failed")).Once(),
+			agents.EXPECT().GetAgentByKey(row.AgentKey).Return(&db.Agent{}, nil).Once(),
+			store.EXPECT().TouchConversation(row.ID).Run(func(int64) { <-finalWrite }).Return(nil).Once(),
+		)
+		called := make(chan string, 1)
+		runner := testRunner{chat: func(_ context.Context, _, _, text string, _ []dto.ChatAttachment, _ int, _ time.Duration, _ bool, _ func(Activity)) error {
+			called <- text
+			return nil
+		}}
+		s := &binding{State: &State{}, ctx: t.Context(), store: store, agents: agents, execution: &testExecution{runner: runner}}
+		done := make(chan error, 1)
+		go func() { done <- s.RunNew(row.AgentKey, strings.Repeat("会", 61), message) }()
+		synctest.Wait()
+		require.Len(t, called, 1)
+		require.Equal(t, message, <-called)
+		require.True(t, s.Running([]int64{row.ID})[row.ID])
+		require.Empty(t, done)
+		close(finalWrite)
+		require.NoError(t, <-done)
+		require.True(t, s.idle())
+	})
+}
+
+func TestRunNewStopsOnCreationFailure(t *testing.T) {
+	store := mocks.NewMockConversationStore(t)
+	failure := errors.New("create failed")
+	store.EXPECT().CreateConversation("custom", "title", (*int64)(nil)).Return(nil, failure).Once()
+	s := &binding{State: &State{}, store: store}
+	require.ErrorIs(t, s.RunNew("custom", "title", "message"), failure)
 	require.True(t, s.idle())
 }

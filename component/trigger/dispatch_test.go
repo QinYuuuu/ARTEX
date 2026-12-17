@@ -75,7 +75,7 @@ func TestTickFiresSelectedToolCall(t *testing.T) {
 		AgentKey: "custom", Title: "工具触发 · curl · task#7",
 		Message: "\n\n【本次由工具调用触发】\n工具: curl\n入参: in\n返回: out",
 		TaskID:  7, TaskDesc: "d", TaskGoal: "g", Mergeable: true,
-	}, dto.TriggerBehavior{RunMode: "serial", MergeMode: "all", MaxParallel: 5}).Return(dto.TriggerBatch{}, nil).Once()
+	}, dto.TriggerBehavior{RunMode: "serial", MergeMode: "all", MaxParallel: 5}).Return().Once()
 	s.Tick()
 	require.Equal(t, "43", store.states[schedKeyLastToolCall])
 }
@@ -138,7 +138,7 @@ func TestFireMapsEventToQueueRun(t *testing.T) {
 	queue.EXPECT().Submit(dto.TriggerFire{
 		AgentKey: "custom", Title: "title 7", Message: "body",
 		TaskID: 7, TaskDesc: "d", TaskGoal: "g", Mergeable: true,
-	}, dto.TriggerBehavior{RunMode: "serial", MergeMode: "none"}).Return(dto.TriggerBatch{}, nil).Once()
+	}, dto.TriggerBehavior{RunMode: "serial", MergeMode: "none"}).Return().Once()
 	s.Fire(dtoTrigger("custom", 7, true))
 }
 

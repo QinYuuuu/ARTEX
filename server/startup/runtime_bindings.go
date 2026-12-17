@@ -75,13 +75,6 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err != nil {
 		return err
 	}
-	triggerState, err := triggerruntime.New(ctx, life.userGroup())
-	if err != nil {
-		return err
-	}
-	if err := releases.add(triggerruntime.Bind(cfg, triggerState)); err != nil {
-		return err
-	}
 	if err := releases.add(skillsyncruntime.Bind(cfg, ctx, b.skillWorker)); err != nil {
 		return err
 	}
@@ -102,5 +95,9 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err != nil {
 		return err
 	}
-	return b.bindTasks(s, policy, runner, releases)
+	if err := b.bindTasks(s, policy, runner, releases); err != nil {
+		return err
+	}
+	// Trigger runs use this application's bound conversation runtime.
+	return releases.add(triggerruntime.Bind(cfg, ctx, life.userGroup()))
 }
