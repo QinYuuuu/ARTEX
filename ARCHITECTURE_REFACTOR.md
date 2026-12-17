@@ -1,6 +1,6 @@
 # ARTEX 后端分层重构
 
-截至 2026 年 12 月 16 日，HTTP 入口已迁至 [api/](api/)，[任务运行模块](internal/runtime/task/)与[宿主工具](internal/runtime/hosttool/)通过 [taskstate](internal/runtime/internal/taskstate/) 共享任务实例。`server.Server`、`server.Runtime`、`server.Manager`、`server.Orchestrator`、`server.Engine` 和 `internal/compat/` 已移除。后续重点是后台执行的职责划分、存储边界和 CI。
+截至 2026 年 12 月 17 日，HTTP 入口已迁至 [api/](api/)，[任务运行模块](internal/runtime/task/)与[宿主工具](internal/runtime/hosttool/)通过 [taskstate](internal/runtime/internal/taskstate/) 共享任务实例。`server.Server`、`server.Runtime`、`server.Manager`、`server.Orchestrator`、`server.Engine` 和 `internal/compat/` 已移除。后续重点是后台执行的职责划分、存储边界和 CI。
 
 ## 后台执行的目标设计
 
@@ -43,6 +43,7 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 
 ### 迁移示例
 
+- **触发器**　[组件](component/trigger/service.go)负责触发条件、事件水位、消息正文和策略校验，调用 `Queue.Submit` 后返回。[触发器运行模块](internal/runtime/trigger/execution.go)按 Agent 排队，在锁外合并事件，先将未选中的事件放回队首，再启动执行。[对话运行模块](internal/runtime/conversation/turn.go)的 `RunNew` 创建会话、记录用户消息并同步执行到最终写入结束。执行返回或发生异常时，触发器释放并发名额并尝试补位，最后释放应用生命周期占用。应用取消后不再启动排队事件。
 - **任务主对话**　[聊天组件](component/chat/service.go) 展开消息引用，按原文[解析规则指令](component/chat/fallback.go)，将原文、展开后的消息、附件、指定对话段和备用指令一次提交给 [`BeginTurn`](internal/runtime/task/chat.go)。有可用模型时返回受理结果，模型不可用时同步返回规则回复。两条路径都只写入一次用户消息。
 - **旁路提问**　[组件](component/siderequest/commands.go)在预留期间复核任务删除屏障和请求幂等性，确认模型和并发额度后展开引用。[旁路运行模块](internal/runtime/siderequest/admission.go)按顺序写入快照和问题，登记取消能力后接管[回答执行和收尾](internal/runtime/siderequest/execution.go)。[快照刷盘](internal/runtime/siderequest/maintenance.go)沿用[每 250 毫秒一次](server/cron/snapshots.go)的调度，保留最新版本、失败重试和退出前最终刷新。删除和归档由相应组件依次等待任务和旁路提问结束，共用 10 秒等待预算。
 

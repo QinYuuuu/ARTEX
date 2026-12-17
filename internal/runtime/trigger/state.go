@@ -1,5 +1,4 @@
-// Package trigger owns per-agent queues, concurrency limits and lifecycle
-// admission. The consumer selects and executes events outside the queue lock.
+// Package trigger owns per-agent queueing, execution and cleanup.
 package trigger
 
 import (
@@ -8,22 +7,25 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/internal/lifecycle"
+	"github.com/Autumn-27/artex/internal/runtime/conversation"
 )
 
-// Queue reserves one execution slot for each nonempty batch it returns.
-// The consumer must Complete the run before releasing its lifecycle reservation.
+// Queue accepts events without exposing execution slots or cleanup callbacks.
 type Queue interface {
-	Submit(dto.TriggerFire, dto.TriggerBehavior) (batch dto.TriggerBatch, finish func())
-	// Restore returns the unselected events of a multi-event batch, even
-	// when none remain. It can reserve another slot if capacity permits.
-	Restore(agentKey string, remaining []dto.TriggerFire) (batch dto.TriggerBatch, finish func())
-	Complete(agentKey string) (batch dto.TriggerBatch, finish func())
-	Idle() bool
+	Submit(dto.TriggerFire, dto.TriggerBehavior)
+}
+
+// A batch owns one execution slot until runOne finishes.
+type batch struct {
+	events   []dto.TriggerFire
+	behavior dto.TriggerBehavior
+	finish   func()
 }
 
 type state struct {
 	ctx       context.Context
 	admission lifecycle.Group
+	turns     conversation.Runtime
 	mu        sync.Mutex
 	agents    map[string]*agentQueue
 }
@@ -35,20 +37,12 @@ type agentQueue struct {
 	selecting bool // an earlier batch may still return events ahead of pending
 }
 
-// New creates the single queue owner from the application context and admission.
-func New(ctx context.Context, admission lifecycle.Group) (Queue, error) {
-	if ctx == nil {
-		return nil, errNilContext
-	}
-	if admission == nil {
-		return nil, errNilAdmission
-	}
-	return &state{ctx: ctx, admission: admission, agents: make(map[string]*agentQueue)}, nil
-}
-
-func (s *state) Submit(run dto.TriggerFire, behavior dto.TriggerBehavior) (dto.TriggerBatch, func()) {
+func (s *state) enqueue(run dto.TriggerFire, behavior dto.TriggerBehavior) batch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return batch{}
+	}
 	q := s.agents[run.AgentKey]
 	if q == nil {
 		q = &agentQueue{}
@@ -59,7 +53,7 @@ func (s *state) Submit(run dto.TriggerFire, behavior dto.TriggerBehavior) (dto.T
 	return s.reserveLocked(q)
 }
 
-func (s *state) Restore(agentKey string, remaining []dto.TriggerFire) (dto.TriggerBatch, func()) {
+func (s *state) restore(agentKey string, remaining []dto.TriggerFire) batch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	q := s.agents[agentKey]
@@ -70,44 +64,38 @@ func (s *state) Restore(agentKey string, remaining []dto.TriggerFire) (dto.Trigg
 	return s.reserveLocked(q)
 }
 
-func (s *state) Complete(agentKey string) (dto.TriggerBatch, func()) {
+func (s *state) complete(agentKey string) batch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	q := s.agents[agentKey]
 	q.active--
 	if q.active == 0 && len(q.pending) == 0 {
 		delete(s.agents, agentKey)
-		return dto.TriggerBatch{}, nil
+		return batch{}
 	}
 	return s.reserveLocked(q)
 }
 
 // reserveLocked transfers ownership of the pending slice. New submissions use
-// a separate slice until the consumer has returned any unselected events.
-func (s *state) reserveLocked(q *agentQueue) (dto.TriggerBatch, func()) {
+// a separate slice until dispatch restores any unselected events.
+func (s *state) reserveLocked(q *agentQueue) batch {
 	if q.selecting || len(q.pending) == 0 || s.ctx.Err() != nil {
-		return dto.TriggerBatch{}, nil
+		return batch{}
 	}
 	limit := 1
 	if q.behavior.RunMode == "parallel" {
 		limit = q.behavior.MaxParallel
 	}
 	if limit > 0 && q.active >= limit {
-		return dto.TriggerBatch{}, nil
+		return batch{}
 	}
 	_, finish, ok := s.admission.Begin(s.ctx)
 	if !ok {
-		return dto.TriggerBatch{}, nil
+		return batch{}
 	}
-	batch := dto.TriggerBatch{Events: q.pending, Behavior: q.behavior}
+	b := batch{events: q.pending, behavior: q.behavior, finish: finish}
 	q.pending = nil
 	q.active++
-	q.selecting = len(batch.Events) > 1
-	return batch, finish
-}
-
-func (s *state) Idle() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.agents) == 0
+	q.selecting = len(b.events) > 1
+	return b
 }

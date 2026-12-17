@@ -10,6 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/textpreview"
 )
 
 const (
@@ -287,7 +288,7 @@ func (s *service) fireToolCalls(triggers []*db.AgentTrigger) {
 			errTag = "[error] "
 		}
 		msgCtx := fmt.Sprintf("\n\n【本次由工具调用触发】\n工具: %s\n入参: %s\n返回: %s%s",
-			e.Tool, trunc(e.ToolInput, 1500), errTag, trunc(e.ToolOutput, 1500))
+			e.Tool, textpreview.WithLength(e.ToolInput, 1500), errTag, textpreview.WithLength(e.ToolOutput, 1500))
 		for _, tr := range want {
 			if !containsFold(tr.ToolNames, e.Tool) {
 				continue
@@ -307,15 +308,6 @@ func containsFold(set []string, name string) bool {
 		}
 	}
 	return false
-}
-
-// trunc caps s to max runes, appending an ellipsis + original length when cut.
-func trunc(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max]) + fmt.Sprintf("…(已截断,共 %d 字)", len(r))
 }
 
 func (s *service) mustState(key string) string {

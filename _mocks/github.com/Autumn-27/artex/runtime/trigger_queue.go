@@ -45,206 +45,10 @@ func (_m *MockTriggerQueue) EXPECT() *MockTriggerQueue_Expecter {
 	return &MockTriggerQueue_Expecter{mock: &_m.Mock}
 }
 
-// Complete provides a mock function for the type MockTriggerQueue
-func (_mock *MockTriggerQueue) Complete(agentKey string) (dto.TriggerBatch, func()) {
-	ret := _mock.Called(agentKey)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Complete")
-	}
-
-	var r0 dto.TriggerBatch
-	var r1 func()
-	if returnFunc, ok := ret.Get(0).(func(string) (dto.TriggerBatch, func())); ok {
-		return returnFunc(agentKey)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string) dto.TriggerBatch); ok {
-		r0 = returnFunc(agentKey)
-	} else {
-		r0 = ret.Get(0).(dto.TriggerBatch)
-	}
-	if returnFunc, ok := ret.Get(1).(func(string) func()); ok {
-		r1 = returnFunc(agentKey)
-	} else {
-		if ret.Get(1) != nil {
-			r1 = ret.Get(1).(func())
-		}
-	}
-	return r0, r1
-}
-
-// MockTriggerQueue_Complete_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Complete'
-type MockTriggerQueue_Complete_Call struct {
-	*mock.Call
-}
-
-// Complete is a helper method to define mock.On call
-//   - agentKey string
-func (_e *MockTriggerQueue_Expecter) Complete(agentKey any) *MockTriggerQueue_Complete_Call {
-	return &MockTriggerQueue_Complete_Call{Call: _e.mock.On("Complete", agentKey)}
-}
-
-func (_c *MockTriggerQueue_Complete_Call) Run(run func(agentKey string)) *MockTriggerQueue_Complete_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTriggerQueue_Complete_Call) Return(batch dto.TriggerBatch, finish func()) *MockTriggerQueue_Complete_Call {
-	_c.Call.Return(batch, finish)
-	return _c
-}
-
-func (_c *MockTriggerQueue_Complete_Call) RunAndReturn(run func(agentKey string) (dto.TriggerBatch, func())) *MockTriggerQueue_Complete_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// Idle provides a mock function for the type MockTriggerQueue
-func (_mock *MockTriggerQueue) Idle() bool {
-	ret := _mock.Called()
-
-	if len(ret) == 0 {
-		panic("no return value specified for Idle")
-	}
-
-	var r0 bool
-	if returnFunc, ok := ret.Get(0).(func() bool); ok {
-		r0 = returnFunc()
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-	return r0
-}
-
-// MockTriggerQueue_Idle_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Idle'
-type MockTriggerQueue_Idle_Call struct {
-	*mock.Call
-}
-
-// Idle is a helper method to define mock.On call
-func (_e *MockTriggerQueue_Expecter) Idle() *MockTriggerQueue_Idle_Call {
-	return &MockTriggerQueue_Idle_Call{Call: _e.mock.On("Idle")}
-}
-
-func (_c *MockTriggerQueue_Idle_Call) Run(run func()) *MockTriggerQueue_Idle_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		run()
-	})
-	return _c
-}
-
-func (_c *MockTriggerQueue_Idle_Call) Return(b bool) *MockTriggerQueue_Idle_Call {
-	_c.Call.Return(b)
-	return _c
-}
-
-func (_c *MockTriggerQueue_Idle_Call) RunAndReturn(run func() bool) *MockTriggerQueue_Idle_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// Restore provides a mock function for the type MockTriggerQueue
-func (_mock *MockTriggerQueue) Restore(agentKey string, remaining []dto.TriggerFire) (dto.TriggerBatch, func()) {
-	ret := _mock.Called(agentKey, remaining)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Restore")
-	}
-
-	var r0 dto.TriggerBatch
-	var r1 func()
-	if returnFunc, ok := ret.Get(0).(func(string, []dto.TriggerFire) (dto.TriggerBatch, func())); ok {
-		return returnFunc(agentKey, remaining)
-	}
-	if returnFunc, ok := ret.Get(0).(func(string, []dto.TriggerFire) dto.TriggerBatch); ok {
-		r0 = returnFunc(agentKey, remaining)
-	} else {
-		r0 = ret.Get(0).(dto.TriggerBatch)
-	}
-	if returnFunc, ok := ret.Get(1).(func(string, []dto.TriggerFire) func()); ok {
-		r1 = returnFunc(agentKey, remaining)
-	} else {
-		if ret.Get(1) != nil {
-			r1 = ret.Get(1).(func())
-		}
-	}
-	return r0, r1
-}
-
-// MockTriggerQueue_Restore_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Restore'
-type MockTriggerQueue_Restore_Call struct {
-	*mock.Call
-}
-
-// Restore is a helper method to define mock.On call
-//   - agentKey string
-//   - remaining []dto.TriggerFire
-func (_e *MockTriggerQueue_Expecter) Restore(agentKey any, remaining any) *MockTriggerQueue_Restore_Call {
-	return &MockTriggerQueue_Restore_Call{Call: _e.mock.On("Restore", agentKey, remaining)}
-}
-
-func (_c *MockTriggerQueue_Restore_Call) Run(run func(agentKey string, remaining []dto.TriggerFire)) *MockTriggerQueue_Restore_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 string
-		if args[0] != nil {
-			arg0 = args[0].(string)
-		}
-		var arg1 []dto.TriggerFire
-		if args[1] != nil {
-			arg1 = args[1].([]dto.TriggerFire)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTriggerQueue_Restore_Call) Return(batch dto.TriggerBatch, finish func()) *MockTriggerQueue_Restore_Call {
-	_c.Call.Return(batch, finish)
-	return _c
-}
-
-func (_c *MockTriggerQueue_Restore_Call) RunAndReturn(run func(agentKey string, remaining []dto.TriggerFire) (dto.TriggerBatch, func())) *MockTriggerQueue_Restore_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // Submit provides a mock function for the type MockTriggerQueue
-func (_mock *MockTriggerQueue) Submit(triggerFire dto.TriggerFire, triggerBehavior dto.TriggerBehavior) (dto.TriggerBatch, func()) {
-	ret := _mock.Called(triggerFire, triggerBehavior)
-
-	if len(ret) == 0 {
-		panic("no return value specified for Submit")
-	}
-
-	var r0 dto.TriggerBatch
-	var r1 func()
-	if returnFunc, ok := ret.Get(0).(func(dto.TriggerFire, dto.TriggerBehavior) (dto.TriggerBatch, func())); ok {
-		return returnFunc(triggerFire, triggerBehavior)
-	}
-	if returnFunc, ok := ret.Get(0).(func(dto.TriggerFire, dto.TriggerBehavior) dto.TriggerBatch); ok {
-		r0 = returnFunc(triggerFire, triggerBehavior)
-	} else {
-		r0 = ret.Get(0).(dto.TriggerBatch)
-	}
-	if returnFunc, ok := ret.Get(1).(func(dto.TriggerFire, dto.TriggerBehavior) func()); ok {
-		r1 = returnFunc(triggerFire, triggerBehavior)
-	} else {
-		if ret.Get(1) != nil {
-			r1 = ret.Get(1).(func())
-		}
-	}
-	return r0, r1
+func (_mock *MockTriggerQueue) Submit(triggerFire dto.TriggerFire, triggerBehavior dto.TriggerBehavior) {
+	_mock.Called(triggerFire, triggerBehavior)
+	return
 }
 
 // MockTriggerQueue_Submit_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Submit'
@@ -277,12 +81,12 @@ func (_c *MockTriggerQueue_Submit_Call) Run(run func(triggerFire dto.TriggerFire
 	return _c
 }
 
-func (_c *MockTriggerQueue_Submit_Call) Return(batch dto.TriggerBatch, finish func()) *MockTriggerQueue_Submit_Call {
-	_c.Call.Return(batch, finish)
+func (_c *MockTriggerQueue_Submit_Call) Return() *MockTriggerQueue_Submit_Call {
+	_c.Call.Return()
 	return _c
 }
 
-func (_c *MockTriggerQueue_Submit_Call) RunAndReturn(run func(triggerFire dto.TriggerFire, triggerBehavior dto.TriggerBehavior) (dto.TriggerBatch, func())) *MockTriggerQueue_Submit_Call {
-	_c.Call.Return(run)
+func (_c *MockTriggerQueue_Submit_Call) RunAndReturn(run func(triggerFire dto.TriggerFire, triggerBehavior dto.TriggerBehavior)) *MockTriggerQueue_Submit_Call {
+	_c.Run(run)
 	return _c
 }

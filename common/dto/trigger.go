@@ -17,10 +17,3 @@ type TriggerBehavior struct {
 	MergeMode   string // by_task | all | none (serial only)
 	MaxParallel int    // per-agent parallel limit, <= 0 means unlimited
 }
-
-// TriggerBatch contains pending events for one agent and the behavior in
-// effect when the queue reserved an execution slot.
-type TriggerBatch struct {
-	Events   []TriggerFire
-	Behavior TriggerBehavior
-}

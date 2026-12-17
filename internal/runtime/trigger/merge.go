@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/Autumn-27/artex/internal/textpreview"
 )
 
 // coalesce assembles one run and preserves the order of unselected events.
@@ -56,9 +57,9 @@ func taskContextHeader(taskID int64, desc, goal string) string {
 		return ""
 	}
 	if goal != "" {
-		return fmt.Sprintf("【任务 #%d %s（目标：%s）】", taskID, trunc(desc, 200), trunc(goal, 500))
+		return fmt.Sprintf("【任务 #%d %s（目标：%s）】", taskID, textpreview.WithLength(desc, 200), textpreview.WithLength(goal, 500))
 	}
-	return fmt.Sprintf("【任务 #%d %s】", taskID, trunc(desc, 200))
+	return fmt.Sprintf("【任务 #%d %s】", taskID, textpreview.WithLength(desc, 200))
 }
 
 // finalTriggerMessage renders the message actually sent to the agent for a single
