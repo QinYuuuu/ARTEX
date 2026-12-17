@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -39,12 +38,12 @@ func (s *service) FindingTrafficAccess(ctx context.Context, id int64, contextTas
 		if !ok {
 			return apperrors.New(apperrors.NotFound, "context task not found")
 		}
-		return finding.CheckTrafficAccess(task, row.TaskID, write)
+		return s.CheckTrafficAccess(task, row.TaskID, write)
 	}
 	return nil
 }
 
-func (*findingEvidence) CheckTrafficAccess(task dto.ExplorationTask, owner *int64, write bool) error {
+func (*service) CheckTrafficAccess(task dto.ExplorationTask, owner *int64, write bool) error {
 	return finding.CheckTrafficAccess(task, owner, write)
 }
 
@@ -83,12 +82,12 @@ func (s *service) EditFindingTraffic(ctx context.Context, in dto.FindingTrafficE
 
 func (s *service) FindingTrafficDetail(ctx context.Context, id, bid int64) (dto.FindingTrafficDetail, error) {
 	var out dto.FindingTrafficDetail
-	err := s.evidence.WithBinding(ctx, id, bid, func(b db.FindingTrafficBinding) error {
-		req, err := s.evidence.Preview(b.Snapshot, "request", 0, 8192)
+	err := s.WithBinding(ctx, id, bid, func(b db.FindingTrafficBinding) error {
+		req, err := s.Preview(b.Snapshot, "request", 0, 8192)
 		if err != nil {
 			return err
 		}
-		resp, err := s.evidence.Preview(b.Snapshot, "response", 0, 8192)
+		resp, err := s.Preview(b.Snapshot, "response", 0, 8192)
 		if err != nil {
 			return err
 		}
@@ -99,7 +98,14 @@ func (s *service) FindingTrafficDetail(ctx context.Context, id, bid int64) (dto.
 }
 
 func (s *service) FindingTrafficBinding(ctx context.Context, id, bid int64) (dto.FindingTrafficBinding, error) {
-	b, err := s.evidence.Binding(ctx, id, bid)
+	// Release the evidence lock before verifying or streaming the body so
+	// slow downloads cannot block evidence writes. Content-addressed bodies
+	// have a 24-hour grace period after their last reference is removed.
+	var b dto.FindingTrafficBinding
+	err := s.WithBinding(ctx, id, bid, func(binding dto.FindingTrafficBinding) error {
+		b = binding
+		return nil
+	})
 	if err != nil {
 		return dto.FindingTrafficBinding{}, evidenceError(err)
 	}
@@ -107,24 +113,16 @@ func (s *service) FindingTrafficBinding(ctx context.Context, id, bid int64) (dto
 }
 
 func (s *service) FindingTrafficPreview(ctx context.Context, snapshot dto.TrafficEvidenceSnapshot, side string, offset, length int64) (dto.FindingEvidencePreview, error) {
-	out, err := s.evidence.Preview(snapshot, side, offset, length)
+	out, err := s.Preview(snapshot, side, offset, length)
 	return out, evidenceError(err)
 }
 
 func (s *service) FindingTrafficDownload(ctx context.Context, binding dto.FindingTrafficBinding, side string) (dto.FindingDownload, error) {
 	var out dto.FindingDownload
-	file, size, err := s.evidence.OpenBody(db.TrafficEvidenceSnapshot(binding.Snapshot), side)
+	file, size, err := s.evidenceBodies.OpenBody(binding.Snapshot, side)
 	if err != nil {
 		return out, evidenceError(err)
 	}
 	out = dto.FindingDownload{ID: s.downloads.Open(ctx, file), Filename: fmt.Sprintf("evidence-%d-%s.bin", binding.ID, side), ContentType: "application/octet-stream", Size: size}
 	return out, nil
-}
-
-type evidenceStore interface {
-	Preview(db.TrafficEvidenceSnapshot, string, int64, int64) (dto.FindingEvidencePreview, error)
-	OpenBody(db.TrafficEvidenceSnapshot, string) (*os.File, int64, error)
-	StageFindingsExport(context.Context, []*db.DBFinding, string, bool) error
-	WithBinding(context.Context, int64, int64, func(db.FindingTrafficBinding) error) error
-	Binding(context.Context, int64, int64) (db.FindingTrafficBinding, error)
 }

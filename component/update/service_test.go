@@ -4,12 +4,13 @@ import (
 	"errors"
 	"testing"
 
-	mocks "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
+	mockclient "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/updateclient"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/builder/updateclient"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	updateruntime "github.com/Autumn-27/artex/internal/runtime/update"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -45,18 +46,24 @@ func requireKind(t *testing.T, err error, kind apperrors.Kind, message string) {
 }
 
 func TestCheckUsesLiveSettingsEnvironmentAndBoot(t *testing.T) {
-	releases := mocks.NewMockRelease(t)
+	client := mockclient.NewMockClient(t)
 	settings := mockruntime.NewMockSettingsState(t)
-	s := &service{version: "v1.0.0", releases: releases, settings: settings,
+	s := &service{version: "v1.0.0", releases: &releaseCache{client: client}, settings: settings,
 		installer: fakeInstaller{env: dto.UpdateEnvironment{OS: "linux", Arch: "arm64", InDocker: true, HasBackup: true}},
 		runtime:   &fakeRuntime{boot: dto.UpdateBootState{Detail: "rolled back", RolledBack: true}},
 	}
 	for _, proxy := range []string{"first", "changed"} {
 		settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: proxy}).Once()
-		in := dto.UpdateCheckInput{Current: "v1.0.0", Proxy: proxy, OS: "linux", Arch: "arm64", InDocker: true, HasBackup: true, BootNotice: "rolled back", RolledBack: true}
-		out := dto.UpdateCheckResult{Current: "v1.0.0", Mode: "docker"}
-		releases.EXPECT().Check(t.Context(), in, true).Return(out).Once()
-		require.Equal(t, out, s.Check(t.Context(), true))
+		client.EXPECT().Latest(mock.Anything, proxy).Return(&dto.Release{TagName: "v2.0.0"}, nil).Once()
+		out := s.Check(t.Context(), true)
+		require.Empty(t, out.Error)
+		require.Equal(t, "v1.0.0", out.Current)
+		require.Equal(t, "docker", out.Mode)
+		require.Equal(t, "linux", out.OS)
+		require.Equal(t, "arm64", out.Arch)
+		require.True(t, out.HasBackup)
+		require.Equal(t, "rolled back", out.BootNotice)
+		require.True(t, out.RolledBack)
 	}
 }
 
@@ -75,12 +82,12 @@ func TestApplyValidationAndExclusion(t *testing.T) {
 		{"stopped", "v1.0.0", "v2.0.0", nil, updateruntime.ErrStopped, apperrors.Unavailable, updateruntime.ErrStopped.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			releases := mocks.NewMockRelease(t)
-			releases.EXPECT().Latest(t.Context(), "proxy", false).Return(&dto.Release{TagName: tc.latest}, tc.fetchErr).Once()
+			client := mockclient.NewMockClient(t)
+			client.EXPECT().Latest(mock.Anything, "proxy").Return(&dto.Release{TagName: tc.latest}, tc.fetchErr).Once()
 			runtime := &fakeRuntime{err: tc.runtimeErr}
 			settings := mockruntime.NewMockSettingsState(t)
 			settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: "proxy"}).Once()
-			s := &service{version: tc.current, releases: releases, settings: settings, runtime: runtime}
+			s := &service{version: tc.current, releases: &releaseCache{client: client}, settings: settings, runtime: runtime}
 			_, err := s.Apply(t.Context())
 			requireKind(t, err, tc.kind, tc.message)
 			require.Nil(t, runtime.accepted)
@@ -89,13 +96,19 @@ func TestApplyValidationAndExclusion(t *testing.T) {
 }
 
 func TestApplySubmitsCachedRelease(t *testing.T) {
-	releases := mocks.NewMockRelease(t)
+	client := mockclient.NewMockClient(t)
 	rel := &dto.Release{TagName: "v2.0.0"}
-	releases.EXPECT().Latest(t.Context(), "proxy", false).Return(rel, nil).Once()
+	client.EXPECT().Latest(mock.Anything, "proxy").Return(rel, nil).Once()
 	runtime := &fakeRuntime{}
 	settings := mockruntime.NewMockSettingsState(t)
-	settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: "proxy"}).Once()
-	s := &service{version: "v1.0.0", releases: releases, settings: settings, runtime: runtime}
+	settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: "proxy"}).Twice()
+	cache := &releaseCache{client: client}
+	checker := &service{version: "v1.0.0", releases: cache, settings: settings, runtime: runtime, installer: fakeInstaller{}}
+	checked := checker.Check(t.Context(), false)
+	require.Empty(t, checked.Error)
+	require.Equal(t, rel.TagName, checked.Latest)
+
+	s := &service{version: checker.version, releases: cache, settings: settings, runtime: runtime}
 	out, err := s.Apply(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, dto.UpdateApplyResult{OK: true, Target: rel.TagName}, out)

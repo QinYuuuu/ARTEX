@@ -74,12 +74,6 @@ type SkillSync interface {
 	PushChanges(context.Context, dto.SkillChangeSet) (dto.SkillPushResult, error)
 }
 
-// Release shares the latest-version cache between checking and installation.
-type Release interface {
-	Latest(context.Context, string, bool) (*dto.Release, error)
-	Check(context.Context, dto.UpdateCheckInput, bool) dto.UpdateCheckResult
-}
-
 // Update exposes update operations and stream values without runtime handles.
 type Update interface {
 	Check(context.Context, bool) dto.UpdateCheckResult

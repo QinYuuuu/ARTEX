@@ -33,18 +33,6 @@ func (r *Release) FindAsset(name string) (ReleaseAsset, bool) {
 	return ReleaseAsset{}, false
 }
 
-// UpdateCheckInput contains request-time facts, not service dependencies.
-type UpdateCheckInput struct {
-	Current    string
-	Proxy      string
-	OS         string
-	Arch       string
-	InDocker   bool
-	HasBackup  bool
-	BootNotice string
-	RolledBack bool
-}
-
 type UpdateCheckResult struct {
 	Current    string `json:"current"`
 	Mode       string `json:"mode"`

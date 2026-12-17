@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	mockfinding "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/file/finding"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
@@ -19,6 +20,7 @@ import (
 	"github.com/Autumn-27/artex/db"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -277,15 +279,6 @@ func TestFindingStatsPreserveNullAndEmptyTasks(t *testing.T) {
 	}
 }
 
-type stagingEvidence struct {
-	evidenceStore
-	stage func(string) error
-}
-
-func (s stagingEvidence) StageFindingsExport(_ context.Context, _ []*db.DBFinding, path string, _ bool) error {
-	return s.stage(path)
-}
-
 func TestFindingExportsHandOffCompletedFiles(t *testing.T) {
 	for format, name := range map[string]string{"json": "findings.json", "csv": "findings.csv", "md-single": "findings.md", "md-zip": "findings.zip"} {
 		t.Run(format, func(t *testing.T) {
@@ -301,10 +294,15 @@ func TestFindingExportsHandOffCompletedFiles(t *testing.T) {
 			}).Once()
 			rows := []*db.DBFinding{{ID: 9007199254740993, Name: "example", VulnClass: "fixture", Severity: "low", TrafficBindings: []db.FindingTrafficBinding{}}}
 			store.EXPECT().ListFindingsForExport(db.FindingFilter{}, []int64{9007199254740993}).Return(rows, nil).Once()
-			s := &service{findings: store, downloads: downloads, evidence: stagingEvidence{stage: func(path string) error {
-				require.Equal(t, stage, path)
-				return nil
-			}}}
+			metadata := mockdb.NewMockEvidenceStore(t)
+			metadata.EXPECT().WithExport(t.Context(), []int64{rows[0].ID}, mock.Anything).RunAndReturn(func(_ context.Context, _ []int64, export func([]db.FindingEvidenceExport) error) error {
+				return export([]db.FindingEvidenceExport{{FindingID: rows[0].ID, Traffic: &db.FindingTraffic{Bindings: []db.FindingTrafficBinding{}}}})
+			}).Once()
+			bodies := mockfinding.NewMockStore(t)
+			if format == "md-zip" {
+				bodies.EXPECT().CopySnapshots([]db.TrafficEvidenceSnapshot(nil), stage).Return(nil).Once()
+			}
+			s := &service{findings: store, downloads: downloads, evidenceMetadata: metadata, evidenceBodies: bodies}
 			out, err := s.ExportFindings(t.Context(), dto.FindingExportQuery{Scope: "selected", Format: format, IDs: []int64{9007199254740993}})
 			require.NoError(t, err)
 			require.Equal(t, uint64(42), out.ID)
@@ -344,7 +342,9 @@ func TestFindingExportFailureReleasesReservation(t *testing.T) {
 				failure = errors.New("open export failed")
 				downloads.EXPECT().OpenExport(t.Context(), uint64(42), "findings.json").Return(0, failure).Once()
 			}
-			s := &service{findings: store, downloads: downloads, evidence: stagingEvidence{stage: func(string) error { return stageErr }}}
+			metadata := mockdb.NewMockEvidenceStore(t)
+			metadata.EXPECT().WithExport(t.Context(), []int64{}, mock.Anything).Return(stageErr).Once()
+			s := &service{findings: store, downloads: downloads, evidenceMetadata: metadata}
 			_, err := s.ExportFindings(t.Context(), dto.FindingExportQuery{Scope: "all", Format: "json"})
 			require.ErrorContains(t, err, failure.Error())
 		})
@@ -589,16 +589,16 @@ func TestStartFindingRetestCreatesConversationOnce(t *testing.T) {
 }
 
 func TestEvidenceTrafficAccess(t *testing.T) {
-	evidence := &findingEvidence{}
+	s := &service{}
 	task := dto.ExplorationTask{ID: "5", SourceTaskIDs: []int64{7}}
 	own, inherited, other := int64(5), int64(7), int64(8)
-	require.NoError(t, evidence.CheckTrafficAccess(task, &own, true))
-	require.NoError(t, evidence.CheckTrafficAccess(task, &inherited, false))
+	require.NoError(t, s.CheckTrafficAccess(task, &own, true))
+	require.NoError(t, s.CheckTrafficAccess(task, &inherited, false))
 	var app *apperrors.Error
-	require.ErrorAs(t, evidence.CheckTrafficAccess(task, &inherited, true), &app)
+	require.ErrorAs(t, s.CheckTrafficAccess(task, &inherited, true), &app)
 	require.Equal(t, apperrors.Forbidden, app.Kind)
 	for _, owner := range []*int64{&other, nil} {
-		require.ErrorAs(t, evidence.CheckTrafficAccess(task, owner, false), &app)
+		require.ErrorAs(t, s.CheckTrafficAccess(task, owner, false), &app)
 		require.Equal(t, apperrors.NotFound, app.Kind)
 	}
 }

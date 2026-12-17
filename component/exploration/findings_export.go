@@ -46,7 +46,7 @@ func (s *service) ExportFindings(ctx context.Context, in dto.FindingExportQuery)
 			s.downloads.Close(id)
 		}
 	}()
-	if err = s.evidence.StageFindingsExport(ctx, rows, stage, in.Format == "md-zip"); err != nil {
+	if err = s.stageFindingsExport(ctx, rows, stage, in.Format == "md-zip"); err != nil {
 		return out, evidenceError(err)
 	}
 	artifacts := finding.New(stage)
