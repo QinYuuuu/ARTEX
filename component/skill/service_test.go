@@ -9,6 +9,7 @@ import (
 
 	mockfiles "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/file/skills"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	skillfiles "github.com/Autumn-27/artex/builder/file/skills"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
@@ -16,18 +17,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type skillSourceStub struct {
-	RootFunc   func() string
-	StatusFunc func() (dto.SkillSyncStatus, bool)
-	StartFunc  func() error
-}
-
-func (s skillSourceStub) Root() string                        { return s.RootFunc() }
-func (s skillSourceStub) Status() (dto.SkillSyncStatus, bool) { return s.StatusFunc() }
-func (s skillSourceStub) Start() error                        { return s.StartFunc() }
-
-func runtimeFor(snapshot string, status dto.SkillSyncStatus) skillSourceStub {
-	return skillSourceStub{RootFunc: func() string { return snapshot }, StatusFunc: func() (dto.SkillSyncStatus, bool) { return status, true }}
+func skillRuntime(t *testing.T, managed bool) *mockruntime.MockSkillOperations {
+	t.Helper()
+	ops := mockruntime.NewMockSkillOperations(t)
+	ops.EXPECT().Available().Return(true)
+	ops.EXPECT().Status().Return(dto.SkillSyncStatus{Managed: managed})
+	return ops
 }
 
 func requireKind(t *testing.T, err error, kind apperrors.Kind) {
@@ -38,7 +33,7 @@ func requireKind(t *testing.T, err error, kind apperrors.Kind) {
 }
 
 func TestManagedSkillWrites(t *testing.T) {
-	s := &service{runtime: runtimeFor("snapshot", dto.SkillSyncStatus{Managed: true})}
+	s := &service{runtime: skillRuntime(t, true)}
 	ctx := t.Context()
 	for name, run := range map[string]func() error{
 		"create":      func() error { _, err := s.Create(ctx, dto.SkillCreate{}); return err },
@@ -60,7 +55,9 @@ func TestManagedSkillWrites(t *testing.T) {
 func TestListUsesSnapshotAndBestEffortStatistics(t *testing.T) {
 	files := mockfiles.NewMockStore(t)
 	stats := mockdb.NewMockStatisticsStore(t)
-	s := &service{files: files, statistics: stats, store: mockdb.NewMockSkillStore(t), runtime: runtimeFor("snapshot", dto.SkillSyncStatus{Managed: true})}
+	ops := skillRuntime(t, true)
+	ops.EXPECT().Root().Return("snapshot").Twice()
+	s := &service{files: files, statistics: stats, store: mockdb.NewMockSkillStore(t), runtime: ops}
 	files.EXPECT().WithDirectory("snapshot").Return(files).Twice()
 	files.EXPECT().List().Return([]skillfiles.Record{{Name: "demo", Description: "description"}}, nil).Once()
 	stats.EXPECT().SkillStats().Return(nil, errors.New("ledger offline")).Once()
@@ -79,7 +76,7 @@ func TestDeletePreservesStoreOrder(t *testing.T) {
 		t.Run(map[bool]string{false: "success", true: "database failure"}[failDB], func(t *testing.T) {
 			files := mockfiles.NewMockStore(t)
 			database := mockdb.NewMockSkillStore(t)
-			s := &service{files: files, store: database, runtime: runtimeFor("root", dto.SkillSyncStatus{})}
+			s := &service{files: files, store: database, runtime: skillRuntime(t, false)}
 			var failure error
 			if failDB {
 				failure = errors.New("delete failed")
@@ -91,7 +88,7 @@ func TestDeletePreservesStoreOrder(t *testing.T) {
 			require.ErrorIs(t, s.Delete(t.Context(), "demo"), failure)
 		})
 	}
-	s := &service{runtime: runtimeFor("root", dto.SkillSyncStatus{})}
+	s := &service{runtime: skillRuntime(t, false)}
 	requireKind(t, s.Delete(t.Context(), "demo"), apperrors.Unavailable)
 }
 
@@ -121,29 +118,50 @@ func TestGitSyncErrorsAndRequestLifetime(t *testing.T) {
 		{"accepted", nil, 0}, {"busy", apperrors.ErrSkillSyncBusy, apperrors.Conflict}, {"invalid", errors.New("configuration invalid"), apperrors.Invalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runtime := runtimeFor("root", dto.SkillSyncStatus{})
-			starts := 0
-			runtime.StartFunc = func() error { starts++; return tc.failure }
-			s := &service{runtime: runtime}
+			ops := mockruntime.NewMockSkillOperations(t)
+			ops.EXPECT().Available().Return(true).Once()
+			ops.EXPECT().Status().Return(dto.SkillSyncStatus{}).Once()
+			start := ops.EXPECT().Start(context.Background()).Return(tc.failure).Once()
+			if tc.failure == nil {
+				ops.EXPECT().Available().Return(true).Once().NotBefore(start)
+				ops.EXPECT().Status().Return(dto.SkillSyncStatus{Running: true}).Once().NotBefore(start)
+			}
+			s := &service{runtime: ops}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			_, err := s.GitSync(ctx)
-			require.Equal(t, 1, starts, "request cancellation must not control the background sync")
+			status, err := s.GitSync(ctx)
 			if tc.failure == nil {
 				require.NoError(t, err)
+				require.True(t, status.Running)
 			} else {
 				requireKind(t, err, tc.kind)
 			}
 		})
 	}
-	s := &service{runtime: skillSourceStub{StatusFunc: func() (dto.SkillSyncStatus, bool) { return dto.SkillSyncStatus{}, false }}}
-	_, err := s.GitStatus(t.Context())
+}
+
+func TestLocalSkillsWithoutGitSync(t *testing.T) {
+	ops := mockruntime.NewMockSkillOperations(t)
+	ops.EXPECT().Available().Return(false)
+	ops.EXPECT().Root().Return("local").Once()
+	files := mockfiles.NewMockStore(t)
+	files.EXPECT().WithDirectory("local").Return(files).Once()
+	files.EXPECT().List().Return(nil, nil).Once()
+	s := &service{runtime: ops, files: files}
+
+	list, err := s.List(t.Context())
+	require.NoError(t, err)
+	require.False(t, list.ReadOnly)
+	require.NoError(t, s.CheckWrite(t.Context()))
+	_, err = s.GitStatus(t.Context())
+	requireKind(t, err, apperrors.Unavailable)
+	_, err = s.GitSync(t.Context())
 	requireKind(t, err, apperrors.Unavailable)
 }
 
 func TestMetadataPreservesInstructionBody(t *testing.T) {
 	files := mockfiles.NewMockStore(t)
-	s := &service{files: files, runtime: runtimeFor("root", dto.SkillSyncStatus{})}
+	s := &service{files: files, runtime: skillRuntime(t, false)}
 	filename := filepath.Join("demo", "SKILL.md")
 	raw := "---\nname: demo\ncustom: unchanged\nmcps: old\n---\n# Body\n  keep spacing\n"
 	files.EXPECT().Read(filename).Return([]byte(raw), nil).Once()
@@ -154,7 +172,7 @@ func TestMetadataPreservesInstructionBody(t *testing.T) {
 
 func TestSkillCreateValidationAndDefaultBody(t *testing.T) {
 	files := mockfiles.NewMockStore(t)
-	s := &service{files: files, runtime: runtimeFor("", dto.SkillSyncStatus{})}
+	s := &service{files: files, runtime: skillRuntime(t, false)}
 	_, err := s.Create(t.Context(), dto.SkillCreate{Name: "Bad Name"})
 	require.ErrorIs(t, err, apperrors.ErrSkillCreateName)
 	_, err = s.Create(t.Context(), dto.SkillCreate{Name: "demo"})
@@ -173,7 +191,7 @@ func TestSkillCreateValidationAndDefaultBody(t *testing.T) {
 
 func TestSkillWriteChecksNameAndExistence(t *testing.T) {
 	files := mockfiles.NewMockStore(t)
-	s := &service{files: files, runtime: runtimeFor("", dto.SkillSyncStatus{})}
+	s := &service{files: files, runtime: skillRuntime(t, false)}
 	require.ErrorIs(t, s.WriteFile(t.Context(), "bad/name", "file", ""), apperrors.ErrSkillName)
 	files.EXPECT().Stat("missing").Return(os.ErrNotExist).Once()
 	requireKind(t, s.WriteFile(t.Context(), "missing", "file", ""), apperrors.NotFound)

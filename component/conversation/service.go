@@ -12,7 +12,7 @@ import (
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/activity"
 	"github.com/Autumn-27/artex/component/chatmentions"
-	"github.com/Autumn-27/artex/component/internal/llmprofile"
+	"github.com/Autumn-27/artex/component/llm"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
@@ -26,7 +26,7 @@ const maxDeleteBatch = 100
 type service struct {
 	store    db.ConversationStore
 	agents   db.AgentStore
-	profiles llmprofile.Reader
+	profiles db.LLMStore
 	turns    convruntime.Runtime
 	sideRuns sideruntime.Runtime
 	mentions component.ChatMentions
@@ -116,7 +116,7 @@ func (s *service) List(ctx context.Context) ([]dto.ConversationListItem, error) 
 }
 
 func (s *service) validateProfile(id *int64) error {
-	if id != nil && !llmprofile.Ready(s.profiles, *id) {
+	if id != nil && !llm.ProfileHasAPIKey(s.profiles, *id) {
 		return apperrors.New(apperrors.Invalid, "指定的 LLM 配置不存在或未设置 API Key")
 	}
 	return nil

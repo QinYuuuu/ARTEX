@@ -56,14 +56,6 @@ type Workspace interface {
 	SaveUpload(context.Context, string, dto.WorkspaceUploadFile) (bool, error)
 }
 
-// SkillSource exposes a shared skill snapshot and manual sync admission.
-// Manual syncs use the application's lifetime, independently of HTTP requests.
-type SkillSource interface {
-	Root() string
-	Status() (dto.SkillSyncStatus, bool)
-	Start() error
-}
-
 // SkillSync manages Git-backed skill snapshots and publishes explicit changes.
 type SkillSync interface {
 	Poll(context.Context)
