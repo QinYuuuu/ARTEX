@@ -17,7 +17,7 @@ func (s *service) Clear(ctx context.Context, p dto.SideQuestionParent) error {
 	return s.runs.Clear(ctx, p)
 }
 
-func (s *service) Submit(ctx context.Context, prepared dto.SideRequestContext, in dto.SideRequestInput) (dto.SideRequestSubmission, error) {
+func (s *service) Submit(ctx context.Context, prepared dto.SideRequestContext, in dto.SideRequestInput, expand func(string) (string, error)) (dto.SideRequestSubmission, error) {
 	out := dto.SideRequestSubmission{}
 	if s.store == nil || s.runs == nil {
 		return out, apperrors.New(apperrors.Unavailable, "旁路服务不可用")
@@ -52,7 +52,7 @@ func (s *service) Submit(ctx context.Context, prepared dto.SideRequestContext, i
 	if err := reservation.Prepare(*snap); err != nil {
 		return out, err
 	}
-	agentQuestion, err := s.mentions.Compose(ctx, in.Question)
+	agentQuestion, err := expand(in.Question)
 	if err != nil {
 		return out, err
 	}

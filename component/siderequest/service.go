@@ -8,7 +8,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	sideruntime "github.com/Autumn-27/artex/internal/runtime/siderequest"
@@ -17,7 +16,6 @@ import (
 
 type service struct {
 	runs          sideruntime.Runtime
-	mentions      component.ChatMentions
 	store         db.SideRequestStore
 	conversations db.ConversationStore
 	tasks         db.TaskStore
@@ -35,13 +33,9 @@ func New(cfg *config.Config) (component.SideRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create side request component: %w", err)
 	}
-	mentions, err := chatmentions.New(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create side request component: %w", err)
-	}
 	store := db.NewSideRequestStore()
 	return &service{
-		runs: requests, mentions: mentions, store: store,
+		runs: requests, store: store,
 		conversations: db.NewConversationStore(), tasks: db.NewTaskStore(),
 		registry: registry,
 		nodes:    db.NewExplorationNodeStore(),

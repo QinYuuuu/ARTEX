@@ -56,12 +56,23 @@ func TestSubmitResponseAndRawInput(t *testing.T) {
 		service := mockcomponent.NewMockSideRequest(t)
 		prepared := dto.SideRequestContext{}
 		service.EXPECT().Prepare(mock.Anything, conversationRef, true).Return(prepared, nil).Once()
+		r := conversationRequest("POST", `{"question":" hello ","client_request_id":"one"}`)
+		mentions := mockcomponent.NewMockChatMentions(t)
+		if !reused {
+			mentions.EXPECT().Compose(r.Context(), "hello").Return("expanded", nil).Once()
+		}
 		// Trimming and business validation belong to the component.
-		service.EXPECT().Submit(mock.Anything, prepared, dto.SideRequestInput{Question: " hello ", ClientID: "one"}).Return(dto.SideRequestSubmission{
-			Request: &dto.SideRequest{ID: "request-1", Status: "running"}, Reused: reused,
-		}, nil).Once()
+		service.EXPECT().Submit(r.Context(), prepared, dto.SideRequestInput{Question: " hello ", ClientID: "one"}, mock.Anything).
+			RunAndReturn(func(_ context.Context, _ dto.SideRequestContext, _ dto.SideRequestInput, expand func(string) (string, error)) (dto.SideRequestSubmission, error) {
+				if !reused {
+					got, err := expand("hello")
+					require.NoError(t, err)
+					require.Equal(t, "expanded", got)
+				}
+				return dto.SideRequestSubmission{Request: &dto.SideRequest{ID: "request-1", Status: "running"}, Reused: reused}, nil
+			}).Once()
 		w := httptest.NewRecorder()
-		(&Handler{requests: service}).Conversation(w, conversationRequest("POST", `{"question":" hello ","client_request_id":"one"}`))
+		(&Handler{requests: service, mentions: mentions}).Conversation(w, r)
 		want := 202
 		if reused {
 			want = 200
@@ -70,6 +81,24 @@ func TestSubmitResponseAndRawInput(t *testing.T) {
 		require.Contains(t, w.Body.String(), `"id":"request-1"`)
 		require.NotContains(t, w.Body.String(), "Reused")
 	}
+}
+
+func TestSubmitReturnsReferenceError(t *testing.T) {
+	service := mockcomponent.NewMockSideRequest(t)
+	mentions := mockcomponent.NewMockChatMentions(t)
+	r := conversationRequest("POST", `{"question":"@[资产#42]","client_request_id":"one"}`)
+	prepared := dto.SideRequestContext{}
+	service.EXPECT().Prepare(r.Context(), conversationRef, true).Return(prepared, nil).Once()
+	mentions.EXPECT().Compose(r.Context(), "@[资产#42]").Return("", apperrors.New(apperrors.Invalid, "引用不存在")).Once()
+	service.EXPECT().Submit(r.Context(), prepared, mock.Anything, mock.Anything).
+		RunAndReturn(func(_ context.Context, _ dto.SideRequestContext, in dto.SideRequestInput, expand func(string) (string, error)) (dto.SideRequestSubmission, error) {
+			_, err := expand(in.Question)
+			return dto.SideRequestSubmission{}, err
+		}).Once()
+	w := httptest.NewRecorder()
+	(&Handler{requests: service, mentions: mentions}).Conversation(w, r)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.JSONEq(t, `{"error":"引用不存在"}`, w.Body.String())
 }
 
 func TestBadBodyAndSizeLimit(t *testing.T) {

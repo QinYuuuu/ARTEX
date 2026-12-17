@@ -69,6 +69,16 @@ func (h *Handler) SendWorkerMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad json: " + err.Error()})
 		return
 	}
-	out, err := h.tasks.SendWorkerMessage(r.Context(), id, iid, request)
+	prepared, err := h.tasks.PrepareWorkerMessage(r.Context(), id, iid, request)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	agentMessage, err := h.mentions.Compose(r.Context(), prepared.Message)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	out, err := h.tasks.SendWorkerMessage(r.Context(), id, iid, prepared, agentMessage)
 	respond(w, out, err)
 }

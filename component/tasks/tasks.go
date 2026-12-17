@@ -12,7 +12,6 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
 	llmruntime "github.com/Autumn-27/artex/internal/runtime/llm"
@@ -38,7 +37,6 @@ type service struct {
 	constraints db.TaskConstraintStore
 	agents      db.AgentStore
 	providers   llmruntime.ModelRuntime
-	mentions    component.ChatMentions
 	registry    taskruntime.Registry
 	engine      taskruntime.Engine
 	scheduler   taskruntime.Scheduler
@@ -47,10 +45,6 @@ type service struct {
 
 func New(cfg *config.Config) (component.Tasks, error) {
 	registry, scheduler, err := taskruntime.LookupExecution(cfg)
-	if err != nil {
-		return nil, err
-	}
-	mentions, err := chatmentions.New(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +77,6 @@ func New(cfg *config.Config) (component.Tasks, error) {
 		constraints: db.NewTaskConstraintStore(),
 		agents:      db.NewAgentStore(),
 		providers:   providers,
-		mentions:    mentions,
 		registry:    registry,
 		engine:      scheduler.Engine(),
 		scheduler:   scheduler,

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	mockcomponent "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/component"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
@@ -212,7 +211,7 @@ func TestControlIntentRejectsInheritedNode(t *testing.T) {
 	require.Equal(t, apperrors.New(apperrors.Conflict, "继承意图为只读，不能控制"), err)
 }
 
-func TestSendWorkerMessageRejectsNonPausedIntent(t *testing.T) {
+func TestPrepareWorkerMessageRejectsNonPausedIntent(t *testing.T) {
 	registry := registryWithTask(t, "7")
 	engine := mockruntime.NewMockEngine(t)
 	store := mockdb.NewMockExplorationNodeStore(t)
@@ -220,11 +219,11 @@ func TestSendWorkerMessageRejectsNonPausedIntent(t *testing.T) {
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	store.EXPECT().GetNode(int64(70), int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "running"}, nil).Once()
 	s := &service{registry: registry, engine: engine, nodes: store}
-	_, err := s.SendWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: "hi", RequestID: "r"})
+	_, err := s.PrepareWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: "hi", RequestID: "r"})
 	require.Equal(t, apperrors.New(apperrors.Conflict, "仅已暂停的 Worker 可以发送消息，请先暂停"), err)
 }
 
-func TestSendWorkerMessageValidation(t *testing.T) {
+func TestPrepareWorkerMessageValidation(t *testing.T) {
 	registry := registryWithTask(t, "7")
 	engine := mockruntime.NewMockEngine(t)
 	s := &service{registry: registry, engine: engine}
@@ -236,7 +235,7 @@ func TestSendWorkerMessageValidation(t *testing.T) {
 		{dto.WorkerMessageInput{Message: strings.Repeat("任", 4001), RequestID: "r"}, "消息不能超过 4000 个字符"},
 		{dto.WorkerMessageInput{Message: "m", RequestID: "bad id"}, "request_id 必须是 1-128 位字母、数字、-、_、. 或 :"},
 	} {
-		_, err := s.SendWorkerMessage(t.Context(), "7", 9, tc.in)
+		_, err := s.PrepareWorkerMessage(t.Context(), "7", 9, tc.in)
 		require.EqualError(t, err, tc.want)
 	}
 
@@ -244,41 +243,20 @@ func TestSendWorkerMessageValidation(t *testing.T) {
 	engine.EXPECT().WorkerGate("7").Return(nil).Once()
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	store.EXPECT().GetNode(int64(70), int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "paused"}, nil).Once()
-	engine.EXPECT().RunDetachedIntent(t.Context(), "7", int64(9), "abc-1", "hi", "hi").Return(nil).Once()
 	s = &service{registry: registry, engine: engine, nodes: store}
-	out, err := s.SendWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: "  hi  ", RequestID: "abc-1"})
+	out, err := s.PrepareWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: "  hi  ", RequestID: " abc-1 "})
 	require.NoError(t, err)
-	require.Equal(t, "running", out.State)
+	require.Equal(t, dto.WorkerMessageInput{Message: "hi", RequestID: "abc-1"}, out)
 }
 
-func TestSendWorkerMessagePreparesReferencesBeforeStarting(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("invalid_reference=%v", fail), func(t *testing.T) {
-			registry := registryWithTask(t, "7")
-			engine := mockruntime.NewMockEngine(t)
-			store := mockdb.NewMockExplorationNodeStore(t)
-			mentions := mockcomponent.NewMockChatMentions(t)
-			engine.EXPECT().WorkerGate("7").Return(nil).Once()
-			registry.EXPECT().ExplorationID("7").Return(70, true).Once()
-			store.EXPECT().GetNode(int64(70), int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "paused"}, nil).Once()
-			message := "请查看 @[资产#42]"
-			var composeErr error
-			if fail {
-				composeErr = apperrors.New(apperrors.Invalid, "引用不存在")
-			} else {
-				engine.EXPECT().RunDetachedIntent(t.Context(), "7", int64(9), "request-1", message, "expanded reference").Return(nil).Once()
-			}
-			mentions.EXPECT().Compose(t.Context(), message).Return("expanded reference", composeErr).Once()
-			s := &service{registry: registry, engine: engine, mentions: mentions, nodes: store}
-			out, err := s.SendWorkerMessage(t.Context(), "7", 9, dto.WorkerMessageInput{Message: " " + message + " ", RequestID: "request-1"})
-			if fail {
-				require.Equal(t, composeErr, err)
-			} else {
-				require.NoError(t, err)
-				require.True(t, out.Accepted)
-			}
-		})
-	}
+func TestSendWorkerMessageKeepsOriginalAndExpandedText(t *testing.T) {
+	engine := mockruntime.NewMockEngine(t)
+	s := &service{engine: engine}
+	in := dto.WorkerMessageInput{Message: "请查看 @[资产#42]", RequestID: "request-1"}
+	engine.EXPECT().RunDetachedIntent(t.Context(), "7", int64(9), in.RequestID, in.Message, "expanded reference").Return(nil).Once()
+	out, err := s.SendWorkerMessage(t.Context(), "7", 9, in, "expanded reference")
+	require.NoError(t, err)
+	require.Equal(t, dto.WorkerMessageResult{ID: 9, State: "running", Accepted: true, RequestID: in.RequestID}, out)
 }
 
 func TestTaskControlValidationAndResults(t *testing.T) {

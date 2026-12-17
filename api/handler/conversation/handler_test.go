@@ -61,11 +61,14 @@ func TestMutationProtocol(t *testing.T) {
 				want = `{"items":[{"id":7,"ok":true},{"id":8,"ok":false,"error":"conversation not found"}]}`
 				m.On("DeleteBatch", mock.Anything, []int64{7, 8, 7}).Return([]dto.ConversationDeleteItem{{ID: 7, OK: true}, {ID: 8, Error: "conversation not found"}}, nil).Once()
 			case "send":
+				mentions := mocks.NewMockChatMentions(t)
+				h.mentions, h.applicationCtx = mentions, t.Context()
+				mentions.EXPECT().Compose(t.Context(), "hi").Return("expanded", nil).Once()
 				fn = h.Send
 				body = `{"message":" hi ","attachments":[{"name":"x","path":"uploads/x","size":12}]}`
 				want = `{"status":"accepted"}`
 				code = 202
-				m.On("Send", mock.Anything, c, dto.ChatInput{Message: " hi ", Attachments: []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 12}}}).Return(nil).Once()
+				m.On("Send", mock.Anything, c, dto.ChatInput{Message: " hi ", Attachments: []dto.ChatAttachment{{Name: "x", Path: "uploads/x", Size: 12}}}, "expanded").Return(nil).Once()
 			case "stop":
 				fn = h.Stop
 				want = `{"status":"idle"}`
@@ -121,9 +124,21 @@ func TestSendMapsComponentFailures(t *testing.T) {
 			c := dto.Conversation{ID: 7}
 			m.EXPECT().Ready(mock.Anything).Return(nil).Once()
 			m.EXPECT().Get(mock.Anything, c.ID).Return(c, nil).Once()
-			m.EXPECT().Send(mock.Anything, c, dto.ChatInput{Message: "hello"}).
-				Return(apperrors.New(tc.kind, tc.message)).Once()
-			w := request(h.Send, http.MethodPost, `{"message":"hello"}`)
+			mentions := mocks.NewMockChatMentions(t)
+			h.mentions, h.applicationCtx = mentions, t.Context()
+			failure := apperrors.New(tc.kind, tc.message)
+			body := `{"message":"hello"}`
+			switch tc.name {
+			case "empty":
+				body = `{"message":" "}`
+				m.EXPECT().Send(mock.Anything, c, dto.ChatInput{Message: " "}, "").Return(failure).Once()
+			case "reference":
+				mentions.EXPECT().Compose(t.Context(), "hello").Return("", failure).Once()
+			default:
+				mentions.EXPECT().Compose(t.Context(), "hello").Return("expanded", nil).Once()
+				m.EXPECT().Send(mock.Anything, c, dto.ChatInput{Message: "hello"}, "expanded").Return(failure).Once()
+			}
+			w := request(h.Send, http.MethodPost, body)
 			require.Equal(t, tc.status, w.Code)
 			require.JSONEq(t, `{"error":"`+tc.message+`"}`, w.Body.String())
 		})
@@ -209,7 +224,10 @@ func TestDecodingAndErrorPrecedence(t *testing.T) {
 		m.On("Ready", mock.Anything).Return(nil).Once()
 		m.On("Get", mock.Anything, int64(7)).Return(c, nil).Once()
 		msg := strings.Repeat("x", maxRequestBytes+1)
-		m.On("Send", mock.Anything, c, dto.ChatInput{Message: msg}).Return(nil).Once()
+		mentions := mocks.NewMockChatMentions(t)
+		h.mentions, h.applicationCtx = mentions, t.Context()
+		mentions.EXPECT().Compose(t.Context(), msg).Return(msg, nil).Once()
+		m.On("Send", mock.Anything, c, dto.ChatInput{Message: msg}, msg).Return(nil).Once()
 		w := request(h.Send, "POST", `{"message":"`+msg+`"}`)
 		require.Equal(t, 202, w.Code)
 	})

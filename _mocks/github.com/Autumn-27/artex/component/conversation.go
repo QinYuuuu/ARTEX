@@ -634,16 +634,16 @@ func (_c *MockConversation_Rename_Call) RunAndReturn(run func(context1 context.C
 }
 
 // Send provides a mock function for the type MockConversation
-func (_mock *MockConversation) Send(context1 context.Context, conversation dto.Conversation, chatInput dto.ChatInput) error {
-	ret := _mock.Called(context1, conversation, chatInput)
+func (_mock *MockConversation) Send(context1 context.Context, conversation dto.Conversation, chatInput dto.ChatInput, s string) error {
+	ret := _mock.Called(context1, conversation, chatInput, s)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Send")
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.Conversation, dto.ChatInput) error); ok {
-		r0 = returnFunc(context1, conversation, chatInput)
+	if returnFunc, ok := ret.Get(0).(func(context.Context, dto.Conversation, dto.ChatInput, string) error); ok {
+		r0 = returnFunc(context1, conversation, chatInput, s)
 	} else {
 		r0 = ret.Error(0)
 	}
@@ -659,11 +659,12 @@ type MockConversation_Send_Call struct {
 //   - context1 context.Context
 //   - conversation dto.Conversation
 //   - chatInput dto.ChatInput
-func (_e *MockConversation_Expecter) Send(context1 any, conversation any, chatInput any) *MockConversation_Send_Call {
-	return &MockConversation_Send_Call{Call: _e.mock.On("Send", context1, conversation, chatInput)}
+//   - s string
+func (_e *MockConversation_Expecter) Send(context1 any, conversation any, chatInput any, s any) *MockConversation_Send_Call {
+	return &MockConversation_Send_Call{Call: _e.mock.On("Send", context1, conversation, chatInput, s)}
 }
 
-func (_c *MockConversation_Send_Call) Run(run func(context1 context.Context, conversation dto.Conversation, chatInput dto.ChatInput)) *MockConversation_Send_Call {
+func (_c *MockConversation_Send_Call) Run(run func(context1 context.Context, conversation dto.Conversation, chatInput dto.ChatInput, s string)) *MockConversation_Send_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -677,10 +678,15 @@ func (_c *MockConversation_Send_Call) Run(run func(context1 context.Context, con
 		if args[2] != nil {
 			arg2 = args[2].(dto.ChatInput)
 		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
 		run(
 			arg0,
 			arg1,
 			arg2,
+			arg3,
 		)
 	})
 	return _c
@@ -691,7 +697,7 @@ func (_c *MockConversation_Send_Call) Return(err error) *MockConversation_Send_C
 	return _c
 }
 
-func (_c *MockConversation_Send_Call) RunAndReturn(run func(context1 context.Context, conversation dto.Conversation, chatInput dto.ChatInput) error) *MockConversation_Send_Call {
+func (_c *MockConversation_Send_Call) RunAndReturn(run func(context1 context.Context, conversation dto.Conversation, chatInput dto.ChatInput, s string) error) *MockConversation_Send_Call {
 	_c.Call.Return(run)
 	return _c
 }

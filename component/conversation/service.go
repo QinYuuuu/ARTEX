@@ -11,7 +11,6 @@ import (
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/component/activity"
-	"github.com/Autumn-27/artex/component/chatmentions"
 	"github.com/Autumn-27/artex/component/llm"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
@@ -29,20 +28,10 @@ type service struct {
 	profiles db.LLMStore
 	turns    convruntime.Runtime
 	sideRuns sideruntime.Runtime
-	mentions component.ChatMentions
-	ctx      context.Context
 }
 
 func New(cfg *config.Config) (component.Conversation, error) {
 	turns, err := convruntime.Lookup(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create conversation component: %w", err)
-	}
-	appCtx, err := convruntime.LookupContext(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create conversation component: %w", err)
-	}
-	mentions, err := chatmentions.New(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation component: %w", err)
 	}
@@ -56,8 +45,6 @@ func New(cfg *config.Config) (component.Conversation, error) {
 		profiles: db.NewLLMStore(),
 		turns:    turns,
 		sideRuns: requests,
-		mentions: mentions,
-		ctx:      appCtx,
 	}, nil
 }
 
