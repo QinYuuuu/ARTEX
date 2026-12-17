@@ -121,7 +121,7 @@ func (s *service) FindingTrafficDownload(ctx context.Context, binding dto.Findin
 	if err != nil {
 		return out, evidenceError(err)
 	}
-	out = dto.FindingDownload{ID: s.downloads.Open(ctx, file, nil), Filename: fmt.Sprintf("evidence-%d-%s.bin", binding.ID, side), ContentType: "application/octet-stream", Size: size}
+	out = dto.FindingDownload{ID: s.downloads.Open(ctx, file), Filename: fmt.Sprintf("evidence-%d-%s.bin", binding.ID, side), ContentType: "application/octet-stream", Size: size}
 	return out, nil
 }
 

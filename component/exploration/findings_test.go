@@ -6,8 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -259,26 +259,29 @@ func (s stagingEvidence) StageFindingsExport(_ context.Context, _ []*db.DBFindin
 	return s.stage(path)
 }
 
-func TestFindingExportsAndCleanup(t *testing.T) {
-	for _, format := range []string{"json", "csv", "md-single", "md-zip"} {
+func TestFindingExportsHandOffCompletedFiles(t *testing.T) {
+	for format, name := range map[string]string{"json": "findings.json", "csv": "findings.csv", "md-single": "findings.md", "md-zip": "findings.zip"} {
 		t.Run(format, func(t *testing.T) {
 			store := mockdb.NewMockFindingStore(t)
-			var stage string
+			stage := t.TempDir()
+			downloads := mockruntime.NewMockExplorationDownloads(t)
+			downloads.EXPECT().BeginExport().Return(42, stage, nil).Once()
+			var data []byte
+			downloads.EXPECT().OpenExport(t.Context(), uint64(42), name).RunAndReturn(func(_ context.Context, _ uint64, file string) (int64, error) {
+				var err error
+				data, err = os.ReadFile(filepath.Join(stage, file))
+				return int64(len(data)), err
+			}).Once()
 			rows := []*db.DBFinding{{ID: 9007199254740993, Name: "example", VulnClass: "fixture", Severity: "low", TrafficBindings: []db.FindingTrafficBinding{}}}
 			store.EXPECT().ListFindingsForExport(db.FindingFilter{}, []int64{9007199254740993}).Return(rows, nil).Once()
-			s := &service{findings: store, downloads: explorationruntime.Get(), evidence: stagingEvidence{stage: func(path string) error { stage = path; return nil }}}
+			s := &service{findings: store, downloads: downloads, evidence: stagingEvidence{stage: func(path string) error {
+				require.Equal(t, stage, path)
+				return nil
+			}}}
 			out, err := s.ExportFindings(t.Context(), dto.FindingExportQuery{Scope: "selected", Format: format, IDs: []int64{9007199254740993}})
 			require.NoError(t, err)
-			t.Cleanup(func() { s.CloseFindingDownload(out.ID) })
-			var data []byte
-			for {
-				b, err := s.ReadFindingDownload(t.Context(), out.ID, 32768)
-				data = append(data, b...)
-				if errors.Is(err, io.EOF) {
-					break
-				}
-				require.NoError(t, err)
-			}
+			require.Equal(t, uint64(42), out.ID)
+			require.Equal(t, int64(len(data)), out.Size)
 			require.NotEmpty(t, data)
 			if format == "json" {
 				var got []dto.Finding
@@ -294,22 +297,31 @@ func TestFindingExportsAndCleanup(t *testing.T) {
 			} else {
 				require.False(t, out.Range)
 			}
-			s.CloseFindingDownload(out.ID)
-			_, err = os.Stat(stage)
-			require.True(t, os.IsNotExist(err), "export staging must be removed")
 		})
 	}
 }
 
-func TestFindingExportStagingFailureCleansFiles(t *testing.T) {
-	store := mockdb.NewMockFindingStore(t)
-	store.EXPECT().ListFindingsForExport(db.FindingFilter{}, []int64(nil)).Return([]*db.DBFinding{}, nil).Once()
-	var stage string
-	s := &service{findings: store, evidence: stagingEvidence{stage: func(path string) error { stage = path; return db.ErrEvidenceConflict }}}
-	_, err := s.ExportFindings(t.Context(), dto.FindingExportQuery{Scope: "all", Format: "json"})
-	require.ErrorContains(t, err, db.ErrEvidenceConflict.Error())
-	_, err = os.Stat(stage)
-	require.True(t, os.IsNotExist(err))
+func TestFindingExportFailureReleasesReservation(t *testing.T) {
+	for _, step := range []string{"staging", "open"} {
+		t.Run(step, func(t *testing.T) {
+			store := mockdb.NewMockFindingStore(t)
+			store.EXPECT().ListFindingsForExport(db.FindingFilter{}, []int64(nil)).Return([]*db.DBFinding{}, nil).Once()
+			downloads := mockruntime.NewMockExplorationDownloads(t)
+			downloads.EXPECT().BeginExport().Return(42, t.TempDir(), nil).Once()
+			downloads.EXPECT().Close(uint64(42)).Once()
+			var stageErr error
+			failure := db.ErrEvidenceConflict
+			if step == "staging" {
+				stageErr = failure
+			} else {
+				failure = errors.New("open export failed")
+				downloads.EXPECT().OpenExport(t.Context(), uint64(42), "findings.json").Return(0, failure).Once()
+			}
+			s := &service{findings: store, downloads: downloads, evidence: stagingEvidence{stage: func(string) error { return stageErr }}}
+			_, err := s.ExportFindings(t.Context(), dto.FindingExportQuery{Scope: "all", Format: "json"})
+			require.ErrorContains(t, err, failure.Error())
+		})
+	}
 }
 
 type fakeActivityStream struct {

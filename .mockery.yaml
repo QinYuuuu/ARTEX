@@ -522,6 +522,12 @@ packages:
           filename: delete_stage.go
   github.com/Autumn-27/artex/internal/runtime/exploration:
     interfaces:
+      Downloads:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockExplorationDownloads
+          filename: exploration_downloads.go
       Evidence:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"

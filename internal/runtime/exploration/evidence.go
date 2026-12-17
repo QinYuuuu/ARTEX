@@ -12,15 +12,6 @@ import (
 	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 )
 
-// Evidence captures immutable request and response bodies under the database
-// evidence lock, then the traffic recorder lock. Reads pin the binding until
-// its preview has been copied.
-type Evidence interface {
-	Record(context.Context, dto.RecordFindingInput, []dto.TrafficRef) (*dto.RecordedFinding, error)
-	Bind(context.Context, int64, []dto.TrafficRef) (*dto.FindingTraffic, error)
-	PreviewBinding(context.Context, int64, int64, string, int64, int64) (string, dto.FindingEvidencePreview, error)
-}
-
 type findingEvidence struct {
 	metadata db.EvidenceStore
 	bodies   finding.Store

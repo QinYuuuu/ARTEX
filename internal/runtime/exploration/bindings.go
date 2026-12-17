@@ -8,14 +8,6 @@ import (
 	"github.com/Autumn-27/artex/config"
 )
 
-// ChatAvailability reports whether a model is ready for one agent role and,
-// when it is not, the user-facing reason. The model runtime implements it
-// without exposing its agent cache or providers to this package.
-type ChatAvailability interface {
-	ChatAvailable(key string) bool
-	ChatUnavailableReason() string
-}
-
 // Runtime is the per-application exploration environment. The application owns
 // the lifecycle context, broadcaster and model readiness; this binding only
 // borrows them so components need no callbacks for stopping or activity fan-out.

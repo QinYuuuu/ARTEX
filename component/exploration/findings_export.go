@@ -36,14 +36,14 @@ func (s *service) ExportFindings(ctx context.Context, in dto.FindingExportQuery)
 	if err != nil {
 		return out, err
 	}
-	stage, err := os.MkdirTemp("", "artex-finding-export-")
+	id, stage, err := s.downloads.BeginExport()
 	if err != nil {
 		return out, err
 	}
 	retained := false
 	defer func() {
 		if !retained {
-			_ = os.RemoveAll(stage)
+			s.downloads.Close(id)
 		}
 	}()
 	if err = s.evidence.StageFindingsExport(ctx, rows, stage, in.Format == "md-zip"); err != nil {
@@ -84,7 +84,8 @@ func (s *service) ExportFindings(ctx context.Context, in dto.FindingExportQuery)
 	default:
 		return out, apperrors.New(apperrors.Invalid, "bad format: "+in.Format)
 	}
-	path := filepath.Join(stage, "findings."+ext)
+	name := "findings." + ext
+	path := filepath.Join(stage, name)
 	if out.Range {
 		err = artifacts.BuildZip(path, rows, now)
 	} else {
@@ -93,19 +94,13 @@ func (s *service) ExportFindings(ctx context.Context, in dto.FindingExportQuery)
 	if err != nil {
 		return out, err
 	}
-	file, err := os.Open(path)
+	out.Size, err = s.downloads.OpenExport(ctx, id, name)
 	if err != nil {
 		return out, err
 	}
-	info, err := file.Stat()
-	if err != nil {
-		file.Close()
-		return out, err
-	}
-	out.Size = info.Size()
 	out.Filename = "findings-" + stamp + "." + ext
 	out.Modified = now
-	out.ID = s.downloads.Open(ctx, file, func() { _ = os.RemoveAll(stage) })
+	out.ID = id
 	retained = true
 	return out, nil
 }
