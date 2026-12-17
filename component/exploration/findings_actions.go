@@ -140,9 +140,6 @@ func (s *service) StartFindingRetest(ctx context.Context, in dto.FindingRetestSt
 		}
 		return invalid(apperrors.Unavailable, reason)
 	}
-	if s.ctx != nil && s.ctx.Err() != nil {
-		return invalid(apperrors.Unavailable, "服务正在停止")
-	}
 	retest, conversation, created, err := s.retests.CreateFindingRetest(ctx, in.FindingID, notes)
 	if errors.Is(err, sql.ErrNoRows) {
 		return invalid(apperrors.NotFound, "finding not found")

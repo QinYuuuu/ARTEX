@@ -91,10 +91,7 @@ func (b *runtimeBindings) register(s *Setup, releases *runtimeReleases) error {
 	if err := releases.add(settingsruntime.Bind(cfg, runner.Proxy.Settings)); err != nil {
 		return err
 	}
-	b.evidence, err = exploration.NewFindingEvidence(cfg, s.dir)
-	if err != nil {
-		return err
-	}
+	b.evidence = exploration.NewFindingEvidence(s.dir)
 	if err := b.bindTasks(s, policy, runner, releases); err != nil {
 		return err
 	}

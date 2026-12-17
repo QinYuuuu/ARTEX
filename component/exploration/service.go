@@ -11,18 +11,12 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/component/conversation"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 )
-
-// conversationStarter owns background turn state. The exploration component
-// only asks it to run the already-created retest conversation.
-type conversationStarter interface {
-	StartTurn(dto.Conversation, dto.ConversationTurn)
-}
 
 type service struct {
 	findings        db.FindingStore
@@ -33,24 +27,21 @@ type service struct {
 	statistics      db.StatisticsStore
 	archives        db.TaskArchiveStore
 	evidence        evidenceStore
-	bindingEvidence func() (evidenceBinder, error)
+	capture         explorationruntime.Evidence
 	downloads       explorationruntime.Downloads
 	registry        taskruntime.Registry
 	engine          taskruntime.Engine
 	scheduler       taskruntime.Scheduler
 	activities      explorationruntime.Stream
-	ctx             context.Context
 	chat            explorationruntime.ChatAvailability
-	conversations   conversationStarter
+	conversations   convruntime.Runtime
 	store           db.ExplorationStore
 	nodes           db.ExplorationNodeStore
 	edges           db.ExplorationEdgeStore
 	anchors         db.ExplorationAnchorStore
 	activity        db.ExplorationActivityStore
 	sessions        db.MainSessionStore
-	assets          interface {
-		GetByIDs([]int64) ([]*db.Asset, error)
-	}
+	assets          db.AssetStore
 }
 
 func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
@@ -62,13 +53,9 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 	if err != nil {
 		return nil, err
 	}
-	conversations, err := conversation.New(cfg)
+	conversations, err := convruntime.Lookup(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create exploration component: %w", err)
-	}
-	evidence, err := newFindingEvidence(cfg, dataDir)
-	if err != nil {
-		return nil, err
 	}
 	s := &service{
 		findings:        db.NewFindingStore(),
@@ -77,12 +64,12 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		agents:          db.NewAgentStore(),
 		tools:           db.NewToolStore(),
 		downloads:       explorationruntime.Get(),
-		evidence:        evidence,
+		evidence:        newFindingEvidence(dataDir),
+		capture:         explorationruntime.NewEvidence(cfg, dataDir),
 		registry:        registry,
 		engine:          scheduler.Engine(),
 		scheduler:       scheduler,
 		activities:      runtime.Activities,
-		ctx:             runtime.Context,
 		chat:            runtime.Chat,
 		conversations:   conversations,
 		store:           db.NewExplorationStore(),
@@ -92,7 +79,6 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		activity:        db.NewExplorationActivityStore(),
 		sessions:        db.NewMainSessionStore(),
 	}
-	s.bindingEvidence = func() (evidenceBinder, error) { return evidence, nil }
 	if s.findings != nil {
 		s.statistics = db.NewStatisticsStore()
 		s.archives = db.NewTaskArchiveStore()

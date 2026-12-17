@@ -54,7 +54,7 @@ func (b *runtimeBindings) bindTasks(s *Setup, policy intercept.Policy, runner ho
 	if err := releases.add(llmruntime.BindExecution(cfg, *models)); err != nil {
 		return err
 	}
-	if err := releases.add(explorationruntime.Bind(cfg, ctx, events, models)); err != nil {
+	if err := releases.add(explorationruntime.Bind(cfg, events, models)); err != nil {
 		return err
 	}
 	if err := releases.add(convruntime.Bind(cfg, ctx, &convruntime.State{}, llmruntime.ConversationExecution{

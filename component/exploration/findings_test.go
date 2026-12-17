@@ -17,6 +17,7 @@ import (
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
+	convruntime "github.com/Autumn-27/artex/internal/runtime/conversation"
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 	"github.com/stretchr/testify/require"
 )
@@ -96,6 +97,32 @@ func TestFindingContextPermissionsAndTrafficSummaries(t *testing.T) {
 	require.Empty(t, summary.Bindings[0].Snapshot.RespHead)
 	require.Equal(t, "hash", summary.Bindings[0].Snapshot.RespHash)
 	require.Equal(t, "request secret", bindings[0].Snapshot.ReqHead, "summary must not mutate the stored snapshot")
+}
+
+func TestBindFindingTraffic(t *testing.T) {
+	ctx := t.Context()
+	capture := mockruntime.NewMockEvidence(t)
+	s := &service{capture: capture}
+	refs := []dto.TrafficRef{{TrafficID: "exchange", Role: "supporting", Note: "reproduction"}}
+
+	_, err := s.BindFindingTraffic(ctx, 9, nil)
+	require.Equal(t, apperrors.New(apperrors.Invalid, "请选择流量"), err)
+
+	capture.EXPECT().Bind(ctx, int64(9), refs).Return(nil, db.ErrEvidenceConflict).Once()
+	_, err = s.BindFindingTraffic(ctx, 9, refs)
+	require.Equal(t, apperrors.New(apperrors.Conflict, db.ErrEvidenceConflict.Error()), err)
+
+	binding := dto.FindingTrafficBinding{ID: 4, Snapshot: dto.TrafficEvidenceSnapshot{
+		ReqHead: "request secret", RespHead: "response secret", RespHash: "hash",
+	}}
+	traffic := &dto.FindingTraffic{FindingID: 9, Version: 2, Bindings: []dto.FindingTrafficBinding{binding}}
+	capture.EXPECT().Bind(ctx, int64(9), refs).Return(traffic, nil).Once()
+	out, err := s.BindFindingTraffic(ctx, 9, refs)
+	require.NoError(t, err)
+	require.Equal(t, dto.FindingTraffic{FindingID: 9, Version: 2, Bindings: []dto.FindingTrafficBinding{
+		{ID: 4, Snapshot: dto.TrafficEvidenceSnapshot{RespHash: "hash"}},
+	}}, out)
+	require.Equal(t, binding, traffic.Bindings[0])
 }
 
 func TestFindingGroupsUseLiveStatusAndStatisticsIncludeArchives(t *testing.T) {
@@ -350,12 +377,6 @@ func (c fakeChatRuntime) ChatUnavailableReason() string { return c.reason }
 
 var _ explorationruntime.ChatAvailability = fakeChatRuntime{}
 
-type fakeConversationStarter struct{ started []string }
-
-func (c *fakeConversationStarter) StartTurn(_ dto.Conversation, turn dto.ConversationTurn) {
-	c.started = append(c.started, turn.Message)
-}
-
 func findingWithOrigin(id int64) *db.DBFinding {
 	taskID, nodeID := int64(7), int64(11)
 	return &db.DBFinding{ID: id, TaskID: &taskID, NodeID: &nodeID}
@@ -521,7 +542,7 @@ func TestStartFindingRetestValidatesConfigurationInOrder(t *testing.T) {
 
 func TestStartFindingRetestChecksRuntimeBeforeCreating(t *testing.T) {
 	store := mockdb.NewMockFindingRetestStore(t)
-	s := startableService(t, store, fakeChatRuntime{reason: "LLM 未就绪"}, t.Context(), nil)
+	s := startableService(t, store, fakeChatRuntime{reason: "LLM 未就绪"}, nil)
 	_, err := s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1})
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
@@ -530,7 +551,7 @@ func TestStartFindingRetestChecksRuntimeBeforeCreating(t *testing.T) {
 }
 
 func startableService(t *testing.T, store *mockdb.MockFindingRetestStore, chat explorationruntime.ChatAvailability,
-	ctx context.Context, conversations conversationStarter) *service {
+	conversations convruntime.Runtime) *service {
 	t.Helper()
 	findings, agents, tools := mockdb.NewMockFindingStore(t), mockdb.NewMockAgentStore(t), mockdb.NewMockToolStore(t)
 	findings.EXPECT().GetFinding(int64(1)).Return(&db.DBFinding{ID: 1}, nil).Once()
@@ -539,48 +560,32 @@ func startableService(t *testing.T, store *mockdb.MockFindingRetestStore, chat e
 		tools.EXPECT().GetTool(t.Context(), key).Return(&db.Tool{Key: key, Enabled: true, Agents: []string{db.FindingRetestAgentKey}}, nil).Once()
 	}
 	return &service{retests: store, findings: findings, agents: agents, tools: tools,
-		chat: chat, ctx: ctx, conversations: conversations}
+		chat: chat, conversations: conversations}
 }
 
 func TestStartFindingRetestCreatesConversationOnce(t *testing.T) {
 	store := mockdb.NewMockFindingRetestStore(t)
-	conversations := &fakeConversationStarter{}
-	s := startableService(t, store, fakeChatRuntime{ready: true}, t.Context(), conversations)
+	conversations := mockruntime.NewMockConversationRuntime(t)
+	s := startableService(t, store, fakeChatRuntime{ready: true}, conversations)
 	conversationID := int64(9)
 	retest := &db.FindingRetest{ID: 4, FindingID: 1, ConversationID: &conversationID, Status: "pending", Notes: "only the API"}
 	store.EXPECT().CreateFindingRetest(t.Context(), int64(1), "only the API").Return(retest,
 		&db.Conversation{ID: conversationID, AgentKey: db.FindingRetestAgentKey, Title: "复测 #1"}, true, nil).Once()
+	conversations.EXPECT().StartTurn(
+		dto.Conversation{ID: conversationID, AgentKey: db.FindingRetestAgentKey, Title: "复测 #1"},
+		dto.ConversationTurn{Message: retest.InitialMessage()},
+	).Once()
 	out, err := s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1, Notes: "  only the API  "})
 	require.NoError(t, err)
 	require.True(t, out.Created)
 	require.Equal(t, int64(4), out.Retest.ID)
-	require.Len(t, conversations.started, 1)
-	require.Equal(t, retest.InitialMessage(), conversations.started[0])
+	conversations.AssertNumberOfCalls(t, "StartTurn", 1)
 
-	s = startableService(t, store, fakeChatRuntime{ready: true}, t.Context(), conversations)
+	s = startableService(t, store, fakeChatRuntime{ready: true}, conversations)
 	store.EXPECT().CreateFindingRetest(t.Context(), int64(1), "").Return(retest, nil, false, nil).Once()
 	again, err := s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1})
 	require.NoError(t, err)
 	require.False(t, again.Created)
-	require.Len(t, conversations.started, 1, "an already-running retest must not dispatch a second run")
-}
-
-func TestStartFindingRetestReportsChatAndShutdown(t *testing.T) {
-	store := mockdb.NewMockFindingRetestStore(t)
-	s := startableService(t, store, fakeChatRuntime{reason: "LLM 未就绪"}, t.Context(), nil)
-	_, err := s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1})
-	var app *apperrors.Error
-	require.ErrorAs(t, err, &app)
-	require.Equal(t, apperrors.Unavailable, app.Kind)
-	require.Equal(t, "LLM 未就绪", app.Message)
-
-	stopped, cancel := context.WithCancel(t.Context())
-	cancel()
-	s = startableService(t, store, fakeChatRuntime{ready: true}, stopped, nil)
-	_, err = s.StartFindingRetest(t.Context(), dto.FindingRetestStart{FindingID: 1})
-	require.ErrorAs(t, err, &app)
-	require.Equal(t, apperrors.Unavailable, app.Kind)
-	require.Equal(t, "服务正在停止", app.Message)
 }
 
 func TestEvidenceTrafficAccess(t *testing.T) {

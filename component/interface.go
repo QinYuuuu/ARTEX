@@ -206,8 +206,6 @@ type Conversation interface {
 	Detail(context.Context, dto.Conversation, int64) (string, error)
 	Send(context.Context, dto.Conversation, dto.ChatInput) error
 	Stop(context.Context, dto.Conversation) (string, error)
-	// StartTurn begins a background turn for an existing conversation.
-	StartTurn(dto.Conversation, dto.ConversationTurn)
 }
 
 // Trigger evaluates conditions and submits events with their scheduling policy.
@@ -475,13 +473,11 @@ type Exploration interface {
 	StartFindingRetest(context.Context, dto.FindingRetestStart) (dto.FindingRetestStartResult, error)
 }
 
-// FindingEvidence coordinates recording, binding and portable evidence bodies.
+// FindingEvidence provides access to stored evidence and collects unused bodies.
 // Callbacks run under the evidence lock and must not acquire it again.
 // No transaction or persistent record escapes this interface.
 type FindingEvidence interface {
 	CheckTrafficAccess(task dto.ExplorationTask, owner *int64, write bool) error
-	Record(context.Context, dto.RecordFindingInput, []dto.TrafficRef) (*dto.RecordedFinding, error)
-	Bind(context.Context, int64, []dto.TrafficRef) (*dto.FindingTraffic, error)
 	WithBinding(context.Context, int64, int64, func(dto.FindingTrafficBinding) error) error
 	Preview(dto.TrafficEvidenceSnapshot, string, int64, int64) (dto.FindingEvidencePreview, error)
 	Collect(context.Context, time.Time) error
