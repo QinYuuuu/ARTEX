@@ -43,9 +43,10 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 
 ### 迁移示例
 
+- **任务归档**　[管理组件](component/taskarchive/management.go)校验输入、按依赖排序，写入 PostgreSQL 队列后唤醒工作协程。[应用调度器](server/cron/archives.go)先登记唯一的归档工作协程，同步完成恢复检查，再按唤醒信号或每 2 秒串行轮询。[归档运行模块](internal/runtime/taskarchive/worker.go)领取作业，更新进度，协调任务屏障、[流式快照](internal/runtime/taskarchive/encoding.go)、证据锁、流量和[文件暂存](builder/file/taskarchive/store.go)。归档提交前失败按逆序回滚，提交后清理失败记录告警。还原已提交时，重试只清理归档包及元数据，再发布任务。退出时等待当前作业和快照读取结束。
 - **触发器**　[组件](component/trigger/service.go)负责触发条件、事件水位、消息正文和策略校验，调用 `Queue.Submit` 后返回。[触发器运行模块](internal/runtime/trigger/execution.go)按 Agent 排队，在锁外合并事件，先将未选中的事件放回队首，再启动执行。[对话运行模块](internal/runtime/conversation/turn.go)的 `RunNew` 创建会话、记录用户消息并同步执行到最终写入结束。执行返回或发生异常时，触发器释放并发名额并尝试补位，最后释放应用生命周期占用。应用取消后不再启动排队事件。
 - **任务主对话**　[聊天组件](component/chat/service.go) 展开消息引用，按原文[解析规则指令](component/chat/fallback.go)，将原文、展开后的消息、附件、指定对话段和备用指令一次提交给 [`BeginTurn`](internal/runtime/task/chat.go)。有可用模型时返回受理结果，模型不可用时同步返回规则回复。两条路径都只写入一次用户消息。
-- **旁路提问**　[组件](component/siderequest/commands.go)在预留期间复核任务删除屏障和请求幂等性，确认模型和并发额度后展开引用。[旁路运行模块](internal/runtime/siderequest/admission.go)按顺序写入快照和问题，登记取消能力后接管[回答执行和收尾](internal/runtime/siderequest/execution.go)。[快照刷盘](internal/runtime/siderequest/maintenance.go)沿用[每 250 毫秒一次](server/cron/snapshots.go)的调度，保留最新版本、失败重试和退出前最终刷新。删除和归档由相应组件依次等待任务和旁路提问结束，共用 10 秒等待预算。
+- **旁路提问**　[组件](component/siderequest/commands.go)在预留期间复核任务删除屏障和请求幂等性，确认模型和并发额度后展开引用。[旁路运行模块](internal/runtime/siderequest/admission.go)按顺序写入快照和问题，登记取消能力后接管[回答执行和收尾](internal/runtime/siderequest/execution.go)。[快照刷盘](internal/runtime/siderequest/maintenance.go)沿用[每 250 毫秒一次](server/cron/snapshots.go)的调度，保留最新版本、失败重试和退出前最终刷新。删除和归档均依次等待任务和旁路提问结束，共用 10 秒等待预算。
 
 ### Runtime 调用方向
 
@@ -78,6 +79,7 @@ Go 按路径中最后一个 `internal` 的父目录限制直接导入。`compone
 - **Skill 写入**　管理端和 Agent 共用 [本地写入规则](internal/skill/editor.go)。[Git 同步与推送](internal/runtime/skillsync/operations.go) 共用应用绑定的 Worker、版本快照和准入状态。各入口保留原有的默认模板和错误提示。[文件适配器](builder/file/skills/) 负责相对路径校验、目录创建与 `SKILL.md` 编解码。
 - **任务状态**　[任务运行模块](internal/runtime/task/recovery.go) 在创建和恢复时将已提交记录转换为 [TaskInitialState](common/dto/task_initial_state.go)。[注册表](internal/runtime/task/registry_lifecycle.go) 用它构造独立的[运行句柄](internal/runtime/internal/taskstate/handle.go)和审计状态。创建、恢复和运行快照共用 `dto.TaskLifecycle`。排队时间保留 Unix 纳秒，其他生命周期时间使用 Unix 秒，零表示未设置。[注册表](internal/runtime/task/registry.go) 通过共享索引管理任务成员和选中项。恢复时先读取记录，再持锁补入缺失的句柄，保留已有句柄和当前选择。单次请求固定首次选择，执行时从句柄读取 `ExplorationID`。
 - **创建与控制**　[任务组件](component/tasks/create.go) 和[宿主任务工具](internal/runtime/hosttool/task_actions.go) 按各自顺序校验参数，向 [CreateAndLaunch](internal/runtime/task/create.go) 提交 `dto.TaskCreation`。关联企业时，企业关联锁覆盖写入和任务句柄、选中项的发布。发布后按需补写父任务引用，再在删除屏障保护下初始化，释放操作占用后进入调度准入。后续准备或准入失败仍返回已创建的任务。[暂停与继续](component/tasks/control.go) 由组件解析操作和组装结果，调度器在准入锁内检查终态和暂停状态，返回冲突原因。暂停提交失败时只撤销本次新增的暂停。
+- **任务写操作**　[Handler](api/handler/tasks/) 先解析意图、目标或约束 ID 和请求体，解析失败直接返回 400。[意图控制](component/tasks/control.go)、[目标增删改](component/tasks/planning.go)和[约束增删改](component/tasks/constraints.go)各自在组件内检查任务是否存在并登记在途操作。任务不存在时返回 404，删除或归档屏障拒绝时返回 409。登记成功后，业务校验、写入、通知和结果读取都在占用期间完成，组件返回时释放占用。
 - **任务准入**　组件通过 `LookupExecution` 获取同一应用的注册表和 [Scheduler](internal/runtime/task/interface.go)。调度器按精确任务 ID 处理 `Admit`、`CommitPause` 和 `ResumePaused`，使用注册表的准入锁串行化准入、暂停、删除和归档屏障操作。目标写入前，调度器固定任务句柄。新增或编辑提交后先通知该句柄，再请求重新准入，删除目标只发送通知。组件通过 `Reconcile` 异步请求补位，启动和定时任务通过 `ReconcileNow` 同步执行。启用并发限制时，[调度器](internal/runtime/task/scheduler.go) 将模型不可用且没有在途模型调用的运行中任务放回队列，在内部按 FIFO 选取候选任务。补位前复核排队、暂停和终态，成功提交后才启动任务并扣减可用名额。
 - **任务恢复**　[模型组件](component/llm/profiles.go) 删除配置后，先使缓存失效并重置健康状态，再调用[任务注册表](internal/runtime/task/registry_lifecycle.go) 刷新模型链，最后重新应用激活配置。注册表依据最新内存版本检查模型可用性，仅为未终止且模型可用的任务重新开放因额度耗尽而阻塞的意图，保留暂停状态。
 - **启动与归档恢复**　[启动恢复](internal/runtime/task/engine_lifecycle.go) 仅对新加载的任务调用 `db.ExplorationNodeStore.ResetRunningIntents`，将残留的运行中意图重置为待领取。恢复暂停状态和超时计时后，为所有已准入且未终态的任务启动循环，暂停的循环保持空闲。[归档恢复](internal/runtime/task/archive.go) 只为指定任务恢复暂停和超时状态。

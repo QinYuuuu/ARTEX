@@ -11,28 +11,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-func (s *service) PrepareConstraint(ctx context.Context, id, action string) (func(), error) {
-	if err := s.CheckExists(ctx, id); err != nil {
-		return nil, err
-	}
-	release, ok := s.engine.BeginOperation(id)
-	if !ok {
-		return nil, apperrors.New(apperrors.Conflict, "任务正在删除,无法"+constraintActionVerb(action)+"约束")
-	}
-	return release, nil
-}
-
-func constraintActionVerb(action string) string {
-	switch action {
-	case "add":
-		return "新增"
-	case "edit":
-		return "修改"
-	default:
-		return "删除"
-	}
-}
-
 func (s *service) constraintExplorationID(id string) (int64, error) {
 	expID, ok := s.registry.ExplorationID(id)
 	if !ok {
@@ -57,6 +35,15 @@ func (s *service) ListConstraints(ctx context.Context, id string) ([]dto.Constra
 }
 
 func (s *service) AddConstraint(ctx context.Context, id string, in dto.ConstraintInput) (dto.Constraint, error) {
+	if err := s.CheckExists(ctx, id); err != nil {
+		return dto.Constraint{}, err
+	}
+	release, ok := s.engine.BeginOperation(id)
+	if !ok {
+		return dto.Constraint{}, apperrors.New(apperrors.Conflict, "任务正在删除,无法新增约束")
+	}
+	defer release()
+
 	text, kind, err := normalizeConstraint(in)
 	if err != nil {
 		return dto.Constraint{}, err
@@ -73,6 +60,15 @@ func (s *service) AddConstraint(ctx context.Context, id string, in dto.Constrain
 }
 
 func (s *service) EditConstraint(ctx context.Context, id string, cid int64, in dto.ConstraintInput) (dto.Constraint, error) {
+	if err := s.CheckExists(ctx, id); err != nil {
+		return dto.Constraint{}, err
+	}
+	release, ok := s.engine.BeginOperation(id)
+	if !ok {
+		return dto.Constraint{}, apperrors.New(apperrors.Conflict, "任务正在删除,无法修改约束")
+	}
+	defer release()
+
 	text, kind, err := normalizeConstraint(in)
 	if err != nil {
 		return dto.Constraint{}, err
@@ -88,6 +84,15 @@ func (s *service) EditConstraint(ctx context.Context, id string, cid int64, in d
 }
 
 func (s *service) DeleteConstraint(ctx context.Context, id string, cid int64) error {
+	if err := s.CheckExists(ctx, id); err != nil {
+		return err
+	}
+	release, ok := s.engine.BeginOperation(id)
+	if !ok {
+		return apperrors.New(apperrors.Conflict, "任务正在删除,无法删除约束")
+	}
+	defer release()
+
 	expID, err := s.constraintExplorationID(id)
 	if err != nil {
 		return err

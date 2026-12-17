@@ -12,33 +12,18 @@ import (
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	taskruntime "github.com/Autumn-27/artex/internal/runtime/task"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func TestManagementUsesTaskBindingWithoutLegacyWorker(t *testing.T) {
-	cfg := &config.Config{RuntimeID: t.Name()}
-	release, err := taskruntime.Bind(cfg, taskruntime.NewRegistry(), nil)
+func TestManagementWakesWorkerForInvalidBatchItems(t *testing.T) {
+	wakes := 0
+	s := &management{registry: mockruntime.NewMockTaskRegistry(t), store: mockdb.NewMockTaskArchiveStore(t), notifyWorker: func() { wakes++ }}
+	// A valid batch wakes the worker even when all items fail validation.
+	_, err := s.QueueBatch(t.Context(), []string{"bad"})
 	require.NoError(t, err)
-	t.Cleanup(release)
-	_, signal, err := taskruntime.LookupArchives(cfg)
-	require.NoError(t, err)
-	for range 2 {
-		archives, err := NewManagement(cfg)
-		require.NoError(t, err)
-		require.Empty(t, signal.Wake())
-		// A valid batch wakes the worker even when all items fail validation.
-		_, err = archives.QueueBatch(t.Context(), []string{"bad"})
-		require.NoError(t, err)
-		require.Len(t, signal.Wake(), 1)
-		<-signal.Wake()
-	}
-	release()
-	_, err = NewManagement(cfg)
-	require.ErrorContains(t, err, "not initialized")
+	require.Equal(t, 1, wakes)
 }
 
 func TestManagementQueueErrorMappingAndWakeOrder(t *testing.T) {

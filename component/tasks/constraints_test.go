@@ -15,14 +15,14 @@ import (
 
 func constraintRegistry(t *testing.T) *mockruntime.MockTaskRegistry {
 	t.Helper()
-	registry := mockruntime.NewMockTaskRegistry(t)
+	registry := registryWithTask(t, "7")
 	registry.EXPECT().ExplorationID("7").Return(70, true)
 	return registry
 }
 
 func TestConstraintOperationsUseTaskExploration(t *testing.T) {
 	store := mockdb.NewMockTaskConstraintStore(t)
-	s := &service{registry: constraintRegistry(t), constraints: store}
+	s := &service{registry: constraintRegistry(t), engine: admittingEngine(t, 3), constraints: store}
 	store.EXPECT().ListConstraints(int64(70)).Return(nil, nil).Once()
 	list, err := s.ListConstraints(t.Context(), "7")
 	require.NoError(t, err)
@@ -54,8 +54,8 @@ func TestConstraintOperationsUseTaskExploration(t *testing.T) {
 }
 
 func TestConstraintValidationAndAdmission(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
-	engine := mockruntime.NewMockEngine(t)
+	registry := registryWithTask(t, "7")
+	engine := admittingEngine(t, 3)
 	s := &service{registry: registry, engine: engine}
 	_, err := s.AddConstraint(t.Context(), "7", dto.ConstraintInput{Text: " ", Kind: "allow"})
 	require.EqualError(t, err, "约束内容不能为空")
@@ -64,24 +64,30 @@ func TestConstraintValidationAndAdmission(t *testing.T) {
 	for _, id := range []string{"", "active", "007", " 7 ", "8"} {
 		registry.EXPECT().Exists(id).Return(false).Once()
 		registry.EXPECT().ExplorationID(id).Return(0, false).Once()
-		_, err = s.PrepareConstraint(t.Context(), id, "add")
+		_, err = s.AddConstraint(t.Context(), id, dto.ConstraintInput{})
 		require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
 		_, err = s.ListConstraints(t.Context(), id)
 		require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
-	}
-	registry.EXPECT().Exists("7").Return(true).Times(3)
-	engine.EXPECT().BeginOperation("7").Return(nil, false).Times(3)
-	for action, verb := range map[string]string{"add": "新增", "edit": "修改", "delete": "删除"} {
-		_, err = s.PrepareConstraint(t.Context(), "7", action)
-		require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除,无法"+verb+"约束"), err)
 	}
 	registry.EXPECT().ExplorationID("7").Return(0, false).Once()
 	err = s.DeleteConstraint(t.Context(), "7", 3)
 	require.Equal(t, apperrors.New(apperrors.NotFound, "task not found"), err)
 }
 
+func TestConstraintWritesRejectDeletion(t *testing.T) {
+	engine := mockruntime.NewMockEngine(t)
+	engine.EXPECT().BeginOperation("7").Return(nil, false).Times(3)
+	s := &service{registry: registryWithTask(t, "7"), engine: engine}
+	_, err := s.AddConstraint(t.Context(), "7", dto.ConstraintInput{})
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除,无法新增约束"), err)
+	_, err = s.EditConstraint(t.Context(), "7", 42, dto.ConstraintInput{})
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除,无法修改约束"), err)
+	err = s.DeleteConstraint(t.Context(), "7", 42)
+	require.Equal(t, apperrors.New(apperrors.Conflict, "任务正在删除,无法删除约束"), err)
+}
+
 func TestConstraintStoreErrors(t *testing.T) {
-	s := &service{registry: constraintRegistry(t), constraints: nil}
+	s := &service{registry: constraintRegistry(t), engine: admittingEngine(t, 3), constraints: nil}
 	_, err := s.ListConstraints(t.Context(), "7")
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)

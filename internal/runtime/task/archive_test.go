@@ -13,40 +13,41 @@ import (
 
 func TestArchiveNotificationsFollowApplicationBinding(t *testing.T) {
 	registry := NewRegistry()
-	bind := func(id string) (*config.Config, ArchiveSignal, func()) {
+	bind := func(id string) (*config.Config, func(), <-chan struct{}, func()) {
 		cfg := &config.Config{RuntimeID: id}
 		release, err := Bind(cfg, registry, nil)
 		require.NoError(t, err)
 		t.Cleanup(release)
-		tasks, signal, err := LookupArchives(cfg)
+		tasks, notifier, err := LookupArchives(cfg)
 		require.NoError(t, err)
 		require.Same(t, registry, tasks)
-		require.Empty(t, signal.Wake())
-		return cfg, signal, release
+		b, err := lookupBinding(cfg)
+		require.NoError(t, err)
+		require.Empty(t, b.archives.Wake())
+		return cfg, notifier, b.archives.Wake(), release
 	}
-	cfg, first, release := bind(t.Name())
-	_, second, _ := bind(t.Name() + "-other")
+	cfg, notify, first, release := bind(t.Name())
+	_, _, second, _ := bind(t.Name() + "-other")
 	var wg sync.WaitGroup
 	for range 32 {
-		wg.Go(first.NotifyWorker)
+		wg.Go(notify)
 	}
 	wg.Wait()
 	_, again, err := LookupArchives(cfg)
 	require.NoError(t, err)
-	require.Same(t, first, again)
-	require.Len(t, again.Wake(), 1)
-	require.Empty(t, second.Wake())
-	<-again.Wake()
-	first.NotifyWorker()
-	require.Len(t, again.Wake(), 1)
+	require.Len(t, first, 1)
+	require.Empty(t, second)
+	<-first
+	again()
+	require.Len(t, first, 1)
 
 	release()
 	_, _, err = LookupArchives(cfg)
 	require.ErrorContains(t, err, "not initialized")
-	_, replacement, _ := bind(cfg.RuntimeID)
-	<-first.Wake()
-	first.NotifyWorker()
-	require.Empty(t, replacement.Wake())
+	_, _, replacement, _ := bind(cfg.RuntimeID)
+	<-first
+	again()
+	require.Empty(t, replacement)
 }
 
 func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
@@ -92,7 +93,8 @@ func TestArchiveUsesExecutionBindingAndApplicationContext(t *testing.T) {
 	require.NoError(t, err)
 	_, other, err := LookupArchives(cfg)
 	require.NoError(t, err)
-	require.Same(t, signal, other)
+	other()
+	require.Len(t, signal.Wake(), 1)
 	require.True(t, worker.BeginArchive("7"))
 	require.True(t, s.engine.IsDeleting("7"))
 	worker.AbortArchive("7")

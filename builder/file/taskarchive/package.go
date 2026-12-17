@@ -331,7 +331,8 @@ func (s *RestoreFiles) Commit() error {
 // restore. If PostgreSQL committed, installed files are authoritative and only
 // the extraction directory is stale. Otherwise all completed renames are moved
 // back so the persistent restore job can retry from a clean destination.
-func RecoverRestoreStages(dataDir string, archives pgdb.TaskArchiveStore, tasks pgdb.TaskStore) error {
+func (s *store) RecoverRestoreStages(archives pgdb.TaskArchiveStore, tasks pgdb.TaskStore) error {
+	dataDir := s.dir
 	parent := filepath.Join(Root(dataDir), ".restore")
 	entries, err := os.ReadDir(parent)
 	if os.IsNotExist(err) {
@@ -398,7 +399,8 @@ func RecoverRestoreStages(dataDir string, archives pgdb.TaskArchiveStore, tasks 
 // RecoverStages resolves file renames left by an interrupted archive.
 // A committed cold task already has a verified package, so stale staging can be
 // discarded; otherwise files are moved back before the persistent job retries.
-func RecoverStages(dataDir string, archives pgdb.TaskArchiveStore) error {
+func (s *store) RecoverStages(archives pgdb.TaskArchiveStore) error {
+	dataDir := s.dir
 	parent := filepath.Join(Root(dataDir), ".staging")
 	entries, err := os.ReadDir(parent)
 	if os.IsNotExist(err) {
@@ -458,7 +460,8 @@ func RecoverStages(dataDir string, archives pgdb.TaskArchiveStore) error {
 }
 
 // RecoverDeletePackages resumes interrupted package deletions using persisted archive state.
-func RecoverDeletePackages(dataDir string, archives pgdb.TaskArchiveStore) error {
+func (s *store) RecoverDeletePackages(archives pgdb.TaskArchiveStore) error {
+	dataDir := s.dir
 	root := Root(dataDir)
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {

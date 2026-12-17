@@ -4,12 +4,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/klauspost/compress/zstd"
+	"github.com/stretchr/testify/require"
 )
 
 func TestTaskArchivePackageFilesRoundTrip(t *testing.T) {
@@ -32,7 +34,8 @@ func TestTaskArchivePackageFilesRoundTrip(t *testing.T) {
 		}
 	}
 
-	stage, err := StageFiles(dataDir, 1, taskID, explorationID)
+	files := New(dataDir)
+	payload, stage, err := files.StageFiles(1, taskID, explorationID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,53 +49,81 @@ func TestTaskArchivePackageFilesRoundTrip(t *testing.T) {
 		t.Fatalf("unrelated transcript was staged: %v", err)
 	}
 
-	archivePath := Path(dataDir, 1, taskID)
-	streamPath := filepath.Join(stage.payload, filepath.FromSlash(dto.TaskArchiveLLMRecordsPath))
-	if err := os.MkdirAll(filepath.Dir(streamPath), archiveDirMode); err != nil {
-		t.Fatal(err)
-	}
+	stream, err := files.CreateRecords(payload)
+	require.NoError(t, err)
 	streamBody := []byte("{\"id\":1,\"raw_request\":\"large\"}\n")
-	if err := os.WriteFile(streamPath, streamBody, archiveFileMode); err != nil {
-		t.Fatal(err)
-	}
+	_, err = stream.Write(streamBody)
+	require.NoError(t, err)
+	require.NoError(t, stream.Close())
+	_, err = files.CreateRecords(payload)
+	require.ErrorIs(t, err, os.ErrExist)
 	llmRecordsPath := dto.TaskArchiveLLMRecordsPath
 	snapshot := &dto.TaskArchiveSnapshot{
 		FormatVersion: dto.TaskArchiveFormatVersion, TaskID: 42, ExplorationID: explorationID,
 		StreamedTables: dto.TaskArchiveStreamedTables{LLMRecords: &llmRecordsPath},
 	}
-	original, compressed, checksum, err := WritePackage(archivePath, stage.payload, snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if original == 0 || compressed == 0 || checksum == "" {
-		t.Fatalf("invalid package metrics original=%d compressed=%d checksum=%q", original, compressed, checksum)
-	}
-	if err := stage.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	extracted := filepath.Join(dataDir, "restore")
-	if err := ExtractPackage(archivePath, checksum, extracted); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(filepath.Join(extracted, filepath.FromSlash(dto.TaskArchiveLLMRecordsPath))); err != nil || !bytes.Equal(got, streamBody) {
-		t.Fatalf("streamed LLM archive payload=%q err=%v", got, err)
-	}
-	installed, err := InstallFiles(dataDir, extracted, taskID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := installed.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	pkg, err := files.WritePackage(1, payload, snapshot)
+	require.NoError(t, err)
+	require.Equal(t, Path(dataDir, 1, taskID), pkg.Path)
+	require.Positive(t, pkg.OriginalSize)
+	require.Positive(t, pkg.CompressedSize)
+	require.NotEmpty(t, pkg.SHA256)
+	require.NoError(t, stage.Commit())
+
+	_, _, _, err = files.Extract(1, pkg.Path, "deadbeef")
+	require.Error(t, err)
+	entries, err := os.ReadDir(filepath.Join(Root(dataDir), ".restore"))
+	require.NoError(t, err)
+	require.Empty(t, entries)
+
+	extracted, manifest, cleanup, err := files.Extract(1, pkg.Path, pkg.SHA256)
+	require.NoError(t, err)
+	defer cleanup()
+	require.Equal(t, snapshot.TaskID, manifest.TaskID)
+	require.Equal(t, snapshot.StreamedTables, manifest.StreamedTables)
+	records, err := files.OpenRecords(extracted)
+	require.NoError(t, err)
+	got, err := io.ReadAll(records)
+	require.NoError(t, records.Close())
+	require.NoError(t, err)
+	require.Equal(t, streamBody, got)
+	installed, err := files.InstallFiles(extracted, taskID, 1)
+	require.NoError(t, err)
+	require.NoError(t, installed.Commit())
 	for path, want := range map[string]string{taskFile: "task evidence", transcriptFile: "transcript"} {
 		got, err := os.ReadFile(path)
 		if err != nil || string(got) != want {
 			t.Fatalf("restored %s = %q, %v; want %q", path, got, err, want)
 		}
 	}
-	if err := ExtractPackage(archivePath, "deadbeef", filepath.Join(dataDir, "bad-checksum")); err == nil {
-		t.Fatal("checksum mismatch was accepted")
-	}
+}
+
+func TestArchiveStoreDelete(t *testing.T) {
+	dir := t.TempDir()
+	files := New(dir)
+	path := Path(dir, 11, "42")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), archiveDirMode))
+	require.NoError(t, os.WriteFile(path, []byte("package"), archiveFileMode))
+
+	staged, err := files.StageDelete(path, 11)
+	require.NoError(t, err)
+	require.NoFileExists(t, path)
+	require.NoError(t, staged.Rollback())
+	require.FileExists(t, path)
+	staged, err = files.StageDelete(path, 11)
+	require.NoError(t, err)
+	require.NoError(t, staged.Commit())
+	staged, err = files.StageDelete(path, 11)
+	require.NoError(t, err)
+	require.Nil(t, staged)
+	require.NoError(t, files.RemovePackage(path))
+
+	outside := filepath.Join(dir, "unrelated")
+	require.NoError(t, os.WriteFile(outside, nil, archiveFileMode))
+	_, err = files.StageDelete(outside, 11)
+	require.Error(t, err)
+	require.Error(t, files.RemovePackage(outside))
+	require.FileExists(t, outside)
 }
 
 func TestTaskArchivePackageSkipsSymlink(t *testing.T) {

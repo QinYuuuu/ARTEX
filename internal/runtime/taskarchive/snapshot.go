@@ -1,6 +1,7 @@
 package taskarchive
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/url"
@@ -9,28 +10,16 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
-	"github.com/Autumn-27/artex/component"
 	"github.com/Autumn-27/artex/db"
 )
 
-type service struct {
-	store db.TaskArchiveStore
-}
-
-var _ component.TaskArchive = (*service)(nil)
-
-// New constructs the archive Store using the initialized shared database.
-func New() component.TaskArchive {
-	return &service{store: db.NewTaskArchiveStore()}
-}
-
-// SnapshotTaskArchiveWithLLMRecords writes the heavyweight LLM history directly
+// snapshotTaskArchive writes the heavyweight LLM history directly
 // to the supplied writer, keeping it out of the in-memory manifest.
-func (s *service) SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.Writer) (*dto.TaskArchiveSnapshot, error) {
+func (w *worker) snapshotTaskArchive(ctx context.Context, taskID int64, llmRecords io.Writer) (*dto.TaskArchiveSnapshot, error) {
 	if llmRecords == nil {
 		return nil, errors.New("nil LLM record archive writer")
 	}
-	data, err := s.readTaskArchive(taskID, llmRecords)
+	data, err := w.readTaskArchive(ctx, taskID, llmRecords)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +50,7 @@ func (s *service) SnapshotTaskArchiveWithLLMRecords(taskID int64, llmRecords io.
 	}
 	path := dto.TaskArchiveLLMRecordsPath
 	snapshot.StreamedTables.LLMRecords = &path
-	snapshot.AggregateStats = s.archiveStatistics(data)
+	snapshot.AggregateStats = archiveStatistics(data)
 	hosts := archiveHosts(snapshot.Tables.Assets)
 	snapshot.FormatVersion = dto.TaskArchiveFormatVersion
 	snapshot.CreatedAt = time.Now().UTC()
@@ -95,7 +84,7 @@ func archiveHosts(rows []dto.TaskArchiveAsset) []string {
 }
 
 // archiveStatistics assembles manifest summaries from the atomic Store result.
-func (s *service) archiveStatistics(data *db.TaskArchiveData) dto.TaskArchiveAggregateStats {
+func archiveStatistics(data *db.TaskArchiveData) dto.TaskArchiveAggregateStats {
 	tokens := data.TokenStatistics
 	skillStats, missingSkills := data.SkillStatistics, data.MissingSkillStatistics
 	toolCounts, findingStats := data.ToolCounts, data.FindingStatistics

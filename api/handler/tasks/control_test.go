@@ -34,7 +34,7 @@ func TestControlProtocol(t *testing.T) {
 func TestControlIntentMissingTask(t *testing.T) {
 	c := mockcomponent.NewMockTasks(t)
 	h := &Handler{tasks: c}
-	c.EXPECT().PrepareControlIntent(mock.Anything, "missing").Return(nil, apperrors.New(apperrors.NotFound, "task not found")).Once()
+	c.EXPECT().ControlIntent(mock.Anything, "missing", int64(1), dto.IntentControlInput{Action: "pause"}).Return(dto.IntentControlResult{}, apperrors.New(apperrors.NotFound, "task not found")).Once()
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/tasks/missing/intents/1/control", strings.NewReader(`{"action":"pause"}`))
 	r.SetPathValue("id", "missing")
@@ -47,16 +47,14 @@ func TestControlIntentMissingTask(t *testing.T) {
 func TestControlIntentProtocolPrecedence(t *testing.T) {
 	c := mockcomponent.NewMockTasks(t)
 	h := &Handler{tasks: c}
-	c.EXPECT().PrepareControlIntent(mock.Anything, "7").Return(nil, apperrors.New(apperrors.Conflict, "任务正在删除，无法控制意图")).Once()
+	c.EXPECT().ControlIntent(mock.Anything, "7", int64(9), dto.IntentControlInput{Action: "pause"}).Return(dto.IntentControlResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法控制意图")).Once()
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/api/tasks/7/intents/x/control", strings.NewReader("{"))
+	r := httptest.NewRequest(http.MethodPost, "/api/tasks/7/intents/9/control", strings.NewReader(`{"action":"pause"}`))
 	r.SetPathValue("id", "7")
-	r.SetPathValue("iid", "x")
+	r.SetPathValue("iid", "9")
 	h.ControlIntent(w, r)
 	require.Equal(t, 409, w.Code)
 
-	release := func() {}
-	c.EXPECT().PrepareControlIntent(mock.Anything, "7").Return(release, nil).Once()
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodPost, "/api/tasks/7/intents/x/control", strings.NewReader("{"))
 	r.SetPathValue("id", "7")
@@ -65,7 +63,6 @@ func TestControlIntentProtocolPrecedence(t *testing.T) {
 	require.Equal(t, 400, w.Code)
 	require.JSONEq(t, `{"error":"bad intent id"}`, w.Body.String())
 
-	c.EXPECT().PrepareControlIntent(mock.Anything, "7").Return(release, nil).Once()
 	c.EXPECT().ControlIntent(mock.Anything, "7", int64(9), dto.IntentControlInput{Action: "pause"}).Return(dto.IntentControlResult{ID: 9, State: "paused"}, nil).Once()
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest(http.MethodPost, "/api/tasks/7/intents/9/control", strings.NewReader(`{"action":"pause"}`))

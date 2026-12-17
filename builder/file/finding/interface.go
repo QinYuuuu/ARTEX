@@ -10,7 +10,7 @@ import (
 )
 
 // Store owns finding evidence files and report artifacts. Metadata locks and
-// cross-storage ordering belong to the component. Copy, installation and
+// cross-storage ordering belong to the caller. Copy, installation and
 // collection must run under that lock when operating on shared evidence.
 type Store interface {
 	Preview(db.TrafficEvidenceSnapshot, string, int64, int64) (dto.FindingEvidencePreview, error)

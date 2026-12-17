@@ -92,21 +92,17 @@ func (s *service) ControlBatch(ctx context.Context, in dto.TaskControlBatchInput
 	return dto.TaskControlBatchResult{Items: items}, nil
 }
 
-// PrepareControlIntent takes the operation barrier before the handler parses
-// the intent id or decodes the body, preserving the legacy 409 precedence.
-func (s *service) PrepareControlIntent(ctx context.Context, id string) (func(), error) {
+// ControlIntent applies one action to an already-parsed intent id.
+func (s *service) ControlIntent(ctx context.Context, id string, iid int64, in dto.IntentControlInput) (dto.IntentControlResult, error) {
 	if err := s.CheckExists(ctx, id); err != nil {
-		return nil, err
+		return dto.IntentControlResult{}, err
 	}
 	release, ok := s.engine.BeginOperation(id)
 	if !ok {
-		return nil, apperrors.New(apperrors.Conflict, "任务正在删除，无法控制意图")
+		return dto.IntentControlResult{}, apperrors.New(apperrors.Conflict, "任务正在删除，无法控制意图")
 	}
-	return release, nil
-}
+	defer release()
 
-// ControlIntent applies one action to an already-parsed intent id.
-func (s *service) ControlIntent(ctx context.Context, id string, iid int64, in dto.IntentControlInput) (dto.IntentControlResult, error) {
 	if in.Action != "pause" && in.Action != "resume" && in.Action != "cancel" {
 		return dto.IntentControlResult{}, apperrors.New(apperrors.Invalid, "action must be pause|resume|cancel")
 	}

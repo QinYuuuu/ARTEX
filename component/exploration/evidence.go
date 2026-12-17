@@ -2,7 +2,6 @@ package exploration
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -15,7 +14,7 @@ import (
 	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 )
 
-// findingEvidence coordinates exports, archive restoration and collection.
+// findingEvidence coordinates exports and collection.
 type findingEvidence struct {
 	metadata db.EvidenceStore
 	bodies   finding.Store
@@ -94,31 +93,10 @@ func (s *findingEvidence) Binding(ctx context.Context, findingID, bindingID int6
 	return out, err
 }
 
-// CopySnapshots is used by both report downloads and portable task archives.
-// The destination owns real copies, never links into either disposable store.
-func (s *findingEvidence) CopySnapshots(ctx context.Context, snapshots []dto.TrafficEvidenceSnapshot, dest string) error {
-	return s.metadata.WithLock(ctx, func() error { return s.bodies.CopySnapshots(snapshots, dest) })
-}
-
 func (s *findingEvidence) OpenBody(snapshot dto.TrafficEvidenceSnapshot, side string) (*os.File, int64, error) {
 	return s.bodies.OpenBody(snapshot, side)
 }
 
-// WithInstalledSnapshots pins bodies until metadata restoration ends.
-// restore must not acquire another evidence advisory lock.
-func (s *findingEvidence) WithInstalledSnapshots(ctx context.Context, snapshots []dto.TrafficEvidenceSnapshot, source string, restore func() error) error {
-	return s.metadata.WithLock(ctx, func() error {
-		for _, v := range snapshots {
-			if v.ID != db.TrafficSnapshotID(v) {
-				return errors.New("归档证据快照元数据哈希不匹配")
-			}
-			if err := s.bodies.InstallSnapshots([]dto.TrafficEvidenceSnapshot{v}, source); err != nil {
-				return err
-			}
-		}
-		return restore()
-	})
-}
 func (s *findingEvidence) Collect(ctx context.Context, now time.Time) error {
 	return s.metadata.Collect(ctx, now, func(refs map[string]bool) error { return s.bodies.Collect(now, refs) })
 }

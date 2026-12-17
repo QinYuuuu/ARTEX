@@ -180,11 +180,6 @@ packages:
           pkgname: mock_component
           structname: MockRelease
           filename: release.go
-      TaskArchive:
-        config:
-          pkgname: mock_component
-          structname: MockTaskArchive
-          filename: task_archive.go
       Tasks:
         config:
           pkgname: mock_component
@@ -447,6 +442,25 @@ packages:
           pkgname: mock_mcpclient
           structname: MockScopeSentryClient
           filename: scopesentry_client.go
+  github.com/Autumn-27/artex/builder/file/finding:
+    interfaces:
+      Store:
+        config:
+          pkgname: mock_finding
+          structname: MockStore
+          filename: store.go
+  github.com/Autumn-27/artex/builder/file/taskarchive:
+    interfaces:
+      Store:
+        config:
+          pkgname: mock_taskarchive
+          structname: MockStore
+          filename: store.go
+      Stage:
+        config:
+          pkgname: mock_taskarchive
+          structname: MockStage
+          filename: stage.go
   github.com/Autumn-27/artex/builder/file/workspace:
     interfaces:
       Store:
@@ -624,6 +638,18 @@ packages:
           filename: model_runtime.go
   github.com/Autumn-27/artex/internal/runtime/task:
     interfaces:
+      ArchiveSignal:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockArchiveSignal
+          filename: archive_signal.go
+      ArchiveLifecycle:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockArchiveLifecycle
+          filename: archive_lifecycle.go
       Chat:
         config:
           dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
@@ -648,3 +674,11 @@ packages:
           pkgname: mock_runtime
           structname: MockTaskRegistry
           filename: task_registry.go
+  github.com/Autumn-27/artex/internal/runtime/taskarchive:
+    interfaces:
+      Worker:
+        config:
+          dir: "{{.ConfigDir}}/_mocks/github.com/Autumn-27/artex/runtime"
+          pkgname: mock_runtime
+          structname: MockArchiveWorker
+          filename: archive_worker.go

@@ -13,28 +13,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-func (s *service) PrepareGoal(ctx context.Context, id, action string) (func(), error) {
-	if err := s.CheckExists(ctx, id); err != nil {
-		return nil, err
-	}
-	release, ok := s.engine.BeginOperation(id)
-	if !ok {
-		return nil, apperrors.New(apperrors.Conflict, "任务正在删除,无法"+goalActionVerb(action)+"目标")
-	}
-	return release, nil
-}
-
-func goalActionVerb(action string) string {
-	switch action {
-	case "add":
-		return "新增"
-	case "edit":
-		return "修改"
-	default:
-		return "删除"
-	}
-}
-
 func (s *service) ListGoals(ctx context.Context, id string) ([]dto.Goal, error) {
 	expID, err := s.nodeExplorationID(id)
 	if err != nil {
@@ -52,6 +30,15 @@ func (s *service) ListGoals(ctx context.Context, id string) ([]dto.Goal, error) 
 }
 
 func (s *service) AddGoal(ctx context.Context, id string, in dto.GoalInput) (dto.Goal, error) {
+	if err := s.CheckExists(ctx, id); err != nil {
+		return dto.Goal{}, err
+	}
+	release, ok := s.engine.BeginOperation(id)
+	if !ok {
+		return dto.Goal{}, apperrors.New(apperrors.Conflict, "任务正在删除,无法新增目标")
+	}
+	defer release()
+
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return dto.Goal{}, apperrors.New(apperrors.Invalid, "目标内容不能为空")
@@ -84,6 +71,15 @@ func (s *service) AddGoal(ctx context.Context, id string, in dto.GoalInput) (dto
 }
 
 func (s *service) EditGoal(ctx context.Context, id string, gid int64, in dto.GoalInput) (dto.Goal, error) {
+	if err := s.CheckExists(ctx, id); err != nil {
+		return dto.Goal{}, err
+	}
+	release, ok := s.engine.BeginOperation(id)
+	if !ok {
+		return dto.Goal{}, apperrors.New(apperrors.Conflict, "任务正在删除,无法修改目标")
+	}
+	defer release()
+
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return dto.Goal{}, apperrors.New(apperrors.Invalid, "目标内容不能为空")
@@ -108,6 +104,15 @@ func (s *service) EditGoal(ctx context.Context, id string, gid int64, in dto.Goa
 }
 
 func (s *service) DeleteGoal(ctx context.Context, id string, gid int64) error {
+	if err := s.CheckExists(ctx, id); err != nil {
+		return err
+	}
+	release, ok := s.engine.BeginOperation(id)
+	if !ok {
+		return apperrors.New(apperrors.Conflict, "任务正在删除,无法删除目标")
+	}
+	defer release()
+
 	expID, notify, ok := s.scheduler.GoalDeletionTarget(id)
 	if !ok {
 		return apperrors.New(apperrors.NotFound, "task not found")

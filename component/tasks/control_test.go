@@ -52,17 +52,13 @@ func TestControlBatchDedupesAndLimits(t *testing.T) {
 	require.EqualError(t, err, "action must be pause|resume")
 }
 
-func TestPrepareControlIntentPrecedesParse(t *testing.T) {
+func TestControlIntentRejectsDeletionBeforeValidation(t *testing.T) {
 	registry := registryWithTask(t, "7")
 	engine := mockruntime.NewMockEngine(t)
-	engine.EXPECT().BeginOperation("7").Return(func() {}, true).Once()
 	s := &service{registry: registry, engine: engine}
-	release, err := s.PrepareControlIntent(t.Context(), "7")
-	require.NoError(t, err)
-	release()
 
 	engine.EXPECT().BeginOperation("7").Return(nil, false).Once()
-	_, err = s.PrepareControlIntent(t.Context(), "7")
+	_, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{})
 	require.EqualError(t, err, "任务正在删除，无法控制意图")
 	var app *apperrors.Error
 	require.ErrorAs(t, err, &app)
@@ -173,21 +169,21 @@ func TestRerunBlockedRestoresIntentsWhenAdmissionFails(t *testing.T) {
 }
 
 func TestControlIntentResumesPausedIntent(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
+	registry := registryWithTask(t, "7")
 	store := mockdb.NewMockExplorationNodeStore(t)
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	store.EXPECT().GetNode(int64(70), int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "paused"}, nil).Once()
 	store.EXPECT().CompareAndSetIntentState(int64(70), int64(9), "paused", "open").Return(true, nil).Once()
 	registry.EXPECT().Notify("7").Once()
-	s := &service{registry: registry, nodes: store}
+	s := &service{registry: registry, engine: admittingEngine(t, 1), nodes: store}
 	out, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{Action: "resume"})
 	require.NoError(t, err)
 	require.Equal(t, dto.IntentControlResult{ID: 9, State: "open"}, out)
 }
 
 func TestControlIntentCancelHardDeletesAndNotifies(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
-	engine := mockruntime.NewMockEngine(t)
+	registry := registryWithTask(t, "7")
+	engine := admittingEngine(t, 1)
 	store := mockdb.NewMockExplorationNodeStore(t)
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	store.EXPECT().GetNode(int64(70), int64(9)).Return(&db.Node{
@@ -206,12 +202,12 @@ func TestControlIntentCancelHardDeletesAndNotifies(t *testing.T) {
 }
 
 func TestControlIntentRejectsInheritedNode(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
+	registry := registryWithTask(t, "7")
 	store := mockdb.NewMockExplorationNodeStore(t)
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	store.EXPECT().GetNode(int64(70), int64(9)).Return(nil, nil).Once()
 	store.EXPECT().GetNodeWithSources(int64(70), int64(9)).Return(&db.Node{ID: 9, Inherited: true}, nil).Once()
-	s := &service{registry: registry, nodes: store}
+	s := &service{registry: registry, engine: admittingEngine(t, 1), nodes: store}
 	_, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{Action: "pause"})
 	require.Equal(t, apperrors.New(apperrors.Conflict, "继承意图为只读，不能控制"), err)
 }
@@ -323,12 +319,12 @@ func TestTaskControlValidationAndResults(t *testing.T) {
 }
 
 func TestResumeIntentDoesNotNotifyAfterLostClaim(t *testing.T) {
-	registry := mockruntime.NewMockTaskRegistry(t)
+	registry := registryWithTask(t, "7")
 	store := mockdb.NewMockExplorationNodeStore(t)
 	registry.EXPECT().ExplorationID("7").Return(70, true).Once()
 	store.EXPECT().GetNode(int64(70), int64(9)).Return(&db.Node{ID: 9, Kind: db.KindIntent, State: "paused"}, nil).Once()
 	store.EXPECT().CompareAndSetIntentState(int64(70), int64(9), "paused", "open").Return(false, nil).Once()
-	s := &service{registry: registry, nodes: store}
+	s := &service{registry: registry, engine: admittingEngine(t, 1), nodes: store}
 	_, err := s.ControlIntent(t.Context(), "7", 9, dto.IntentControlInput{Action: "resume"})
 	require.Equal(t, apperrors.New(apperrors.Conflict, db.ErrIntentStateConflict.Error()+": 意图不再是 paused 状态"), err)
 }

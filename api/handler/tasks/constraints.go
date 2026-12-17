@@ -15,12 +15,6 @@ func (h *Handler) ListConstraints(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) AddConstraint(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	release, err := h.tasks.PrepareConstraint(r.Context(), id, "add")
-	if err != nil {
-		respond(w, nil, err)
-		return
-	}
-	defer release()
 	var request dto.ConstraintInput
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -32,12 +26,6 @@ func (h *Handler) AddConstraint(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) EditConstraint(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	release, err := h.tasks.PrepareConstraint(r.Context(), id, "edit")
-	if err != nil {
-		respond(w, nil, err)
-		return
-	}
-	defer release()
 	cid, err := strconv.ParseInt(r.PathValue("cid"), 10, 64)
 	if err != nil || cid <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad constraint id"})
@@ -54,12 +42,6 @@ func (h *Handler) EditConstraint(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) DeleteConstraint(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	release, err := h.tasks.PrepareConstraint(r.Context(), id, "delete")
-	if err != nil {
-		respond(w, nil, err)
-		return
-	}
-	defer release()
 	cid, err := strconv.ParseInt(r.PathValue("cid"), 10, 64)
 	if err != nil || cid <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad constraint id"})

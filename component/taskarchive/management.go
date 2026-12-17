@@ -23,11 +23,11 @@ type management struct {
 // NewManagement borrows the pool, live registry and worker notification binding.
 // Repeated construction does not start or recover any jobs.
 func NewManagement(cfg *config.Config) (component.TaskArchives, error) {
-	registry, signal, err := taskruntime.LookupArchives(cfg)
+	registry, notify, err := taskruntime.LookupArchives(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &management{store: db.NewTaskArchiveStore(), registry: registry, notifyWorker: signal.NotifyWorker}, nil
+	return &management{store: db.NewTaskArchiveStore(), registry: registry, notifyWorker: notify}, nil
 }
 
 func (s *management) List(ctx context.Context, in dto.TaskArchiveQuery) (dto.TaskArchivePage, error) {
