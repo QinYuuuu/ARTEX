@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
+	mockfiles "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/file/task"
 	mockdb "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/db"
 	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/db"
-	trafficruntime "github.com/Autumn-27/artex/internal/runtime/traffic"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
@@ -70,7 +70,6 @@ func TestDeleteAlreadyRemovedTask(t *testing.T) {
 	store := mockdb.NewMockTaskStore(t)
 	s := &service{
 		side: side, registry: registry, scheduler: scheduler, engine: engine, tasks: store,
-		recorder: func() (trafficruntime.Recorder, error) { return nil, nil },
 	}
 	mock.InOrder(
 		scheduler.EXPECT().BeginDelete("7").Return(true).Once(),
@@ -83,6 +82,35 @@ func TestDeleteAlreadyRemovedTask(t *testing.T) {
 	out, err := s.Delete(ctx, "7", dto.TaskDeleteOptions{DeleteFiles: true, DeleteTraffic: true})
 	require.NoError(t, err)
 	require.Equal(t, dto.TaskDeleteResult{Deleted: "7"}, out)
+}
+
+func TestDeleteTaskDataWithoutRecorder(t *testing.T) {
+	store := mockdb.NewMockTaskStore(t)
+	s := &service{tasks: store}
+	noPrepare := mock.MatchedBy(func(prepare func(db.TaskDeletePreparation) error) bool {
+		return prepare == nil
+	})
+	mock.InOrder(
+		store.EXPECT().GetTask(int64(7)).Return(&db.Task{}, nil).Once(),
+		store.EXPECT().DeleteTaskCascadePrepared(int64(7), false, false, false, noPrepare).
+			Return(db.TaskDeleteResult{}, nil).Once(),
+	)
+	out, err := s.deleteTaskData("7", 7, dto.TaskDeleteOptions{DeleteTraffic: true})
+	require.NoError(t, err)
+	require.Equal(t, dto.TaskDeleteResult{Deleted: "7"}, out)
+}
+
+func TestDeleteFileStageFailureStopsBeforeCascade(t *testing.T) {
+	store := mockdb.NewMockTaskStore(t)
+	files := mockfiles.NewMockStore(t)
+	s := &service{tasks: store, files: files}
+	failure := errors.New("cannot stage task files")
+	mock.InOrder(
+		store.EXPECT().GetTask(int64(7)).Return(&db.Task{ExplorationID: 12}, nil).Once(),
+		files.EXPECT().StageDelete("7", int64(12)).Return(nil, failure).Once(),
+	)
+	_, err := s.deleteTaskData("7", 7, dto.TaskDeleteOptions{DeleteFiles: true})
+	require.ErrorIs(t, err, failure)
 }
 
 func TestDeleteLifecycle(t *testing.T) {
@@ -104,13 +132,15 @@ func TestDeleteLifecycle(t *testing.T) {
 			scheduler := mockruntime.NewMockTaskScheduler(t)
 			engine := mockruntime.NewMockEngine(t)
 			store := mockdb.NewMockTaskStore(t)
+			files := mockfiles.NewMockStore(t)
+			fileStage := mockfiles.NewMockDeleteStage(t)
 			recorder := mockruntime.NewMockTrafficRecorder(t)
-			stage := mockruntime.NewMockTrafficDeleteStage(t)
+			trafficStage := mockruntime.NewMockTrafficDeleteStage(t)
 			s := &service{
 				side: side, registry: registry, scheduler: scheduler, engine: engine, tasks: store,
-				recorder: func() (trafficruntime.Recorder, error) { return recorder, nil },
+				files: files, recorder: recorder,
 			}
-			opts := dto.TaskDeleteOptions{DeleteTraffic: true, DeleteAssets: true, DeleteLLMRecords: true}
+			opts := dto.TaskDeleteOptions{DeleteFiles: true, DeleteTraffic: true, DeleteAssets: true, DeleteLLMRecords: true}
 			hosts := []string{"example.org"}
 			cascade := store.EXPECT().DeleteTaskCascadePrepared(int64(7), true, false, true, mock.Anything).
 				Run(func(_ int64, _, _, _ bool, prepare func(db.TaskDeletePreparation) error) {
@@ -121,16 +151,20 @@ func TestDeleteLifecycle(t *testing.T) {
 				scheduler.EXPECT().BeginDelete("7").Return(true).Once(),
 				engine.EXPECT().DrainTask(mock.Anything, "7", deleteBusy).Return(nil).Once(),
 				side.EXPECT().DrainTask(mock.Anything, "7").Return(nil).Once(),
-				store.EXPECT().GetTask(int64(7)).Return(&db.Task{}, nil).Once(),
+				store.EXPECT().GetTask(int64(7)).Return(&db.Task{ExplorationID: 12}, nil).Once(),
+				files.EXPECT().StageDelete("7", int64(12)).Return(fileStage, nil).Once(),
+				fileStage.EXPECT().Deleted().Return(true).Once(),
 				cascade,
-				recorder.EXPECT().StageDeleteHostsExact(hosts).Return(stage, nil).Once(),
-				stage.EXPECT().Deleted().Return(4).Once(),
+				recorder.EXPECT().StageDeleteHostsExact(hosts).Return(trafficStage, nil).Once(),
+				trafficStage.EXPECT().Deleted().Return(4).Once(),
 			}
 			if tc.storeErr != nil {
-				calls = append(calls, stage.EXPECT().Rollback().Return(tc.rollbackErr).Once(),
+				calls = append(calls, trafficStage.EXPECT().Rollback().Return(tc.rollbackErr).Once(),
+					fileStage.EXPECT().Rollback().Return(nil).Once(),
 					scheduler.EXPECT().AbortDelete("7").Once())
 			} else {
-				calls = append(calls, stage.EXPECT().Commit().Return(tc.purgeErr).Once(),
+				calls = append(calls, trafficStage.EXPECT().Commit().Return(tc.purgeErr).Once(),
+					fileStage.EXPECT().Commit().Return(nil).Once(),
 					registry.EXPECT().Forget("7", int64(7)).Once(), engine.EXPECT().StopTask("7").Once())
 			}
 			mock.InOrder(calls...)
@@ -144,7 +178,7 @@ func TestDeleteLifecycle(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			want := dto.TaskDeleteResult{Deleted: "7", AssetsDeleted: 1, AssetsDetached: 2, LLMRecordsDeleted: 3, TrafficDeleted: 4}
+			want := dto.TaskDeleteResult{Deleted: "7", FilesDeleted: true, AssetsDeleted: 1, AssetsDetached: 2, LLMRecordsDeleted: 3, TrafficDeleted: 4}
 			if tc.purgeErr != nil {
 				want.CleanupWarning = "task deletion committed; external cleanup incomplete: finalize traffic deletion: purge failed"
 			}

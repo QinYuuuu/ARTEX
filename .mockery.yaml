@@ -449,6 +449,18 @@ packages:
           pkgname: mock_finding
           structname: MockStore
           filename: store.go
+  github.com/Autumn-27/artex/builder/file/task:
+    interfaces:
+      Store:
+        config:
+          pkgname: mock_task
+          structname: MockStore
+          filename: store.go
+      DeleteStage:
+        config:
+          pkgname: mock_task
+          structname: MockDeleteStage
+          filename: delete_stage.go
   github.com/Autumn-27/artex/builder/file/taskarchive:
     interfaces:
       Store:

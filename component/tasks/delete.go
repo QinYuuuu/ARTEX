@@ -47,16 +47,11 @@ func (s *service) Delete(ctx context.Context, id string, opts dto.TaskDeleteOpti
 	if err != nil {
 		return dto.TaskDeleteResult{}, apperrors.New(apperrors.Conflict, err.Error())
 	}
-	// Resolve the recorder only after the task has drained.
-	recorder, err := s.recorder()
-	if err != nil {
-		return dto.TaskDeleteResult{}, err
-	}
 	numericID, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
 		return dto.TaskDeleteResult{}, err
 	}
-	result, err := s.deleteTaskData(id, numericID, opts, recorder)
+	result, err := s.deleteTaskData(id, numericID, opts)
 	if err != nil {
 		return dto.TaskDeleteResult{}, err
 	}
@@ -66,7 +61,7 @@ func (s *service) Delete(ctx context.Context, id string, opts dto.TaskDeleteOpti
 	return result, nil
 }
 
-func (s *service) deleteTaskData(id string, numericID int64, opts dto.TaskDeleteOptions, recorder trafficruntime.Recorder) (dto.TaskDeleteResult, error) {
+func (s *service) deleteTaskData(id string, numericID int64, opts dto.TaskDeleteOptions) (dto.TaskDeleteResult, error) {
 	result := dto.TaskDeleteResult{Deleted: id}
 	registered, err := s.tasks.GetTask(numericID)
 	if err != nil {
@@ -76,9 +71,9 @@ func (s *service) deleteTaskData(id string, numericID int64, opts dto.TaskDelete
 		return result, nil
 	}
 
-	var fileStage *taskfiles.DeleteStage
+	var fileStage taskfiles.DeleteStage
 	if opts.DeleteFiles {
-		fileStage, err = taskfiles.StageDelete(s.dataDir, id, registered.ExplorationID)
+		fileStage, err = s.files.StageDelete(id, registered.ExplorationID)
 		if err != nil {
 			return result, err
 		}
@@ -87,12 +82,12 @@ func (s *service) deleteTaskData(id string, numericID int64, opts dto.TaskDelete
 
 	var trafficStage trafficruntime.DeleteStage
 	var prepare func(db.TaskDeletePreparation) error
-	if opts.DeleteTraffic && recorder != nil {
+	if opts.DeleteTraffic && s.recorder != nil {
 		prepare = func(p db.TaskDeletePreparation) error {
 			if len(p.TrafficHosts) == 0 {
 				return nil
 			}
-			trafficStage, err = recorder.StageDeleteHostsExact(p.TrafficHosts)
+			trafficStage, err = s.recorder.StageDeleteHostsExact(p.TrafficHosts)
 			if err != nil {
 				return err
 			}
@@ -130,7 +125,7 @@ func (s *service) deleteTaskData(id string, numericID int64, opts dto.TaskDelete
 	return result, nil
 }
 
-func rollbackTaskDelete(cause error, trafficStage trafficruntime.DeleteStage, fileStage *taskfiles.DeleteStage) error {
+func rollbackTaskDelete(cause error, trafficStage trafficruntime.DeleteStage, fileStage taskfiles.DeleteStage) error {
 	errs := []error{cause}
 	// Reverse the preparation order. Both restorations are attempted even if the
 	// first one fails, and errors.Join preserves the original PostgreSQL error.

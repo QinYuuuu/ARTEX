@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	taskfiles "github.com/Autumn-27/artex/builder/file/task"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
@@ -24,8 +25,8 @@ const maxTaskNameRunes = 200
 
 type service struct {
 	tasks       db.TaskStore
-	dataDir     string
-	recorder    func() (trafficruntime.Recorder, error)
+	files       taskfiles.Store
+	recorder    trafficruntime.Recorder
 	profiles    db.LLMStore
 	archives    db.TaskArchiveStore
 	assets      db.AssetStore
@@ -62,14 +63,15 @@ func New(cfg *config.Config) (component.Tasks, error) {
 	if err != nil {
 		return nil, err
 	}
+	traffic, err := trafficruntime.Lookup(cfg)
+	if err != nil {
+		return nil, err
+	}
 	return &service{
-		side:    side,
-		tasks:   db.NewTaskStore(),
-		dataDir: cfg.DataDir,
-		recorder: func() (trafficruntime.Recorder, error) {
-			runtime, err := trafficruntime.Lookup(cfg)
-			return runtime.Recorder, err
-		},
+		side:        side,
+		tasks:       db.NewTaskStore(),
+		files:       taskfiles.New(cfg.DataDir),
+		recorder:    traffic.Recorder,
 		profiles:    db.NewLLMStore(),
 		archives:    db.NewTaskArchiveStore(),
 		assets:      db.NewAssetStore(),
