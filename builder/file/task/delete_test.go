@@ -40,7 +40,7 @@ func TestStageTaskFilesCommitRemovesOnlyOwnedWorkspaceAndTranscripts(t *testing.
 		createDeleteFixture(t, dataDir, fixture.path, fixture.isDir)
 	}
 
-	stage, err := StageDelete(dataDir, "77", 12)
+	stage, err := New(dataDir).StageDelete("77", 12)
 	if err != nil {
 		t.Fatalf("delete task files: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestStageTaskFilesCommitReportsTranscriptOnlyDeletion(t *testing.T) {
 	path := filepath.Join("transcripts", "exp44-main.jsonl")
 	createDeleteFixture(t, dataDir, path, false)
 
-	stage, err := StageDelete(dataDir, "missing-task", 44)
+	stage, err := New(dataDir).StageDelete("missing-task", 44)
 	if err != nil {
 		t.Fatalf("delete task files: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestStageTaskFilesCommitReportsTranscriptOnlyDeletion(t *testing.T) {
 }
 
 func TestStageTaskFilesCommitMissingTargetsIsIdempotent(t *testing.T) {
-	stage, err := StageDelete(t.TempDir(), "77", 12)
+	stage, err := New(t.TempDir()).StageDelete("77", 12)
 	if err != nil {
 		t.Fatalf("delete missing task files: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestStageTaskFilesRollbackRestoresWorkspaceAndTranscripts(t *testing.T) {
 		createDeleteFixture(t, dataDir, path, false)
 	}
 
-	stage, err := StageDelete(dataDir, "77", 12)
+	stage, err := New(dataDir).StageDelete("77", 12)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestRollbackPreservesStagedFilesOnRestoreConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stage, err := StageDelete(dataDir, "77", 12)
+	stage, err := New(dataDir).StageDelete("77", 12)
 	if err != nil {
 		t.Fatal(err)
 	}

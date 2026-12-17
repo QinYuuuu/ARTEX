@@ -9,13 +9,28 @@ import (
 	"strings"
 )
 
+// Store manages task workspaces and transcripts under one data directory.
+type Store interface {
+	StageDelete(taskID string, explorationID int64) (DeleteStage, error)
+}
+
+// DeleteStage holds task files until the caller commits or rolls back deletion.
+type DeleteStage interface {
+	Deleted() bool
+	Commit() error
+	Rollback() error
+}
+
+type store struct{ dataDir string }
+
+func New(dataDir string) Store { return &store{dataDir: dataDir} }
+
 type stagedTaskPath struct {
 	source string
 	staged string
 }
 
-// DeleteStage owns staged workspace and transcript paths until commit or rollback.
-type DeleteStage struct {
+type deleteStage struct {
 	stageDir string
 	moves    []stagedTaskPath
 	deleted  bool
@@ -25,17 +40,17 @@ type DeleteStage struct {
 // StageDelete atomically renames the task workspace and owned transcripts to
 // a same-filesystem staging directory. The trailing dash in the transcript
 // prefix is significant: exploration 12 must not match exploration 123.
-func StageDelete(dataDir, taskID string, explorationID int64) (*DeleteStage, error) {
-	stage := &DeleteStage{}
+func (s *store) StageDelete(taskID string, explorationID int64) (DeleteStage, error) {
+	stage := &deleteStage{}
 	var targets []string
-	taskDir := filepath.Join(dataDir, "tasks", taskID)
+	taskDir := filepath.Join(s.dataDir, "tasks", taskID)
 	if _, err := os.Lstat(taskDir); err == nil {
 		targets = append(targets, taskDir)
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
 
-	transcriptDir := filepath.Join(dataDir, "transcripts")
+	transcriptDir := filepath.Join(s.dataDir, "transcripts")
 	entries, err := os.ReadDir(transcriptDir)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -56,7 +71,7 @@ func StageDelete(dataDir, taskID string, explorationID int64) (*DeleteStage, err
 		return stage, nil
 	}
 
-	parent := filepath.Join(dataDir, ".delete-staging")
+	parent := filepath.Join(s.dataDir, ".delete-staging")
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return nil, err
 	}
@@ -80,7 +95,7 @@ func StageDelete(dataDir, taskID string, explorationID int64) (*DeleteStage, err
 }
 
 // Commit removes staged files after the database deletion commits.
-func (s *DeleteStage) Commit() error {
+func (s *deleteStage) Commit() error {
 	if s == nil || s.done {
 		return nil
 	}
@@ -90,7 +105,7 @@ func (s *DeleteStage) Commit() error {
 }
 
 // Rollback restores paths in reverse order, retaining staging on failure.
-func (s *DeleteStage) Rollback() error {
+func (s *deleteStage) Rollback() error {
 	if s == nil || s.done {
 		return nil
 	}
@@ -122,4 +137,4 @@ func (s *DeleteStage) Rollback() error {
 }
 
 // Deleted reports whether any task files were staged for deletion.
-func (s *DeleteStage) Deleted() bool { return s != nil && s.deleted }
+func (s *deleteStage) Deleted() bool { return s != nil && s.deleted }
