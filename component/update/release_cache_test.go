@@ -1,20 +1,23 @@
-package release
+package update
 
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Autumn-27/artex/common/dto"
+	"github.com/stretchr/testify/require"
 )
 
 // releaseCache 是保护 GitHub 配额的那一层：未认证的 API 只有 60 次/小时/IP，
 // 而顶栏的"有新版本"提示每次整页加载都会查一次。缓存一旦失效，用户多开几个
 // 标签页就会把配额耗光，之后真想更新反而查不动。
 
-func newTestCache(fetch func(context.Context, string) (*dto.Release, error)) *service {
-	return &service{client: fetchFunc(fetch)}
+func newTestCache(fetch func(context.Context, string) (*dto.Release, error)) *releaseCache {
+	return &releaseCache{client: fetchFunc(fetch)}
 }
 
 func TestReleaseCacheServesFromCache(t *testing.T) {
@@ -25,7 +28,7 @@ func TestReleaseCacheServesFromCache(t *testing.T) {
 	})
 
 	for range 5 {
-		rel, err := c.Latest(t.Context(), "", false)
+		rel, err := c.latest(t.Context(), "", false)
 		if err != nil {
 			t.Fatalf("get: %v", err)
 		}
@@ -45,11 +48,11 @@ func TestReleaseCacheForceBypasses(t *testing.T) {
 		return &dto.Release{TagName: "v0.3.8"}, nil
 	})
 
-	if _, err := c.Latest(t.Context(), "", false); err != nil {
+	if _, err := c.latest(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	// 用户点「检查更新」必须拿到实时结果，否则刚发布的版本要等缓存过期才看得见。
-	if _, err := c.Latest(t.Context(), "", true); err != nil {
+	if _, err := c.latest(t.Context(), "", true); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
@@ -64,12 +67,12 @@ func TestReleaseCacheExpiresAfterTTL(t *testing.T) {
 		return &dto.Release{TagName: "v0.3.8"}, nil
 	})
 
-	if _, err := c.Latest(t.Context(), "", false); err != nil {
+	if _, err := c.latest(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	// 把落库时间往前拨到刚过期，模拟 TTL 到点。
 	c.at = time.Now().Add(-releaseTTL - time.Second)
-	if _, err := c.Latest(t.Context(), "", false); err != nil {
+	if _, err := c.latest(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 {
@@ -84,11 +87,11 @@ func TestReleaseCacheUsesShorterTTLForErrors(t *testing.T) {
 		return nil, errors.New("github 不可达")
 	})
 
-	if _, err := c.Latest(t.Context(), "", false); err == nil {
+	if _, err := c.latest(t.Context(), "", false); err == nil {
 		t.Fatal("期望返回错误")
 	}
 	// 失败结果也要缓存一会儿，否则 GitHub 不可达时每次页面加载都白等一次超时。
-	if _, err := c.Latest(t.Context(), "", false); err == nil {
+	if _, err := c.latest(t.Context(), "", false); err == nil {
 		t.Fatal("期望返回错误")
 	}
 	if calls != 1 {
@@ -100,7 +103,7 @@ func TestReleaseCacheUsesShorterTTLForErrors(t *testing.T) {
 		t.Fatalf("错误 TTL(%v) 必须短于成功 TTL(%v)", releaseErrTTL, releaseTTL)
 	}
 	c.at = time.Now().Add(-releaseErrTTL - time.Second)
-	if _, err := c.Latest(t.Context(), "", false); err == nil {
+	if _, err := c.latest(t.Context(), "", false); err == nil {
 		t.Fatal("期望返回错误")
 	}
 	if calls != 2 {
@@ -113,7 +116,7 @@ func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
 	c := newTestCache(func(ctx context.Context, _ string) (*dto.Release, error) {
 		return good, nil
 	})
-	if _, err := c.Latest(t.Context(), "", false); err != nil {
+	if _, err := c.latest(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,7 +129,7 @@ func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.Latest(ctx, "", false); err == nil {
+	if _, err := c.latest(ctx, "", false); err == nil {
 		t.Fatal("调用方已取消时应把错误透传给它")
 	}
 
@@ -144,7 +147,7 @@ func TestReleaseCacheDoesNotPoisonOnCallerCancel(t *testing.T) {
 	c.client = fetchFunc(func(context.Context, string) (*dto.Release, error) {
 		return good, nil
 	})
-	rel, err := c.Latest(t.Context(), "", false)
+	rel, err := c.latest(t.Context(), "", false)
 	if err != nil {
 		t.Fatalf("取消之后的正常请求不应报错: %v", err)
 	}
@@ -158,4 +161,39 @@ type fetchFunc func(context.Context, string) (*dto.Release, error)
 
 func (f fetchFunc) Latest(ctx context.Context, proxy string) (*dto.Release, error) {
 	return f(ctx, proxy)
+}
+
+func TestSharedReleaseCache(t *testing.T) {
+	first := sharedReleaseCache()
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			if sharedReleaseCache() != first {
+				t.Error("expected a single shared release cache")
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestConcurrentLatestFetchesOnce(t *testing.T) {
+	var calls atomic.Int32
+	cache := newTestCache(func(ctx context.Context, proxy string) (*dto.Release, error) {
+		calls.Add(1)
+		return &dto.Release{TagName: "v1.2.0"}, nil
+	})
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			<-start
+			rel, err := cache.latest(t.Context(), "", false)
+			if err != nil || rel.TagName != "v1.2.0" {
+				t.Errorf("Latest = %v, %v", rel, err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	require.EqualValues(t, 1, calls.Load())
 }

@@ -1,54 +1,18 @@
-package release
+package update
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	mockclient "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/builder/updateclient"
+	mockruntime "github.com/Autumn-27/artex/_mocks/github.com/Autumn-27/artex/runtime"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
-
-func TestNewSharesService(t *testing.T) {
-	first := New()
-	var wg sync.WaitGroup
-	for range 16 {
-		wg.Go(func() {
-			if New() != first {
-				t.Error("constructors returned different release services")
-			}
-		})
-	}
-	wg.Wait()
-}
-
-func TestConcurrentLatestFetchesOnce(t *testing.T) {
-	var calls atomic.Int32
-	s := &service{client: fetchFunc(func(ctx context.Context, proxy string) (*dto.Release, error) {
-		calls.Add(1)
-		return &dto.Release{TagName: "v1.2.0"}, nil
-	})}
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	for range 16 {
-		wg.Go(func() {
-			<-start
-			rel, err := s.Latest(t.Context(), "", false)
-			if err != nil || rel.TagName != "v1.2.0" {
-				t.Errorf("Latest = %v, %v", rel, err)
-			}
-		})
-	}
-	close(start)
-	wg.Wait()
-	require.EqualValues(t, 1, calls.Load())
-}
 
 func TestCheckResultAndRequestContext(t *testing.T) {
 	client := mockclient.NewMockClient(t)
@@ -60,11 +24,14 @@ func TestCheckResultAndRequestContext(t *testing.T) {
 		TagName: "v1.2.0", PublishedAt: published,
 		Assets: []dto.ReleaseAsset{{Name: "artex-1.2.0-linux-amd64.zip", Size: 0}},
 	}, nil).Once()
-	s := &service{client: client}
-	out := s.Check(t.Context(), dto.UpdateCheckInput{
-		Current: "v1.1.0", Proxy: "http://proxy.invalid:8080", OS: "linux", Arch: "amd64",
-		InDocker: true, HasBackup: true, BootNotice: "restored", RolledBack: true,
-	}, false)
+	settings := mockruntime.NewMockSettingsState(t)
+	settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{GlobalProxy: "http://proxy.invalid:8080"}).Once()
+	s := &service{
+		version: "v1.1.0", releases: &releaseCache{client: client}, settings: settings,
+		installer: fakeInstaller{env: dto.UpdateEnvironment{OS: "linux", Arch: "amd64", InDocker: true, HasBackup: true}},
+		runtime:   &fakeRuntime{boot: dto.UpdateBootState{Detail: "restored", RolledBack: true}},
+	}
+	out := s.Check(t.Context(), false)
 	require.Empty(t, out.Error)
 	require.True(t, out.HasUpdate)
 	require.True(t, out.Comparable)
@@ -94,8 +61,14 @@ func TestCheckVersionAndMissingAsset(t *testing.T) {
 		t.Run(tc.current, func(t *testing.T) {
 			client := mockclient.NewMockClient(t)
 			client.EXPECT().Latest(mock.Anything, "").Return(&dto.Release{TagName: "v1.2.0"}, nil).Once()
-			s := &service{client: client}
-			out := s.Check(t.Context(), dto.UpdateCheckInput{Current: tc.current, OS: "linux", Arch: "arm64"}, false)
+			settings := mockruntime.NewMockSettingsState(t)
+			settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{}).Once()
+			s := &service{
+				version: tc.current, releases: &releaseCache{client: client}, settings: settings,
+				installer: fakeInstaller{env: dto.UpdateEnvironment{OS: "linux", Arch: "arm64"}},
+				runtime:   &fakeRuntime{},
+			}
+			out := s.Check(t.Context(), false)
 			require.Equal(t, tc.comparable, out.Comparable)
 			require.Equal(t, tc.update, out.HasUpdate)
 			require.Equal(t, !tc.comparable, out.Reason != "")
@@ -114,8 +87,10 @@ func TestCheckVersionAndMissingAsset(t *testing.T) {
 func TestCheckFailureOmitsReleaseFields(t *testing.T) {
 	client := mockclient.NewMockClient(t)
 	client.EXPECT().Latest(mock.Anything, "").Return(nil, errors.New("offline")).Once()
-	s := &service{client: client}
-	out := s.Check(t.Context(), dto.UpdateCheckInput{Current: "v1.0.0"}, false)
+	settings := mockruntime.NewMockSettingsState(t)
+	settings.EXPECT().RuntimeSnapshot().Return(dto.SettingsState{}).Once()
+	s := &service{version: "v1.0.0", releases: &releaseCache{client: client}, settings: settings, installer: fakeInstaller{}, runtime: &fakeRuntime{}}
+	out := s.Check(t.Context(), false)
 	require.Equal(t, "offline", out.Error)
 	b, err := json.Marshal(out)
 	require.NoError(t, err)

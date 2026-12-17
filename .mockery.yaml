@@ -175,11 +175,6 @@ packages:
           pkgname: mock_component
           structname: MockUpdate
           filename: update.go
-      Release:
-        config:
-          pkgname: mock_component
-          structname: MockRelease
-          filename: release.go
       Tasks:
         config:
           pkgname: mock_component

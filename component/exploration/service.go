@@ -6,8 +6,10 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path/filepath"
 	"sort"
 
+	"github.com/Autumn-27/artex/builder/file/finding"
 	"github.com/Autumn-27/artex/common/dto"
 	apperrors "github.com/Autumn-27/artex/common/errors"
 	"github.com/Autumn-27/artex/component"
@@ -19,29 +21,30 @@ import (
 )
 
 type service struct {
-	findings        db.FindingStore
-	retests         db.FindingRetestStore
-	trafficBindings db.FindingTrafficBindingStore
-	agents          db.AgentStore
-	tools           db.ToolStore
-	statistics      db.StatisticsStore
-	archives        db.TaskArchiveStore
-	evidence        evidenceStore
-	capture         explorationruntime.Evidence
-	downloads       explorationruntime.Downloads
-	registry        taskruntime.Registry
-	engine          taskruntime.Engine
-	scheduler       taskruntime.Scheduler
-	activities      explorationruntime.Stream
-	chat            explorationruntime.ChatAvailability
-	conversations   convruntime.Runtime
-	store           db.ExplorationStore
-	nodes           db.ExplorationNodeStore
-	edges           db.ExplorationEdgeStore
-	anchors         db.ExplorationAnchorStore
-	activity        db.ExplorationActivityStore
-	sessions        db.MainSessionStore
-	assets          db.AssetStore
+	findings         db.FindingStore
+	retests          db.FindingRetestStore
+	trafficBindings  db.FindingTrafficBindingStore
+	agents           db.AgentStore
+	tools            db.ToolStore
+	statistics       db.StatisticsStore
+	archives         db.TaskArchiveStore
+	evidenceMetadata db.EvidenceStore
+	evidenceBodies   finding.Store
+	capture          explorationruntime.Evidence
+	downloads        explorationruntime.Downloads
+	registry         taskruntime.Registry
+	engine           taskruntime.Engine
+	scheduler        taskruntime.Scheduler
+	activities       explorationruntime.Stream
+	chat             explorationruntime.ChatAvailability
+	conversations    convruntime.Runtime
+	store            db.ExplorationStore
+	nodes            db.ExplorationNodeStore
+	edges            db.ExplorationEdgeStore
+	anchors          db.ExplorationAnchorStore
+	activity         db.ExplorationActivityStore
+	sessions         db.MainSessionStore
+	assets           db.AssetStore
 }
 
 func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
@@ -64,7 +67,6 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		agents:          db.NewAgentStore(),
 		tools:           db.NewToolStore(),
 		downloads:       explorationruntime.Get(),
-		evidence:        newFindingEvidence(dataDir),
 		capture:         explorationruntime.NewEvidence(cfg, dataDir),
 		registry:        registry,
 		engine:          scheduler.Engine(),
@@ -79,12 +81,25 @@ func New(cfg *config.Config, dataDir string) (component.Exploration, error) {
 		activity:        db.NewExplorationActivityStore(),
 		sessions:        db.NewMainSessionStore(),
 	}
+	s.initEvidenceStores(dataDir)
 	if s.findings != nil {
 		s.statistics = db.NewStatisticsStore()
 		s.archives = db.NewTaskArchiveStore()
 		s.assets = db.NewAssetStore()
 	}
 	return s, nil
+}
+
+func (s *service) initEvidenceStores(dataDir string) {
+	s.evidenceMetadata = db.NewEvidenceStore()
+	s.evidenceBodies = finding.New(filepath.Join(dataDir, "evidence"))
+}
+
+// NewFindingEvidence is used during startup before task runtimes are bound.
+func NewFindingEvidence(dataDir string) component.FindingEvidence {
+	s := &service{}
+	s.initEvidenceStores(dataDir)
+	return s
 }
 
 func (s *service) resolve(id string) (int64, bool) {
