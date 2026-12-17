@@ -9,33 +9,25 @@ import (
 	"github.com/Autumn-27/artex/builder/file/finding"
 	"github.com/Autumn-27/artex/common/dto"
 	"github.com/Autumn-27/artex/component"
-	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
-	explorationruntime "github.com/Autumn-27/artex/internal/runtime/exploration"
 )
 
 // findingEvidence coordinates exports and collection.
 type findingEvidence struct {
 	metadata db.EvidenceStore
 	bodies   finding.Store
-	capture  explorationruntime.Evidence
 }
 
-func newFindingEvidence(cfg *config.Config, dataDir string) (*findingEvidence, error) {
+func newFindingEvidence(dataDir string) *findingEvidence {
 	return &findingEvidence{
 		metadata: db.NewEvidenceStore(),
 		bodies:   finding.New(filepath.Join(dataDir, "evidence")),
-		capture:  explorationruntime.NewEvidence(cfg, dataDir),
-	}, nil
+	}
 }
 
 // NewFindingEvidence creates no workers and borrows initialized resources.
-func NewFindingEvidence(cfg *config.Config, dataDir string) (component.FindingEvidence, error) {
-	s, err := newFindingEvidence(cfg, dataDir)
-	if err != nil {
-		return nil, err
-	}
-	return s, nil
+func NewFindingEvidence(dataDir string) component.FindingEvidence {
+	return newFindingEvidence(dataDir)
 }
 
 // StageFindingsExport freezes bindings/report versions and makes private body
@@ -63,14 +55,6 @@ func (s *findingEvidence) StageFindingsExport(ctx context.Context, findings []*d
 		}
 		return nil
 	})
-}
-
-func (s *findingEvidence) Record(ctx context.Context, in dto.RecordFindingInput, refs []dto.TrafficRef) (*dto.RecordedFinding, error) {
-	return s.capture.Record(ctx, in, refs)
-}
-
-func (s *findingEvidence) Bind(ctx context.Context, findingID int64, refs []dto.TrafficRef) (*dto.FindingTraffic, error) {
-	return s.capture.Bind(ctx, findingID, refs)
 }
 
 func (s *findingEvidence) WithBinding(ctx context.Context, findingID, bindingID int64, fn func(dto.FindingTrafficBinding) error) error {

@@ -56,9 +56,3 @@ func (s *service) Send(ctx context.Context, c dto.Conversation, in dto.ChatInput
 	s.turns.StartUser(c, dto.ConversationTurn{Message: agentMessage, Attachments: in.Attachments}, msg)
 	return nil
 }
-
-// StartTurn begins one background turn without an HTTP request. The caller owns
-// conversation creation and its persisted user record.
-func (s *service) StartTurn(c dto.Conversation, in dto.ConversationTurn) {
-	s.turns.StartTurn(c, in)
-}

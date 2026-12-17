@@ -70,11 +70,7 @@ func (s *service) BindFindingTraffic(ctx context.Context, id int64, refs []dto.T
 	if len(refs) == 0 {
 		return dto.FindingTraffic{}, apperrors.New(apperrors.Invalid, "请选择流量")
 	}
-	store, err := s.bindingEvidence()
-	if err != nil {
-		return dto.FindingTraffic{}, evidenceError(err)
-	}
-	out, err := store.Bind(ctx, id, refs)
+	out, err := s.capture.Bind(ctx, id, refs)
 	if err != nil {
 		return dto.FindingTraffic{}, evidenceError(err)
 	}
@@ -131,7 +127,4 @@ type evidenceStore interface {
 	StageFindingsExport(context.Context, []*db.DBFinding, string, bool) error
 	WithBinding(context.Context, int64, int64, func(db.FindingTrafficBinding) error) error
 	Binding(context.Context, int64, int64) (db.FindingTrafficBinding, error)
-}
-type evidenceBinder interface {
-	Bind(context.Context, int64, []db.TrafficRef) (*db.FindingTraffic, error)
 }

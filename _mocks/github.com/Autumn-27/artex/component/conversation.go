@@ -696,52 +696,6 @@ func (_c *MockConversation_Send_Call) RunAndReturn(run func(context1 context.Con
 	return _c
 }
 
-// StartTurn provides a mock function for the type MockConversation
-func (_mock *MockConversation) StartTurn(conversation dto.Conversation, conversationTurn dto.ConversationTurn) {
-	_mock.Called(conversation, conversationTurn)
-	return
-}
-
-// MockConversation_StartTurn_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'StartTurn'
-type MockConversation_StartTurn_Call struct {
-	*mock.Call
-}
-
-// StartTurn is a helper method to define mock.On call
-//   - conversation dto.Conversation
-//   - conversationTurn dto.ConversationTurn
-func (_e *MockConversation_Expecter) StartTurn(conversation any, conversationTurn any) *MockConversation_StartTurn_Call {
-	return &MockConversation_StartTurn_Call{Call: _e.mock.On("StartTurn", conversation, conversationTurn)}
-}
-
-func (_c *MockConversation_StartTurn_Call) Run(run func(conversation dto.Conversation, conversationTurn dto.ConversationTurn)) *MockConversation_StartTurn_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 dto.Conversation
-		if args[0] != nil {
-			arg0 = args[0].(dto.Conversation)
-		}
-		var arg1 dto.ConversationTurn
-		if args[1] != nil {
-			arg1 = args[1].(dto.ConversationTurn)
-		}
-		run(
-			arg0,
-			arg1,
-		)
-	})
-	return _c
-}
-
-func (_c *MockConversation_StartTurn_Call) Return() *MockConversation_StartTurn_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockConversation_StartTurn_Call) RunAndReturn(run func(conversation dto.Conversation, conversationTurn dto.ConversationTurn)) *MockConversation_StartTurn_Call {
-	_c.Run(run)
-	return _c
-}
-
 // Stop provides a mock function for the type MockConversation
 func (_mock *MockConversation) Stop(context1 context.Context, conversation dto.Conversation) (string, error) {
 	ret := _mock.Called(context1, conversation)

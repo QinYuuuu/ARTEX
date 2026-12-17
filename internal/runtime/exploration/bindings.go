@@ -1,18 +1,14 @@
 package exploration
 
 import (
-	"context"
 	"errors"
 	"sync"
 
 	"github.com/Autumn-27/artex/config"
 )
 
-// Runtime is the per-application exploration environment. The application owns
-// the lifecycle context, broadcaster and model readiness; this binding only
-// borrows them so components need no callbacks for stopping or activity fan-out.
+// Runtime borrows the application's activity stream and model readiness.
 type Runtime struct {
-	Context    context.Context
 	Activities Stream
 	Chat       ChatAvailability
 }
@@ -21,18 +17,13 @@ type binding struct{ runtime Runtime }
 
 var bindings sync.Map
 
-// Bind publishes the application context, live activity stream and model
-// readiness once. The stream may be nil while no engine exists; components then
-// report it as unavailable and skip follow-up broadcasts instead of opening a
-// second one.
-func Bind(cfg *config.Config, ctx context.Context, activities Stream, chat ChatAvailability) (func(), error) {
+// Bind publishes the activity stream and model readiness once per application.
+// The stream may be nil while no engine exists.
+func Bind(cfg *config.Config, activities Stream, chat ChatAvailability) (func(), error) {
 	if cfg == nil || cfg.RuntimeID == "" {
 		return nil, errors.New("exploration runtime ID is required")
 	}
-	if ctx == nil {
-		return nil, errors.New("exploration lifecycle context is required")
-	}
-	id, value := cfg.RuntimeID, &binding{runtime: Runtime{Context: ctx, Activities: activities, Chat: chat}}
+	id, value := cfg.RuntimeID, &binding{runtime: Runtime{Activities: activities, Chat: chat}}
 	if _, loaded := bindings.LoadOrStore(id, value); loaded {
 		return nil, errors.New("exploration runtime is already registered")
 	}

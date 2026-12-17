@@ -37,6 +37,8 @@ func (s *binding) StartUser(c dto.Conversation, in dto.ConversationTurn, origina
 	s.launch(c, in, &original, false)
 }
 
+// StartTurn starts a background turn after the caller has persisted the
+// conversation and its initial user message.
 func (s *binding) StartTurn(c dto.Conversation, in dto.ConversationTurn) {
 	s.markBusy(c.ID)
 	s.launch(c, in, nil, false)
